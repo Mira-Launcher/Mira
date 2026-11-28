@@ -22,6 +22,7 @@
 #include "../components/MenuPlacement.h"
 #include "../components/Scrolling.h"
 #include "../components/SearchField.h"
+#include "../components/SpatialNav.h"
 #include "../components/TabRow.h"
 #include "../components/Text.h"
 #include "../components/TileView.h"
@@ -179,6 +180,7 @@ LibraryPage::LibraryPage(GameLibraryModel* library, ArtworkStore* artwork,
 
 QWidget* LibraryPage::BuildHeader(const std::string& sort_key, bool sort_descending) {
   auto* top = new QWidget(this);
+  spatial_nav::TabLast(top);  // the tiles come first, then what filters them
   auto* layout = new QVBoxLayout(top);
   layout->setContentsMargins(11, 14, 11, 0);
   layout->setSpacing(14);

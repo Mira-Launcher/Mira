@@ -187,6 +187,36 @@ TEST_CASE("Tab goes through a window in the order things are on screen") {
   CHECK(QTest::qWaitFor([&] { return zoom->hasFocus(); }));
 }
 
+TEST_CASE("A window coming to the front with nothing focused starts on its content, chrome last") {
+  App();
+  QWidget window;
+  window.setGeometry(100, 100, 600, 400);
+  // The top bar is made first, as the window's is.
+  auto* top = new QWidget(&window);
+  top->setGeometry(0, 0, 600, 40);
+  auto* zoom = new QPushButton("Zoom", top);
+  zoom->setGeometry(400, 5, 80, 30);
+  mira_gui::spatial_nav::TabLast(top);
+  auto* sidebar = new QWidget(&window);
+  sidebar->setGeometry(0, 40, 150, 360);
+  mira_gui::spatial_nav::TabLast(sidebar);
+  auto* library = new QPushButton("Library", sidebar);
+  library->setGeometry(5, 5, 140, 30);
+  auto* play = new QPushButton("Play", &window);
+  play->setGeometry(200, 60, 100, 30);
+  mira_gui::spatial_nav::Install();
+  window.show();
+  window.activateWindow();
+  REQUIRE(QTest::qWaitForWindowActive(&window));
+  CHECK(play->hasFocus());
+
+  // Focus lost (the focused control was disabled): the next arrow starts from the content too.
+  play->clearFocus();
+  REQUIRE(QApplication::focusWidget() == nullptr);
+  QTest::keyClick(&window, Qt::Key_Down);
+  CHECK(play->hasFocus());
+}
+
 TEST_CASE("The arrows can't reach a control under a card") {
   Library library;
   auto* card = new QWidget(&library.window);

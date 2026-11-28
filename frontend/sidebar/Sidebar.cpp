@@ -33,6 +33,7 @@
 #include "../components/MenuPlacement.h"
 #include "../components/NavRow.h"
 #include "../components/Scrolling.h"
+#include "../components/SpatialNav.h"
 #include "../components/TabRow.h"
 #include "../components/WindowCards.h"
 #include "../library/AddGamesCard.h"
@@ -79,6 +80,7 @@ Sidebar::Sidebar(GameLibraryModel* library, ArtworkStore* artwork, UpdateChecker
                  const FrontendPrefs& prefs, QWidget* parent)
     : QWidget(parent), library_(library), artwork_(artwork), updates_(updates) {
   setObjectName("left_sidebar");
+  spatial_nav::TabLast(this);  // after the page it opens
   connect(EventHub::Instance(), &EventHub::Received, this,
           [this](const std::string& type, const std::string& data, bool live) {
             if (type == "sources.changed") RefreshSources();
