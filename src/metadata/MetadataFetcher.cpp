@@ -439,6 +439,7 @@ void FetchGriddbCandidates(const config::Config& config, const std::string& api_
                            const std::string& name, const std::string& game_id,
                            std::int64_t chosen_id, json& info,
                            const std::string& steam_appid = "") {
+  if (chosen_id < 0) return;  // not on SteamGridDB: a search would only find another game
   const std::string auth_header = std::format("Authorization: Bearer {}", api_key);
   // metadata.steamgriddb_id, when the top match was wrong
   std::int64_t griddb_id =
@@ -1394,7 +1395,7 @@ Result<void> Fetch(const config::Config& config, store::MetadataStore& cache,
     info["source"] = "steamgriddb";
     const std::string api_key = config.GetString("steamgriddb.api_key");
     if (api_key.empty()) return NoGriddbKey("no cover for this app without a SteamGridDB API key");
-    if (const std::int64_t id = griddb_id != 0 ? griddb_id : *app_id; id != 0) {
+    if (const std::int64_t id = griddb_id != 0 ? griddb_id : *app_id; id > 0) {
       FetchGriddbCandidates(config, api_key, game.name, game.id, id, info);
     }
   } else if (game.runner_ref.starts_with("steam:")) {

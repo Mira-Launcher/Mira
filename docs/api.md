@@ -820,7 +820,7 @@ Store info is cached in `cache.db` in the config directory, and art as files und
 - **GOG, itch and Amazon**: cover and hero from GOG Galaxy's games database, with nile's cached art as a fallback for Amazon.
 - **Everything else**: [SteamGridDB](https://www.steamgriddb.com) by name (`cover`, `hero`, `logo`, `icon`) when `steamgriddb.api_key` is set. Without a key, art comes from the Steam game it is (its `identity`), which with `metadata.steam_by_name` can be the Steam game of its exact name. If nothing is found, the fetch fails with `no_steamgriddb_key`.
 
-With a key, SteamGridDB also adds alternates for every game in `art_candidates`, without replacing store art. `metadata.steam_by_name` (on by default) looks up a ProtonDB tier by name for non-Steam games, and Steam's reviews and tags for a Steam game of exactly the same name. A game's `metadata.steam_appid` replaces the name match.
+With a key, SteamGridDB also adds alternates for every game in `art_candidates`, without replacing store art, except a game whose `metadata.steamgriddb_id` is `-1` (not on SteamGridDB), which isn't looked up there. `metadata.steam_by_name` (on by default) looks up a ProtonDB tier by name for non-Steam games, and Steam's reviews and tags for a Steam game of exactly the same name. A game's `metadata.steam_appid` replaces the name match.
 
 Art is shrunk as it's saved to fit its slot (`metadata.art_size`: `auto`, `compact`, `high` or `original`): a cover within 900x1350, a hero within 1920 wide, a logo within 800 and an icon within 256, or about two thirds of that when compact. `auto` is high, or original on a 4K or larger screen, and original is never shrunk. It's saved as JPEG, or PNG when it has transparency. A JPEG that already fits is kept as downloaded.
 
