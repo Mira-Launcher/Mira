@@ -26,6 +26,9 @@ httplib::Client MakeClient(const Options& options) {
 }
 
 ApiError Unreachable(const httplib::Result& res) {
+  // Connected, so mirad is running: it's busy, or stopped while answering.
+  if (res.error() == httplib::Error::Read)
+    return ApiError("mirad didn't answer in time", ApiError::kNoAnswer);
   return ApiError(
       "cannot reach mirad at " + SocketPath() + " (" + httplib::to_string(res.error()) + ")",
       ApiError::kUnreachable);

@@ -13,7 +13,7 @@ namespace mira_gui {
 
 // A list of buttons, one per section of a scroll: a click glides the scroll to that section's top,
 // and the checked button follows the scroll to the section in view. Settings' nav and a game card's
-// jump list. A hidden section is skipped both ways.
+// jump list. A hidden section is skipped both ways. The section a jump lands on flashes.
 class SectionNav : public QObject {
   Q_OBJECT
 

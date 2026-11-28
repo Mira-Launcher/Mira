@@ -406,9 +406,9 @@ Card* GameEditForm::AddCard(const QString& title) {
   auto* card = new Card(title, scroll_->widget());
   grid_->addWidget(card);
   if (const auto it = std::ranges::find(runs_cards_, title); it != runs_cards_.end())
-    grid_->Place(card, 2, 0);
-  else  // the game's own cards, and any group CardColumns doesn't list
     grid_->Place(card, 2, 1);
+  else  // the game's own cards, and any group CardColumns doesn't list
+    grid_->Place(card, 2, 0);
   cards_.push_back(card);
   return card;
 }
@@ -429,7 +429,7 @@ std::vector<GameEditForm::JumpGroup> GameEditForm::Jumps() const {
         !std::ranges::contains(game_cards_, card->Title()))
       game.cards.push_back(card);
   }
-  return {runs, game};
+  return {game, runs};
 }
 
 void GameEditForm::RevealSetting(const std::string& key) {

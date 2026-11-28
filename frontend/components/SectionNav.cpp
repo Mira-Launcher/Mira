@@ -8,6 +8,8 @@
 #include <QVariantAnimation>
 #include <algorithm>
 
+#include "Flash.h"
+
 namespace mira_gui {
 
 SectionNav::SectionNav(QScrollArea* scroll, int clearance, QObject* parent)
@@ -23,6 +25,8 @@ SectionNav::SectionNav(QScrollArea* scroll, int clearance, QObject* parent)
   connect(glide_, &QVariantAnimation::valueChanged, this,
           [this](const QVariant& value) { scroll_->verticalScrollBar()->setValue(value.toInt()); });
   connect(glide_, &QVariantAnimation::finished, this, [this] {
+    // Where the jump landed, since side-by-side sections leave it unclear.
+    if (jumping_to_ >= 0) Flash(sections_[jumping_to_].widget);
     jumping_to_ = -1;
     Sync();
   });

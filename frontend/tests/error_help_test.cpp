@@ -59,6 +59,11 @@ TEST_CASE("An error's fix button opens the place that fixes it, and none appears
   error_help::ActionFor(unreachable)->run();
   CHECK(started);
   CHECK_FALSE(error_help::HintFor(unreachable).isEmpty());
+  // A request mirad took but didn't answer: it's running, so nothing offers to start it.
+  ApiError no_answer;
+  no_answer.code = ApiError::kNoAnswer;
+  CHECK_FALSE(error_help::ActionFor(no_answer));
+  CHECK_FALSE(error_help::HintFor(no_answer).contains("isn't running"));
 
   error_help::SetNavigator({});
 }

@@ -19,6 +19,9 @@ struct ErrorFix {
 struct ApiError {
   // Set by the transport when the request never reached mirad.
   static constexpr const char* kUnreachable = "mirad_unreachable";
+  // Set by the transport when mirad took the request but its answer never came (a timeout, or
+  // mirad stopping halfway).
+  static constexpr const char* kNoAnswer = "mirad_no_answer";
 
   std::string message;
   std::string code;  // empty for a failure raised by the client itself
