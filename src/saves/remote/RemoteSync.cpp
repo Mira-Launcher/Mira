@@ -98,7 +98,8 @@ std::string KeyFor(const model::Game& game, const std::string& entry_name) {
 
 Result<json> RunRemote(const config::Config& config, const store::MetadataStore& cache,
                        store::GameStore& games, const model::Game& game, const Device& device,
-                       CloudAction action, const std::function<Result<void>()>& before_download) {
+                       CloudAction action, const std::function<Result<void>()>& before_download,
+                       const std::function<void()>& uploading) {
   const auto info = FindRemote(config, "primary");
   if (!info) return Err("remote_none", "No remote is connected.");
   const Remote remote = RemoteFor(config, *info);
@@ -305,6 +306,7 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
                       .taken_at = model::NowSeconds(),
                       .files = *staged};
     for (const Revision& leaf : leaves) revision.parents.push_back(leaf.id);
+    if (uploading) uploading();
     if (auto sent = UploadRevision(config, remote, row.key, revision, upload); !sent)
       return failed(sent.error());
     in_sync(revision, now);

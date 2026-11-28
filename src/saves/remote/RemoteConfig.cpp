@@ -86,6 +86,15 @@ bool FolderOk(const std::string& folder) {
   return folder.empty() || !fs::path(folder).is_absolute();
 }
 
+// The folder without a last "mira-saves", which Mira makes inside it anyway: a user who names it
+// would otherwise get mira-saves/mira-saves.
+std::string WithoutOwnFolder(std::string folder) {
+  const std::size_t slash = folder.rfind('/');
+  const std::string last = slash == std::string::npos ? folder : folder.substr(slash + 1);
+  if (strings::ToLower(last) != "mira-saves") return folder;
+  return slash == std::string::npos ? std::string() : folder.substr(0, slash);
+}
+
 bool HttpsUrl(const std::string& url) {
   const std::string lower = strings::ToLower(url);
   if (!lower.starts_with("https://") || url.find_first_of("@ ?#") != std::string::npos)
@@ -258,12 +267,16 @@ Result<RemoteInfo> SaveRemote(const config::Config& config, const RemoteRequest&
     obscured = *stored;
   }
 
-  RemoteInfo info{.slot = request.slot,
-                  .id = NewId(),
-                  .provider = request.provider,
-                  .name = request.name,
-                  .folder = request.folder,
-                  .ca_file = request.ca_file};
+  RemoteInfo info{
+      .slot = request.slot,
+      .id = NewId(),
+      .provider = request.provider,
+      .name = request.name,
+      // An S3 folder's first part is its bucket, which stays.
+      .folder = request.provider == "s3" && request.folder.find('/') == std::string::npos
+                    ? request.folder
+                    : WithoutOwnFolder(request.folder),
+      .ca_file = request.ca_file};
   std::vector<std::pair<std::string, std::string>> keys;
   if (SignsIn(request.provider)) {
     keys = {{"type", request.provider},

@@ -25,13 +25,15 @@ std::string KeyFor(const model::Game& game, const std::string& entry_name);
 
 // Compares the game's saves with the primary remote's, then for Sync moves them the way they're
 // behind, for Download and Upload the way asked. `before_download` runs once before anything local
-// is replaced. The state is stored. {state, revision, moved?, other: {device, at, files, bytes}?}.
-// Errs remote_none, saves_conflict (Sync, with nothing moved), saves_too_large, Apply's and
-// rclone's errors.
+// is replaced. `uploading` runs once the saves are copied aside, as their upload starts: from then
+// on nothing here is read or written. The state is stored. {state, revision, moved?, other:
+// {device, at, files, bytes}?}. Errs remote_none, saves_conflict (Sync, with nothing moved),
+// saves_too_large, Apply's and rclone's errors.
 Result<nlohmann::json> RunRemote(const config::Config& config, const store::MetadataStore& cache,
                                  store::GameStore& games, const model::Game& game,
                                  const Device& device, CloudAction action,
-                                 const std::function<Result<void>()>& before_download);
+                                 const std::function<Result<void>()>& before_download,
+                                 const std::function<void()>& uploading = {});
 
 // Copies the revision the game is in sync with to the mirror, which is only ever written to.
 // Nothing when there's no mirror, it has the revision already, or the saves changed since.
