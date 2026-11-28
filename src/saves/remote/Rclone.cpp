@@ -139,7 +139,9 @@ Result<std::string> RunRclone(const config::Config& config, const Remote& remote
   // Never logged: its lines can hold addresses with signatures in them.
   const std::string text = files::ReadFile(log_file).value_or("") + run->output;
   const Error error = RcloneError(run->exit_code, text);
-  log::Warn("rclone {} exited {}: {}", args.front(), run->exit_code, error.code);
+  // A folder not made yet is a game never synced, not a failure.
+  if (error.code != "remote_not_found")
+    log::Warn("rclone {} exited {}: {}", args.front(), run->exit_code, error.code);
   return std::unexpected(error);
 }
 

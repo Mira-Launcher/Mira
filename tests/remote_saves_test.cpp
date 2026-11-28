@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <format>
 #include <future>
+#include <map>
 
 #include "config/Config.h"
 #include "core/Files.h"
@@ -75,14 +76,19 @@ case "$1" in
   copy)
     to="$(at "$3")"; [ -d "$from" ] || exit 3; mkdir -p "$to"
     if [ "$4" = "--include" ]; then
+      shift 3; wanted=" "
+      while [ "$1" = "--include" ]; do wanted="$wanted${{2#/}} "; shift 2; done
       for m in "$from"/*/manifest.json; do
         [ -f "$m" ] || continue
-        name="$(basename "$(dirname "$m")")"; mkdir -p "$to/$name"; cp "$m" "$to/$name/"
+        name="$(basename "$(dirname "$m")")"
+        case "$wanted" in *" */manifest.json "*|*" $name/manifest.json "*) ;; *) continue ;; esac
+        mkdir -p "$to/$name"; cp "$m" "$to/$name/"
       done
     else cp -Rp "$from/." "$to/"; fi ;;
   copyto) to="$(at "$3")"; mkdir -p "$(dirname "$to")"; cp "$from" "$to" ;;
   deletefile) rm "$from" 2>/dev/null || exit 4 ;;
   purge) [ -d "$from" ] || exit 3; rm -r "$from" ;;
+  lsf) [ -d "$from" ] || exit 3; for d in "$from"/*/; do [ -d "$d" ] && echo "$(basename "$d")/"; done ;;
 esac
 )sh",
                           dir.string()),
@@ -379,6 +385,16 @@ TEST_CASE("saves follow the player between computers, deletions too, and never f
   CHECK(b.snapshots == 1);
   CHECK(b.Read("one.sav") == "1");
   CHECK(b.Moved() == "synced");
+  // A revision never changes once up, so one already read isn't fetched again.
+  std::map<fs::path, std::string> manifests;
+  for (const auto& entry : fs::recursive_directory_iterator(shared / "box"))
+    if (entry.path().filename() == "manifest.json") {
+      manifests[entry.path()] = files::ReadFile(entry.path()).value_or("");
+      test::Touch(entry.path(), "unreadable");
+    }
+  REQUIRE_FALSE(manifests.empty());
+  CHECK(b.Moved() == "synced");
+  for (const auto& [path, text] : manifests) test::Touch(path, text);
 
   fs::remove(b.saves / "two.sav");
   b.Write("one.sav", "changed");
