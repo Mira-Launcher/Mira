@@ -295,4 +295,15 @@ fs::path StemWithoutArchiveExtension(const fs::path& archive) {
   return name.substr(0, name.size() - SuffixOf(archive).size());
 }
 
+std::optional<fs::path> OnlyFolderIn(const fs::path& dir) {
+  std::optional<fs::path> only;
+  std::error_code ec;
+  for (const fs::directory_entry& entry : fs::directory_iterator(dir, ec)) {
+    if (entry.path().filename() == "__MACOSX") continue;
+    if (only || !entry.is_directory(ec) || entry.is_symlink(ec)) return std::nullopt;
+    only = entry.path();
+  }
+  return ec ? std::nullopt : only;
+}
+
 }  // namespace mira::library

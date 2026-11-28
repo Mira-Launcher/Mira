@@ -9,6 +9,7 @@
 #include <charconv>
 #include <format>
 #include <fstream>
+#include <optional>
 #include <set>
 
 #include "core/Log.h"
@@ -232,19 +233,32 @@ Result<fs::path> ExtractFound(const config::Config& config, const FoundArchive& 
   if (auto done = runner::Extract(archive.path, staged, options.password, on_progress); !done)
     return give_up(done.error());
   RemoveEscapingLinks(staged);
+  // An archive holding one folder (Celeste.zip with Celeste/ in it) gives that folder, not a folder
+  // holding it.
+  SetupChoices choices = options.choices;
+  if (const auto only = OnlyFolderIn(staged)) {
+    const fs::path lifted = work / ".lifted";
+    fs::rename(*only, lifted, ec);
+    if (!ec) fs::remove_all(staged, ec);
+    if (!ec) fs::rename(lifted, staged, ec);
+    if (ec) return give_up(Error{"move_failed", ec.message(), "", {}});
+    // The program was picked from the listing, inside that folder.
+    if (const fs::path picked = choices.exe_path.value_or("");
+        picked.is_relative() && !picked.empty() && *picked.begin() == only->filename())
+      choices.exe_path = picked.lexically_relative(only->filename()).generic_string();
+  }
 
   fs::path placed;
   if (archive.drop && IsProgram(config, staged)) {
-    const ImportKind kind =
-        options.choices.app.value_or(false) ? ImportKind::kApp : ImportKind::kGame;
+    const ImportKind kind = choices.app.value_or(false) ? ImportKind::kApp : ImportKind::kGame;
     auto imported = ImportUnderFreeName(config, staged, kind);
     if (!imported) return give_up(imported.error());
     placed = *imported;
-    ConfirmWhenFound(placed, options.choices);
+    ConfirmWhenFound(placed, choices);
   } else {
     placed = FreeName(dir / name);
     // Before the move: a scan may find it at once.
-    if (!archive.drop) ConfirmWhenFound(placed, options.choices);
+    if (!archive.drop) ConfirmWhenFound(placed, choices);
     fs::rename(staged, placed, ec);
     if (ec) {
       TakeConfirmed(placed);

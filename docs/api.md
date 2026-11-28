@@ -328,7 +328,7 @@ An archive in a library or Mira folder is never extracted on its own. It waits h
 
 - `GET /v1/library/archives` returns `{"archives": [{path, name, bytes, volumes, root, taken_by}]}`.
 - `POST /v1/library/archives/inspect` `{"path", "password"?}` lists one without extracting it: an archive's fields plus `password_needed` (no saved password, nor the one given, opens it), `suggested_name`, `programs: [{path, bytes, platform, installer}]` best first, `unpacked_bytes` and `free_bytes`.
-- `POST /v1/library/archives/extract` `{"path", "password"?, "delete_archive"?` (true)`}` plus `confirm`'s fields: extracts it as an `extract_archive` job, and sets up the game found in it with those answers. A password that works is saved. `409 archive_busy` while another app extracts it.
+- `POST /v1/library/archives/extract` `{"path", "password"?, "delete_archive"?` (true)`}` plus `confirm`'s fields: extracts it as an `extract_archive` job into a folder named after it, and sets up the game found in it with those answers. An archive holding only one folder (macOS's `__MACOSX` aside) gives that folder's contents, so `Celeste.zip` with `Celeste/` inside never becomes `Celeste/Celeste`; an `exe_path` from the listing inside it is taken as relative to it. A password that works is saved. `409 archive_busy` while another app extracts it.
 - `POST /v1/library/archives/leave` `{"path"}` leaves it to another app.
 
 ### `GET /v1/library/drops`

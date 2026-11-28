@@ -569,11 +569,7 @@ Result<void> Queue::Extract(const Download& download, const fs::path& dir) {
     if (!fs::exists(dest, ec)) fs::rename(path, dest, ec);
     if (ec) return Err("move_failed", ec.message(), kDiskHint);
   }
-  // An archive holding one folder: that folder is the game, not a level above it.
-  fs::path content = extracted;
-  std::vector<fs::path> inside;
-  for (const auto& entry : fs::directory_iterator(extracted, ec)) inside.push_back(entry.path());
-  if (inside.size() == 1) content = inside.front();
+  const fs::path content = library::OnlyFolderIn(extracted).value_or(extracted);
   if (auto placed = Place(download, dir, content); !placed) return placed;
 
   if (config_.GetBool("downloads.keep_archives")) {

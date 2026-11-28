@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <optional>
@@ -186,6 +187,52 @@ std::string DescribeDuration(std::int64_t seconds) {
 
 namespace {
 
+// A shell script's last complaint about a program it ran: "start.sh: 3: ./game.sh: Permission
+// denied" (dash) or "start.sh: line 3: ./game.sh: Permission denied" (bash).
+std::optional<ExitOutcome> ShellRefused(std::string_view log) {
+  struct Complaint {
+    std::string_view marker;
+    std::string_view why;
+    std::string_view hint;
+  };
+  static constexpr Complaint kComplaints[] = {
+      {": Permission denied", "isn't marked as a program that can run",
+       "Make {} executable (chmod +x): unpacking or downloading it often drops that."},
+      {": not found", "isn't there", "Check that the file it names is in the game's folder."},
+      {": No such file or directory", "isn't there",
+       "Check that the file it names is in the game's folder."},
+      {": command not found", "isn't installed",
+       "Install it, or choose the game's real launcher instead."},
+  };
+  std::size_t best = std::string_view::npos;
+  const Complaint* found = nullptr;
+  for (const Complaint& complaint : kComplaints) {
+    const std::size_t at = log.rfind(complaint.marker);
+    if (at != std::string_view::npos && (best == std::string_view::npos || at > best)) {
+      best = at;
+      found = &complaint;
+    }
+  }
+  if (found == nullptr) return std::nullopt;
+  const std::size_t line_start = log.rfind('\n', best);
+  const std::string_view line =
+      log.substr(line_start == std::string_view::npos ? 0 : line_start + 1,
+                 best - (line_start == std::string_view::npos ? 0 : line_start + 1));
+  // "<script>: <line>: <program>": the program is the last part, the script the first.
+  const std::size_t last = line.rfind(": ");
+  const std::size_t first = line.find(": ");
+  if (last == std::string_view::npos || first == last) return std::nullopt;
+  const std::string program(strings::Trim(line.substr(last + 2)));
+  const std::string script =
+      std::filesystem::path(std::string(line.substr(0, first))).filename().string();
+  if (program.empty() || script.empty()) return std::nullopt;
+  return ExitOutcome{
+      .crashed = true,
+      .code = "start_failed",
+      .error = std::format("Couldn't start: {} runs {}, which {}", script, program, found->why),
+      .hint = std::vformat(found->hint, std::make_format_args(program))};
+}
+
 ExitOutcome ClassifyByCode(const ExitInfo& info) {
   // Stop() sends SIGTERM, then SIGKILL, and a game may answer either with any exit code.
   if (info.requested_stop) return {};
@@ -194,6 +241,9 @@ ExitOutcome ClassifyByCode(const ExitInfo& info) {
     return ExitOutcome{
         .crashed = true, .code = "start_failed", .error = "Couldn't start: " + std::move(why)};
   };
+  if (info.exit_code == 126 || info.exit_code == 127) {
+    if (auto shell = ShellRefused(info.log_tail)) return *shell;
+  }
   if (info.exit_code == 127) return start_failed("the program or a library it needs is missing");
   if (info.exit_code == 126) return start_failed("the program isn't executable");
   if (!info.launch_error.empty()) return start_failed(info.launch_error);
