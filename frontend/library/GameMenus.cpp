@@ -15,6 +15,7 @@
 #include "../client/api/Emulators.h"
 #include "../client/api/Games.h"
 #include "../client/api/Stores.h"
+#include "../components/MenuPlacement.h"
 #include "../sources/Sources.h"
 #include "../theme/Icons.h"
 #include "GameActions.h"
@@ -197,7 +198,7 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
   menu.addSeparator();
   QAction* remove = menu.addAction(UninstallsThroughStore(game, source) ? "Uninstall…" : "Remove…");
 
-  QAction* chosen = menu.exec(global_pos);
+  QAction* chosen = ExecInWindow(menu, global_pos);
   if (chosen == nullptr) return;  // dismissed; also keeps it from matching an entry left out above
   if (chosen == play) {
     running ? host_.toggle_running(id)
@@ -279,7 +280,7 @@ void GameMenus::ShowBatchMenu(const std::vector<std::string>& ids, const QPoint&
   QAction* remove = menu.addAction(
       QString("%1… (%2)").arg(store_games == count ? "Uninstall" : "Remove").arg(count));
 
-  QAction* chosen = menu.exec(global_pos);
+  QAction* chosen = ExecInWindow(menu, global_pos);
   if (chosen == nullptr) return;  // dismissed; also keeps it from matching an action left out above
   if (chosen == pin || chosen == unpin) {
     SetTag(ids, tags::kPinned, chosen == pin);

@@ -52,12 +52,14 @@ QPoint PlaceBelow(const QRect& anchor, QSize size, Align align, int gap, const Q
   return Inside(pos, size, area);
 }
 
-QPoint PlaceBelow(const QRect& anchor, QSize size, Align align, int gap) {
-  return PlaceBelow(anchor, size, align, gap, ScreenArea(anchor, size));
+QPoint PlaceBelow(const QWidget* anchor, QSize size, Align align, int gap) {
+  return PlaceBelow(QRect(anchor->mapToGlobal(QPoint(0, 0)), anchor->size()), size, align, gap,
+                    WindowArea(anchor));
 }
 
-QPoint PlaceBelow(const QWidget* anchor, QSize size, Align align, int gap) {
-  return PlaceBelow(QRect(anchor->mapToGlobal(QPoint(0, 0)), anchor->size()), size, align, gap);
+QRect WindowArea(const QWidget* widget) {
+  const QWidget* window = widget->window();
+  return QRect(window->mapToGlobal(QPoint(0, 0)), window->size());
 }
 
 QPoint Place(const QRect& anchor, QSize size, bool beside, const QRect& area) {

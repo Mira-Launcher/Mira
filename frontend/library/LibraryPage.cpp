@@ -19,6 +19,7 @@
 
 #include "../app/Notify.h"
 #include "../client/api/Stores.h"
+#include "../components/MenuPlacement.h"
 #include "../components/Scrolling.h"
 #include "../components/SearchField.h"
 #include "../components/TabRow.h"
@@ -611,7 +612,7 @@ void LibraryPage::InstallMatch(const QModelIndex& index, const QPoint& global_po
             &QAction::triggered, this,
             [this, source, ref] { emit InstallTitleRequested(source, ref); });
   }
-  menu.exec(global_pos);
+  ExecInWindow(menu, global_pos);
 }
 
 void LibraryPage::ShowTitleMenu(const QModelIndex& index, const QPoint& global_pos) {
@@ -658,7 +659,7 @@ void LibraryPage::ShowTitleMenu(const QModelIndex& index, const QPoint& global_p
                                 });
     }
   });
-  menu.exec(global_pos);
+  ExecInWindow(menu, global_pos);
 }
 
 void LibraryPage::FitGrid() {

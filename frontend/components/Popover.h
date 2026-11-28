@@ -16,14 +16,14 @@ class Popover : public QWidget {
   explicit Popover(QWidget* parent = nullptr);
 
   // Shows it just under `anchor`, lined up with its `align` edge (above it when there's no room
-  // below), kept on screen.
+  // below), kept inside the window.
   void PopUpBelow(QWidget* anchor, popup::Align align);
 
   // The space between the anchor and the popover.
   static constexpr int kGap = 4;
 
  protected:
-  // Placed again when its content grows or shrinks while open, so it stays on screen.
+  // Placed again when its content grows or shrinks while open, so it stays inside the window.
   void resizeEvent(QResizeEvent* event) override;
 
  private:

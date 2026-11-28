@@ -30,6 +30,7 @@
 #include "../components/Dot.h"
 #include "../components/HoverDwell.h"
 #include "../components/Labels.h"
+#include "../components/MenuPlacement.h"
 #include "../components/NavRow.h"
 #include "../components/Scrolling.h"
 #include "../components/TabRow.h"
@@ -901,7 +902,7 @@ void Sidebar::ShowSourceMenu(const SourceInfo& source, const QPoint& global_pos)
   menu.addSeparator();
   QAction* manage = menu.addAction("Manage sources…");
   QAction* settings = menu.addAction("Sidebar settings…");
-  QAction* chosen = menu.exec(global_pos);
+  QAction* chosen = ExecInWindow(menu, global_pos);
   if (chosen == open) {
     emit SourceClicked(source);
   } else if (chosen != nullptr && chosen == update) {
@@ -958,7 +959,7 @@ void Sidebar::ShowMenu(const QPoint& global_pos) {
   QAction* manage = menu.addAction("Manage sources…");
   QAction* customize = menu.addAction("Customize pinned and recent…");
   QAction* settings = menu.addAction("Sidebar settings…");
-  QAction* chosen = menu.exec(global_pos);
+  QAction* chosen = ExecInWindow(menu, global_pos);
   if (chosen == manage) {
     emit ManageSourcesRequested();
   } else if (chosen == customize) {
