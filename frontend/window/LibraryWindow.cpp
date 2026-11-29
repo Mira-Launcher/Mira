@@ -2415,7 +2415,7 @@ void LibraryWindow::OpenSourcesPage(bool catalog) {
   });
   connect(page, &mira_gui::SourcesPage::SettingsRequested, this, [this](const QString& id) {
     // Local's settings are the library folders; the others open over their page.
-    if (id == "local") return OpenSettings("library_roots");
+    if (id == "local") return OpenSettings("other_folders");
     const mira_gui::SourceInfo* source = mira_gui::FindSourceInfo(id);
     if (source == nullptr) return;
     OpenSource(*source);

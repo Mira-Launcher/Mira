@@ -169,12 +169,12 @@ class SettingsPanel : public QWidget {
   void BuildInterfacePage();
   void AddDisplayRows(Card* card);
   void BuildBigScreenPage();
-  // Settings › Library's Mira folders, each with Games and Applications in library_roots.
+  // Settings › Library's Mira folders; Games and Applications in each are watched.
   void AddMiraFoldersCard(SettingsPage* page);
   void ShowRemovedGames();
   void ShowMiraFolders(const ConfigResult& config);
-  void EditMiraFolders(const std::function<void(QStringList& folders, QStringList& roots)>& edit);
-  void SaveMiraFolders(const QStringList& folders, const QStringList& roots);
+  void EditMiraFolders(const std::function<void(QStringList& folders)>& edit);
+  void SaveMiraFolders(const QStringList& folders);
   void BuildSidebarCards();
   void BuildShortcutsPage();
   void BuildSchemaPages();
@@ -204,6 +204,8 @@ class SettingsPanel : public QWidget {
   void RefreshShape(ShapeField& field);
   void RefreshShapeDefaults();
   void UpdatePreviews();
+  // Shows or folds away a row that only matters while another setting is on.
+  void ShowRow(QWidget* row, bool shown);
   QString SelectedTheme() const;
   void SelectTheme(const QString& name);
   struct SectionAction {
@@ -215,7 +217,6 @@ class SettingsPanel : public QWidget {
     std::function<void()> activated;
   };
   void AppendSectionAction(const SectionAction& action);
-  void LoadGameModeStatus();
   void PopulateRunnerCombos(const RunnersResult& result);
   // Recounts the changes, marks the rows and shows or hides the bar.
   void Refresh();
@@ -239,6 +240,12 @@ class SettingsPanel : public QWidget {
   int trailer_volume_saved_ = 50;
   SettingRow* continue_count_row_ = nullptr;
   Switch* continue_row_ = nullptr;
+  Switch* continue_apps_ = nullptr;
+  Switch* start_on_login_ = nullptr;
+  Switch* login_window_ = nullptr;
+  Switch* trailers_ = nullptr;
+  Switch* trailer_sound_ = nullptr;
+  std::vector<QWidget*> trailer_rows_;  // fold away with Trailers off
   TilePreview* tile_preview_ = nullptr;
   Switch* tile_status_ = nullptr;
   Switch* tile_source_ = nullptr;
@@ -264,8 +271,6 @@ class SettingsPanel : public QWidget {
   std::vector<SectionAction> section_actions_;
   QHash<QString, SettingsPage*> pages_;
   bool rows_built_ = false;
-  // Read-only "is Feral GameMode installed/running" on the Launching page; not a config key.
-  QLabel* gamemode_status_ = nullptr;
   Card* mira_folders_card_ = nullptr;
   Card* removed_card_ = nullptr;
   int saves_pending_ = 0;

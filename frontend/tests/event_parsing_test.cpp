@@ -213,12 +213,12 @@ TEST_CASE("A config.changed that only moves the window's own layout reads the sa
   CHECK(rethemed->prefs.theme == "mira-light");
 
   CHECK_FALSE(api::ParseChangedPrefs("not json"));
-  CHECK_FALSE(api::ParseChangedPrefs(R"({"keys": ["scan.debounce_ms"]})"));
+  CHECK_FALSE(api::ParseChangedPrefs(R"({"keys": ["scan.delay_s"]})"));
 }
 
 TEST_CASE("A config.changed names the settings that changed") {
-  CHECK(events::ParseChangedKeys(R"({"keys": ["achievements.enabled", "scan.debounce_ms"]})") ==
-        std::vector<std::string>{"achievements.enabled", "scan.debounce_ms"});
+  CHECK(events::ParseChangedKeys(R"({"keys": ["achievements.enabled", "scan.delay_s"]})") ==
+        std::vector<std::string>{"achievements.enabled", "scan.delay_s"});
   CHECK(events::ParseChangedKeys(R"({"keys": [], "frontend": {"theme": "mira-dark"}})").empty());
   CHECK(events::ParseChangedKeys("not json").empty());
 }

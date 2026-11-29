@@ -162,7 +162,7 @@ void SaveSetupPrefs(const SetupContext& context, const FrontendPrefs& change) {
   merge(prefs.tile_spacing, change.tile_spacing);
   merge(prefs.library_continue_row, change.library_continue_row);
   merge(prefs.library_continue_apps, change.library_continue_apps);
-  merge(prefs.library_apps_in_all, change.library_apps_in_all);
+  merge(prefs.library_apps_shown, change.library_apps_shown);
   merge(prefs.tile_status, change.tile_status);
   merge(prefs.tile_source_mark, change.tile_source_mark);
   merge(prefs.sidebar_pinned_style, change.sidebar_pinned_style);

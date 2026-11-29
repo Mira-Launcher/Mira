@@ -17,6 +17,7 @@
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <cmath>
 
 #include "../client/JsonMapping.h"
@@ -340,6 +341,35 @@ void SettingEditor::Embed(SettingEditor& shown) {
   shown.row->hide();
   row->Include(shown.row);
   QObject::connect(row, &SettingRow::RevertClicked, shown.row, &SettingRow::RevertClicked);
+}
+
+bool DependencyMet(const ConfigSchemaEntry& entry, const std::string& text) {
+  const ConfigSchemaEntry::DependsOn& depends = entry.depends_on;
+  if (depends.key.empty()) return true;
+  if (depends.value) return text == *depends.value;
+  if (text.empty() || text == "false" || text == "[]") return false;
+  bool number = false;
+  const double value = QString::fromStdString(text).toDouble(&number);
+  return !number || value != 0;
+}
+
+void ApplyDependencies(const std::vector<SettingEditor>& editors,
+                       const std::function<void(SettingRow*, bool)>& fold) {
+  for (const SettingEditor& editor : editors) {
+    if (editor.row == nullptr || editor.entry.depends_on.key.empty()) continue;
+    const auto on = std::ranges::find(editors, editor.entry.depends_on.key,
+                                      [](const SettingEditor& e) { return e.entry.key; });
+    if (on == editors.end() || on->row == nullptr) continue;
+    const bool met = DependencyMet(editor.entry, on->Text());
+    const QVariant before = editor.row->property("dependency_met");
+    if (before.isValid() && before.toBool() == met) continue;
+    editor.row->setProperty("dependency_met", met);
+    if (editor.entry.depends_on.fold) {
+      fold(editor.row, met);
+    } else {
+      editor.row->setEnabled(met);
+    }
+  }
 }
 
 void PairChoices(const SettingEditor& first, const SettingEditor& second) {

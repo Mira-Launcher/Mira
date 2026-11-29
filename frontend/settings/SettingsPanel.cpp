@@ -232,9 +232,11 @@ void SettingsPanel::BuildSchemaPages() {
   for (const SettingEditor& field : fields_) categories.push_back(field.entry.category);
 
   for (const auto& [category, rows] : GroupByCategory(categories)) {
-    SettingsPage* page =
-        nav_->AddCategory(category, CategoryGlyph(category), CategoryNavGroup(category));
-    pages_[category] = page;
+    // A category that names one of the pages built here (Interface) joins it.
+    SettingsPage*& page = pages_[category];
+    const bool own_page = page != nullptr;
+    if (!own_page)
+      page = nav_->AddCategory(category, CategoryGlyph(category), CategoryNavGroup(category));
     // Which sources the sidebar shows, and in what order, sits with the sources themselves.
     if (category == "Sources" && sources_card_ != nullptr) page->AddWidget(sources_card_);
     if (category == "Saves") {
@@ -265,7 +267,6 @@ void SettingsPanel::BuildSchemaPages() {
     ExpanderRow* expander = nullptr;
     int group = -1;
     std::vector<size_t> card_rows;
-    Card* gamemode_card = nullptr;  // GameMode's status sits with its toggle
     const auto finish_card = [&] {
       if (card != nullptr && fields_[card_rows.front()].entry.group_resettable) {
         AddCardReset(card, {}, card_rows);
@@ -277,7 +278,11 @@ void SettingsPanel::BuildSchemaPages() {
       if (card == nullptr || entry.group != group) {
         finish_card();
         group = entry.group;
-        card = page->AddCard(QString::fromStdString(entry.group_label));
+        const QString title = QString::fromStdString(entry.group_label);
+        // On a page of its own, a group whose title is one of its cards joins that card.
+        const QList<Card*> cards = own_page ? page->findChildren<Card*>() : QList<Card*>();
+        const auto titled = std::ranges::find(cards, title, &Card::Title);
+        card = titled != cards.end() ? *titled : page->AddCard(title);
         if (entry.group_collapsed) card->SetCollapsible(/*collapsed=*/true);
         expander = nullptr;
       }
@@ -292,7 +297,6 @@ void SettingsPanel::BuildSchemaPages() {
       }
       AddSchemaRow(card, i, expander);
       card_rows.push_back(i);
-      if (entry.key == "launch.gamemode") gamemode_card = card;
       // The password sits with the settings for when hidden games lock again, before them.
       if (fields_[i].entry.key.starts_with("hidden.") &&
           card->findChild<HiddenPasswordRow*>() == nullptr) {
@@ -310,15 +314,6 @@ void SettingsPanel::BuildSchemaPages() {
           "When Mira needs to install or remove a system package, it shows the command to "
           "run in a terminal instead of the system's password prompt.",
           "sudo pkexec terminal package install root polkit", &FrontendPrefs::copy_commands, false);
-    }
-    if (gamemode_card != nullptr) {
-      auto* row = new SettingRow("GameMode", {});
-      gamemode_status_ = new QLabel("Checking…", row);
-      SetTextStyle(gamemode_status_, text::kSubtle);
-      row->AddControl(gamemode_status_);
-      gamemode_card->AddRow(row);
-      nav_->RegisterRow(row, "gamemode feral daemon status");
-      LoadGameModeStatus();
     }
   }
   rows_built_ = true;
@@ -491,28 +486,6 @@ void SettingsPanel::AppendSectionAction(const SectionAction& action) {
   nav_->RegisterRow(row, QString("%1 %2 %3").arg(action.label, action.category, action.doc));
 }
 
-void SettingsPanel::LoadGameModeStatus() {
-  api::GetGameModeStatusAsync(this, [this](GameModeStatusResult result) {
-    if (gamemode_status_ == nullptr) return;
-    QString text;
-    bool error = false;
-    if (!result.ok) {
-      text = "Could not check (mirad unreachable)";
-      error = true;
-    } else if (!result.installed) {
-      text = "Not installed: gamemoded isn't on PATH.";
-      error = true;
-    } else if (!result.daemon_running) {
-      text = "Installed, but the daemon isn't running right now";
-      error = true;
-    } else {
-      text = "Installed and running";
-    }
-    gamemode_status_->setText(text);
-    SetTextStyle(gamemode_status_, error ? text::kError : text::kSubtle);
-  });
-}
-
 void SettingsPanel::PopulateRunnerCombos(const RunnersResult& result) {
   for (SettingEditor& field : fields_) {
     if (field.combo != nullptr && field.entry.is_runner_ref)
@@ -542,6 +515,8 @@ void SettingsPanel::Refresh() {
   for (const SettingEditor& field : fields_) {
     if (field.row != nullptr) field.row->SetModified(field.Changed());
   }
+  ApplyDependencies(fields_,
+                    [this](SettingRow* row, bool shown) { nav_->SetRowGateVisible(row, shown); });
   for (const CardReset& reset : card_resets_) {
     const bool all_default =
         std::ranges::all_of(reset.prefs,
@@ -652,7 +627,7 @@ void SettingsPanel::Save() {
   // The display settings count too, so Save doesn't report done (and close) before they fail.
   saves_pending_ = prefs_to_save ? 1 : 0;
   if (prefs_to_save) {
-    const bool start_on_login = prefs_to_save->start_on_login.value_or(false);
+    const bool start_on_login = prefs_to_save->start_on_login.value_or(kStartOnLogin);
     api::SaveFrontendPrefsAsync(
         this, *prefs_to_save, [this, done, start_on_login](PatchConfigResult result) {
           if (result.ok && !bigscreen::ApplyStartOnLogin(start_on_login)) {
@@ -775,12 +750,7 @@ void SettingsPanel::ShowMiraFolders(const ConfigResult& config) {
                              "Remove")) {
           return;
         }
-        EditMiraFolders([folder](QStringList& folders, QStringList& roots) {
-          folders.removeAll(folder);
-          roots.removeIf([&](const QString& root) {
-            return ExpandHome(root).startsWith(ExpandHome(folder) + "/");
-          });
-        });
+        EditMiraFolders([folder](QStringList& folders) { folders.removeAll(folder); });
       });
     }
   }
@@ -789,13 +759,9 @@ void SettingsPanel::ShowMiraFolders(const ConfigResult& config) {
   connect(add, &QPushButton::clicked, this, [this] {
     const QString folder = QFileDialog::getExistingDirectory(this, "Choose a Mira folder");
     if (folder.isEmpty()) return;
-    EditMiraFolders([folder](QStringList& folders, QStringList& roots) {
-      if (std::ranges::any_of(folders, [&](const QString& f) { return ExpandHome(f) == folder; }))
-        return;
-      folders << folder;
-      for (const QString& sub : {"/Games", "/Applications"}) {
-        if (!roots.contains(folder + sub)) roots << folder + sub;
-      }
+    EditMiraFolders([folder](QStringList& folders) {
+      if (std::ranges::none_of(folders, [&](const QString& f) { return ExpandHome(f) == folder; }))
+        folders << folder;
     });
   });
   add_row->AddControl(add);
@@ -803,54 +769,33 @@ void SettingsPanel::ShowMiraFolders(const ConfigResult& config) {
   nav_->RegisterRow(add_row, "mira folder disk drive storage library add second");
 }
 
-void SettingsPanel::EditMiraFolders(
-    const std::function<void(QStringList& folders, QStringList& roots)>& edit) {
-  // From the settings as saved now: Library folders may have been saved since this page loaded.
+void SettingsPanel::EditMiraFolders(const std::function<void(QStringList& folders)>& edit) {
+  // From the settings as saved now: they may have been saved since this page loaded.
   api::GetConfigAsync(this, [this, edit](ConfigResult config) {
     if (!config.ok) {
       notify::FailedRequest(this, "Could not change the Mira folders", config.error);
       return;
     }
     QStringList folders = ListValue(config, "mira_folders");
-    QStringList roots = ListValue(config, "library_roots");
-    edit(folders, roots);
-    SaveMiraFolders(folders, roots);
+    edit(folders);
+    SaveMiraFolders(folders);
   });
 }
 
-void SettingsPanel::SaveMiraFolders(const QStringList& folders, const QStringList& roots) {
-  const auto json = [](const QStringList& list) {
-    return QJsonDocument(QJsonArray::fromStringList(list))
-        .toJson(QJsonDocument::Compact)
-        .toStdString();
-  };
-  const std::vector<ConfigEdit> edits = {
-      {"mira_folders", "an array of strings", json(folders)},
-      {"library_roots", "an array of strings", json(roots)},
-  };
-  api::PatchConfigAsync(this, edits, [this](PatchConfigResult result) {
-    if (!result.ok) {
-      notify::FailedRequest(this, "Could not change the Mira folders", result.error);
-      return;
-    }
-    api::GetConfigAsync(this, [this](ConfigResult config) {
-      if (!config.ok) return;
-      ShowMiraFolders(config);
-      // Library folders show the roots just added or removed.
-      for (SettingEditor& field : fields_) {
-        if (field.entry.key != "library_roots") continue;
-        const auto it = config.values.find(field.entry.key);
-        if (it == config.values.end()) continue;
-        // An edit not yet saved stays, as a change from the new value.
-        const std::optional<std::string> edit =
-            field.Changed() ? std::optional(field.Text()) : std::nullopt;
-        field.SetText(it->second);
-        field.original = field.Text();
-        if (edit) field.SetText(*edit);
-      }
-      Refresh();
-    });
-  });
+void SettingsPanel::SaveMiraFolders(const QStringList& folders) {
+  const std::string json = QJsonDocument(QJsonArray::fromStringList(folders))
+                               .toJson(QJsonDocument::Compact)
+                               .toStdString();
+  api::PatchConfigAsync(
+      this, {{"mira_folders", "an array of strings", json}}, [this](PatchConfigResult result) {
+        if (!result.ok) {
+          notify::FailedRequest(this, "Could not change the Mira folders", result.error);
+          return;
+        }
+        api::GetConfigAsync(this, [this](ConfigResult config) {
+          if (config.ok) ShowMiraFolders(config);
+        });
+      });
 }
 
 }  // namespace mira_gui

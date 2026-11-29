@@ -248,9 +248,8 @@ void LibraryPage::ApplyPrefs(const FrontendPrefs& prefs) {
   continue_row_enabled_ = prefs.library_continue_row.value_or(true);
   continue_count_ = prefs.library_continue_count.value_or(3);
   continue_apps_ = prefs.library_continue_apps.value_or(false);
-  apps_ = !prefs.library_apps.value_or(true)         ? AppsIn::Search
-          : prefs.library_apps_in_all.value_or(true) ? AppsIn::All
-                                                     : AppsIn::AppsTab;
+  const std::string shown = prefs.library_apps_shown.value_or("all");
+  apps_ = shown == "search" ? AppsIn::Search : shown == "tab" ? AppsIn::AppsTab : AppsIn::All;
   games_->SetAppsIn(apps_);
   tabs_->SetTabOffered("apps", apps_ != AppsIn::Search);
   pill_->SetFilterOffered("apps", apps_ != AppsIn::Search);

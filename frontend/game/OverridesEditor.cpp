@@ -106,6 +106,7 @@ void OverridesEditor::BuildRows(const ConfigSchemaResult& schema) {
       Field& f = fields_[index];
       if (f.clearing && f.Text() != f.settings) f.clearing = false;  // edited again: a new value
       ShowState(f);
+      ShowDependents(f.entry.key);
       UpdateSummaries();
       emit Changed();
     });
@@ -167,6 +168,7 @@ void OverridesEditor::ApplyValues(const GameConfigResult& config) {
   }
   loading_ = false;
   values_loaded_ = true;
+  ShowDependents({});
   UpdateSummaries();
   RevealKey(std::exchange(reveal_key_, {}));
   emit Changed();
@@ -177,10 +179,16 @@ bool OverridesEditor::Own(const Field& field) const {
 }
 
 void OverridesEditor::ShowState(Field& field) {
+  // As the game's own value of the setting it depends on stands, saved or not.
+  const Field* on = Find(field.entry.depends_on.key);
+  const bool met = on == nullptr || !on->applies || DependencyMet(field.entry, on->Text());
+  field.folded = field.entry.depends_on.fold && !met;
+  const bool shown = field.applies && !field.hidden && !field.folded;
   if (field.embedded)
-    field.chips->setVisible(field.applies && !field.hidden);
+    field.chips->setVisible(shown);
   else
-    field.row->setVisible(field.applies && !field.hidden);
+    field.row->setVisible(shown);
+  field.row->setEnabled(met);
   // The dot only for an edit not saved yet; a saved override keeps just the undo to Settings'.
   field.row->SetModified(field.Changed() || field.clearing);
   field.row->SetOverridden(field.layer == "game" && !field.clearing);
@@ -190,6 +198,13 @@ void OverridesEditor::ShowState(Field& field) {
   field.list->AddButton()->setVisible(!inherited);
   field.edit_list->setVisible(inherited);
   field.from_settings->setVisible(inherited && !field.list->Items().isEmpty());
+}
+
+void OverridesEditor::ShowDependents(const std::string& key) {
+  for (Field& field : fields_) {
+    if (field.entry.depends_on.key.empty() || field.layer.empty()) continue;
+    if (key.empty() || field.entry.depends_on.key == key) ShowState(field);
+  }
 }
 
 void OverridesEditor::Undo(size_t index) {
@@ -214,6 +229,7 @@ void OverridesEditor::Undo(size_t index) {
     field->unlocked = false;
     ShowState(*field);
   }
+  ShowDependents({});
   UpdateSummaries();
   emit Changed();
 }
@@ -243,7 +259,7 @@ void OverridesEditor::UpdateSummaries() {
   for (const Field& field : fields_) {
     if (field.card == nullptr) continue;
     Count& count = counts[field.card];
-    if (field.embedded || !field.applies || field.hidden) continue;
+    if (field.embedded || !field.applies || field.hidden || field.folded) continue;
     ++count.shown;
     // A game-only setting (which game it is) has no Settings value to be "as in".
     if (field.entry.game_only) continue;
@@ -327,6 +343,7 @@ void OverridesEditor::DiscardChanges() {
     ShowState(field);
   }
   loading_ = false;
+  ShowDependents({});
   UpdateSummaries();
   emit Changed();
 }

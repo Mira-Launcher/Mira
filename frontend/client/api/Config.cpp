@@ -69,6 +69,13 @@ void FillConfigSchema(ConfigSchemaResult& result, const json& body) {
     e.keywords = entry.value("keywords", std::string());
     e.shown_in = entry.value("shown_in", std::string());
     e.paired_key = entry.value("paired_key", std::string());
+    if (const auto depends = entry.find("depends_on");
+        depends != entry.end() && depends->is_object()) {
+      e.depends_on.key = depends->value("key", std::string());
+      if (depends->contains("value"))
+        e.depends_on.value = mapping::ToDisplayString((*depends)["value"]);
+      e.depends_on.fold = depends->value("fold", false);
+    }
     if (entry.contains("default")) e.default_display = mapping::ToDisplayString(entry["default"]);
     if (entry.contains("one_of") && entry["one_of"].is_array()) {
       for (const json& option : entry["one_of"]) {
@@ -168,8 +175,18 @@ void FillFrontendPrefs(FrontendPrefsResult& result, const json& body) {
   read_bool("library_continue_row", result.prefs.library_continue_row);
   read_int("library_continue_count", result.prefs.library_continue_count);
   read_bool("library_continue_apps", result.prefs.library_continue_apps);
-  read_bool("library_apps_in_all", result.prefs.library_apps_in_all);
-  read_bool("library_apps", result.prefs.library_apps);
+  read_string("library_apps_shown", result.prefs.library_apps_shown);
+  // Two switches before: apps in the library at all, and under All.
+  if (!result.prefs.library_apps_shown) {
+    std::optional<bool> apps;
+    std::optional<bool> in_all;
+    read_bool("library_apps", apps);
+    read_bool("library_apps_in_all", in_all);
+    if (apps == false)
+      result.prefs.library_apps_shown = "search";
+    else if (in_all == false)
+      result.prefs.library_apps_shown = "tab";
+  }
   read_bool("tile_status", result.prefs.tile_status);
   read_bool("tile_source_mark", result.prefs.tile_source_mark);
   read_string("big_screen_buttons", result.prefs.big_screen_buttons);
@@ -261,8 +278,11 @@ PatchConfigResult SaveFrontendPrefsSync(const FrontendPrefs& prefs) {
   if (prefs.library_continue_row) table["library_continue_row"] = *prefs.library_continue_row;
   if (prefs.library_continue_count) table["library_continue_count"] = *prefs.library_continue_count;
   if (prefs.library_continue_apps) table["library_continue_apps"] = *prefs.library_continue_apps;
-  if (prefs.library_apps_in_all) table["library_apps_in_all"] = *prefs.library_apps_in_all;
-  if (prefs.library_apps) table["library_apps"] = *prefs.library_apps;
+  if (prefs.library_apps_shown) {
+    table["library_apps_shown"] = *prefs.library_apps_shown;
+    table["library_apps"] = nullptr;  // the switches it replaced
+    table["library_apps_in_all"] = nullptr;
+  }
   if (prefs.tile_status) table["tile_status"] = *prefs.tile_status;
   if (prefs.tile_source_mark) table["tile_source_mark"] = *prefs.tile_source_mark;
   if (prefs.big_screen_buttons) table["big_screen_buttons"] = *prefs.big_screen_buttons;

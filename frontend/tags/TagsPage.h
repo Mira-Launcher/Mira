@@ -74,10 +74,11 @@ class TagsPage : public QWidget {
 
  private:
   struct Settings {
-    std::vector<std::string> roots;  // library_roots as written
+    std::vector<std::string> roots;  // config::LibraryRootTexts as written (library_folders)
     std::vector<std::string> sorted_roots;
     std::vector<std::string> folders;  // in the order that picks a game's folder
     bool steam = true;
+    bool steam_new_games = true;
     bool steam_by_name = true;
   };
   // One of Your tags' rows, kept across refreshes and updated in place.

@@ -80,6 +80,7 @@ class OverridesEditor : public QObject {
     QLabel* from_settings = nullptr;   // says so beside the label
     Card* card = nullptr;              // the card it's in
     bool embedded = false;             // shown inside its shown_in's row, which undoes both
+    bool folded = false;               // its depends_on isn't met, and it folds away then
   };
 
   void BuildRows(const ConfigSchemaResult& schema);
@@ -93,6 +94,8 @@ class OverridesEditor : public QObject {
   // The game's own value, saved or about to be.
   bool Own(const Field& field) const;
   void ShowState(Field& field);
+  // ShowState for the settings that depend on `key`, or on any setting when it's empty.
+  void ShowDependents(const std::string& key);
   void UpdateSummaries();
 
   struct Placement {

@@ -50,7 +50,7 @@ void ImportHeroicAsync(QObject* context, std::function<void(HeroicImportResult)>
 
 // GET /v1/desktop-entries/candidates: already-installed .desktop entries
 // (including Flatpak apps, via their X-Flatpak key) that could become
-// games. An empty list when desktop_import.enabled is off, not an error.
+// games. An empty list when there are none, not an error.
 void GetDesktopEntryCandidatesAsync(QObject* context,
                                     std::function<void(DesktopEntryCandidatesResult)> callback);
 

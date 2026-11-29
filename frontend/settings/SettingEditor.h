@@ -55,6 +55,15 @@ struct SettingEditor {
   void Embed(SettingEditor& shown);
 };
 
+// Whether `entry`'s depends_on holds while its setting's editor shows `text`.
+bool DependencyMet(const ConfigSchemaEntry& entry, const std::string& text);
+
+// Greys out each editor whose depends_on isn't met by the editor of the setting it names, when that
+// one is among `editors`, or for a folding one calls `fold(row, shown)`. Rows already in the state
+// asked for are left alone, so this is cheap to call on every change.
+void ApplyDependencies(const std::vector<SettingEditor>& editors,
+                       const std::function<void(SettingRow*, bool)>& fold);
+
 // Wires two lists of paired choices (paired_key): turning one of `first`'s on or off does the same
 // to its pair in `second`, and `second`'s choices that need their pair are greyed out without it.
 void PairChoices(const SettingEditor& first, const SettingEditor& second);
