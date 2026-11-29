@@ -150,6 +150,7 @@ struct PreparedCommand {
   std::vector<char*> argv;
   std::vector<char*> envp;
   std::string cwd;
+  std::string exec_path;  // argv[0], or where the command's own PATH finds it
 };
 
 PreparedCommand Prepare(const Command& command) {
@@ -166,6 +167,22 @@ PreparedCommand Prepare(const Command& command) {
   }
   prepared.envp.push_back(nullptr);
   prepared.cwd = command.cwd.string();
+  prepared.exec_path = command.argv[0];
+  // execvpe searches the calling process's PATH, not the one in envp.
+  if (!command.argv[0].empty() && command.argv[0].find('/') == std::string::npos) {
+    for (const std::string& entry : prepared.env_strings) {
+      if (!entry.starts_with("PATH=")) continue;
+      for (const std::string& dir : strings::Split(entry.substr(5), ':')) {
+        const std::filesystem::path candidate = std::filesystem::path(dir) / command.argv[0];
+        std::error_code ec;
+        if (!dir.empty() && std::filesystem::is_regular_file(candidate, ec) &&
+            access(candidate.c_str(), X_OK) == 0) {
+          prepared.exec_path = candidate.string();
+          break;
+        }
+      }
+    }
+  }
   return prepared;
 }
 
@@ -231,7 +248,7 @@ Result<pid_t> SpawnDetached(const Command& command, int output_fd) {
     if (!prepared.cwd.empty() && chdir(prepared.cwd.c_str()) != 0) {
       failure[0] = 1;
     } else {
-      execvpe(prepared.argv[0], prepared.argv.data(), prepared.envp.data());
+      execvpe(prepared.exec_path.c_str(), prepared.argv.data(), prepared.envp.data());
       failure[0] = 2;
     }
     failure[1] = errno;
@@ -279,9 +296,15 @@ Result<pid_t> SpawnDetachedWithStatus(const Command& command, int& status_read_f
     // unpredictable fd number.
     setpgid(0, 0);
     UnblockSignals();
-    dup2(pipe_fds[1], 3);
-    close(pipe_fds[0]);
-    if (pipe_fds[1] != 3) close(pipe_fds[1]);
+    // Either end can already be 3: then dup2 replaces the read end, or keeps CLOEXEC on the write
+    // end.
+    if (pipe_fds[1] == 3) {
+      fcntl(3, F_SETFD, 0);
+    } else {
+      dup2(pipe_fds[1], 3);
+      close(pipe_fds[1]);
+    }
+    if (pipe_fds[0] != 3) close(pipe_fds[0]);
     // Never mirad's own stdio, as in SpawnDetached.
     const int null_fd = open("/dev/null", O_RDWR);
     if (null_fd >= 0) {
@@ -291,7 +314,7 @@ Result<pid_t> SpawnDetachedWithStatus(const Command& command, int& status_read_f
       if (null_fd > 3) close(null_fd);
     }
     if (!prepared.cwd.empty() && chdir(prepared.cwd.c_str()) != 0) _exit(127);
-    execvpe(prepared.argv[0], prepared.argv.data(), prepared.envp.data());
+    execvpe(prepared.exec_path.c_str(), prepared.argv.data(), prepared.envp.data());
     _exit(127);
   }
   close(pipe_fds[1]);
@@ -344,7 +367,7 @@ Result<ExecResult> RunAndWait(const Command& command, const OutputFn& on_output)
     dup2(pipe_fds[1], STDERR_FILENO);
     if (input_fds[0] >= 0) dup2(input_fds[0], STDIN_FILENO);
     if (!prepared.cwd.empty() && chdir(prepared.cwd.c_str()) != 0) _exit(127);
-    execvpe(prepared.argv[0], prepared.argv.data(), prepared.envp.data());
+    execvpe(prepared.exec_path.c_str(), prepared.argv.data(), prepared.envp.data());
     _exit(127);  // only reached if exec failed
   }
 

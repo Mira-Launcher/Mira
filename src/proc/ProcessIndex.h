@@ -17,6 +17,7 @@ struct ProcessInfo {
   std::string prefix;        // WINEPREFIX or STEAM_COMPAT_DATA_PATH
   std::string argv0;         // lowercase, forward slashes
   std::int64_t first_seen = 0;
+  std::uint64_t start_time = 0;  // /proc stat field 22, tells a reused pid apart
 };
 
 class ProcessIndex {

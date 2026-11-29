@@ -4,6 +4,7 @@
 #include <signal.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cctype>
@@ -14,6 +15,7 @@
 #include <fstream>
 #include <optional>
 #include <set>
+#include <sstream>
 
 #include "core/Log.h"
 #include "core/Strings.h"
@@ -135,11 +137,39 @@ bool IsMiraRun(pid_t pid) {
   return name == "mira-run";
 }
 
-bool AnyAlive(const std::set<pid_t>& pids) {
-  for (pid_t pid : pids) {
-    if (::kill(pid, 0) == 0) return true;
+// When `pid` started, in seconds since the epoch; 0 when /proc doesn't say.
+std::int64_t StartedAt(pid_t pid) {
+  std::ifstream stat(std::format("/proc/{}/stat", pid));
+  std::string line;
+  std::getline(stat, line);
+  const auto close = line.rfind(')');
+  if (close == std::string::npos) return 0;
+  std::istringstream fields(line.substr(close + 2));
+  std::string field;
+  // starttime is field 22; state, the first after the name, is field 3.
+  for (int i = 3; i < 22 && fields >> field;) ++i;
+  long long ticks = 0;
+  if (!(fields >> ticks)) return 0;
+  std::ifstream proc_stat("/proc/stat");
+  for (std::string key; proc_stat >> key;) {
+    if (long long btime = 0; key == "btime" && proc_stat >> btime)
+      return btime + ticks / ::sysconf(_SC_CLK_TCK);
   }
-  return false;
+  return 0;
+}
+
+// Alive and not a zombie its parent hasn't reaped yet.
+bool Alive(pid_t pid) {
+  if (::kill(pid, 0) != 0) return false;
+  std::ifstream stat(std::format("/proc/{}/stat", pid));
+  std::string line;
+  std::getline(stat, line);
+  const auto close = line.rfind(')');
+  return close == std::string::npos || close + 2 >= line.size() || line[close + 2] != 'Z';
+}
+
+bool AnyAlive(const std::set<pid_t>& pids) {
+  return std::ranges::any_of(pids, Alive);
 }
 
 // Every process of the game, for signalling it.
@@ -321,6 +351,9 @@ Result<void> ProcessSupervisor::Stop(const std::string& game_id, std::int64_t ti
       signalled = true;
     }
     if (!signalled) {
+      // Gone already, before its watcher noticed.
+      if (errno == ESRCH)
+        return Err("not_running", std::format("\"{}\" has already stopped", game_id));
       return Err("stop_failed", std::format("could not signal pid {}", pid));
     }
   } else {
@@ -681,7 +714,10 @@ void ProcessSupervisor::Reconcile() {
       continue;
     }
 
-    const bool wrapper_alive = IsMiraRun(record.wrapper_pid);
+    // A mira-run starts before its session does, so one started later is another game's with a
+    // reused pid.
+    const bool wrapper_alive =
+        IsMiraRun(record.wrapper_pid) && StartedAt(record.wrapper_pid) <= record.started_at + 1;
     if (wrapper_alive) {
       log::Info("re-adopting live session for {} (mira-run pid {})", record.game_id,
                 record.wrapper_pid);

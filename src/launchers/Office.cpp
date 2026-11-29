@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 
+#include "core/AtomicFile.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/StoreErrors.h"
@@ -188,7 +189,8 @@ Result<void> ImportRegistry(const config::Config& config, const runner::RunnerRe
   std::error_code ec;
   fs::create_directories(downloads, ec);
   const fs::path reg = downloads / "office-settings.reg";
-  std::ofstream(reg) << Registry(config);
+  if (auto written = WriteFileAtomic(reg, Registry(config), "write_failed"); !written)
+    return written;
   const std::string windows_reg = paths::ZDrivePath(reg);
   const auto imported = runner::RunWine(runners, host, {"regedit", "/S", windows_reg});
   if (!imported) return std::unexpected(imported.error());
@@ -224,7 +226,7 @@ Result<void> RefreshShims(const config::Config& config, const runner::RunnerRegi
   if (auto installed = shims::Install(config, runners, host, downloads, kShims, &version);
       !installed)
     return installed;
-  std::ofstream(marker) << version << "\n";
+  if (auto marked = WriteFileAtomic(marker, version + "\n", "write_failed"); !marked) return marked;
   last = now;
   return {};
 }
@@ -299,7 +301,10 @@ Result<void> Prepare(const config::Config& config, const runner::RunnerRegistry&
   if (auto installed = shims::Install(config, runners, host, downloads, kShims, &version);
       !installed)
     return installed;
-  std::ofstream(fs::path(host.data_dir) / kShimsMarker) << version << "\n";
+  if (auto marked =
+          WriteFileAtomic(fs::path(host.data_dir) / kShimsMarker, version + "\n", "write_failed");
+      !marked)
+    return marked;
 
   return {};
 }
