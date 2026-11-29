@@ -37,7 +37,8 @@ class DaemonSupervisor : public QObject {
   void PollHealth(int attempts_left);
   void StopIfSelfStarted();
 
-  qint64 pid_ = 0;  // a mirad this frontend started, or was handed
+  bool starting_ = false;  // EnsureRunning has not answered yet
+  qint64 pid_ = 0;         // a mirad this frontend started, or was handed
 };
 
 }  // namespace mira_gui

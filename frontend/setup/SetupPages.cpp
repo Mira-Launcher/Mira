@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <json.hpp>
 
+#include "../app/Notify.h"
 #include "../bigscreen/Session.h"
 #include "../client/EventHub.h"
 #include "../client/api/Config.h"
@@ -815,7 +816,12 @@ void FoundPage::Leave() {
   if (!account_.isEmpty() && account_.toStdString() != accounts_.selected) {
     // Steam's playtime is read for the account picked, so it's saved before the games come in.
     api::PatchConfigAsync(this, {{"steam.steamid64", "a string", account_.toStdString()}},
-                          [work = context_.work, add_steam](PatchConfigResult) {
+                          [this, work = context_.work, add_steam](PatchConfigResult result) {
+                            if (!result.ok) {
+                              notify::FailedRequest(this, "Could not save the Steam account",
+                                                    result.error);
+                              return;  // the playtime would come from the wrong account
+                            }
                             if (add_steam) work->ImportSteam();
                           });
   } else if (add_steam) {
@@ -1141,9 +1147,15 @@ void OfficeSetupPage::Leave() {
       refs.push_back(app.ref);
   }
   // The plan picks the edition the apps install from, so it's saved before they're asked for.
-  api::PatchConfigAsync(
-      this, {{"launchers.office.plan", "a string", plan_.toStdString()}},
-      [work = context_.work, refs](PatchConfigResult) { work->AddOfficeApps(refs); });
+  api::PatchConfigAsync(this, {{"launchers.office.plan", "a string", plan_.toStdString()}},
+                        [this, work = context_.work, refs](PatchConfigResult result) {
+                          if (!result.ok) {
+                            notify::FailedRequest(this, "Could not save the Office edition",
+                                                  result.error);
+                            return;  // the apps would install from the wrong edition
+                          }
+                          work->AddOfficeApps(refs);
+                        });
 }
 
 // --- Done ------------------------------------------------------------------------------------

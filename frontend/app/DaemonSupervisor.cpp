@@ -34,6 +34,8 @@ DaemonSupervisor::~DaemonSupervisor() {
 }
 
 void DaemonSupervisor::EnsureRunning() {
+  if (starting_) return;  // a second request would spawn a second mirad
+  starting_ = true;
   api::CheckHealthAsync(this, [this](HealthStatus status) {
     if (status.reachable) {
       // Handed over by the frontend this one replaced.
@@ -42,9 +44,11 @@ void DaemonSupervisor::EnsureRunning() {
         qunsetenv(kHandOffVariable);
       }
       if (status.api != kExpectedApiVersion) {
+        starting_ = false;
         emit Outdated(status.api);
         return;
       }
+      starting_ = false;
       emit Ready();
       return;
     }
@@ -57,6 +61,7 @@ void DaemonSupervisor::EnsureRunning() {
     process.setArguments({"--socket", QString::fromStdString(api::ResolveSocketPath())});
     qint64 pid = 0;
     if (!process.startDetached(&pid)) {
+      starting_ = false;
       emit Failed(QString("could not start %1 (%2)").arg(mirad_path, process.errorString()));
       return;
     }
@@ -68,10 +73,12 @@ void DaemonSupervisor::EnsureRunning() {
 void DaemonSupervisor::PollHealth(int attempts_left) {
   api::CheckHealthAsync(this, [this, attempts_left](HealthStatus status) {
     if (status.reachable) {
+      starting_ = false;
       emit Ready();
       return;
     }
     if (attempts_left <= 0) {
+      starting_ = false;
       emit Failed("mirad did not become reachable after starting it");
       return;
     }

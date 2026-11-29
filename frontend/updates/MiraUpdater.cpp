@@ -54,6 +54,7 @@ MiraUpdater::MiraUpdater(GameLibraryModel* library, DownloadTracker* downloads, 
             const std::string id = payload.value("id", std::string());
             if (type == "job.started" && payload.value("kind", std::string()) == "mira_update") {
               job_ = id;
+              if (cancel_requested_) Cancel();
             } else if (type == "job.progress" && id == job_ && !job_.empty()) {
               percent_ = payload.value("done", 0);
               message_ = QString::fromStdString(payload.value("message", std::string()));
@@ -65,7 +66,10 @@ MiraUpdater::MiraUpdater(GameLibraryModel* library, DownloadTracker* downloads, 
 void MiraUpdater::SetState(State state, const QString& error) {
   state_ = state;
   error_ = error;
-  if (state != State::Downloading) job_.clear();
+  if (state != State::Downloading) {
+    job_.clear();
+    cancel_requested_ = false;
+  }
   emit Changed();
 }
 
@@ -108,7 +112,9 @@ void MiraUpdater::Start(const QString& latest) {
 }
 
 void MiraUpdater::Cancel() {
-  if (state_ != State::Downloading || job_.empty()) return;
+  if (state_ != State::Downloading) return;
+  cancel_requested_ = true;
+  if (job_.empty()) return;  // goes out when the job starts
   jobs::Cancel(this, job_, [this](ApiError error) {
     if (!error.message.empty()) notify::FailedRequest(window_, "Could not cancel it", error);
   });
@@ -134,8 +140,11 @@ void MiraUpdater::CloseGames() {
 }
 
 void MiraUpdater::WaitForGames(int attempts_left) {
-  if (attempts_left <= 0 || (RunningGames(*library_).empty() && !SavesSyncing(*downloads_)))
-    return Restart();
+  const bool games_running = !RunningGames(*library_).empty();
+  if (attempts_left <= 0 && games_running)
+    return SetState(State::Failed,
+                    "Mira is updated, but a game is still running. Close it, then restart Mira.");
+  if (attempts_left <= 0 || (!games_running && !SavesSyncing(*downloads_))) return Restart();
   QTimer::singleShot(kPollMs, this, [this, attempts_left] { WaitForGames(attempts_left - 1); });
 }
 
