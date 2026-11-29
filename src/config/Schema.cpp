@@ -1112,9 +1112,11 @@ Schema::Schema() {
          .label = "Add Mira to Steam",
          .type = Type::Bool,
          .default_value = false,
-         .doc = "Keep a \"Mira\" shortcut in Steam that opens Mira's big screen, so Steam's Big "
-                "Picture can switch to Mira. Steam shows it after it restarts. Set up Mira turns "
-                "this on when you choose to open Mira in big screen.",
+         .doc =
+             "Keep a \"Mira\" shortcut in Steam that opens Mira's big screen, so Steam's Big "
+             "Picture can switch to Mira. Steam shows it after it restarts, and turning this off "
+             "takes it out. Set up Mira turns this on when you choose to open Mira in big "
+             "screen.",
          .old_defaults = {true}});
 
   s.Add({.key = "steam.sync_art",

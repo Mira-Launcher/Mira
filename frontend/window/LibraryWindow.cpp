@@ -49,6 +49,7 @@
 #include "../app/Notify.h"
 #include "../app/Tray.h"
 #include "../bigscreen/BigScreenWindow.h"
+#include "../bigscreen/Session.h"
 #include "../client/EventHub.h"
 #include "../client/Events.h"
 #include "../client/api/Artwork.h"
@@ -2522,7 +2523,11 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
     return;
   }
   if (type == "config.changed") {
-    if (live) ApplyChangedPrefs(data);
+    if (!live) return;
+    ApplyChangedPrefs(data);
+    // Turned on: the shortcut is added now, not at the next start (turning it off is mirad's).
+    if (std::ranges::contains(mira_gui::events::ParseChangedKeys(data), "steam.mira_shortcut"))
+      mira_gui::bigscreen::UpdateSteamShortcut(this);
     return;
   }
   if (mira_gui::events::HiddenStateEvent state;

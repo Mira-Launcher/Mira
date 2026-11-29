@@ -48,6 +48,7 @@
 #include "saves/remote/Apply.h"
 #include "saves/remote/RemoteConfig.h"
 #include "steam/GridArt.h"
+#include "steam/Shortcuts.h"
 #include "steam/SteamDetector.h"
 #include "steam/SteamScanner.h"
 
@@ -326,6 +327,13 @@ void Services::SettingsChanged(const std::vector<std::string>& keys) {
     } else if (const auto root = steam::FindSteamRoot(config)) {
       if (auto removed = steam::RemoveGridArt(*root, SteamArtList(config)); !removed)
         log::Warn("could not take Mira's art out of Steam: {}", removed.error().message);
+    }
+  }
+  if (std::ranges::contains(keys, std::string("steam.mira_shortcut")) &&
+      !config.GetBool("steam.mira_shortcut")) {
+    if (const auto root = steam::FindSteamRoot(config)) {
+      if (auto removed = steam::RemoveShortcut(*root, steam::kMiraShortcut); !removed)
+        log::Warn("could not take Mira's shortcut out of Steam: {}", removed.error().message);
     }
   }
   events.Publish("config.changed", {{"keys", keys}, {"frontend", config.FrontendSettings()}});

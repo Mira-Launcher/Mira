@@ -12,6 +12,7 @@
 #include "core/Files.h"
 #include "core/Log.h"
 #include "core/Strings.h"
+#include "steam/AccountFolders.h"
 
 namespace mira::steam {
 namespace {
@@ -68,18 +69,6 @@ bool SetAside(const fs::path& file) {
   return !ec;
 }
 
-std::vector<fs::path> Accounts(const fs::path& steam_root) {
-  std::vector<fs::path> accounts;
-  std::error_code ec;
-  for (const fs::directory_entry& account : fs::directory_iterator(steam_root / "userdata", ec)) {
-    // "0" is Steam's placeholder before anyone signs in.
-    if (account.path().filename() == "0" || !fs::is_directory(account.path() / "config", ec))
-      continue;
-    accounts.push_back(account.path());
-  }
-  return accounts;
-}
-
 std::string Extension(const fs::path& file) {
   const std::string extension = strings::ToLower(file.extension().string());
   return extension == ".jpeg" ? ".jpg" : extension;
@@ -92,7 +81,7 @@ Result<void> SyncGridArt(const fs::path& steam_root, const std::string& appid,
   std::set<std::string> written = ReadWritten(written_file);
   std::optional<Error> failure;
   const fs::path userdata = steam_root / "userdata";
-  for (const fs::path& account : Accounts(steam_root)) {
+  for (const fs::path& account : AccountFolders(steam_root)) {
     const fs::path grid = account / "config" / "grid";
     for (const auto& [slot, suffix] : kSuffixes) {
       const std::string stem = appid + std::string(suffix);

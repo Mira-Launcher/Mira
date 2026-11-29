@@ -5,6 +5,7 @@
 #include <sstream>
 
 #include "steam/Shortcuts.h"
+#include "support/LiveServer.h"
 #include "support/TestEnv.h"
 
 using namespace mira;
@@ -45,7 +46,8 @@ TEST_CASE("The Mira shortcut is added to Steam once, keeping the user's own shor
               "shortcuts\x00"s +
                   game + "\x08\x08"s);
 
-  auto change = steam::EnsureShortcut(root, "Mira", "/opt/Mira.AppImage", "--big-screen");
+  auto change =
+      steam::EnsureShortcut(root, steam::kMiraShortcut, "/opt/Mira.AppImage", "--big-screen");
   REQUIRE(change);
   CHECK(change->added == std::vector<std::string>{"42"});
   const std::string written = Read(file);
@@ -57,13 +59,39 @@ TEST_CASE("The Mira shortcut is added to Steam once, keeping the user's own shor
                      "LaunchOptions\x00"
                      "--big-screen\x00"s) != std::string::npos);
 
-  change = steam::EnsureShortcut(root, "Mira", "/opt/Mira.AppImage", "--big-screen");
+  change = steam::EnsureShortcut(root, steam::kMiraShortcut, "/opt/Mira.AppImage", "--big-screen");
   REQUIRE(change);
   CHECK(change->added.empty());
   CHECK(change->updated.empty());
   CHECK(Read(file) == written);
 
-  change = steam::EnsureShortcut(root, "Mira", "/home/a/Mira.AppImage", "--big-screen");
+  change =
+      steam::EnsureShortcut(root, steam::kMiraShortcut, "/home/a/Mira.AppImage", "--big-screen");
   REQUIRE(change);
   CHECK(change->updated == std::vector<std::string>{"42"});
+}
+
+TEST_CASE("Turning off Add Mira to Steam takes the shortcut out, keeping the user's own") {
+  const fs::path dir = test::TempDir("steam-shortcut-off");
+  test::LiveServer server(dir);
+  auto client = server.Client();
+  const fs::path steam = dir / "steam-root";
+  fs::create_directories(steam / "steamapps");
+  const fs::path file = steam / "userdata" / "42" / "config" / "shortcuts.vdf";
+  fs::create_directories(file.parent_path());
+  REQUIRE(server.MutableConfig().Set("steam.root", steam.string()));
+  REQUIRE(steam::EnsureShortcut(steam, "Game", "/opt/Game", ""));
+  const auto patch = [&](bool on) {
+    const nlohmann::json body = {{"steam", {{"mira_shortcut", on}}}};
+    REQUIRE(client.Patch("/v1/config", body.dump(), "application/json")->status == 200);
+  };
+
+  patch(true);
+  const nlohmann::json add = {{"exe", "/opt/Mira.AppImage"}, {"launch_options", "--big-screen"}};
+  REQUIRE(client.Post("/v1/steam/shortcut", add.dump(), "application/json")->status == 200);
+  CHECK(Read(file).find("/opt/Mira.AppImage") != std::string::npos);
+
+  patch(false);
+  CHECK(Read(file).find("/opt/Mira.AppImage") == std::string::npos);
+  CHECK(Read(file).find("/opt/Game") != std::string::npos);
 }
