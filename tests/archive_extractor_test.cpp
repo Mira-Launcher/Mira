@@ -37,6 +37,12 @@ TEST_CASE("archive names: supported formats, split volumes and stems") {
   CHECK(library::VolumesOf(dir / "Game.part1.rar").size() == 3);
   CHECK(library::FirstVolumeOf(dir / "Game.part3.rar") == dir / "Game.part1.rar");
   CHECK_FALSE(library::FirstVolumeOf(dir / "Other.part2.rar").has_value());
+
+  // A split zip is its .zip and .zNN parts; a ROM named like a part beside a lone .zip isn't one.
+  for (const char* name : {"Split.zip", "Split.z01", "Split.z02", "Rom.zip", "Rom.z64"})
+    test::Touch(dir / name);
+  CHECK(library::VolumesOf(dir / "Split.zip").size() == 3);
+  CHECK(library::VolumesOf(dir / "Rom.zip").size() == 1);
 }
 
 TEST_CASE("AnyOpenForWriting sees a file still being written") {

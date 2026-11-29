@@ -2,6 +2,7 @@
 
 #include <sys/types.h>
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <json.hpp>
@@ -44,7 +45,7 @@ class Aria2 {
   Result<void> Pause(const std::string& gid);
   Result<void> Resume(const std::string& gid);
   // Stops it and forgets it; its files stay.
-  void Remove(const std::string& gid);
+  Result<void> Remove(const std::string& gid);
   Result<FileStatus> Status(const std::string& gid);
   // 0 is no limit.
   Result<void> SetSpeedLimit(std::int64_t bytes_per_second);
@@ -56,6 +57,9 @@ class Aria2 {
 
   std::recursive_mutex mutex_;
   pid_t pid_ = -1;
+  // Stops in a row, each soon after the last, so one that keeps crashing isn't restarted forever.
+  int crashes_ = 0;
+  std::chrono::steady_clock::time_point last_crash_;
   int port_ = 0;
   std::string secret_;
   std::int64_t limit_ = 0;

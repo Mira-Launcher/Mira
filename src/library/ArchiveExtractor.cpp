@@ -45,17 +45,24 @@ struct Volume {
 };
 
 // Game.part1.rar (new-style RAR), Game.rar + Game.r00 (old-style RAR) and
-// Game.7z.001 / Game.zip.001 (split files).
+// Game.7z.001 / Game.zip.001 (split files) and Game.zip + Game.z01 (split zip).
 std::optional<Volume> VolumeOf(const fs::path& path) {
   static const std::regex kRarPart(R"(^(.*)\.part0*([0-9]{1,6})\.rar$)");
   static const std::regex kRarOld(R"(^(.*)\.r([0-9]{2,3})$)");
   static const std::regex kSplit(R"(^(.*\.(?:7z|zip))\.([0-9]{3})$)");
+  static const std::regex kZipOld(R"(^(.*)\.z([0-9]{2,3})$)");
   const std::string name = strings::ToLower(path.filename().string());
   std::smatch m;
   if (std::regex_match(name, m, kRarPart)) return Volume{m[1].str() + ".part", std::stoi(m[2])};
   if (std::regex_match(name, m, kSplit)) return Volume{m[1].str() + ".split", std::stoi(m[2])};
   if (std::regex_match(name, m, kRarOld)) return Volume{m[1].str() + ".rar", std::stoi(m[2]) + 2};
-  if (name.ends_with(".rar")) return Volume{name, 1};
+  // Only in a set with its .zip and .z01: .z64 and .z80 are also ROM extensions.
+  std::error_code ec;
+  const fs::path stem = path.parent_path() / path.stem();
+  if (std::regex_match(name, m, kZipOld) && fs::exists(fs::path(stem) += ".zip", ec) &&
+      (fs::exists(fs::path(stem) += ".z01", ec) || fs::exists(fs::path(stem) += ".Z01", ec)))
+    return Volume{m[1].str() + ".zip", std::stoi(m[2]) + 1};
+  if (name.ends_with(".rar") || name.ends_with(".zip")) return Volume{name, 1};
   return std::nullopt;
 }
 

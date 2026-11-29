@@ -50,13 +50,13 @@ std::optional<Probe> ReadProbe(const std::string& output) {
 }
 
 // What the server says the address is, following redirects, without downloading it. A server that
-// drops HEAD requests gets a one-byte GET instead.
+// drops HEAD requests, or fails them with a server error, gets a one-byte GET instead.
 Result<Probe> Head(const std::string& url) {
   Command head;
   head.argv = {"curl",      "-sIL", "--max-time", "20", "-o",
                "/dev/null", "-w",   kProbeFormat, "--", url};
   if (const auto result = runner::RunAndWait(head); result && result->exit_code == 0) {
-    if (auto probe = ReadProbe(result->output)) return *probe;
+    if (auto probe = ReadProbe(result->output); probe && probe->status < 500) return *probe;
   }
   Command get;
   get.argv = {"curl", "-sL", "--max-time", "20", "-r",         "0-0", "--max-filesize",
@@ -124,6 +124,7 @@ Result<std::vector<LinkFile>> MediaFire(const std::string& link) {
   const std::string address = MediaFireAddressIn(*page);
   if (address.empty())
     return Err("link_unreadable", "couldn't find the download on that MediaFire page");
+  // Without its details it still downloads, named from the address.
   const auto file = Head(address);
   return std::vector<LinkFile>{{.url = address,
                                 .name = file ? NameFromDisposition(file->disposition) : "",
@@ -207,6 +208,10 @@ Result<std::vector<LinkFile>> ResolveRaw(const std::string& link) {
   if (!probe) return std::unexpected(probe.error());
   if (probe->status == 404 || probe->status == 410)
     return Err("link_not_found", std::format("{} isn't there any more", link));
+  if (probe->status >= 500)
+    return Err("link_unreachable",
+               std::format("{} answered with a server error ({})", link, probe->status),
+               "Try again later.");
   // A server that refuses a HEAD request may still serve the file, so only a page is turned away.
   if (probe->status < 400 && probe->content_type.find("text/html") != std::string::npos)
     return Err("link_is_a_page", std::format("{} is a web page, not a file", link),
