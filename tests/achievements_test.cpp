@@ -98,9 +98,42 @@ int EventCount(const api::EventBus& events, const std::string& type) {
 
 }  // namespace
 
-TEST_CASE("A Steam game's achievements come from Steam's stats files, in its language") {
+TEST_CASE(
+    "Steam achievements say why they can't be read, then come from its stats files in the game's "
+    "language") {
   test::LiveServer server(test::TempDir("achievements-steam"));
+  auto client = server.Client();
+  // A Steam install that never ran the game, so the machine's own Steam isn't looked in.
+  fs::create_directories(fs::path(server.config().GetString("steam.root")) / "steamapps");
+  REQUIRE(server.games().Upsert(SteamGame("620")).has_value());
+  model::Game own;
+  own.id = "own";
+  own.name = "Own";
+  own.source = "manual";
+  own.status = model::GameStatus::Ready;
+  REQUIRE(server.games().Upsert(own).has_value());
+
+  // Turned off, a check is refused with the setting that turns it on.
+  auto refused = client.Post("/v1/games/steam-620/achievements/refresh");
+  REQUIRE(refused);
+  CHECK(refused->status == 400);
+  CHECK(json::parse(refused->body)["error"]["fix"]["target"] == "achievements.enabled");
+
   REQUIRE(server.MutableConfig().Set("achievements.enabled", true).has_value());
+  // No stats files and no Web API key.
+  const json failed =
+      test::AwaitJob(client, client.Post("/v1/games/steam-620/achievements/refresh"));
+  REQUIRE(failed["state"] == "failed");
+  CHECK(failed["error"]["code"] == "no_local_achievements");
+  CHECK(failed["error"]["fix"] == json{{"kind", "setting"}, {"target", "steam.web_api_key"}});
+
+  // A game from a source without achievements.
+  auto own_answer = client.Get("/v1/games/own/achievements");
+  REQUIRE(own_answer);
+  CHECK(own_answer->status == 400);
+  CHECK(json::parse(own_answer->body)["error"]["code"] == "no_achievements_source");
+
+  // Now with the account's stats files, in German.
   REQUIRE(server.MutableConfig().Set("steam.steamid64", std::to_string(kSteamId)).has_value());
   const test::EnvVar all("LC_ALL", nullptr);
   const test::EnvVar messages("LC_MESSAGES", nullptr);
@@ -111,7 +144,6 @@ TEST_CASE("A Steam game's achievements come from Steam's stats files, in its lan
       R"({"achievementpercentages": {"achievements": [
                    {"name": "FIRST", "percent": "89.7"}, {"name": "SECRET", "percent": 3.5}]}})");
   REQUIRE(server.games().Upsert(SteamGame("440")).has_value());
-  auto client = server.Client();
 
   // Nothing is known before the first check.
   auto none = client.Get("/v1/games/steam-440/achievements");
@@ -205,65 +237,26 @@ TEST_CASE("A Steam game's achievements come from Steam's stats files, in its lan
   REQUIRE(forgotten);
   CHECK(forgotten->status == 404);
   CHECK_FALSE(fs::exists(server.games().Metadata().ArtworkDir("steam-440") / "achievements"));
-}
 
-TEST_CASE("Achievements that can't be read say why and where to fix it") {
-  test::LiveServer server(test::TempDir("achievements-errors"));
-  // A Steam install that never ran the game, so the machine's own Steam isn't looked in.
-  fs::create_directories(fs::path(server.config().GetString("steam.root")) / "steamapps");
-  REQUIRE(server.games().Upsert(SteamGame("620")).has_value());
-  model::Game own;
-  own.id = "own";
-  own.name = "Own";
-  own.source = "manual";
-  own.status = model::GameStatus::Ready;
-  REQUIRE(server.games().Upsert(own).has_value());
-  auto client = server.Client();
-
-  // Turned off, a check is refused with the setting that turns it on.
-  auto off = client.Post("/v1/games/steam-620/achievements/refresh");
-  REQUIRE(off);
-  CHECK(off->status == 400);
-  CHECK(json::parse(off->body)["error"]["fix"]["target"] == "achievements.enabled");
-
-  REQUIRE(server.MutableConfig().Set("achievements.enabled", true).has_value());
-  // No stats files and no Web API key.
-  const json failed =
-      test::AwaitJob(client, client.Post("/v1/games/steam-620/achievements/refresh"));
-  REQUIRE(failed["state"] == "failed");
-  CHECK(failed["error"]["code"] == "no_local_achievements");
-  CHECK(failed["error"]["fix"] == json{{"kind", "setting"}, {"target", "steam.web_api_key"}});
-
-  // A game from a source without achievements.
-  auto own_answer = client.Get("/v1/games/own/achievements");
-  REQUIRE(own_answer);
-  CHECK(own_answer->status == 400);
-  CHECK(json::parse(own_answer->body)["error"]["code"] == "no_achievements_source");
-}
-
-TEST_CASE("A locked hidden game's achievements stay out of answers and events") {
-  test::LiveServer server(test::TempDir("achievements-hidden"));
-  REQUIRE(server.MutableConfig().Set("achievements.enabled", true).has_value());
-  REQUIRE(server.MutableConfig().Set("steam.steamid64", std::to_string(kSteamId)).has_value());
-  WriteSteamStats(server.config().GetString("steam.root"));
-  model::Game game = SteamGame("440");
-  game.tags = {"hidden"};
-  REQUIRE(server.games().Upsert(game).has_value());
-  auto client = server.Client();
+  // A locked hidden game's achievements stay out of answers and events.
+  model::Game hidden_game = SteamGame("440");
+  hidden_game.tags = {"hidden"};
+  REQUIRE(server.games().Upsert(hidden_game).has_value());
   const json password = {{"password", "hunter2"}};
   REQUIRE(client.Put("/v1/hidden/password", password.dump(), "application/json")->status == 200);
   REQUIRE(client.Post("/v1/hidden/lock")->status == 200);
 
-  auto refresh = client.Post("/v1/games/steam-440/achievements/refresh");
-  REQUIRE(refresh);
-  CHECK(refresh->status == 404);
+  const int announced = EventCount(server.events(), "game.achievements_ready");
+  auto locked_refresh = client.Post("/v1/games/steam-440/achievements/refresh");
+  REQUIRE(locked_refresh);
+  CHECK(locked_refresh->status == 404);
   // A check after the game exits still runs, unannounced.
   REQUIRE(server.services().RefreshAchievements("steam-440").has_value());
-  CHECK(EventCount(server.events(), "game.achievements_ready") == 0);
-  auto listed = client.Get("/v1/games/steam-440/achievements");
-  REQUIRE(listed);
-  CHECK(listed->status == 404);
-  CHECK(json::parse(listed->body)["error"]["code"] == "game_not_found");
+  CHECK(EventCount(server.events(), "game.achievements_ready") == announced);
+  auto locked_list = client.Get("/v1/games/steam-440/achievements");
+  REQUIRE(locked_list);
+  CHECK(locked_list->status == 404);
+  CHECK(json::parse(locked_list->body)["error"]["code"] == "game_not_found");
 }
 
 namespace {
@@ -334,87 +327,116 @@ json Definition(const std::string& name, bool hidden) {
 
 }  // namespace
 
-TEST_CASE("An Epic game's achievements come from legendary, in Epic's order") {
-  test::LiveServer server(test::TempDir("achievements-epic"));
+TEST_CASE("Epic and GOG achievements come from their stores, and are checked after playing") {
+  test::LiveServer server(test::TempDir("achievements-stores"));
   const fs::path dir = server.config().File().parent_path();
   REQUIRE(server.MutableConfig().Set("achievements.enabled", true).has_value());
-  // legendary's own groups: completed, then untouched, then hidden, each sorted its own way.
-  const json answer = {{"completed",
-                        {{{"name", "won"},
-                          {"display_name", "Winner"},
-                          {"description", "Win"},
-                          {"unlocked", true},
-                          {"unlock_date", "2024-05-01 12:00:00+00:00"},
-                          {"rarity", {{"percent", 12.5}}},
-                          {"xp", 10},
-                          {"icon_link", "https://cdn.example/won.png"}}}},
-                       {"in_progress", json::array()},
-                       {"uninitiated",
-                        {{{"name", "start"},
-                          {"display_name", "Starter"},
-                          {"unlocked", false},
-                          {"xp", 5},
-                          {"rarity", {{"percent", 90.0}}}}}},
-                       {"hidden",
-                        {{{"name", "secret"},
-                          {"display_name", "Hidden"},
-                          {"description", "Keep playing"},
-                          {"unlocked", false},
-                          {"xp", 50}}}}};
-  UseFakeLegendary(server.MutableConfig(), dir, "[cli] INFO: noise\n" + answer.dump() + "\n",
-                   json::array({Definition("start", false), Definition("secret", true),
-                                Definition("won", false)}));
-  REQUIRE(server.games().Upsert(StoreGame("epic", "Fir", dir / "fir")).has_value());
-  auto client = server.Client();
 
-  const json job = test::AwaitJob(client, client.Post("/v1/games/epic-Fir/achievements/refresh"));
-  REQUIRE(job["state"] == "finished");
-  const json set = json::parse(client.Get("/v1/games/epic-Fir/achievements")->body);
-  CHECK(set["source"] == "epic");
-  CHECK(set["unlocked"] == 1);
-  REQUIRE(set["items"].size() == 3);
-  CHECK(set["items"][0]["key"] == "start");
-  CHECK(set["items"][0]["rarity"].get<double>() == doctest::Approx(90.0));
-  CHECK(set["items"][1]["key"] == "secret");
-  CHECK(set["items"][1]["hidden"] == true);
-  CHECK(set["items"][1]["name"] == "secret unlocked");  // the client masks it, not mirad
-  CHECK(set["items"][1]["xp"] == 50);
-  CHECK(set["items"][2]["key"] == "won");
-  CHECK(set["items"][2]["unlocked"] == true);
-  CHECK(set["items"][2]["unlocked_at"] == 1714564800);
-  CHECK(set["items"][2]["icon"] != "");
+  // An Epic game's, from legendary in Epic's order.
+  {
+    // legendary's own groups: completed, then untouched, then hidden, each sorted its own way.
+    const json answer = {{"completed",
+                          {{{"name", "won"},
+                            {"display_name", "Winner"},
+                            {"description", "Win"},
+                            {"unlocked", true},
+                            {"unlock_date", "2024-05-01 12:00:00+00:00"},
+                            {"rarity", {{"percent", 12.5}}},
+                            {"xp", 10},
+                            {"icon_link", "https://cdn.example/won.png"}}}},
+                         {"in_progress", json::array()},
+                         {"uninitiated",
+                          {{{"name", "start"},
+                            {"display_name", "Starter"},
+                            {"unlocked", false},
+                            {"xp", 5},
+                            {"rarity", {{"percent", 90.0}}}}}},
+                         {"hidden",
+                          {{{"name", "secret"},
+                            {"display_name", "Hidden"},
+                            {"description", "Keep playing"},
+                            {"unlocked", false},
+                            {"xp", 50}}}}};
+    UseFakeLegendary(server.MutableConfig(), dir, "[cli] INFO: noise\n" + answer.dump() + "\n",
+                     json::array({Definition("start", false), Definition("secret", true),
+                                  Definition("won", false)}));
+    REQUIRE(server.games().Upsert(StoreGame("epic", "Fir", dir / "fir")).has_value());
+    auto client = server.Client();
+    const auto play = [&] {
+      const std::size_t exits = static_cast<std::size_t>(
+          std::ranges::count_if(server.events().Since(0), [](const model::Event& event) {
+            return event.type == "game.state" && event.payload.value("state", "") == "exited";
+          }));
+      REQUIRE(client.Post("/v1/games/epic-Fir/launch")->status < 300);
+      REQUIRE(test::WaitUntil([&] {
+        return static_cast<std::size_t>(
+                   std::ranges::count_if(server.events().Since(0), [](const model::Event& event) {
+                     return event.type == "game.state" &&
+                            event.payload.value("state", "") == "exited";
+                   })) > exits;
+      }));
+    };
 
-  // A game without Epic achievements is an empty list, not a failure.
-  test::Touch(dir / "legendary-answer", "[cli] INFO: No achievements found for \"Fir\"\n");
-  const json none = test::AwaitJob(client, client.Post("/v1/games/epic-Fir/achievements/refresh"));
-  REQUIRE(none["state"] == "finished");
-  CHECK(none["result"]["total"] == 0);
+    // Checked after playing.
+    play();
+    const auto ready = test::WaitForEvent(server.events(), "game.achievements_ready");
+    REQUIRE(ready);
+    CHECK(ready->payload["unlocked"] == 1);
+    CHECK(Calls(dir) == 1);
 
-  // A legendary from before `achievements` says to update it.
-  test::Touch(dir / "legendary",
-              "#!/bin/sh\necho \"legendary: error: argument subparser_name: invalid choice: "
-              "'achievements'\" >&2\nexit 2\n",
-              /*executable=*/true);
-  const json old = test::AwaitJob(client, client.Post("/v1/games/epic-Fir/achievements/refresh"));
-  REQUIRE(old["state"] == "failed");
-  CHECK(old["error"]["code"] == "legendary_too_old");
-  CHECK(old["error"]["fix"] == json{{"kind", "source"}, {"target", "epic"}, {"step", "setup"}});
-}
+    const json job = test::AwaitJob(client, client.Post("/v1/games/epic-Fir/achievements/refresh"));
+    REQUIRE(job["state"] == "finished");
+    CHECK(Calls(dir) == 2);
+    const json set = json::parse(client.Get("/v1/games/epic-Fir/achievements")->body);
+    CHECK(set["source"] == "epic");
+    CHECK(set["unlocked"] == 1);
+    REQUIRE(set["items"].size() == 3);
+    CHECK(set["items"][0]["key"] == "start");
+    CHECK(set["items"][0]["rarity"].get<double>() == doctest::Approx(90.0));
+    CHECK(set["items"][1]["key"] == "secret");
+    CHECK(set["items"][1]["hidden"] == true);
+    CHECK(set["items"][1]["name"] == "secret unlocked");  // the client masks it, not mirad
+    CHECK(set["items"][1]["xp"] == 50);
+    CHECK(set["items"][2]["key"] == "won");
+    CHECK(set["items"][2]["unlocked"] == true);
+    CHECK(set["items"][2]["unlocked_at"] == 1714564800);
+    CHECK(set["items"][2]["icon"] != "");
 
-TEST_CASE("A GOG game's achievements come from GOG with the signed-in account") {
-  test::LiveServer server(test::TempDir("achievements-gog"));
-  const fs::path dir = server.config().File().parent_path();
-  REQUIRE(server.MutableConfig().Set("achievements.enabled", true).has_value());
-  test::Touch(dir / "gogdl", "#!/bin/sh\necho 'gogdl version 1.3.0'\n", /*executable=*/true);
-  REQUIRE(server.MutableConfig().Set("gog.gogdl_bin", (dir / "gogdl").string()).has_value());
-  test::Touch(gog::AuthConfigPath(server.config()),
-              R"({"46899977096215655": {"access_token": "tok", "refresh_token": "ref",
+    // A game without Epic achievements is an empty list, not a failure.
+    test::Touch(dir / "legendary-answer", "[cli] INFO: No achievements found for \"Fir\"\n");
+    const json none =
+        test::AwaitJob(client, client.Post("/v1/games/epic-Fir/achievements/refresh"));
+    REQUIRE(none["state"] == "finished");
+    CHECK(none["result"]["total"] == 0);
+    CHECK(Calls(dir) == 3);
+    // Found to have none: the next session doesn't ask Epic again.
+    play();
+    server.services().achievements.WaitIdle();
+    CHECK(Calls(dir) == 3);
+
+    // A legendary from before `achievements` says to update it.
+    test::Touch(dir / "legendary",
+                "#!/bin/sh\necho \"legendary: error: argument subparser_name: invalid choice: "
+                "'achievements'\" >&2\nexit 2\n",
+                /*executable=*/true);
+    const json old = test::AwaitJob(client, client.Post("/v1/games/epic-Fir/achievements/refresh"));
+    REQUIRE(old["state"] == "failed");
+    CHECK(old["error"]["code"] == "legendary_too_old");
+    CHECK(old["error"]["fix"] == json{{"kind", "source"}, {"target", "epic"}, {"step", "setup"}});
+  }
+
+  // A GOG game's, with the signed-in account.
+  {
+    test::Touch(dir / "gogdl", "#!/bin/sh\necho 'gogdl version 1.3.0'\n", /*executable=*/true);
+    REQUIRE(server.MutableConfig().Set("gog.gogdl_bin", (dir / "gogdl").string()).has_value());
+    test::Touch(gog::AuthConfigPath(server.config()),
+                R"({"46899977096215655": {"access_token": "tok", "refresh_token": "ref",
                   "expires_in": 3600, "loginTime": 9999999999, "user_id": "4862"}})");
-  test::Touch(
-      EndpointDir("GOG_GAMEPLAY") / "clients" / "1207" / "users" / "4862" / "achievements",
-      // GOG sets page_token on every reply, the whole list included. "open" is listed twice
-      // to check a repeated key shows once.
-      R"({"total_count": 2, "limit": 1000, "page_token": "MTAwMA", "achievements_mode": "all",
+    test::Touch(
+        EndpointDir("GOG_GAMEPLAY") / "clients" / "1207" / "users" / "4862" / "achievements",
+        // GOG sets page_token on every reply, the whole list included. "open" is listed twice
+        // to check a repeated key shows once.
+        R"({"total_count": 2, "limit": 1000, "page_token": "MTAwMA", "achievements_mode": "all",
                   "items": [
                     {"achievement_id": "1", "achievement_key": "open", "name": "Opened",
                      "description": "Open the door", "image_url_unlocked": "https://img/u.png",
@@ -425,78 +447,38 @@ TEST_CASE("A GOG game's achievements come from GOG with the signed-in account") 
                      "image_url_locked": "https://img/tl.png", "visible": false,
                      "date_unlocked": null, "rarity": 2.5},
                     {"achievement_id": "1", "achievement_key": "open", "name": "Opened"}]})");
-  REQUIRE(server.games().Upsert(StoreGame("gog", "1207", dir / "door")).has_value());
-  auto client = server.Client();
+    REQUIRE(server.games().Upsert(StoreGame("gog", "1207", dir / "door")).has_value());
+    auto client = server.Client();
 
-  const json job = test::AwaitJob(client, client.Post("/v1/games/gog-1207/achievements/refresh"));
-  REQUIRE(job["state"] == "finished");
-  const json set = json::parse(client.Get("/v1/games/gog-1207/achievements")->body);
-  CHECK(set["source"] == "gog");
-  CHECK(set["total"] == 2);
-  REQUIRE(set["items"].size() == 2);
-  CHECK(set["items"][0]["key"] == "open");
-  CHECK(set["items"][0]["unlocked"] == true);
-  CHECK(set["items"][0]["unlocked_at"] == 1620070289);
-  CHECK(set["items"][0]["rarity"].get<double>() == doctest::Approx(41.2));
-  CHECK(set["items"][1]["hidden"] == true);
-  CHECK(set["items"][1]["unlocked"] == false);
+    const json job = test::AwaitJob(client, client.Post("/v1/games/gog-1207/achievements/refresh"));
+    REQUIRE(job["state"] == "finished");
+    const json set = json::parse(client.Get("/v1/games/gog-1207/achievements")->body);
+    CHECK(set["source"] == "gog");
+    CHECK(set["total"] == 2);
+    REQUIRE(set["items"].size() == 2);
+    CHECK(set["items"][0]["key"] == "open");
+    CHECK(set["items"][0]["unlocked"] == true);
+    CHECK(set["items"][0]["unlocked_at"] == 1620070289);
+    CHECK(set["items"][0]["rarity"].get<double>() == doctest::Approx(41.2));
+    CHECK(set["items"][1]["hidden"] == true);
+    CHECK(set["items"][1]["unlocked"] == false);
 
-  // Signed out: the fix is signing in again.
-  fs::remove(gog::AuthConfigPath(server.config()));
-  const json out = test::AwaitJob(client, client.Post("/v1/games/gog-1207/achievements/refresh"));
-  REQUIRE(out["state"] == "failed");
-  CHECK(out["error"]["fix"] == json{{"kind", "source"}, {"target", "gog"}, {"step", "login"}});
+    // Signed out: the fix is signing in again.
+    fs::remove(gog::AuthConfigPath(server.config()));
+    const json out = test::AwaitJob(client, client.Post("/v1/games/gog-1207/achievements/refresh"));
+    REQUIRE(out["state"] == "failed");
+    CHECK(out["error"]["fix"] == json{{"kind", "source"}, {"target", "gog"}, {"step", "login"}});
 
-  // A cache holding repeats, as an earlier build wrote it, still shows each once.
-  json doubled = server.games().Metadata().ReadAchievements("gog-1207");
-  doubled["items"].push_back(doubled["items"][0]);
-  doubled["items"].push_back(doubled["items"][1]);
-  REQUIRE(server.games()
-              .Metadata()
-              .WriteAchievements("gog-1207", doubled["fetched_at"].get<std::int64_t>(), doubled)
-              .has_value());
-  const json cached = json::parse(client.Get("/v1/games/gog-1207/achievements")->body);
-  CHECK(cached["total"] == 2);
-  CHECK(cached["items"].size() == 2);
-}
-
-TEST_CASE("Achievements are checked after playing, but not every time for a game without any") {
-  test::LiveServer server(test::TempDir("achievements-after-play"));
-  const fs::path dir = server.config().File().parent_path();
-  REQUIRE(server.MutableConfig().Set("achievements.enabled", true).has_value());
-  const json answer = {
-      {"completed", {{{"name", "won"}, {"display_name", "Winner"}, {"unlocked", true}}}}};
-  UseFakeLegendary(server.MutableConfig(), dir, answer.dump() + "\n");
-  REQUIRE(server.games().Upsert(StoreGame("epic", "Fir", dir / "fir")).has_value());
-  auto client = server.Client();
-
-  const auto play = [&] {
-    const std::size_t exits = static_cast<std::size_t>(
-        std::ranges::count_if(server.events().Since(0), [](const model::Event& event) {
-          return event.type == "game.state" && event.payload.value("state", "") == "exited";
-        }));
-    REQUIRE(client.Post("/v1/games/epic-Fir/launch")->status < 300);
-    REQUIRE(test::WaitUntil([&] {
-      return static_cast<std::size_t>(
-                 std::ranges::count_if(server.events().Since(0), [](const model::Event& event) {
-                   return event.type == "game.state" &&
-                          event.payload.value("state", "") == "exited";
-                 })) > exits;
-    }));
-  };
-
-  play();
-  const auto ready = test::WaitForEvent(server.events(), "game.achievements_ready");
-  REQUIRE(ready);
-  CHECK(ready->payload["unlocked"] == 1);
-  CHECK(Calls(dir) == 1);
-
-  // Found to have none: the next session doesn't ask Epic again.
-  test::Touch(dir / "legendary-answer", "[cli] INFO: No achievements found for \"Fir\"\n");
-  REQUIRE(test::AwaitJob(client, client.Post("/v1/games/epic-Fir/achievements/refresh"))["state"] ==
-          "finished");
-  CHECK(Calls(dir) == 2);
-  play();
-  server.services().achievements.WaitIdle();
-  CHECK(Calls(dir) == 2);
+    // A cache holding repeats, as an earlier build wrote it, still shows each once.
+    json doubled = server.games().Metadata().ReadAchievements("gog-1207");
+    doubled["items"].push_back(doubled["items"][0]);
+    doubled["items"].push_back(doubled["items"][1]);
+    REQUIRE(server.games()
+                .Metadata()
+                .WriteAchievements("gog-1207", doubled["fetched_at"].get<std::int64_t>(), doubled)
+                .has_value());
+    const json cached = json::parse(client.Get("/v1/games/gog-1207/achievements")->body);
+    CHECK(cached["total"] == 2);
+    CHECK(cached["items"].size() == 2);
+  }
 }

@@ -14,76 +14,84 @@
 using namespace mira::config;
 namespace fs = std::filesystem;
 
-TEST_CASE("every schema entry is well-formed") {
-  // Guards the registry itself: a key with no label or an invalid default
-  // would silently produce a broken settings UI, so this is checked
-  // mechanically rather than by review. A doc may be empty when the label
-  // says it all.
-  for (const Entry& entry : Schema::Instance().Entries()) {
-    INFO("key: ", entry.key);
-    CHECK_FALSE(entry.label.empty());
-    CHECK_FALSE(entry.category.empty());
-    CHECK_FALSE(entry.group_label.empty());
-    CHECK_FALSE(Schema::Instance().Validate(entry.key, entry.default_value).has_value());
-    if (!entry.constraint.option_labels.empty())
-      CHECK(entry.constraint.option_labels.size() == entry.constraint.one_of.size());
-    // Only a game's own settings can apply to some games and not others.
-    if (entry.scope == Scope::Global) CHECK(entry.applies.Empty());
+TEST_CASE("The schema's entries are well-formed, grouped, apply by game and validate") {
+  // Every entry is well-formed.
+  {
+    // Guards the registry itself: a key with no label or an invalid default
+    // would silently produce a broken settings UI, so this is checked
+    // mechanically rather than by review. A doc may be empty when the label
+    // says it all.
+    for (const Entry& entry : Schema::Instance().Entries()) {
+      INFO("key: ", entry.key);
+      CHECK_FALSE(entry.label.empty());
+      CHECK_FALSE(entry.category.empty());
+      CHECK_FALSE(entry.group_label.empty());
+      CHECK_FALSE(Schema::Instance().Validate(entry.key, entry.default_value).has_value());
+      if (!entry.constraint.option_labels.empty())
+        CHECK(entry.constraint.option_labels.size() == entry.constraint.one_of.size());
+      // Only a game's own settings can apply to some games and not others.
+      if (entry.scope == Scope::Global) CHECK(entry.applies.Empty());
+    }
   }
-}
 
-TEST_CASE("an item's settings sit together, so a screen can show them under one row") {
-  std::vector<std::string> done;
-  std::string current;
-  for (const Entry& entry : Schema::Instance().Entries()) {
-    const std::string item =
-        entry.item.empty() ? ""
-                           : entry.category + "/" + std::to_string(entry.group) + "/" + entry.item;
-    if (item == current) continue;
-    INFO("key: ", entry.key);
-    if (!item.empty()) CHECK_FALSE(std::ranges::contains(done, item));
-    if (!current.empty()) done.push_back(current);
-    current = item;
+  // An item's settings sit together, so a screen can show them under one row.
+  {
+    std::vector<std::string> done;
+    std::string current;
+    for (const Entry& entry : Schema::Instance().Entries()) {
+      const std::string item =
+          entry.item.empty()
+              ? ""
+              : entry.category + "/" + std::to_string(entry.group) + "/" + entry.item;
+      if (item == current) continue;
+      INFO("key: ", entry.key);
+      if (!item.empty()) CHECK_FALSE(std::ranges::contains(done, item));
+      if (!current.empty()) done.push_back(current);
+      current = item;
+    }
+    CHECK_FALSE(done.empty());
   }
-  CHECK_FALSE(done.empty());
-}
 
-TEST_CASE("a setting for some games applies by the game's source, platform and runner") {
-  const Schema& schema = Schema::Instance();
-  const Applies& launch_mode = schema.Find("steam.launch_mode")->applies;
-  CHECK(launch_mode.Matches("steam", "windows", ""));
-  CHECK_FALSE(launch_mode.Matches("gog", "windows", ""));
-  const Applies& overlay = schema.Find("epic.eos_overlay")->applies;
-  CHECK(overlay.Matches("epic", "windows", "proton:latest"));
-  CHECK_FALSE(overlay.Matches("epic", "native", ""));
-  CHECK_FALSE(schema.Find("metadata.steam_appid")->applies.Matches("steam", "windows", ""));
-  CHECK(schema.Find("metadata.steam_appid")->applies.Matches("gog", "native", ""));
-  const Applies by_runner{.runners = {"emulator"}};
-  CHECK(by_runner.Matches("mgba", "native", "emulator:mgba"));
-  CHECK_FALSE(by_runner.Matches("", "windows", "proton:latest"));
-  CHECK(schema.Find("launch.gamemode")->applies.Matches("anything", "native", "wine:system"));
-}
-
-TEST_CASE("every setting under a source's row on the Sources page belongs to that source") {
-  int rows = 0;
-  for (const Entry& entry : Schema::Instance().Entries()) {
-    if (entry.category != "Sources" || entry.item.empty()) continue;
-    INFO("key: ", entry.key);
-    CHECK(entry.source == entry.item);
-    ++rows;
+  // A setting for some games applies by the game's source, platform and runner.
+  {
+    const Schema& schema = Schema::Instance();
+    const Applies& launch_mode = schema.Find("steam.launch_mode")->applies;
+    CHECK(launch_mode.Matches("steam", "windows", ""));
+    CHECK_FALSE(launch_mode.Matches("gog", "windows", ""));
+    const Applies& overlay = schema.Find("epic.eos_overlay")->applies;
+    CHECK(overlay.Matches("epic", "windows", "proton:latest"));
+    CHECK_FALSE(overlay.Matches("epic", "native", ""));
+    CHECK_FALSE(schema.Find("metadata.steam_appid")->applies.Matches("steam", "windows", ""));
+    CHECK(schema.Find("metadata.steam_appid")->applies.Matches("gog", "native", ""));
+    const Applies by_runner{.runners = {"emulator"}};
+    CHECK(by_runner.Matches("mgba", "native", "emulator:mgba"));
+    CHECK_FALSE(by_runner.Matches("", "windows", "proton:latest"));
+    CHECK(schema.Find("launch.gamemode")->applies.Matches("anything", "native", "wine:system"));
   }
-  CHECK(rows > 0);
-  CHECK(Schema::Instance().Find("runner_sources.comet.repo")->source == "gog");
-  CHECK(Schema::Instance().Find("runner_sources.proton_ge.repo")->source.empty());
-}
 
-TEST_CASE("Schema::Validate rejects bad values with a reason") {
-  const Schema& schema = Schema::Instance();
-  CHECK_FALSE(schema.Validate("downloads.speed_limit_mb", 5000).has_value());
-  CHECK(schema.Validate("downloads.speed_limit_mb", -1).has_value());
-  CHECK(schema.Validate("downloads.speed_limit_mb", "not a number").has_value());
-  CHECK(schema.Validate("prefix_naming", "not_a_real_option").has_value());
-  CHECK(schema.Validate("nonexistent.key", 1).has_value());
+  // Every setting under a source's row on the Sources page belongs to that source.
+  {
+    int rows = 0;
+    for (const Entry& entry : Schema::Instance().Entries()) {
+      if (entry.category != "Sources" || entry.item.empty()) continue;
+      INFO("key: ", entry.key);
+      CHECK(entry.source == entry.item);
+      ++rows;
+    }
+    CHECK(rows > 0);
+    CHECK(Schema::Instance().Find("runner_sources.comet.repo")->source == "gog");
+    CHECK(Schema::Instance().Find("runner_sources.proton_ge.repo")->source.empty());
+  }
+
+  // Validate rejects bad values with a reason.
+  {
+    const Schema& schema = Schema::Instance();
+    CHECK_FALSE(schema.Validate("downloads.speed_limit_mb", 5000).has_value());
+    CHECK(schema.Validate("downloads.speed_limit_mb", -1).has_value());
+    CHECK(schema.Validate("downloads.speed_limit_mb", "not a number").has_value());
+    CHECK(schema.Validate("prefix_naming", "not_a_real_option").has_value());
+    CHECK(schema.Validate("nonexistent.key", 1).has_value());
+  }
 }
 
 namespace {
@@ -114,9 +122,12 @@ std::string ReadText(const fs::path& file) {
 }
 }  // namespace
 
-TEST_CASE("Settings keep only what was set, so every other one follows its default") {
-  const fs::path file = TempFile("settings-defaults.toml");
+TEST_CASE(
+    "Settings keep only what was set, reject bad values, protect the file and split the frontend") {
+  const fs::path file = TempFile("settings-lifecycle.toml");
+  const fs::path frontend_file = file.parent_path() / "frontend.toml";
   fs::remove(file);
+  fs::remove(frontend_file);
   Config config(file);
   config.Load();
   CHECK(fs::exists(file));
@@ -139,6 +150,64 @@ TEST_CASE("Settings keep only what was set, so every other one follows its defau
   CHECK(text.find("[downloads]") == std::string::npos);
   CHECK(config.GetInt("scan.max_depth") ==
         Schema::Instance().Find("scan.max_depth")->default_value.get<std::int64_t>());
+
+  // Rejects an invalid value or an unknown key and changes nothing, and takes valid patches.
+  const auto before = config.GetInt("downloads.speed_limit_mb");
+  auto bad = config.Set("downloads.speed_limit_mb", -5);
+  CHECK_FALSE(bad.has_value());
+  CHECK_FALSE(config.Patch({{"downloads", {{"speed_limit_mb", 9000}, {"speed_limit_mbs", 1}}}})
+                  .has_value());
+  CHECK(config.GetInt("downloads.speed_limit_mb") == before);
+  // A real setting's dotted name is not a nested table: saved, it would be a stray key.
+  CHECK_FALSE(config.Patch({{"downloads.speed_limit_mb", 9000}}).has_value());
+  CHECK_FALSE(config.Patch({{"tags", {{"folders.x", 1}}}}).has_value());
+  CHECK(ReadText(file).find("speed_limit_mb") == std::string::npos);
+  CHECK(config.Patch({{"downloads", {{"speed_limit_mb", 9000}}}, {"other_folders", {"/a", "/b"}}})
+            .has_value());
+  CHECK(config.Patch(nlohmann::json::object()).has_value());
+
+  // The file stays owner-only.
+  const auto owner_only = fs::perms::owner_read | fs::perms::owner_write;
+  fs::permissions(file, fs::perms::all);  // a save puts it back
+  CHECK(config.Set("downloads.speed_limit_mb", 9000).has_value());
+  CHECK(fs::status(file).permissions() == owner_only);
+  fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write |
+                            fs::perms::others_read);  // and so does loading
+  Config(file).Load();
+  CHECK(fs::status(file).permissions() == owner_only);
+
+  // Frontend settings live in their own file, never leaking into settings.toml.
+  REQUIRE(
+      config.Patch({{"frontend", {{"theme", "dark"}}}, {"downloads", {{"speed_limit_mb", 9000}}}})
+          .has_value());
+
+  CHECK(fs::exists(frontend_file));
+  std::ifstream backend(file);
+  std::string backend_text((std::istreambuf_iterator<char>(backend)),
+                           std::istreambuf_iterator<char>());
+  CHECK(backend_text.find("frontend") == std::string::npos);
+
+  Config split(file);
+  split.Load();
+  CHECK(split.GetInt("downloads.speed_limit_mb") == 9000);
+  CHECK(split.FrontendSettings().value("theme", "") == "dark");
+
+  // Game overrides layer above the config file above defaults.
+  REQUIRE(config.Set("launch.log_max_mb", 6).has_value());
+
+  Resolver no_override(config, nlohmann::json::object());
+  CHECK(no_override.GetInt("launch.log_max_mb") == 6);
+  CHECK(no_override.Resolve("launch.log_max_mb").layer == Layer::ConfigFile);
+
+  Resolver with_override(config, nlohmann::json{{"launch.log_max_mb", 10}});
+  CHECK(with_override.GetInt("launch.log_max_mb") == 10);
+  CHECK(with_override.Resolve("launch.log_max_mb").layer == Layer::Game);
+
+  // Daemon-only keys must not be overridable per game, even if a game
+  // document somehow carries one.
+  Resolver bogus(config, nlohmann::json{{"other_folders", nlohmann::json::array({"/tmp"})}});
+  CHECK_FALSE(Resolver::IsOverridable("other_folders"));
+  CHECK(bogus.Resolve("other_folders").layer != Layer::Game);
 }
 
 TEST_CASE("A settings file that holds every default is cleaned once, keeping chosen values") {
@@ -269,74 +338,6 @@ TEST_CASE("every dependency names another setting and a value it can hold") {
   CHECK_FALSE(steam.Met("direct"));
 }
 
-TEST_CASE(
-    "Config round-trips a value and preserves frontend settings; settings.toml stays owner-only") {
-  const fs::path file = TempFile("settings-roundtrip.toml");
-  fs::remove(file);
-  Config config(file);
-  config.Load();
-  const auto owner_only = fs::perms::owner_read | fs::perms::owner_write;
-  fs::permissions(file, fs::perms::all);  // a save puts it back
-  CHECK(config.Set("downloads.speed_limit_mb", 9000).has_value());
-  CHECK(fs::status(file).permissions() == owner_only);
-  fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write |
-                            fs::perms::others_read);  // and so does loading
-  Config(file).Load();
-  CHECK(fs::status(file).permissions() == owner_only);
-  config.SetFrontendSettings({{"theme", "dark"}});
-
-  Config reloaded(file);
-  reloaded.Load();
-  CHECK(reloaded.GetInt("downloads.speed_limit_mb") == 9000);
-  CHECK(reloaded.FrontendSettings().value("theme", "") == "dark");
-}
-
-TEST_CASE("frontend settings live in their own file, never leaking into settings.toml") {
-  const fs::path file = TempFile("settings-frontend-split.toml");
-  fs::remove(file);
-  const fs::path frontend_file = file.parent_path() / "frontend.toml";
-  fs::remove(frontend_file);
-
-  Config config(file);
-  config.Load();
-  REQUIRE(
-      config.Patch({{"frontend", {{"theme", "dark"}}}, {"downloads", {{"speed_limit_mb", 9000}}}})
-          .has_value());
-
-  CHECK(fs::exists(frontend_file));
-  std::ifstream backend(file);
-  std::string backend_text((std::istreambuf_iterator<char>(backend)),
-                           std::istreambuf_iterator<char>());
-  CHECK(backend_text.find("frontend") == std::string::npos);
-
-  Config reloaded(file);
-  reloaded.Load();
-  CHECK(reloaded.GetInt("downloads.speed_limit_mb") == 9000);
-  CHECK(reloaded.FrontendSettings().value("theme", "") == "dark");
-}
-
-TEST_CASE(
-    "Config rejects an invalid value or an unknown key and changes nothing, and takes valid "
-    "patches") {
-  const fs::path file = TempFile("settings-invalid.toml");
-  fs::remove(file);
-  Config config(file);
-  config.Load();
-  const auto before = config.GetInt("downloads.speed_limit_mb");
-  auto result = config.Set("downloads.speed_limit_mb", -5);
-  CHECK_FALSE(result.has_value());
-  CHECK_FALSE(config.Patch({{"downloads", {{"speed_limit_mb", 9000}, {"speed_limit_mbs", 1}}}})
-                  .has_value());
-  CHECK(config.GetInt("downloads.speed_limit_mb") == before);
-  // A real setting's dotted name is not a nested table: saved, it would be a stray key.
-  CHECK_FALSE(config.Patch({{"downloads.speed_limit_mb", 9000}}).has_value());
-  CHECK_FALSE(config.Patch({{"tags", {{"folders.x", 1}}}}).has_value());
-  CHECK(ReadText(file).find("speed_limit_mb") == std::string::npos);
-  CHECK(config.Patch({{"downloads", {{"speed_limit_mb", 9000}}}, {"other_folders", {"/a", "/b"}}})
-            .has_value());
-  CHECK(config.Patch(nlohmann::json::object()).has_value());
-}
-
 TEST_CASE("an unparseable settings file is quarantined, not fatal") {
   const fs::path file = TempFile("settings-corrupt.toml");
   {
@@ -360,28 +361,6 @@ TEST_CASE("an unparseable settings file is quarantined, not fatal") {
   CHECK(config.GetInt("downloads.speed_limit_mb") == 1234);
   CHECK(config.LoadedText() == last_good);
   fs::remove(file.string() + ".bad");
-}
-
-TEST_CASE("Resolver layers game overrides above the config file above defaults") {
-  const fs::path file = TempFile("settings-resolver.toml");
-  fs::remove(file);
-  Config config(file);
-  config.Load();
-  REQUIRE(config.Set("launch.log_max_mb", 6).has_value());
-
-  Resolver no_override(config, nlohmann::json::object());
-  CHECK(no_override.GetInt("launch.log_max_mb") == 6);
-  CHECK(no_override.Resolve("launch.log_max_mb").layer == Layer::ConfigFile);
-
-  Resolver with_override(config, nlohmann::json{{"launch.log_max_mb", 10}});
-  CHECK(with_override.GetInt("launch.log_max_mb") == 10);
-  CHECK(with_override.Resolve("launch.log_max_mb").layer == Layer::Game);
-
-  // Daemon-only keys must not be overridable per game, even if a game
-  // document somehow carries one.
-  Resolver bogus(config, nlohmann::json{{"other_folders", nlohmann::json::array({"/tmp"})}});
-  CHECK_FALSE(Resolver::IsOverridable("other_folders"));
-  CHECK(bogus.Resolve("other_folders").layer != Layer::Game);
 }
 
 TEST_CASE("a hand edit is picked up, survives an app change, and a broken one changes nothing") {

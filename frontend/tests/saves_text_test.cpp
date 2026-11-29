@@ -79,16 +79,14 @@ TEST_CASE("The card's saves line counts backups and says when the last was taken
   CHECK_FALSE(no_files.contains("Steam Cloud"));
 }
 
-TEST_CASE("A save folder reads from the prefix's user folder or the home folder") {
+TEST_CASE("Save labels: a folder reads from the prefix or home, a cloud names its store") {
   CHECK(saves_text::Path("/home/u/Games/prefixes/well/drive_c/users/steamuser/AppData/LocalLow/"
                          "Billy Basso/Animal Well",
                          "/home/u") == "prefix › AppData/LocalLow/Billy Basso/Animal Well");
   CHECK(saves_text::Path("/home/u/.config/unity3d/Game", "/home/u") == "~/.config/unity3d/Game");
   CHECK(saves_text::Path("/home/user2/save", "/home/u") == "/home/user2/save");
   CHECK(saves_text::Path("/mnt/games/fir/Saved", "/home/u") == "/mnt/games/fir/Saved");
-}
 
-TEST_CASE("The cloud's state names its store, and an unsupported one says why") {
   const QString synced = saves_text::CloudState(Cloud("GOG", "synced"));
   const QString unknown = saves_text::CloudState(Cloud("GOG", "unknown"));
   CHECK(synced.contains("GOG"));

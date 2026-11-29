@@ -2,10 +2,9 @@
 #include <unistd.h>
 
 #include <filesystem>
-#include <fstream>
 #include <json.hpp>
-#include <sstream>
 
+#include "core/Files.h"
 #include "proc/Session.h"
 #include "support/LiveServer.h"
 #include "support/TestEnv.h"
@@ -17,15 +16,14 @@ namespace fs = std::filesystem;
 namespace {
 
 std::string Read(const fs::path& path) {
-  std::ifstream file(path);
-  std::stringstream text;
-  text << file.rdbuf();
-  return text.str();
+  return files::ReadFile(path).value_or("");
 }
 
 }  // namespace
 
-TEST_CASE("Ready-made launch steps change the computer only while the game runs") {
+TEST_CASE(
+    "Ready-made launch steps change the computer only while the game runs, and bad ones are "
+    "refused") {
   const fs::path dir = test::TempDir("script-steps");
   const fs::path state = dir / "state";
   // Stand-ins that keep the state the real tools would change: the Steam status and the power
@@ -76,6 +74,8 @@ TEST_CASE("Ready-made launch steps change the computer only while the game runs"
                       {"launch.post_script", "touch '" + (state / "ran-after").string() + "'"}})
               ->status == 200);
   const auto launch = [&] {
+    for (const char* leftover : {"seen-by-game", "ran-before", "ran-after"})
+      fs::remove(state / leftover);
     const auto launched = client.Post("/v1/games/celeste/launch");
     REQUIRE(launched != nullptr);
     INFO(launched->body);
@@ -87,7 +87,8 @@ TEST_CASE("Ready-made launch steps change the computer only while the game runs"
       // mira-run records the session after the steps; until then it still has the database open.
       const auto game = server.games().Find("celeste");
       return fs::exists(state / "ran-after") && Read(state / "steam") == steam &&
-             Read(state / "profile") == "power-saver\n" && game && game->last_session_at > 0;
+             Read(state / "profile") == "power-saver\n" && game && game->last_session_at > 0 &&
+             !server.services().supervisor.IsRunning("celeste");
     });
     if (!done) {
       MESSAGE("ran-after: " << fs::exists(state / "ran-after")
@@ -98,43 +99,41 @@ TEST_CASE("Ready-made launch steps change the computer only while the game runs"
     return done;
   };
 
-  SUBCASE("while playing they're all on, and afterwards everything is as it was") {
-    launch();
-    CHECK(Read(state / "seen-by-game") == "invisible\nperformance\npre\n");
-    CHECK(back("online\n"));
-  }
+  // While playing they're all on, and afterwards everything is as it was.
+  launch();
+  CHECK(Read(state / "seen-by-game") == "invisible\nperformance\npre\n");
+  REQUIRE(back("online\n"));
 
-  SUBCASE("a step that can't be applied doesn't keep the game or the other steps from running") {
-    test::Touch(state / "no-performance");
-    launch();
-    CHECK(Read(state / "seen-by-game") == "invisible\npower-saver\npre\n");
-    CHECK(back("online\n"));
-  }
+  // A step that can't be applied doesn't keep the game or the other steps from running.
+  test::Touch(state / "no-performance");
+  launch();
+  CHECK(Read(state / "seen-by-game") == "invisible\npower-saver\npre\n");
+  REQUIRE(back("online\n"));
+  fs::remove(state / "no-performance");
 
-  SUBCASE("an after-playing step works on its own") {
-    test::Touch(state / "steam", "invisible\n");
-    REQUIRE(set_config({{"launch.pre_steps", json::array()},
-                        {"launch.post_steps", json::array({"steam-online"})}})
-                ->status == 200);
-    launch();
-    CHECK(Read(state / "seen-by-game") == "invisible\npower-saver\npre\n");
-    CHECK(back("online\n"));
-  }
+  // An after-playing step works on its own.
+  test::Touch(state / "steam", "invisible\n");
+  REQUIRE(set_config({{"launch.pre_steps", json::array()},
+                      {"launch.post_steps", json::array({"steam-online"})}})
+              ->status == 200);
+  launch();
+  CHECK(Read(state / "seen-by-game") == "invisible\npower-saver\npre\n");
+  REQUIRE(back("online\n"));
 
-  SUBCASE("a failing pre-launch script cancels the launch and changes nothing") {
-    REQUIRE(set_config({{"launch.pre_script", "exit 3"}})->status == 200);
-    const auto launched = client.Post("/v1/games/celeste/launch");
-    REQUIRE(launched != nullptr);
-    CHECK(launched->status == 409);
-    CHECK(json::parse(launched->body)["error"]["code"] == "pre_launch_failed");
-    CHECK_FALSE(fs::exists(state / "seen-by-game"));
-    CHECK(Read(state / "steam") == "online\n");
-    CHECK(Read(state / "profile") == "power-saver\n");
-  }
+  // A failing pre-launch script cancels the launch and changes nothing.
+  fs::remove(state / "seen-by-game");
+  REQUIRE(set_config({{"launch.pre_script", "exit 3"}})->status == 200);
+  const auto launched = client.Post("/v1/games/celeste/launch");
+  REQUIRE(launched != nullptr);
+  CHECK(launched->status == 409);
+  CHECK(json::parse(launched->body)["error"]["code"] == "pre_launch_failed");
+  CHECK_FALSE(fs::exists(state / "seen-by-game"));
+  CHECK(Read(state / "steam") == "online\n");
+  CHECK(Read(state / "profile") == "power-saver\n");
 
-  SUBCASE("only known steps, each once, can be chosen") {
-    CHECK(set_config({{"launch.pre_steps", json::array({"reboot"})}})->status == 400);
-    CHECK(set_config({{"launch.post_steps", json::array({"steam-online", "steam-online"})}})
-              ->status == 400);
-  }
+  // Only known steps, each once, can be chosen.
+  CHECK(set_config({{"launch.pre_steps", json::array({"reboot"})}})->status == 400);
+  CHECK(
+      set_config({{"launch.post_steps", json::array({"steam-online", "steam-online"})}})->status ==
+      400);
 }

@@ -2,10 +2,9 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
 #include <json.hpp>
-#include <sstream>
 
+#include "core/Files.h"
 #include "core/Paths.h"
 #include "runner/Exec.h"
 #include "support/LiveServer.h"
@@ -18,10 +17,7 @@ namespace fs = std::filesystem;
 namespace {
 
 std::string Read(const fs::path& file) {
-  std::ifstream in(file);
-  std::stringstream text;
-  text << in.rdbuf();
-  return text.str();
+  return files::ReadFile(file).value_or("");
 }
 
 // The folder games are installed in: on this computer, and as the prefix sees it.
@@ -148,120 +144,135 @@ VortexGame DeployVortex(const fs::path& prefix, const GamesDir& games, const std
 
 TEST_CASE("Removing Vortex from a game takes out what it deployed and puts the game's files back") {
   test::LiveServer server(test::TempDir("purge-vortex"));
-  const fs::path data_dir = server.config().File().parent_path() / "prefix";
-  fs::path prefix = data_dir;
-  bool shared = false;
-  bool outside = false;
-  SUBCASE("in the game's own prefix, all of Vortex's folder goes") {}
-  SUBCASE("in umu's layout, with the prefix in pfx/") {
-    prefix = data_dir / "pfx";
-  }
-  SUBCASE("installed in a library folder outside the prefix") {
-    outside = true;
-  }
-  SUBCASE("in a prefix another game shares, only this game's part of it") {
-    shared = true;
-  }
-  fs::create_directories(prefix / "drive_c/users/steamuser");
-  const GamesDir games =
-      outside ? Outside(prefix, data_dir.parent_path() / "library") : InPrefix(prefix);
-  const VortexGame fir = DeployVortex(prefix, games, "Fir", "fir");
-  REQUIRE(server.games().Upsert(WindowsGame("fir", "Fir", "vortex", data_dir, games)).has_value());
-  if (shared) {
-    DeployVortex(prefix, games, "Elm", "elm");
-    REQUIRE(
-        server.games().Upsert(WindowsGame("elm", "Elm", "vortex", data_dir, games)).has_value());
-  }
-  const fs::path install = fir.data.parent_path();
-  test::Touch(fir.vortex / "state.v2/LOCK");
+  const fs::path root = server.config().File().parent_path();
   auto client = server.Client();
 
-  const json summary = Summary(client, "fir", "vortex");
-  CHECK(summary["deployed"] == 4);  // a.esp, textures/b.dds, c.esm, dinput8.dll
-  CHECK(summary["restored"] == 1);
-  CHECK(summary["open"] == false);
-  CHECK(summary["bytes"].get<std::uint64_t>() > 0);
-  json paths = json::array();
-  for (const json& folder : summary["deleted"]) paths.push_back(folder["path"]);
-  if (shared) {
-    CHECK(paths ==
-          json::array({(fir.vortex / "fir").string(), (fir.vortex / "downloads/fir").string()}));
-  } else {
-    CHECK(paths == json::array({fir.vortex.string()}));
-  }
-  // Asking deletes nothing.
-  CHECK(fs::exists(fir.data / "a.esp"));
+  // Each variant is its own game and prefix on the one server.
+  struct Variant {
+    const char* id;
+    bool umu;      // the prefix is in pfx/
+    bool outside;  // installed in a library folder outside the prefix
+    bool shared;   // another game shares the prefix
+  };
+  const Variant variants[] = {
+      {"own", false, false, false},     // all of Vortex's folder goes
+      {"umu", true, false, false},      // in umu's layout, with the prefix in pfx/
+      {"library", false, true, false},  // outside the prefix
+      {"shared", false, false, true},   // only this game's part of the prefix
+  };
+  for (const Variant& variant : variants) {
+    CAPTURE(variant.id);
+    const fs::path data_dir = root / variant.id;
+    const fs::path prefix = variant.umu ? data_dir / "pfx" : data_dir;
+    const std::string id = std::string("fir-") + variant.id;
+    fs::create_directories(prefix / "drive_c/users/steamuser");
+    const GamesDir games = variant.outside ? Outside(prefix, root / "library") : InPrefix(prefix);
+    const VortexGame fir = DeployVortex(prefix, games, "Fir", "fir");
+    REQUIRE(server.games().Upsert(WindowsGame(id, "Fir", "vortex", data_dir, games)).has_value());
+    if (variant.shared) {
+      DeployVortex(prefix, games, "Elm", "elm");
+      REQUIRE(server.games()
+                  .Upsert(WindowsGame("elm-shared", "Elm", "vortex", data_dir, games))
+                  .has_value());
+    }
+    const fs::path install = fir.data.parent_path();
+    test::Touch(fir.vortex / "state.v2/LOCK");
 
-  const json job = Remove(client, "fir", "vortex");
-  REQUIRE(job["state"] == "finished");
-  CHECK_FALSE(HasOption(server, "fir", "vortex"));
-  CHECK_FALSE(fs::exists(fir.data / "a.esp"));
-  CHECK_FALSE(fs::exists(fir.data / "textures"));
-  CHECK_FALSE(fs::exists(install / "dinput8.dll"));
-  CHECK_FALSE(fs::exists(fir.data / "vortex.deployment.json"));
-  CHECK_FALSE(fs::exists(install / "vortex.deployment.dinput.json"));
-  CHECK(Read(fir.data / "c.esm") == "the game's c");
-  CHECK_FALSE(fs::exists(fir.data / "c.esm.vortex_backup"));
-  // What isn't Vortex's stays.
-  CHECK(Read(fir.data / "own.esp") == "the game's");
-  CHECK(Read(fir.data / "d.esp") == "the user's d");
-  CHECK(fs::is_symlink(install / "elsewhere.dll"));
-  CHECK(fs::exists(install / "game.exe"));
-  CHECK_FALSE(fs::exists(fir.vortex / "fir"));
-  CHECK_FALSE(fs::exists(fir.vortex / "downloads/fir"));
-  if (shared) {
-    // Elm's mods and Vortex's own settings are untouched.
-    CHECK(fs::exists(fir.vortex / "state.v2/LOCK"));
-    CHECK(fs::exists(fir.vortex / "elm/mods/ModA/a.esp"));
-    CHECK(fs::exists(fir.vortex / "downloads/elm/ModA.zip"));
-    CHECK(fs::exists(games.host / "Elm/Data/a.esp"));
-    CHECK(HasOption(server, "elm", "vortex"));
-  } else {
+    const json summary = Summary(client, id, "vortex");
+    CHECK(summary["deployed"] == 4);  // a.esp, textures/b.dds, c.esm, dinput8.dll
+    CHECK(summary["restored"] == 1);
+    CHECK(summary["open"] == false);
+    CHECK(summary["bytes"].get<std::uint64_t>() > 0);
+    json paths = json::array();
+    for (const json& folder : summary["deleted"]) paths.push_back(folder["path"]);
+    if (variant.shared) {
+      CHECK(paths ==
+            json::array({(fir.vortex / "fir").string(), (fir.vortex / "downloads/fir").string()}));
+    } else {
+      CHECK(paths == json::array({fir.vortex.string()}));
+    }
+    // Asking deletes nothing.
+    CHECK(fs::exists(fir.data / "a.esp"));
+
+    const json job = Remove(client, id, "vortex");
+    REQUIRE(job["state"] == "finished");
+    CHECK_FALSE(HasOption(server, id, "vortex"));
+    CHECK_FALSE(fs::exists(fir.data / "a.esp"));
+    CHECK_FALSE(fs::exists(fir.data / "textures"));
+    CHECK_FALSE(fs::exists(install / "dinput8.dll"));
+    CHECK_FALSE(fs::exists(fir.data / "vortex.deployment.json"));
+    CHECK_FALSE(fs::exists(install / "vortex.deployment.dinput.json"));
+    CHECK(Read(fir.data / "c.esm") == "the game's c");
+    CHECK_FALSE(fs::exists(fir.data / "c.esm.vortex_backup"));
+    // What isn't Vortex's stays.
+    CHECK(Read(fir.data / "own.esp") == "the game's");
+    CHECK(Read(fir.data / "d.esp") == "the user's d");
+    CHECK(fs::is_symlink(install / "elsewhere.dll"));
+    CHECK(fs::exists(install / "game.exe"));
+    CHECK_FALSE(fs::exists(fir.vortex / "fir"));
+    CHECK_FALSE(fs::exists(fir.vortex / "downloads/fir"));
+    if (variant.shared) {
+      // Elm's mods and Vortex's own settings are untouched.
+      CHECK(fs::exists(fir.vortex / "state.v2/LOCK"));
+      CHECK(fs::exists(fir.vortex / "elm/mods/ModA/a.esp"));
+      CHECK(fs::exists(fir.vortex / "downloads/elm/ModA.zip"));
+      CHECK(fs::exists(games.host / "Elm/Data/a.esp"));
+      CHECK(HasOption(server, "elm-shared", "vortex"));
+    } else {
+      CHECK_FALSE(fs::exists(fir.vortex));
+    }
+  }
+
+  // Deleting a game's files clears the managers' data from the kept prefix.
+  {
+    const fs::path prefix = root / "prefixes/delete-files";
+    fs::create_directories(prefix / "drive_c/users/steamuser");
+    const fs::path instances = prefix / "drive_c/users/steamuser/AppData/Local/ModOrganizer";
+    const VortexGame fir = DeployVortex(prefix, InPrefix(prefix), "Fir", "fir");
+    test::Touch(instances / "Fir/ModOrganizer.ini",
+                "[General]\ngamePath=@ByteArray(C:\\\\Games\\\\Fir)\n");
+    test::Touch(instances / "nxmhandler.ini", "[General]\nnoregister=true\n");
+    model::Game game = WindowsGame("delete-files", "Fir", "vortex", prefix, InPrefix(prefix));
+    game.launch["options"].push_back({{"id", "mo2"},
+                                      {"name", "mo2"},
+                                      {"mode", "tool"},
+                                      {"exe", "/nowhere/mo2.exe"},
+                                      {"native", false}});
+    REQUIRE(server.games().Upsert(game).has_value());
+    REQUIRE(test::AwaitJob(client,
+                           client.Delete("/v1/games/delete-files?delete_files=true"))["state"] ==
+            "finished");
+    CHECK_FALSE(server.games().Find("delete-files").has_value());
+    CHECK_FALSE(fs::exists(fir.data.parent_path()));
     CHECK_FALSE(fs::exists(fir.vortex));
+    CHECK_FALSE(fs::exists(instances));
+    CHECK(fs::exists(prefix / "drive_c/users/steamuser"));
+  }
+
+  // Deleting the prefix takes the deployment out of the kept game folder.
+  {
+    const fs::path prefix = root / "prefixes/delete-prefix";
+    fs::create_directories(prefix / "drive_c/users/steamuser");
+    const GamesDir games = Outside(prefix, root / "library-kept");
+    const VortexGame fir = DeployVortex(prefix, games, "Fir", "fir");
+    REQUIRE(server.games()
+                .Upsert(WindowsGame("delete-prefix", "Fir", "vortex", prefix, games))
+                .has_value());
+    REQUIRE(test::AwaitJob(client,
+                           client.Delete("/v1/games/delete-prefix?delete_prefix=true"))["state"] ==
+            "finished");
+    CHECK_FALSE(fs::exists(prefix));
+    const fs::path install = fir.data.parent_path();
+    CHECK_FALSE(fs::exists(fir.data / "a.esp"));
+    CHECK_FALSE(fs::is_symlink(install / "dinput8.dll"));
+    CHECK_FALSE(fs::exists(fir.data / "vortex.deployment.json"));
+    CHECK(Read(fir.data / "c.esm") == "the game's c");
+    CHECK(Read(fir.data / "own.esp") == "the game's");
+    CHECK(fs::exists(install / "game.exe"));
   }
 }
 
-TEST_CASE("Removing Vortex refuses while it's open for the game, and deletes nothing") {
-  if (!test::Has(test::SystemdUserSession(), "systemd user session")) return;
-  test::LiveServer server(test::TempDir("purge-vortex-open"));
-  const fs::path dir = server.config().File().parent_path();
-  const fs::path prefix = dir / "prefix";
-  fs::create_directories(prefix / "drive_c/users/steamuser");
-  const VortexGame fir = DeployVortex(prefix, InPrefix(prefix), "Fir", "fir");
-  model::Game game = WindowsGame("fir", "Fir", "vortex", prefix, InPrefix(prefix));
-  // Stands in for Vortex: a native tool that stays open.
-  test::Touch(dir / "vortex.sh", "#!/bin/sh\nexec sleep 300\n", /*executable=*/true);
-  game.launch["options"][0]["exe"] = (dir / "vortex.sh").string();
-  game.launch["options"][0]["native"] = true;
-  REQUIRE(server.games().Upsert(game).has_value());
-  auto client = server.Client();
-  const auto opened =
-      client.Post("/v1/games/fir/launch", R"({"option": "vortex"})", "application/json");
-  REQUIRE(opened != nullptr);
-  REQUIRE(json::parse(opened->body)["status"] == "opened");
-
-  CHECK(Summary(client, "fir", "vortex")["open"] == true);
-  const auto refused = client.Delete("/v1/games/fir/mod-managers/vortex");
-  REQUIRE(refused != nullptr);
-  CHECK(refused->status == 409);
-  const json error = json::parse(refused->body)["error"];
-  CHECK(error["code"] == "mod_manager_open");
-  CHECK_FALSE(error["hint"].get<std::string>().empty());
-  CHECK(fs::exists(fir.data / "a.esp"));
-  CHECK(fs::exists(fir.vortex));
-  CHECK(HasOption(server, "fir", "vortex"));
-  // Nor does removing its source.
-  const auto source = client.Post("/v1/sources/vortex/remove", "{}", "application/json");
-  REQUIRE(source != nullptr);
-  CHECK(source->status == 409);
-  CHECK(json::parse(source->body)["error"]["code"] == "mod_manager_open");
-  CHECK(fs::exists(fir.data / "a.esp"));
-
-  client.Post("/v1/games/fir/stop");
-  CHECK(test::WaitUntil([&] { return server.services().supervisor.Tools("fir").empty(); }));
-}
-
-TEST_CASE("Removing Vortex as a source purges it from every game it was added to") {
+TEST_CASE("Removing Vortex while it's open deletes nothing, and as a source purges every game") {
   test::LiveServer server(test::TempDir("purge-vortex-source"));
   const fs::path dir = server.config().File().parent_path();
   test::EnvVar config_home("XDG_CONFIG_HOME", (dir / "xdg").c_str());
@@ -279,6 +290,39 @@ TEST_CASE("Removing Vortex as a source purges it from every game it was added to
                 .has_value());
   }
   auto client = server.Client();
+
+  if (test::Has(test::SystemdUserSession(), "systemd user session")) {
+    // Stands in for Vortex: a native tool that stays open.
+    model::Game game = *server.games().Find("fir");
+    test::Touch(dir / "vortex.sh", "#!/bin/sh\nexec sleep 300\n", /*executable=*/true);
+    game.launch["options"][0]["exe"] = (dir / "vortex.sh").string();
+    game.launch["options"][0]["native"] = true;
+    REQUIRE(server.games().Upsert(game).has_value());
+    const auto opened =
+        client.Post("/v1/games/fir/launch", R"({"option": "vortex"})", "application/json");
+    REQUIRE(opened != nullptr);
+    REQUIRE(json::parse(opened->body)["status"] == "opened");
+
+    CHECK(Summary(client, "fir", "vortex")["open"] == true);
+    const auto refused = client.Delete("/v1/games/fir/mod-managers/vortex");
+    REQUIRE(refused != nullptr);
+    CHECK(refused->status == 409);
+    const json error = json::parse(refused->body)["error"];
+    CHECK(error["code"] == "mod_manager_open");
+    CHECK_FALSE(error["hint"].get<std::string>().empty());
+    CHECK(fs::exists(deployed[0].data / "a.esp"));
+    CHECK(fs::exists(deployed[0].vortex));
+    CHECK(HasOption(server, "fir", "vortex"));
+    // Nor does removing its source.
+    const auto source = client.Post("/v1/sources/vortex/remove", "{}", "application/json");
+    REQUIRE(source != nullptr);
+    CHECK(source->status == 409);
+    CHECK(json::parse(source->body)["error"]["code"] == "mod_manager_open");
+    CHECK(fs::exists(deployed[0].data / "a.esp"));
+
+    client.Post("/v1/games/fir/stop");
+    CHECK(test::WaitUntil([&] { return server.services().supervisor.Tools("fir").empty(); }));
+  }
 
   const auto plan = client.Get("/v1/sources/vortex/removal");
   REQUIRE(plan != nullptr);
@@ -306,204 +350,164 @@ TEST_CASE("Removing Vortex as a source purges it from every game it was added to
   CHECK_FALSE(HasOption(server, "elm", "vortex"));
 }
 
-TEST_CASE("Removing Mod Organizer 2 from a game deletes that game's instance only") {
+TEST_CASE("Mod Organizer 2 is added to a game's own instance and removed from it, registry too") {
   test::LiveServer server(test::TempDir("purge-mo2"));
   const fs::path dir = server.config().File().parent_path();
   // Mira's copy of MO2 lives under the config folder.
   test::EnvVar config_home("XDG_CONFIG_HOME", (dir / "xdg").c_str());
-  const fs::path prefix = dir / "prefix";
-  const fs::path instances = prefix / "drive_c/users/steamuser/AppData/Local/ModOrganizer";
-  test::Touch(instances / "Fir/ModOrganizer.ini",
-              "[General]\r\ngameName=Fir\r\ngamePath=@ByteArray(C:\\\\Games\\\\Fir)\r\n");
-  test::Touch(instances / "Fir/mods/ModA/a.esp", "mod a");
-  test::Touch(instances / "Fir/downloads/ModA.zip", "zip");
-  test::Touch(instances / "Elm/ModOrganizer.ini",
-              "[General]\ngamePath=@ByteArray(C:\\\\Games\\\\Elm)\n");
-  test::Touch(instances / "Elm/mods/ModB/b.esp", "mod b");
-  bool portable = false;
-  SUBCASE("in its own instance folder") {}
-  SUBCASE("with a portable instance in Mira's copy") {
-    portable = true;
-    const fs::path own = dir / "xdg/mira/tools/mo2";
-    test::Touch(own / "ModOrganizer.exe");
-    test::Touch(own / "portable.txt");
-    test::Touch(own / "ModOrganizer.ini", "[General]\ngamePath=@ByteArray(C:\\\\Games\\\\Fir)\n");
-    test::Touch(own / "mods/ModC/c.esp", "mod c");
-  }
-  REQUIRE(server.games()
-              .Upsert(WindowsGame("fir", "Fir", "mo2", prefix, InPrefix(prefix)))
-              .has_value());
-  auto client = server.Client();
-
-  const json summary = Summary(client, "fir", "mo2");
-  CHECK(summary["deployed"] == 0);
-  CHECK(summary["deleted"][0]["path"] == (instances / "Fir").string());
-  CHECK(summary["deleted"].size() == (portable ? 3 : 1));  // with the portable ini and mods
-
-  REQUIRE(Remove(client, "fir", "mo2")["state"] == "finished");
-  CHECK_FALSE(HasOption(server, "fir", "mo2"));
-  CHECK_FALSE(fs::exists(instances / "Fir"));
-  CHECK(fs::exists(instances / "Elm/mods/ModB/b.esp"));
-  CHECK(fs::exists(prefix / "drive_c/Games/Fir/game.exe"));
-  if (portable) {
-    const fs::path own = dir / "xdg/mira/tools/mo2";
-    CHECK_FALSE(fs::exists(own / "mods"));
-    CHECK_FALSE(fs::exists(own / "ModOrganizer.ini"));
-    CHECK(fs::exists(own / "ModOrganizer.exe"));
-  }
-}
-
-TEST_CASE(
-    "Removing a mod manager takes its link handler and settings out of the prefix's registry") {
-  test::LiveServer server(test::TempDir("purge-registry"));
-  const fs::path prefix = server.config().File().parent_path() / "prefix";
-  fs::create_directories(prefix / "drive_c/users/steamuser");
-  std::string handler = R"(\"Z:\\home\\me\\.config\\mira\\tools\\mo2\\nxmhandler.exe\" \"%1\")";
-  bool shared = false;
-  SUBCASE("in a prefix of its own") {}
-  SUBCASE("keeping a link handler that opens another program") {
-    handler = R"(\"C:\\Program Files\\Black Tree Gaming Ltd\\Vortex\\Vortex.exe\" -d \"%1\")";
-  }
-  SUBCASE("keeping everything while another game in the prefix has it") {
-    shared = true;
-  }
-  const std::string other = "[Software\\\\Wine\\\\Fonts] 1791954400\n#time=1dc0\n\"A\"=\"b\"\n";
-  test::Touch(
-      prefix / "user.reg",
-      "WINE REGISTRY Version 2\n;; All keys relative to \\\\User\n\n#arch=win64\n\n" + other +
-          "\n[Software\\\\Classes\\\\NXM] 1791954498\n#time=1dc0\n@=\"URL:NXM Protocol\"\n"
-          "\"URL Protocol\"=\"\"\n\n"
-          "[Software\\\\Classes\\\\nxm\\\\shell\\\\open\\\\command] 1791954498\n#time=1dc0\n"
-          "@=\"" +
-          handler +
-          "\"\n\n[Software\\\\Mod Organizer Team\\\\Mod Organizer] 1791954500\n"
-          "#time=1dc0\n\"CurrentInstance\"=\"\"\n\n" +
-          other);
-  REQUIRE(server.games()
-              .Upsert(WindowsGame("fir", "Fir", "mo2", prefix, InPrefix(prefix)))
-              .has_value());
-  if (shared) {
-    REQUIRE(server.games()
-                .Upsert(WindowsGame("elm", "Elm", "mo2", prefix, InPrefix(prefix)))
-                .has_value());
-  }
-  auto client = server.Client();
-  REQUIRE(Remove(client, "fir", "mo2")["state"] == "finished");
-
-  const std::string reg = Read(prefix / "user.reg");
-  const bool ours = handler.contains("mira");
-  CHECK(reg.contains("\\\\nxm\\\\shell") == (shared || !ours));
-  CHECK(reg.contains("URL:NXM Protocol") == (shared || !ours));
-  CHECK(reg.contains("Mod Organizer Team") == shared);
-  // Other keys and the file's header stay as they were.
-  CHECK(reg.starts_with("WINE REGISTRY Version 2\n"));
-  CHECK(reg.contains("\n\n" + other + "\n"));
-  CHECK(reg.ends_with(other));
-}
-
-TEST_CASE("Deleting a game's files or prefix purges its mod managers from the part that stays") {
-  test::LiveServer server(test::TempDir("purge-delete"));
-  const fs::path dir = server.config().File().parent_path();
-  const fs::path prefix = dir / "prefixes/fir";
-  fs::create_directories(prefix / "drive_c/users/steamuser");
-  const fs::path instances = prefix / "drive_c/users/steamuser/AppData/Local/ModOrganizer";
-  auto client = server.Client();
-
-  SUBCASE("deleting the files clears the managers' data from the kept prefix") {
-    const VortexGame fir = DeployVortex(prefix, InPrefix(prefix), "Fir", "fir");
-    test::Touch(instances / "Fir/ModOrganizer.ini",
-                "[General]\ngamePath=@ByteArray(C:\\\\Games\\\\Fir)\n");
-    test::Touch(instances / "nxmhandler.ini", "[General]\nnoregister=true\n");
-    model::Game game = WindowsGame("fir", "Fir", "vortex", prefix, InPrefix(prefix));
-    game.launch["options"].push_back({{"id", "mo2"},
-                                      {"name", "mo2"},
-                                      {"mode", "tool"},
-                                      {"exe", "/nowhere/mo2.exe"},
-                                      {"native", false}});
-    REQUIRE(server.games().Upsert(game).has_value());
-    REQUIRE(test::AwaitJob(client, client.Delete("/v1/games/fir?delete_files=true"))["state"] ==
-            "finished");
-    CHECK_FALSE(server.games().Find("fir").has_value());
-    CHECK_FALSE(fs::exists(fir.data.parent_path()));
-    CHECK_FALSE(fs::exists(fir.vortex));
-    CHECK_FALSE(fs::exists(instances));
-    CHECK(fs::exists(prefix / "drive_c/users/steamuser"));
-  }
-  SUBCASE("deleting the prefix takes the deployment out of the kept game folder") {
-    const GamesDir games = Outside(prefix, dir / "library");
-    const VortexGame fir = DeployVortex(prefix, games, "Fir", "fir");
-    REQUIRE(server.games().Upsert(WindowsGame("fir", "Fir", "vortex", prefix, games)).has_value());
-    REQUIRE(test::AwaitJob(client, client.Delete("/v1/games/fir?delete_prefix=true"))["state"] ==
-            "finished");
-    CHECK_FALSE(fs::exists(prefix));
-    const fs::path install = fir.data.parent_path();
-    CHECK_FALSE(fs::exists(fir.data / "a.esp"));
-    CHECK_FALSE(fs::is_symlink(install / "dinput8.dll"));
-    CHECK_FALSE(fs::exists(fir.data / "vortex.deployment.json"));
-    CHECK(Read(fir.data / "c.esm") == "the game's c");
-    CHECK(Read(fir.data / "own.esp") == "the game's");
-    CHECK(fs::exists(install / "game.exe"));
-  }
-}
-
-TEST_CASE("Adding Mod Organizer 2 to a game opens the game's own instance, made if it has none") {
-  test::LiveServer server(test::TempDir("add-mo2"));
-  const fs::path dir = server.config().File().parent_path();
-  test::EnvVar config_home("XDG_CONFIG_HOME", (dir / "xdg").c_str());
-  test::Touch(dir / "xdg/mira/tools/mo2/ModOrganizer.exe");
+  const fs::path own = dir / "xdg/mira/tools/mo2";
+  test::Touch(own / "ModOrganizer.exe");
   // The tricks MO2 needs run through a stand-in winetricks against a stand-in Wine.
   const fs::path wine = dir / "runners/wine/wine-9.0-amd64/bin/wine";
   test::Touch(wine, "#!/bin/sh\n", /*executable=*/true);
   test::Touch(wine.parent_path() / "wineserver", "", /*executable=*/true);
   test::Touch(dir / "bin/winetricks", "#!/bin/sh\nexit 0\n", /*executable=*/true);
   const test::PathPrepend path(dir / "bin");
-
-  const fs::path prefix = dir / "prefix";
-  fs::create_directories(prefix / "drive_c/users/steamuser");
-  const fs::path instances = prefix / "drive_c/users/steamuser/AppData/Local/ModOrganizer";
-  // Fir is in a library folder outside the prefix, with a comma in its folder's name.
-  const GamesDir library = Outside(prefix, dir / "library");
-  model::Game fir = WindowsGame("fir", "Fir, the Game", "none", prefix, library);
-  // Elm already has an instance MO2 made, and another game's instance is named Elm.
-  model::Game elm = WindowsGame("elm", "Elm", "none", prefix, InPrefix(prefix));
-  test::Touch(instances / "Mine/ModOrganizer.ini",
-              "[General]\ngameName=Elm\ngamePath=@ByteArray(C:\\\\Games\\\\Elm)\n");
-  test::Touch(instances / "Elm/ModOrganizer.ini",
-              "[General]\ngamePath=@ByteArray(C:\\\\Games\\\\Other)\n");
-  model::Game oak = WindowsGame("oak", "Elm", "none", prefix, InPrefix(prefix));
-  oak.install_path = (prefix / "drive_c/Games/Oak").string();
-  test::Touch(fs::path(oak.install_path) / "game.exe");
-  for (model::Game* game : {&fir, &elm, &oak}) {
-    game->runner_ref = "wine:wine-9.0-amd64";
-    game->launch = json::object();
-    REQUIRE(server.games().Upsert(*game).has_value());
-  }
   auto client = server.Client();
-  const auto add = [&](const std::string& id) {
-    const json job = test::AwaitJob(client, client.Post("/v1/games/" + id + "/mod-managers/mo2"));
-    REQUIRE(job["state"] == "finished");
-    for (const json& option : job["result"]["launch"]["options"])
-      if (option["id"] == "mo2") return option["args"].get<std::string>();
-    FAIL("no mo2 option");
-    return std::string();
+
+  // Adding: Fir is in a library folder outside the prefix, with a comma in its folder's name.
+  {
+    const fs::path prefix = dir / "prefix-add";
+    fs::create_directories(prefix / "drive_c/users/steamuser");
+    const fs::path instances = prefix / "drive_c/users/steamuser/AppData/Local/ModOrganizer";
+    const GamesDir library = Outside(prefix, dir / "library");
+    model::Game fir = WindowsGame("fir", "Fir, the Game", "none", prefix, library);
+    // Elm already has an instance MO2 made, and another game's instance is named Elm.
+    model::Game elm = WindowsGame("elm", "Elm", "none", prefix, InPrefix(prefix));
+    test::Touch(instances / "Mine/ModOrganizer.ini",
+                "[General]\ngameName=Elm\ngamePath=@ByteArray(C:\\\\Games\\\\Elm)\n");
+    test::Touch(instances / "Elm/ModOrganizer.ini",
+                "[General]\ngamePath=@ByteArray(C:\\\\Games\\\\Other)\n");
+    model::Game oak = WindowsGame("oak", "Elm", "none", prefix, InPrefix(prefix));
+    oak.install_path = (prefix / "drive_c/Games/Oak").string();
+    test::Touch(fs::path(oak.install_path) / "game.exe");
+    for (model::Game* game : {&fir, &elm, &oak}) {
+      game->runner_ref = "wine:wine-9.0-amd64";
+      game->launch = json::object();
+      REQUIRE(server.games().Upsert(*game).has_value());
+    }
+    const auto add = [&](const std::string& id) {
+      const json job = test::AwaitJob(client, client.Post("/v1/games/" + id + "/mod-managers/mo2"));
+      REQUIRE(job["state"] == "finished");
+      for (const json& option : job["result"]["launch"]["options"])
+        if (option["id"] == "mo2") return option["args"].get<std::string>();
+      FAIL("no mo2 option");
+      return std::string();
+    };
+
+    CHECK(add("fir") == "-i \"Fir, the Game\"");
+    // As MO2's QSettings reads it: quoted, so the comma doesn't split it, with backslashes doubled.
+    std::string windows = "Z:" + library.host.string() + "/Fir, the Game";
+    std::ranges::replace(windows, '/', '\\');
+    std::string escaped;
+    for (const char c : windows) escaped += c == '\\' ? std::string("\\\\") : std::string(1, c);
+    CHECK(Read(instances / "Fir, the Game/ModOrganizer.ini") ==
+          "[General]\ngamePath=\"" + escaped + "\"\n");
+    // Added again, it keeps the same instance; and removing it finds it.
+    CHECK(add("fir") == "-i \"Fir, the Game\"");
+    CHECK(Summary(client, "fir", "mo2")["deleted"] ==
+          json::array({{{"path", (instances / "Fir, the Game").string()},
+                        {"bytes", fs::file_size(instances / "Fir, the Game/ModOrganizer.ini")}}}));
+
+    CHECK(add("elm") == "-i \"Mine\"");
+    CHECK(add("oak") == "-i \"Elm (oak)\"");
+    CHECK(Read(instances / "Elm/ModOrganizer.ini").ends_with("Other)\n"));
+    CHECK(paths::ListDir(instances).size() == 4);
+  }
+
+  // Removing deletes that game's instance only.
+  {
+    const fs::path prefix = dir / "prefix-remove";
+    const fs::path instances = prefix / "drive_c/users/steamuser/AppData/Local/ModOrganizer";
+    test::Touch(instances / "Fir/ModOrganizer.ini",
+                "[General]\r\ngameName=Fir\r\ngamePath=@ByteArray(C:\\\\Games\\\\Fir)\r\n");
+    test::Touch(instances / "Fir/mods/ModA/a.esp", "mod a");
+    test::Touch(instances / "Fir/downloads/ModA.zip", "zip");
+    test::Touch(instances / "Elm/ModOrganizer.ini",
+                "[General]\ngamePath=@ByteArray(C:\\\\Games\\\\Elm)\n");
+    test::Touch(instances / "Elm/mods/ModB/b.esp", "mod b");
+    REQUIRE(server.games()
+                .Upsert(WindowsGame("fir-remove", "Fir", "mo2", prefix, InPrefix(prefix)))
+                .has_value());
+
+    const json summary = Summary(client, "fir-remove", "mo2");
+    CHECK(summary["deployed"] == 0);
+    CHECK(summary["deleted"][0]["path"] == (instances / "Fir").string());
+    CHECK(summary["deleted"].size() == 1);
+
+    REQUIRE(Remove(client, "fir-remove", "mo2")["state"] == "finished");
+    CHECK_FALSE(HasOption(server, "fir-remove", "mo2"));
+    CHECK_FALSE(fs::exists(instances / "Fir"));
+    CHECK(fs::exists(instances / "Elm/mods/ModB/b.esp"));
+    CHECK(fs::exists(prefix / "drive_c/Games/Fir/game.exe"));
+  }
+
+  // Removing takes its link handler and settings out of the prefix's registry.
+  const std::string other = "[Software\\\\Wine\\\\Fonts] 1791954400\n#time=1dc0\n\"A\"=\"b\"\n";
+  const std::string ours = R"(\"Z:\\home\\me\\.config\\mira\\tools\\mo2\\nxmhandler.exe\" \"%1\")";
+  const std::string foreign =
+      R"(\"C:\\Program Files\\Black Tree Gaming Ltd\\Vortex\\Vortex.exe\" -d \"%1\")";
+  struct Registry {
+    const char* id;
+    const std::string& handler;
+    bool shared;  // another game in the prefix has it
   };
+  for (const Registry& variant : {Registry{"own", ours, false}, Registry{"foreign", foreign, false},
+                                  Registry{"shared", ours, true}}) {
+    CAPTURE(variant.id);
+    const fs::path prefix = dir / (std::string("prefix-reg-") + variant.id);
+    fs::create_directories(prefix / "drive_c/users/steamuser");
+    test::Touch(
+        prefix / "user.reg",
+        "WINE REGISTRY Version 2\n;; All keys relative to \\\\User\n\n#arch=win64\n\n" + other +
+            "\n[Software\\\\Classes\\\\NXM] 1791954498\n#time=1dc0\n@=\"URL:NXM Protocol\"\n"
+            "\"URL Protocol\"=\"\"\n\n"
+            "[Software\\\\Classes\\\\nxm\\\\shell\\\\open\\\\command] 1791954498\n#time=1dc0\n"
+            "@=\"" +
+            variant.handler +
+            "\"\n\n[Software\\\\Mod Organizer Team\\\\Mod Organizer] 1791954500\n"
+            "#time=1dc0\n\"CurrentInstance\"=\"\"\n\n" +
+            other);
+    const std::string id = std::string("fir-reg-") + variant.id;
+    REQUIRE(
+        server.games().Upsert(WindowsGame(id, "Fir", "mo2", prefix, InPrefix(prefix))).has_value());
+    if (variant.shared) {
+      REQUIRE(server.games()
+                  .Upsert(WindowsGame("elm-reg", "Elm", "mo2", prefix, InPrefix(prefix)))
+                  .has_value());
+    }
+    REQUIRE(Remove(client, id, "mo2")["state"] == "finished");
 
-  CHECK(add("fir") == "-i \"Fir, the Game\"");
-  // As MO2's QSettings reads it: quoted, so the comma doesn't split it, with backslashes doubled.
-  std::string windows = "Z:" + library.host.string() + "/Fir, the Game";
-  std::ranges::replace(windows, '/', '\\');
-  std::string escaped;
-  for (const char c : windows) escaped += c == '\\' ? std::string("\\\\") : std::string(1, c);
-  CHECK(Read(instances / "Fir, the Game/ModOrganizer.ini") ==
-        "[General]\ngamePath=\"" + escaped + "\"\n");
-  // Added again, it keeps the same instance; and removing it finds it.
-  CHECK(add("fir") == "-i \"Fir, the Game\"");
-  CHECK(Summary(client, "fir", "mo2")["deleted"] ==
-        json::array({{{"path", (instances / "Fir, the Game").string()},
-                      {"bytes", fs::file_size(instances / "Fir, the Game/ModOrganizer.ini")}}}));
+    const std::string reg = Read(prefix / "user.reg");
+    const bool mira_handler = &variant.handler == &ours;
+    CHECK(reg.contains("\\\\nxm\\\\shell") == (variant.shared || !mira_handler));
+    CHECK(reg.contains("URL:NXM Protocol") == (variant.shared || !mira_handler));
+    CHECK(reg.contains("Mod Organizer Team") == variant.shared);
+    // Other keys and the file's header stay as they were.
+    CHECK(reg.starts_with("WINE REGISTRY Version 2\n"));
+    CHECK(reg.contains("\n\n" + other + "\n"));
+    CHECK(reg.ends_with(other));
+  }
 
-  CHECK(add("elm") == "-i \"Mine\"");
-  CHECK(add("oak") == "-i \"Elm (oak)\"");
-  CHECK(Read(instances / "Elm/ModOrganizer.ini").ends_with("Other)\n"));
-  CHECK(paths::ListDir(instances).size() == 4);
+  // A portable instance in Mira's copy goes with it.
+  {
+    const fs::path prefix = dir / "prefix-portable";
+    const fs::path instances = prefix / "drive_c/users/steamuser/AppData/Local/ModOrganizer";
+    test::Touch(instances / "Fir/ModOrganizer.ini",
+                "[General]\r\ngameName=Fir\r\ngamePath=@ByteArray(C:\\\\Games\\\\Fir)\r\n");
+    test::Touch(own / "portable.txt");
+    test::Touch(own / "ModOrganizer.ini", "[General]\ngamePath=@ByteArray(C:\\\\Games\\\\Fir)\n");
+    test::Touch(own / "mods/ModC/c.esp", "mod c");
+    REQUIRE(server.games()
+                .Upsert(WindowsGame("fir-portable", "Fir", "mo2", prefix, InPrefix(prefix)))
+                .has_value());
+    const json summary = Summary(client, "fir-portable", "mo2");
+    CHECK(summary["deleted"][0]["path"] == (instances / "Fir").string());
+    CHECK(summary["deleted"].size() == 3);  // with the portable ini and mods
+    REQUIRE(Remove(client, "fir-portable", "mo2")["state"] == "finished");
+    CHECK_FALSE(fs::exists(instances / "Fir"));
+    CHECK_FALSE(fs::exists(own / "mods"));
+    CHECK_FALSE(fs::exists(own / "ModOrganizer.ini"));
+    CHECK(fs::exists(own / "ModOrganizer.exe"));
+  }
 }

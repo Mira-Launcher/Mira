@@ -19,6 +19,7 @@
 
 #include "core/Log.h"
 #include "core/Strings.h"
+#include "core/Timing.h"
 #include "proc/Cgroup.h"
 #include "proc/ExitReason.h"
 #include "proc/ProcessIndex.h"
@@ -253,7 +254,7 @@ ProcessSupervisor::~ProcessSupervisor() {
 bool ProcessSupervisor::PollWaitStopping() {
   std::unique_lock lock(stop_mutex_);
   const auto stopped = [this] { return stopping_.load(std::memory_order_relaxed); };
-  return stop_wake_.wait_for(lock, kPollInterval, stopped);
+  return stop_wake_.wait_for(lock, core::Waited(kPollInterval), stopped);
 }
 
 // A record still unfinished once its mira-run is gone (killed with the game) has only its start;

@@ -3,6 +3,7 @@
 #include <thread>
 
 #include "core/Password.h"
+#include "core/Timing.h"
 
 namespace mira::api {
 namespace {
@@ -36,7 +37,7 @@ Result<void> HiddenLock::SetPassword(const std::string& current, const std::stri
     hash = hash_;
   }
   if (!hash.empty() && !password::Matches(current, hash)) {
-    std::this_thread::sleep_for(kWrongPasswordPause);
+    std::this_thread::sleep_for(core::Waited(kWrongPasswordPause));
     return WrongPassword();
   }
   std::string next_hash;
@@ -61,7 +62,7 @@ Result<void> HiddenLock::Unlock(const std::string& password) {
   }
   if (hash.empty()) return {};
   if (!password::Matches(password, hash)) {
-    std::this_thread::sleep_for(kWrongPasswordPause);
+    std::this_thread::sleep_for(core::Waited(kWrongPasswordPause));
     return WrongPassword();
   }
   std::lock_guard lock(mutex_);

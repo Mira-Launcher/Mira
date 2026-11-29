@@ -63,62 +63,43 @@ struct Fixture {
 
 }  // namespace
 
-TEST_CASE("DetectHumbleCli honours the humble.humble_cli_bin override") {
-  Fixture fixture("humble-detect");
-  fixture.UseFakeHumbleCli(true);
-
-  const runner::ToolStatus status = humble::DetectHumbleCli(fixture.config);
-  CHECK(status.installed);
-  CHECK(status.source == "override");
-}
-
-TEST_CASE(
-    "Status reports unauthenticated when humble-cli has no session key yet, and a rejected key "
-    "keeps the old one") {
-  Fixture fixture("humble-status-unauth");
+TEST_CASE("humble-cli is detected, signed in, and its bundles listed from CSV") {
+  Fixture fixture("humble");
   fixture.UseFakeHumbleCli(false);
 
-  const runner::AuthStatus status = humble::Status(fixture.config);
+  // No session key yet; a rejected key keeps the old one.
+  runner::AuthStatus status = humble::Status(fixture.config);
   REQUIRE(status.tool.installed);
   CHECK_FALSE(status.authenticated);
+  {
+    const test::EnvVar home("HOME", fixture.dir.c_str());
+    std::ofstream(fixture.dir / ".humble-cli-key") << "old-key";
+    CHECK_FALSE(humble::Login(fixture.config, "new-key"));
+    CHECK(files::ReadFile(fixture.dir / ".humble-cli-key") == "old-key");
+  }
 
-  const test::EnvVar home("HOME", fixture.dir.c_str());
-  std::ofstream(fixture.dir / ".humble-cli-key") << "old-key";
-  CHECK_FALSE(humble::Login(fixture.config, "new-key"));
-  CHECK(files::ReadFile(fixture.dir / ".humble-cli-key") == "old-key");
-}
-
-TEST_CASE("Status reports authenticated once a session key works") {
-  Fixture fixture("humble-status-auth");
   fixture.UseFakeHumbleCli(true);
-
-  const runner::AuthStatus status = humble::Status(fixture.config);
+  const runner::ToolStatus tool = humble::DetectHumbleCli(fixture.config);
+  CHECK(tool.installed);
+  CHECK(tool.source == "override");
+  status = humble::Status(fixture.config);
   REQUIRE(status.tool.installed);
   CHECK(status.authenticated);
-}
 
-TEST_CASE("ListBundles parses real CSV output, claimed case-insensitively") {
-  Fixture fixture("humble-list");
-  fixture.UseFakeHumbleCli(true);
-
-  const Result<std::vector<humble::BundleSummary>> bundles = humble::ListBundles(fixture.config);
+  // Real CSV output, claimed case-insensitively.
+  Result<std::vector<humble::BundleSummary>> bundles = humble::ListBundles(fixture.config);
   REQUIRE(bundles);
   REQUIRE(bundles->size() == 2);
-
   CHECK((*bundles)[0].key == "abc123def456");
   CHECK((*bundles)[0].name == "Indie Bundle 42");
   CHECK((*bundles)[0].claimed);
-
   CHECK((*bundles)[1].key == "xyz789");
   CHECK((*bundles)[1].name == "RPG Maker Bundle");
   CHECK_FALSE((*bundles)[1].claimed);
-}
 
-TEST_CASE("ListBundles handles a quoted name containing a comma") {
-  Fixture fixture("humble-list-comma");
+  // A quoted name containing a comma.
   fixture.UseFakeHumbleCli(true, "k1,\\\"Foo, Bar Edition\\\",Yes\\n");
-
-  const Result<std::vector<humble::BundleSummary>> bundles = humble::ListBundles(fixture.config);
+  bundles = humble::ListBundles(fixture.config);
   REQUIRE(bundles);
   REQUIRE(bundles->size() == 1);
   CHECK((*bundles)[0].name == "Foo, Bar Edition");

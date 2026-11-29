@@ -12,6 +12,7 @@
 #include <future>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "core/Command.h"
@@ -65,26 +66,17 @@ TEST_CASE("cgroup::WaitEmpty on a group that stays populated sleeps instead of s
   timespec before{}, after{};
   ::clock_gettime(CLOCK_THREAD_CPUTIME_ID, &before);
   const auto started = std::chrono::steady_clock::now();
-  CHECK_FALSE(proc::cgroup::WaitEmpty(*group, std::chrono::milliseconds(1500)));
-  CHECK(std::chrono::steady_clock::now() - started >= std::chrono::seconds(1));
+  CHECK_FALSE(proc::cgroup::WaitEmpty(*group, std::chrono::milliseconds(400)));
+  CHECK(std::chrono::steady_clock::now() - started >= std::chrono::milliseconds(350));
   ::clock_gettime(CLOCK_THREAD_CPUTIME_ID, &after);
   const double cpu_s =
       static_cast<double>(after.tv_sec - before.tv_sec) + (after.tv_nsec - before.tv_nsec) / 1e9;
   CHECK(cpu_s < 0.1);
 }
 
-TEST_CASE("mira-run keeps its session open while the game's background child runs") {
-  const fs::path state = TempDir("cgroup-session-state");
-  const auto cmd = MiraRun(state, {}, "sleep 2 & exit 0");
-  if (!cmd) return;
-  auto ran = runner::RunAndWait(*cmd);
-  REQUIRE(ran.has_value());
-  const auto sessions = proc::UncountedSessions(state / "mira.db");
-  REQUIRE(sessions.size() == 1);
-  CHECK(sessions[0].duration_seconds >= 2);
-}
-
-TEST_CASE("mira-run keeps GameMode on for a process the game hands off to, until it exits") {
+TEST_CASE(
+    "mira-run keeps GameMode on and its session open for a process the game hands off to, until it "
+    "exits") {
   const fs::path state = TempDir("cgroup-gamemode");
   // Stands in for gdbus, keeping GameMode's registered pids in a file.
   const fs::path clients = state / "clients";
@@ -111,13 +103,18 @@ echo "(0,)"
                            std::format("(while [ -e '{}' ]; do sleep 0.1; done) & echo $! > '{}'",
                                        running.string(), successor.string()));
   if (!cmd) return;
+  const auto started = std::chrono::steady_clock::now();
   auto ran = std::async(std::launch::async, [&] { return runner::RunAndWait(*cmd); });
 
   CHECK(test::WaitUntil([&] {
     const auto pid = Lines(successor);
     return !pid.empty() && std::ranges::contains(Lines(clients), pid.front());
   }));
+  std::this_thread::sleep_until(started + std::chrono::milliseconds(1100));
   fs::remove(running);
   REQUIRE(ran.get().has_value());
   CHECK(Lines(clients).empty());
+  const auto sessions = proc::UncountedSessions(state / "mira.db");
+  REQUIRE(sessions.size() == 1);
+  CHECK(sessions[0].duration_seconds >= 1);
 }

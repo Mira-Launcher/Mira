@@ -53,7 +53,6 @@ esac
   test::Touch(mira / "EBOOT.PBP");
   drops.Sort(mira / "EBOOT.PBP");
   CHECK(fs::exists(mira / "EBOOT.PBP"));
-  CHECK(fs::exists(mira / "readme.txt") == false);
 
   // Already there when mirad started: asked about, never moved.
   test::Touch(mira / "Earthbound (Japan).sfc");

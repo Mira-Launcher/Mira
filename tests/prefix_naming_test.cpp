@@ -11,199 +11,169 @@
 using namespace mira;
 using test::TempDir;
 namespace fs = std::filesystem;
+using nlohmann::json;
 
-namespace {
-
-fs::path TempConfigFile(const char* name) {
-  const fs::path dir = test::TestsRoot();
-  fs::create_directories(dir);
-  const fs::path file = dir / name;
-  fs::remove(file);
-  return file;
-}
-
-}  // namespace
-
-TEST_CASE("PrefixDir names by slugified game name by default") {
-  config::Config config(TempConfigFile("prefix-naming-default.toml"));
-  config.Load();
-  test::Isolate(config);
-  REQUIRE(config.Set("prefix_root", TempDir("prefix-naming-root").string()).has_value());
-
+TEST_CASE("PrefixDir names prefixes by game name, avoids collisions, and follows the disk") {
+  test::TestEnv env("prefix-naming");
+  config::Config& config = env.config;
+  const auto root_at = [&](const fs::path& root) {
+    REQUIRE(config.Set("prefix_root", root.string()).has_value());
+    return root;
+  };
   model::Game game;
   game.id = "gog-1207660413";
   game.name = "Celeste";
+
+  // Slugified game name by default; a real directory in the way adds a numeric suffix.
+  const fs::path root = root_at(env.dir / "slug");
   CHECK(library::PrefixDir(config, game).filename() == "celeste");
-}
-
-TEST_CASE("PrefixDir uses the raw id when prefix_naming is \"id\"") {
-  config::Config config(TempConfigFile("prefix-naming-id.toml"));
-  config.Load();
-  test::Isolate(config);
-  const fs::path root = TempDir("prefix-naming-id-root");
-  REQUIRE(config.Set("prefix_root", root.string()).has_value());
-  REQUIRE(config.Set("prefix_naming", "id").has_value());
-
-  model::Game game;
-  game.id = "gog-1207660413";
-  game.name = "Celeste";
-  CHECK(library::PrefixDir(config, game) == root / "gog-1207660413");
-}
-
-TEST_CASE("PrefixDir appends a numeric suffix on a real directory collision") {
-  config::Config config(TempConfigFile("prefix-naming-collision.toml"));
-  config.Load();
-  test::Isolate(config);
-  const fs::path root = TempDir("prefix-naming-collision-root");
-  REQUIRE(config.Set("prefix_root", root.string()).has_value());
   fs::create_directories(root / "celeste");
-
-  model::Game game;
-  game.id = "gog-1207660413";
-  game.name = "Celeste";
   CHECK(library::PrefixDir(config, game).filename() == "celeste-2");
-}
 
-TEST_CASE("PrefixDir skips a folder another game already owns even though it isn't created yet") {
-  config::Config config(TempConfigFile("prefix-naming-owned.toml"));
-  config.Load();
-  test::Isolate(config);
-  const fs::path root = TempDir("prefix-naming-owned-root");
-  REQUIRE(config.Set("prefix_root", root.string()).has_value());
-  store::GameStore games(root / "mira.db");
-  games.Load();
+  // A folder another game already owns is skipped though nothing is on disk, but a game's own
+  // isn't a collision.
+  const fs::path owned_root = root_at(env.dir / "owned");
   model::Game first;
   first.id = "a";
   first.name = "Celeste";
-  first.data_dir = (root / "celeste").string();  // not provisioned: nothing on disk
-  REQUIRE(games.Upsert(first).has_value());
-
+  first.data_dir = (owned_root / "celeste").string();
+  REQUIRE(env.games.Upsert(first).has_value());
   model::Game second;
   second.id = "b";
   second.name = "Celeste";
-  CHECK(library::PrefixDir(config, games, second).filename() == "celeste-2");
-  CHECK(library::PrefixDir(config, games, first).filename() ==
-        "celeste");  // its own, not a collision
+  CHECK(library::PrefixDir(config, env.games, second).filename() == "celeste-2");
+  CHECK(library::PrefixDir(config, env.games, first).filename() == "celeste");
+
+  // A name with no letters or digits still gets a folder of its own.
+  const fs::path empty_root = root_at(env.dir / "empty");
+  model::Game symbols;
+  symbols.id = "itch-42";
+  symbols.name = "!!!";
+  const fs::path symbols_prefix = library::PrefixDir(config, symbols);
+  CHECK(symbols_prefix.parent_path() == empty_root);
+  CHECK_FALSE(symbols_prefix.filename().empty());
+
+  // A library folder outside a Mira folder keeps its prefixes in the default prefix root.
+  const fs::path home = env.dir / "home";
+  const fs::path prefix_root = root_at(home / "Mira" / "prefixes");
+  REQUIRE(config.Set("other_folders", json::array({(home / "Games").string()})).has_value());
+  game.id = "celeste";
+  game.install_path = (home / "Games" / "Celeste").string();
+  CHECK(library::PrefixDir(config, game) == prefix_root / "celeste");
+
+  // Another disk's Mira folder takes the game that is on it; a library folder there that isn't
+  // inside it still does; with no Mira folder each game keeps its prefix in its own folder.
+  if (const auto other_disk = test::OtherDiskDir("prefix-naming-disk");
+      test::Has(other_disk.has_value(), "a second disk")) {
+    const fs::path mira = *other_disk / "Mira";
+    fs::create_directories(mira / "Games" / "Celeste");
+    REQUIRE(config.Set("mira_folders", json::array({mira.string()})).has_value());
+    game.install_path = (home / "Games" / "Celeste").string();
+    CHECK(library::PrefixDir(config, game).parent_path() == prefix_root);
+    game.install_path = (mira / "Games" / "Celeste").string();
+    CHECK(library::PrefixDir(config, game) == mira / "prefixes" / "celeste");
+
+    const fs::path outside = *other_disk / "outside";
+    fs::create_directories(outside / "Games" / "Celeste");
+    REQUIRE(config.Set("other_folders", json::array({(outside / "Games").string()})).has_value());
+    game.install_path = (outside / "Games" / "Celeste").string();
+    CHECK(library::PrefixDir(config, game) == mira / "prefixes" / "celeste");
+
+    const fs::path drive = *other_disk / "drive";
+    fs::create_directories(drive / "Games" / "Celeste");
+    REQUIRE(config.Set("mira_folders", json::array()).has_value());
+    REQUIRE(config.Set("other_folders", json::array({(drive / "Games").string()})).has_value());
+    game.install_path = (drive / "Games" / "Celeste").string();
+    CHECK(library::PrefixDir(config, game) == drive / "Games" / "Celeste" / "prefix");
+  }
+
+  // The raw id when prefix_naming is "id".
+  const fs::path id_root = root_at(env.dir / "id");
+  REQUIRE(config.Set("prefix_naming", "id").has_value());
+  game.id = "gog-1207660413";
+  game.install_path.clear();
+  CHECK(library::PrefixDir(config, game) == id_root / "gog-1207660413");
 }
 
-TEST_CASE("A name with no letters or digits still gets a prefix folder of its own") {
-  config::Config config(TempConfigFile("prefix-naming-empty.toml"));
-  config.Load();
-  test::Isolate(config);
-  const fs::path root = TempDir("prefix-naming-empty-root");
-  REQUIRE(config.Set("prefix_root", root.string()).has_value());
+TEST_CASE("Relocate leaves a prefix where it belongs, and only moves what was asked") {
+  test::TestEnv env("relocate-keeps-prefix");
+  config::Config& config = env.config;
+  const fs::path prefixes = env.dir / "prefixes";
+  REQUIRE(config.Set("prefix_root", prefixes.string()).has_value());
 
-  model::Game game;
-  game.id = "itch-42";
-  game.name = "!!!";
-  const fs::path prefix = library::PrefixDir(config, game);
-  CHECK(prefix.parent_path() == root);
-  CHECK_FALSE(prefix.filename().empty());
-}
-
-TEST_CASE("Relocate leaves a prefix already at its named directory in place") {
-  config::Config config(TempConfigFile("prefix-naming-relocate.toml"));
-  config.Load();
-  test::Isolate(config);
-  const fs::path root = TempDir("prefix-naming-relocate-root");
-  REQUIRE(config.Set("prefix_root", root.string()).has_value());
-  fs::create_directories(root / "celeste" / "drive_c");
-
+  // Already at its named directory.
+  fs::create_directories(prefixes / "celeste" / "drive_c");
   model::Game game;
   game.id = "gog-1207660413";
   game.name = "Celeste";
-  game.data_dir = (root / "celeste").string();
-  const auto relocated = library::Relocate(config, game);
+  game.data_dir = (prefixes / "celeste").string();
+  auto relocated = library::Relocate(config, game);
   REQUIRE(relocated.has_value());
   CHECK(relocated->data_dir == game.data_dir);
-  CHECK(fs::is_directory(root / "celeste" / "drive_c"));
-}
+  CHECK(fs::is_directory(prefixes / "celeste" / "drive_c"));
 
-TEST_CASE(
-    "Relocate with only an install target moves the files and leaves the prefix where it is") {
-  config::Config config(TempConfigFile("relocate-only-given.toml"));
-  config.Load();
-  test::Isolate(config);
-  const fs::path library = TempDir("relocate-only-given-lib");
-  const fs::path elsewhere = TempDir("relocate-only-given-elsewhere");
-  REQUIRE(config.Set("other_folders", nlohmann::json::array({library.string()})).has_value());
-  REQUIRE(config.Set("prefix_root", TempDir("relocate-only-given-prefixes").string()).has_value());
+  // With only an install target, the files move and the prefix stays.
+  const fs::path library = env.dir / "library";
+  const fs::path elsewhere = env.dir / "elsewhere";
+  REQUIRE(config.Set("other_folders", json::array({library.string()})).has_value());
   fs::create_directories(library / "old" / "Celeste");
   fs::create_directories(elsewhere / "pfx" / "drive_c");
-
-  model::Game game;
-  game.id = "celeste";
-  game.name = "Celeste";
-  game.install_path = (library / "old" / "Celeste").string();
-  game.data_dir = (elsewhere / "pfx").string();  // outside prefix_root
+  model::Game moved;
+  moved.id = "celeste";
+  moved.name = "Celeste";
+  moved.install_path = (library / "old" / "Celeste").string();
+  moved.data_dir = (elsewhere / "pfx").string();  // outside prefix_root
   library::RelocateRequest request;
   request.install_path = library / "new" / "Celeste";
   request.only_given = true;
-  const auto relocated = library::Relocate(config, game, request);
+  relocated = library::Relocate(config, moved, request);
   REQUIRE(relocated.has_value());
   CHECK(relocated->install_path == (library / "new" / "Celeste").string());
   CHECK(fs::is_directory(library / "new" / "Celeste"));
-  CHECK(relocated->data_dir == game.data_dir);
+  CHECK(relocated->data_dir == moved.data_dir);
   CHECK(fs::is_directory(elsewhere / "pfx" / "drive_c"));
-}
 
-TEST_CASE("Relocate leaves a store launcher's shared prefix where it is") {
-  config::Config config(TempConfigFile("relocate-shared.toml"));
-  config.Load();
-  test::Isolate(config);
-  const fs::path prefixes = TempDir("relocate-shared-prefixes");
-  REQUIRE(config.Set("prefix_root", prefixes.string()).has_value());
+  // A store launcher's shared prefix stays.
   fs::create_directories(prefixes / "microsoft-365" / "drive_c");
-
   model::Game word;
   word.id = "office-word";
   word.name = "Word";
   word.source = "office";
   word.source_ref = "word";
   word.data_dir = (prefixes / "microsoft-365").string();
-  const auto relocated = library::Relocate(config, word);
+  relocated = library::Relocate(config, word);
   REQUIRE(relocated.has_value());
   CHECK(relocated->data_dir == word.data_dir);
   CHECK(fs::is_directory(prefixes / "microsoft-365" / "drive_c"));
+  library::RelocateRequest to_word;
+  to_word.data_dir = prefixes / "word";
+  CHECK_FALSE(library::Relocate(config, word, to_word).has_value());
 
-  library::RelocateRequest request;
-  request.data_dir = prefixes / "word";
-  CHECK_FALSE(library::Relocate(config, word, request).has_value());
-}
-
-TEST_CASE("Relocate leaves Steam's compatdata prefix where Steam keeps it") {
-  config::Config config(TempConfigFile("relocate-steam.toml"));
-  config.Load();
-  test::Isolate(config);
-  const fs::path prefixes = TempDir("relocate-steam-prefixes");
-  const fs::path compatdata = TempDir("relocate-steam-compatdata");
-  REQUIRE(config.Set("prefix_root", prefixes.string()).has_value());
+  // So does Steam's compatdata prefix.
+  const fs::path compatdata = env.dir / "compatdata";
   fs::create_directories(compatdata / "1533420" / "pfx");
-
-  model::Game game;
-  game.id = "steam-1533420";
-  game.name = "Neon White";
-  game.source = "steam";
-  game.runner_ref = "steam:1533420";
-  game.data_dir = (compatdata / "1533420").string();
-  const auto relocated = library::Relocate(config, game);
+  model::Game steam;
+  steam.id = "steam-1533420";
+  steam.name = "Neon White";
+  steam.source = "steam";
+  steam.runner_ref = "steam:1533420";
+  steam.data_dir = (compatdata / "1533420").string();
+  relocated = library::Relocate(config, steam);
   REQUIRE(relocated.has_value());
-  CHECK(relocated->data_dir == game.data_dir);
+  CHECK(relocated->data_dir == steam.data_dir);
   CHECK(fs::is_directory(compatdata / "1533420" / "pfx"));
+  library::RelocateRequest to_steam;
+  to_steam.data_dir = prefixes / "neon-white";
+  CHECK_FALSE(library::Relocate(config, steam, to_steam).has_value());
 
-  library::RelocateRequest request;
-  request.data_dir = prefixes / "neon-white";
-  CHECK_FALSE(library::Relocate(config, game, request).has_value());
-}
-
-TEST_CASE("NeedsProvisioning retries a failed store game") {
-  model::Game game;
-  game.runner_ref = "proton:GE-Proton9-20";
-  game.data_dir = "/prefixes/celeste";
-  game.status = model::GameStatus::Ready;
-  CHECK_FALSE(library::NeedsProvisioning(game));
-  game.status = model::GameStatus::NotSetUp;
-  CHECK(library::NeedsProvisioning(game));
+  // A failed store game is provisioned again.
+  model::Game store_game;
+  store_game.runner_ref = "proton:GE-Proton9-20";
+  store_game.data_dir = "/prefixes/celeste";
+  store_game.status = model::GameStatus::Ready;
+  CHECK_FALSE(library::NeedsProvisioning(store_game));
+  store_game.status = model::GameStatus::NotSetUp;
+  CHECK(library::NeedsProvisioning(store_game));
   CHECK(library::NeedsProvisioning(std::nullopt));
 }
 
@@ -216,7 +186,7 @@ struct RelocateEnv {
   fs::path outside = env.dir / "lutris-games";
 
   RelocateEnv() {
-    REQUIRE(env.config.Set("other_folders", nlohmann::json::array({library.string()})).has_value());
+    REQUIRE(env.config.Set("other_folders", json::array({library.string()})).has_value());
   }
 
   model::Game LutrisGame(const std::string& id, const std::string& name, const fs::path& install,
@@ -232,30 +202,34 @@ struct RelocateEnv {
     game.data_dir = prefix.string();
     return game;
   }
+
+  Result<model::Game> Relocate(const model::Game& game, const std::vector<model::Game>& all) {
+    return library::Relocate(env.config, game, {}, all);
+  }
 };
 
 }  // namespace
 
-TEST_CASE("Relocate moves a Lutris game's files as well as its prefix") {
+TEST_CASE("Relocate moves a Lutris game into the library, with its prefix and its neighbours") {
   RelocateEnv setup;
-  const model::Game game =
-      setup.LutrisGame("blue-prince", "Blue Prince", setup.outside / "blue-prince",
-                       setup.outside / "prefixes" / "blue-prince");
-  const auto relocated = library::Relocate(setup.env.config, game, {}, std::vector{game});
+  const auto in_setup = [&](const char* scenario) { return setup.outside / scenario; };
+
+  // The files as well as the prefix.
+  const model::Game blue = setup.LutrisGame("blue-prince", "Blue Prince", in_setup("blue") / "game",
+                                            in_setup("blue") / "prefix");
+  auto relocated = setup.Relocate(blue, {blue});
   REQUIRE(relocated.has_value());
   CHECK(paths::IsWithin(relocated->install_path, {setup.library}));
   CHECK(fs::exists(fs::path(relocated->install_path) / "Game.exe"));
   CHECK(paths::IsWithin(relocated->data_dir, {setup.prefixes}));
   CHECK(fs::is_directory(fs::path(relocated->data_dir) / "drive_c"));
-  CHECK_FALSE(fs::exists(game.install_path));
-}
+  CHECK_FALSE(fs::exists(blue.install_path));
 
-TEST_CASE("Relocate moves a prefix that holds the game as one folder") {
-  RelocateEnv setup;
-  const fs::path prefix = setup.outside / "nine-sols";
-  const model::Game game = setup.LutrisGame("nine-sols", "Nine Sols",
+  // A prefix that holds the game as one folder.
+  const fs::path prefix = in_setup("nine-sols");
+  const model::Game nine = setup.LutrisGame("nine-sols", "Nine Sols",
                                             prefix / "drive_c" / "Games" / "Nine Sols", prefix);
-  const auto relocated = library::Relocate(setup.env.config, game, {}, std::vector{game});
+  relocated = setup.Relocate(nine, {nine});
   REQUIRE(relocated.has_value());
   REQUIRE(paths::IsWithin(relocated->data_dir, {setup.prefixes}));
   CHECK(relocated->install_path ==
@@ -263,85 +237,74 @@ TEST_CASE("Relocate moves a prefix that holds the game as one folder") {
   CHECK(fs::exists(fs::path(relocated->install_path) / "Game.exe"));
   CHECK_FALSE(fs::exists(prefix));
 
-  SUBCASE("and the same when the install folder is the prefix itself") {
-    const fs::path combined = setup.outside / "cuphead";
-    const model::Game cuphead = setup.LutrisGame("cuphead", "Cuphead", combined, combined);
-    // Lutris links the Wine user to Proton's by an absolute path; a link elsewhere is the user's.
-    const fs::path users = combined / "drive_c/users";
-    fs::create_directories(users / "steamuser");
-    fs::create_directory_symlink(users / "steamuser", users / "emondri");
-    fs::create_directory_symlink(setup.outside, users / "elsewhere");
-    const auto moved = library::Relocate(setup.env.config, cuphead, {}, std::vector{cuphead});
-    REQUIRE(moved.has_value());
-    CHECK(moved->install_path == moved->data_dir);
-    CHECK(fs::exists(fs::path(moved->install_path) / "Game.exe"));
-    const fs::path moved_users = fs::path(moved->data_dir) / "drive_c/users";
-    CHECK(fs::read_symlink(moved_users / "emondri") == moved_users / "steamuser");
-    CHECK(fs::read_symlink(moved_users / "elsewhere") == setup.outside);
-  }
-}
+  // The same when the install folder is the prefix itself. Lutris links the Wine user to Proton's
+  // by an absolute path; a link elsewhere is the user's.
+  const fs::path combined = in_setup("cuphead");
+  const model::Game cuphead = setup.LutrisGame("cuphead", "Cuphead", combined, combined);
+  const fs::path users = combined / "drive_c/users";
+  fs::create_directories(users / "steamuser");
+  fs::create_directory_symlink(users / "steamuser", users / "emondri");
+  fs::create_directory_symlink(setup.outside, users / "elsewhere");
+  relocated = setup.Relocate(cuphead, {cuphead});
+  REQUIRE(relocated.has_value());
+  CHECK(relocated->install_path == relocated->data_dir);
+  CHECK(fs::exists(fs::path(relocated->install_path) / "Game.exe"));
+  const fs::path moved_users = fs::path(relocated->data_dir) / "drive_c/users";
+  CHECK(fs::read_symlink(moved_users / "emondri") == moved_users / "steamuser");
+  CHECK(fs::read_symlink(moved_users / "elsewhere") == setup.outside);
 
-TEST_CASE("Relocate refuses to move an install folder that holds other games") {
-  RelocateEnv setup;
-  const fs::path shared = setup.outside / "Installed-Games";
-  model::Game loose = setup.LutrisGame("osu", "osu!", shared, setup.outside / "unused");
+  // An install folder that holds other games isn't moved.
+  const fs::path shared = in_setup("shared") / "Installed-Games";
+  model::Game loose = setup.LutrisGame("osu", "osu!", shared, in_setup("shared") / "unused");
   loose.data_dir.clear();
   const model::Game neighbour =
       setup.LutrisGame("jump-king", "Jump King", shared / "jump-king", shared / "jump-king");
-  const auto relocated =
-      library::Relocate(setup.env.config, loose, {}, std::vector{loose, neighbour});
+  relocated = setup.Relocate(loose, {loose, neighbour});
   REQUIRE_FALSE(relocated.has_value());
   CHECK(relocated.error().code == "shared_folder");
   CHECK(fs::exists(shared / "Game.exe"));
   CHECK(fs::exists(shared / "jump-king" / "Game.exe"));
 
-  SUBCASE("and a program the game only runs stays where it is, without an error") {
-    test::Touch(setup.outside / "Applications" / "Eden.AppImage", "appimage", /*executable=*/true);
-    test::Touch(shared / "Xenoblade.xci", "rom");
-    loose.exe_path = (setup.outside / "Applications" / "Eden.AppImage").string();
-    loose.args = "-f -g '" + (shared / "Xenoblade.xci").string() + "'";
-    const auto kept = library::Relocate(setup.env.config, loose, {}, std::vector{loose, neighbour});
-    REQUIRE(kept.has_value());
-    CHECK(kept->install_path == loose.install_path);
-    CHECK(fs::exists(setup.outside / "Applications" / "Eden.AppImage"));
-  }
+  // A program the game only runs stays where it is, without an error.
+  const fs::path eden = setup.outside / "Applications" / "Eden.AppImage";
+  test::Touch(eden, "appimage", /*executable=*/true);
+  test::Touch(shared / "Xenoblade.xci", "rom");
+  model::Game runs_eden = loose;
+  runs_eden.exe_path = eden.string();
+  runs_eden.args = "-f -g '" + (shared / "Xenoblade.xci").string() + "'";
+  const auto kept = setup.Relocate(runs_eden, {runs_eden, neighbour});
+  REQUIRE(kept.has_value());
+  CHECK(kept->install_path == loose.install_path);
+  CHECK(fs::exists(eden));
 
-  SUBCASE("but an AppImage leaves it on its own, into a folder of its own") {
-    test::Touch(shared / "osu.AppImage", "appimage", /*executable=*/true);
-    loose.exe_path = "osu.AppImage";
-    const auto moved =
-        library::Relocate(setup.env.config, loose, {}, std::vector{loose, neighbour});
-    REQUIRE(moved.has_value());
-    CHECK(paths::IsWithin(moved->install_path, {setup.library}));
-    CHECK(fs::exists(fs::path(moved->install_path) / "osu.AppImage"));
-    CHECK_FALSE(fs::exists(shared / "osu.AppImage"));
-    CHECK(fs::exists(shared / "jump-king" / "Game.exe"));
-  }
-}
+  // But an AppImage leaves it on its own, into a folder of its own.
+  test::Touch(shared / "osu.AppImage", "appimage", /*executable=*/true);
+  loose.exe_path = "osu.AppImage";
+  relocated = setup.Relocate(loose, {loose, neighbour});
+  REQUIRE(relocated.has_value());
+  CHECK(paths::IsWithin(relocated->install_path, {setup.library}));
+  CHECK(fs::exists(fs::path(relocated->install_path) / "osu.AppImage"));
+  CHECK_FALSE(fs::exists(shared / "osu.AppImage"));
+  CHECK(fs::exists(shared / "jump-king" / "Game.exe"));
 
-TEST_CASE("Relocate moves an AppImage game as the file alone, even from a folder of other files") {
-  RelocateEnv setup;
-  const fs::path folder = setup.outside / "Installed-Games";
+  // An AppImage game moves as the file alone, even from a folder of other files.
+  const fs::path folder = in_setup("appimages") / "Installed-Games";
   test::Touch(folder / "osu.AppImage", "appimage", /*executable=*/true);
   test::Touch(folder / "Switch-Games" / "game.xci", "rom");  // no game Mira knows, but not osu!'s
   model::Game osu;
-  osu.id = "osu";
+  osu.id = "osu-2";
   osu.name = "osu!";
   osu.source = "lutris";
   osu.install_path = folder.string();
   osu.exe_path = "osu.AppImage";
-
-  const auto moved = library::Relocate(setup.env.config, osu, {}, std::vector{osu});
-  REQUIRE(moved.has_value());
-  CHECK(paths::IsWithin(moved->install_path, {setup.library}));
-  CHECK(fs::exists(fs::path(moved->install_path) / "osu.AppImage"));
+  relocated = setup.Relocate(osu, {osu});
+  REQUIRE(relocated.has_value());
+  CHECK(paths::IsWithin(relocated->install_path, {setup.library}));
+  CHECK(fs::exists(fs::path(relocated->install_path) / "osu.AppImage"));
   CHECK_FALSE(fs::exists(folder / "osu.AppImage"));
   CHECK(fs::exists(folder / "Switch-Games" / "game.xci"));
-}
 
-TEST_CASE("Relocate leaves a program outside the game's folder alone and keeps pointing at it") {
-  RelocateEnv setup;
-  test::Touch(setup.outside / "Applications" / "Eden.AppImage", "appimage", /*executable=*/true);
+  // A program outside the game's folder is left alone and still pointed at.
   test::Touch(setup.outside / "Games" / "Xenoblade.xci", "rom");
   model::Game xenoblade;
   xenoblade.id = "xenoblade";
@@ -349,68 +312,9 @@ TEST_CASE("Relocate leaves a program outside the game's folder alone and keeps p
   xenoblade.install_path = (setup.outside / "Games").string();
   xenoblade.exe_path = "../Applications/Eden.AppImage";  // picked relative to the game's folder
   xenoblade.args = "-g '" + (setup.outside / "Games" / "Xenoblade.xci").string() + "'";
-
-  const auto kept = library::Relocate(setup.env.config, xenoblade, {}, std::vector{xenoblade});
-  REQUIRE(kept.has_value());
-  CHECK(kept->install_path == xenoblade.install_path);
-  CHECK(kept->exe_path == (setup.outside / "Applications" / "Eden.AppImage").string());
-  CHECK(fs::exists(setup.outside / "Applications" / "Eden.AppImage"));
-}
-
-TEST_CASE("PrefixDir puts a game on another disk in that disk's Mira folder") {
-  const auto other_disk = test::OtherDiskDir("prefix-naming-disk");
-  if (!other_disk) return;
-  config::Config config(TempConfigFile("prefix-naming-disk.toml"));
-  config.Load();
-  test::Isolate(config);
-  const fs::path prefix_root = TempDir("prefix-naming-home");
-  const fs::path mira = *other_disk / "Mira";
-  fs::create_directories(mira / "Games" / "Celeste");
-  REQUIRE(config.Set("prefix_root", prefix_root.string()).has_value());
-  REQUIRE(config.Set("mira_folders", nlohmann::json::array({mira.string()})).has_value());
-
-  model::Game game;
-  game.id = "celeste";
-  game.name = "Celeste";
-  CHECK(library::PrefixDir(config, game).parent_path() == prefix_root);
-  game.install_path = (mira / "Games" / "Celeste").string();
-  CHECK(library::PrefixDir(config, game) == mira / "prefixes" / "celeste");
-
-  // With no Mira folder there, each game keeps its prefix in its own folder; nothing is shared.
-  const fs::path drive = *other_disk / "drive";
-  fs::create_directories(drive / "Games" / "Celeste");
-  REQUIRE(config.Set("mira_folders", nlohmann::json::array()).has_value());
-  REQUIRE(
-      config.Set("other_folders", nlohmann::json::array({(drive / "Games").string()})).has_value());
-  game.install_path = (drive / "Games" / "Celeste").string();
-  CHECK(library::PrefixDir(config, game) == drive / "Games" / "Celeste" / "prefix");
-}
-
-TEST_CASE("PrefixDir puts a library folder outside a Mira folder in its disk's prefixes") {
-  config::Config config(TempConfigFile("prefix-naming-library.toml"));
-  config.Load();
-  test::Isolate(config);
-  const fs::path home = TempDir("prefix-naming-library");
-  const fs::path prefix_root = home / "Mira" / "prefixes";
-  REQUIRE(config.Set("prefix_root", prefix_root.string()).has_value());
-  REQUIRE(
-      config.Set("other_folders", nlohmann::json::array({(home / "Games").string()})).has_value());
-  model::Game game;
-  game.id = "celeste";
-  game.name = "Celeste";
-  game.install_path = (home / "Games" / "Celeste").string();
-  CHECK(library::PrefixDir(config, game) == prefix_root / "celeste");
-
-  // On another disk, that disk's Mira folder's, though the library folder isn't inside it.
-  const auto drive_dir = test::OtherDiskDir("prefix-naming-outside");
-  if (!drive_dir) return;
-  const fs::path& drive = *drive_dir;
-  fs::create_directories(drive / "Mira");
-  fs::create_directories(drive / "Games" / "Celeste");
-  REQUIRE(
-      config.Set("mira_folders", nlohmann::json::array({(drive / "Mira").string()})).has_value());
-  REQUIRE(
-      config.Set("other_folders", nlohmann::json::array({(drive / "Games").string()})).has_value());
-  game.install_path = (drive / "Games" / "Celeste").string();
-  CHECK(library::PrefixDir(config, game) == drive / "Mira" / "prefixes" / "celeste");
+  relocated = setup.Relocate(xenoblade, {xenoblade});
+  REQUIRE(relocated.has_value());
+  CHECK(relocated->install_path == xenoblade.install_path);
+  CHECK(relocated->exe_path == eden.string());
+  CHECK(fs::exists(eden));
 }

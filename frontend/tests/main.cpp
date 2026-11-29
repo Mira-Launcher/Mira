@@ -8,5 +8,6 @@ int main(int argc, char** argv) {
   // style; the runner has none, so tests see Qt's stock ones here too.
   ::unsetenv("QT_QPA_PLATFORMTHEME");
   ::unsetenv("QT_STYLE_OVERRIDE");
+  ::setenv("MIRA_FAST_WAITS", "1", 1);
   return doctest::Context(argc, argv).run();
 }

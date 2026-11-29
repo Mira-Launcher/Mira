@@ -35,79 +35,71 @@ model::Game MakeGame(const std::string& id, const std::string& name) {
 }
 }  // namespace
 
-TEST_CASE("NextId disambiguates collisions so ids stay readable") {
-  store::GameStore store(TempFile("games-ids.db"));
-  store.Load();
-  CHECK(store.NextId("Celeste") == "celeste");
-  REQUIRE(store.Upsert(MakeGame("celeste", "Celeste")).has_value());
-  CHECK(store.NextId("Celeste") == "celeste-2");
-}
-
-TEST_CASE("games round-trip through the database, including nested fields") {
-  const fs::path file = TempFile("games-roundtrip.db");
+TEST_CASE("games are added, saved with their nested fields, updated under lock and reloaded") {
+  const fs::path file = TempFile("games-crud.db");
   store::GameStore store(file);
   store.Load();
+  {  // NextId disambiguates collisions so ids stay readable
+    CHECK(store.NextId("Celeste") == "celeste");
+    REQUIRE(store.Upsert(MakeGame("celeste", "Celeste")).has_value());
+    CHECK(store.NextId("Celeste") == "celeste-2");
+  }
+  {  // games round-trip through the database, including nested fields
 
-  model::Game game = MakeGame("celeste", "Celeste");
-  game.candidates.push_back({"Celeste.exe", model::Platform::Windows, 4.5, true});
-  game.env["FOO"] = "bar";
-  game.overrides["scan.max_depth"] = 8;
-  game.library_link = "/games/RPG/Celeste";
-  game.folder_tag = "RPG";
-  REQUIRE(store.Upsert(game).has_value());
+    model::Game game = MakeGame("hollow", "Hollow Knight");
+    game.candidates.push_back({"Celeste.exe", model::Platform::Windows, 4.5, true});
+    game.env["FOO"] = "bar";
+    game.overrides["scan.max_depth"] = 8;
+    game.library_link = "/games/RPG/Hollow";
+    game.folder_tag = "RPG";
+    REQUIRE(store.Upsert(game).has_value());
 
-  store::GameStore reloaded(file);
-  reloaded.Load();
-  auto found = reloaded.Find("celeste");
-  REQUIRE(found.has_value());
-  CHECK(found->name == "Celeste");
-  CHECK(found->candidates.size() == 1);
-  CHECK(found->candidates[0].chosen);
-  CHECK(found->env.at("FOO") == "bar");
-  CHECK(found->overrides.value("scan.max_depth", 0) == 8);
-  CHECK(found->library_link == "/games/RPG/Celeste");
-  CHECK(found->folder_tag == "RPG");
-}
+    store::GameStore reloaded(file);
+    reloaded.Load();
+    auto found = reloaded.Find("hollow");
+    REQUIRE(found.has_value());
+    CHECK(found->name == "Hollow Knight");
+    CHECK(found->candidates.size() == 1);
+    CHECK(found->candidates[0].chosen);
+    CHECK(found->env.at("FOO") == "bar");
+    CHECK(found->overrides.value("scan.max_depth", 0) == 8);
+    CHECK(found->library_link == "/games/RPG/Hollow");
+    CHECK(found->folder_tag == "RPG");
+  }
+  {  // Update mutates under lock and reports the saved result
+    REQUIRE(store.Upsert(MakeGame("balatro", "Balatro")).has_value());
 
-TEST_CASE("Update mutates under lock and reports the saved result") {
-  store::GameStore store(TempFile("games-update.db"));
-  store.Load();
-  REQUIRE(store.Upsert(MakeGame("celeste", "Celeste")).has_value());
+    auto result = store.Update("balatro", [](model::Game& game) {
+      game.reviewed = true;
+      game.play_seconds += 60;
+    });
+    REQUIRE(result.has_value());
+    CHECK(result->reviewed);
+    CHECK(result->play_seconds == 60);
 
-  auto result = store.Update("celeste", [](model::Game& game) {
-    game.reviewed = true;
-    game.play_seconds += 60;
-  });
-  REQUIRE(result.has_value());
-  CHECK(result->reviewed);
-  CHECK(result->play_seconds == 60);
+    auto missing = store.Update("no-such-id", [](model::Game&) {});
+    CHECK_FALSE(missing.has_value());
+  }
+  {  // UpdateMany saves every changed game and skips unknown or unchanged ones
+    REQUIRE(store.Upsert(MakeGame("celeste", "Celeste")).has_value());
+    REQUIRE(store.Upsert(MakeGame("hades", "Hades")).has_value());
+    REQUIRE(store.Upsert(MakeGame("tunic", "Tunic")).has_value());
 
-  auto missing = store.Update("no-such-id", [](model::Game&) {});
-  CHECK_FALSE(missing.has_value());
-}
+    auto result = store.UpdateMany({"celeste", "hades", "no-such-id"}, [](model::Game& game) {
+      if (game.id == "hades") return false;
+      game.tags.push_back("hidden");
+      return true;
+    });
+    REQUIRE(result.has_value());
+    REQUIRE(result->size() == 1);
+    CHECK(result->front().id == "celeste");
 
-TEST_CASE("UpdateMany saves every changed game and skips unknown or unchanged ones") {
-  const auto file = TempFile("games-update-many.db");
-  store::GameStore store(file);
-  store.Load();
-  REQUIRE(store.Upsert(MakeGame("celeste", "Celeste")).has_value());
-  REQUIRE(store.Upsert(MakeGame("hades", "Hades")).has_value());
-  REQUIRE(store.Upsert(MakeGame("tunic", "Tunic")).has_value());
-
-  auto result = store.UpdateMany({"celeste", "hades", "no-such-id"}, [](model::Game& game) {
-    if (game.id == "hades") return false;
-    game.tags.push_back("hidden");
-    return true;
-  });
-  REQUIRE(result.has_value());
-  REQUIRE(result->size() == 1);
-  CHECK(result->front().id == "celeste");
-
-  store::GameStore reloaded(file);
-  reloaded.Load();
-  CHECK(reloaded.Find("celeste")->tags == std::vector<std::string>{"hidden"});
-  CHECK(reloaded.Find("hades")->tags.empty());
-  CHECK(reloaded.Find("tunic")->tags.empty());
+    store::GameStore reloaded(file);
+    reloaded.Load();
+    CHECK(reloaded.Find("celeste")->tags == std::vector<std::string>{"hidden"});
+    CHECK(reloaded.Find("hades")->tags.empty());
+    CHECK(reloaded.Find("tunic")->tags.empty());
+  }
 }
 
 TEST_CASE("hidden store titles survive a reload, and only store games leave one behind") {
@@ -247,15 +239,27 @@ void Rewind(const fs::path& file, int version) {
 
 }  // namespace
 
-TEST_CASE("an older library's broken and needs_install games become not set up, others stay") {
-  const fs::path file = TempFile("games-setup.db");
+TEST_CASE("an older library is brought up to date: not-set-up statuses, tag casing, candidates") {
+  const fs::path file = TempFile("games-older.db");
   {
     store::GameStore store(file);
     store.Load();
     for (const char* id : {"bad", "waiting", "fine", "gone"})
       REQUIRE(store.Upsert(MakeGame(id, id)).has_value());
+    model::Game tagged = MakeGame("celeste", "Celeste");
+    tagged.tags = {"rpg", "Rpg", "open world", "eSports", "favorite"};
+    REQUIRE(store.Upsert(tagged).has_value());
+    model::Game sure = MakeGame("sure", "Sure");
+    sure.exe_path = "Celeste.exe";
+    sure.reviewed = true;
+    sure.candidates = {{.rel_path = "Celeste.exe", .chosen = true}, {.rel_path = "Setup.exe"}};
+    REQUIRE(store.Upsert(sure).has_value());
+    model::Game unsure = MakeGame("hades", "Hades");
+    unsure.exe_path = "Hades.exe";
+    unsure.candidates = {{.rel_path = "Hades.exe", .chosen = true}, {.rel_path = "Setup.exe"}};
+    REQUIRE(store.Upsert(unsure).has_value());
   }
-  Rewind(file, 11);
+  Rewind(file, 6);  // from before the oldest step
   {
     store::Database db;
     REQUIRE(db.Open(file).has_value());
@@ -269,44 +273,14 @@ TEST_CASE("an older library's broken and needs_install games become not set up, 
   CHECK(model::WaitsFor(*store.Find("waiting"), model::SetupStep::Install));
   CHECK(store.Find("fine")->status == model::GameStatus::Ready);
   CHECK(store.Find("gone")->status == model::GameStatus::Missing);
-}
 
-TEST_CASE("an older library's tags are cased as Steam's, merging tags that only differed in case") {
-  const fs::path file = TempFile("games-tag-case.db");
-  {
-    store::GameStore store(file);
-    store.Load();
-    model::Game game = MakeGame("celeste", "Celeste");
-    game.tags = {"rpg", "Rpg", "open world", "eSports", "favorite"};
-    REQUIRE(store.Upsert(game).has_value());
-  }
-  Rewind(file, 6);  // from before the step
-  store::GameStore store(file);
-  store.Load();
+  // Tags are cased as Steam's, merging those that only differed in case.
   CHECK(store.Find("celeste")->tags ==
         std::vector<std::string>{"Rpg", "Open World", "eSports", "favorite"});
-}
 
-TEST_CASE("an older library keeps only the chosen program of a confirmed game's candidates") {
-  const fs::path file = TempFile("games-candidates.db");
-  {
-    store::GameStore store(file);
-    store.Load();
-    model::Game sure = MakeGame("celeste", "Celeste");
-    sure.exe_path = "Celeste.exe";
-    sure.reviewed = true;
-    sure.candidates = {{.rel_path = "Celeste.exe", .chosen = true}, {.rel_path = "Setup.exe"}};
-    REQUIRE(store.Upsert(sure).has_value());
-    model::Game unsure = MakeGame("hades", "Hades");
-    unsure.exe_path = "Hades.exe";
-    unsure.candidates = {{.rel_path = "Hades.exe", .chosen = true}, {.rel_path = "Setup.exe"}};
-    REQUIRE(store.Upsert(unsure).has_value());
-  }
-  Rewind(file, 10);  // from before the step
-  store::GameStore store(file);
-  store.Load();
-  REQUIRE(store.Find("celeste")->candidates.size() == 1);
-  CHECK(store.Find("celeste")->candidates.front().rel_path == "Celeste.exe");
+  // Only the chosen program of a confirmed game's candidates is kept.
+  REQUIRE(store.Find("sure")->candidates.size() == 1);
+  CHECK(store.Find("sure")->candidates.front().rel_path == "Celeste.exe");
   CHECK(store.Find("hades")->candidates.size() == 2);
 }
 

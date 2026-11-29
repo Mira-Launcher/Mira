@@ -40,10 +40,8 @@ TEST_CASE("The keyboard's arrows move around a desktop window by where things ar
   library.play->setFocus();
   QTest::keyClick(library.play, Qt::Key_Right);
   CHECK(library.remove->hasFocus());
-}
 
-TEST_CASE("Enter presses the focused button") {
-  Library library;
+  // Enter presses the focused button.
   library.remove->setFocus();
   QTest::keyClick(library.remove, Qt::Key_Return);
   CHECK(QTest::qWaitFor([&] { return library.removes == 1; }));

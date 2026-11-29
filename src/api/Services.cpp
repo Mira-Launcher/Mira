@@ -20,6 +20,7 @@
 #include "core/Log.h"
 #include "core/LogHub.h"
 #include "core/Paths.h"
+#include "core/Timing.h"
 #include "desktop/DesktopEntries.h"
 #include "epic/EosOverlay.h"
 #include "epic/Legendary.h"
@@ -521,7 +522,7 @@ void Services::WatchExternalGames() {
     {
       std::unique_lock lock(stop_mutex_);
       const auto stopped = [this] { return stopping.load(std::memory_order_relaxed); };
-      if (stop_wake_.wait_for(lock, wait, stopped)) return;
+      if (stop_wake_.wait_for(lock, core::Waited(wait), stopped)) return;
     }
     LockHiddenWhenIdle();
     RetryRemoteSyncs();

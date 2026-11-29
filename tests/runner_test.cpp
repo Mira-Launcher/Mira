@@ -7,6 +7,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <system_error>
 #include <vector>
 
@@ -30,93 +31,72 @@
 using namespace mira;
 namespace fs = std::filesystem;
 
-TEST_CASE("NativeRunner builds argv from install_path/exe_path and splits args") {
+TEST_CASE(
+    "NativeRunner builds the command from install_path and exe_path, and runs scripts and "
+    "AppImages") {
+  runner::NativeRunner native;
   model::Game game;
   game.install_path = "/games/Celeste";
   game.exe_path = "Celeste";
   game.args = "-fullscreen -novideo";
   game.env["FOO"] = "bar";
-
-  runner::NativeRunner native;
   auto command = native.BuildCommand(game, std::nullopt);
   REQUIRE(command.has_value());
   CHECK(command->argv ==
         std::vector<std::string>{"/games/Celeste/Celeste", "-fullscreen", "-novideo"});
   CHECK(command->cwd == "/games/Celeste");
   CHECK(command->env.at("FOO") == "bar");
-}
 
-TEST_CASE("NativeRunner runs a .sh through sh, with or without its execute bit") {
-  const fs::path dir = test::TempDir("native-sh");
+  // An absolute exe_path runs as-is, in its own folder, whatever install_path is.
+  game = {};
+  game.install_path = "/nonexistent/.var/app/com.example.App";
+  game.exe_path = "/usr/bin/flatpak";
+  game.args = "run com.example.App";
+  command = native.BuildCommand(game, std::nullopt);
+  REQUIRE(command.has_value());
+  CHECK(command->argv == std::vector<std::string>{"/usr/bin/flatpak", "run", "com.example.App"});
+  CHECK(command->cwd == "/usr/bin");
+
+  const fs::path dir = test::TempDir("native-exe");
+  const fs::perms plain = fs::perms::owner_read | fs::perms::owner_write;
+  game = {};
+  game.install_path = dir.string();
+
+  // A .sh runs through sh, with or without its execute bit.
   const fs::path script = dir / "start.sh";
   std::ofstream(script) << "#!/bin/sh\necho hi\n";
-
-  model::Game game;
-  game.install_path = dir.string();
   game.exe_path = "start.sh";
-  runner::NativeRunner native;
-  for (const fs::perms perms :
-       {fs::perms::owner_read | fs::perms::owner_write, fs::perms::owner_all}) {
+  for (const fs::perms perms : {plain, fs::perms::owner_all}) {
     fs::permissions(script, perms);
-    auto command = native.BuildCommand(game, std::nullopt);
+    command = native.BuildCommand(game, std::nullopt);
     REQUIRE(command.has_value());
     CHECK(command->argv == std::vector<std::string>{"sh", script.string()});
   }
-  fs::remove_all(dir);
-}
 
-TEST_CASE("NativeRunner rejects a non-script exe with no execute bit") {
-  const fs::path dir = test::TempDir("native-noexec");
+  // Any other exe with no execute bit is rejected.
   const fs::path exe = dir / "game";
   std::ofstream(exe) << "not actually elf, doesn't matter here";
-  fs::permissions(exe, fs::perms::owner_read | fs::perms::owner_write);
-
-  model::Game game;
-  game.install_path = dir.string();
+  fs::permissions(exe, plain);
   game.exe_path = "game";
-  runner::NativeRunner native;
-  auto command = native.BuildCommand(game, std::nullopt);
+  command = native.BuildCommand(game, std::nullopt);
   REQUIRE_FALSE(command.has_value());
   CHECK(command.error().code == "not_executable");
-  fs::remove_all(dir);
-}
 
-TEST_CASE("NativeRunner auto-chmods an AppImage missing its execute bit instead of failing") {
-  const fs::path dir = test::TempDir("native-appimage-noexec");
-  const fs::path exe = dir / "Game.AppImage";
-  std::ofstream(exe) << "not a real appimage, doesn't matter here";
-  fs::permissions(exe, fs::perms::owner_read |
-                           fs::perms::owner_write);  // no +x -- as a browser download leaves it
-
-  model::Game game;
-  game.install_path = dir.string();
+  // An AppImage missing its execute bit (as a browser download leaves it) is chmodded instead.
+  const fs::path appimage = dir / "Game.AppImage";
+  std::ofstream(appimage) << "not a real appimage, doesn't matter here";
+  fs::permissions(appimage, plain);
   game.exe_path = "Game.AppImage";
-  runner::NativeRunner native;
-  auto command = native.BuildCommand(game, std::nullopt);
+  command = native.BuildCommand(game, std::nullopt);
   REQUIRE(command.has_value());
-  CHECK(command->argv[0] == exe.string());
-
+  CHECK(command->argv[0] == appimage.string());
   std::error_code ec;
-  CHECK((fs::status(exe, ec).permissions() & fs::perms::owner_exec) != fs::perms::none);
+  CHECK((fs::status(appimage, ec).permissions() & fs::perms::owner_exec) != fs::perms::none);
   fs::remove_all(dir);
 }
 
-TEST_CASE("RunnerRegistry::Resolve rejects a malformed, unknown or uninstalled reference") {
-  // Isolated, discovery finds no wine or proton builds at all.
-  test::TestEnv env("runner-registry-bad");
-  runner::RunnerRegistry registry(env.config);
-
-  CHECK_FALSE(registry.Resolve("no-colon-here").has_value());
-  CHECK_FALSE(registry.Resolve("not_a_real_kind:whatever").has_value());
-  CHECK_FALSE(registry.Resolve("proton:GE-Proton-Nonexistent").has_value());
-
-  // native has no build concept at all, so it still resolves.
-  auto native = registry.Resolve("native:native");
-  REQUIRE(native.has_value());
-  CHECK_FALSE(native->build.has_value());
-}
-
-TEST_CASE("DeduplicateBuilds keeps the first of one build found twice") {
+TEST_CASE(
+    "DeduplicateBuilds keeps the first of one build found twice, and different builds in order") {
   // On a normal Steam setup ~/.steam/steam is a symlink to
   // ~/.local/share/Steam and both get searched, so every Proton build there
   // shows up once per path.
@@ -144,48 +124,48 @@ TEST_CASE("DeduplicateBuilds keeps the first of one build found twice") {
                 {"proton", "GE-Proton11-7", "/b/GE-Proton11-7", "2", "GE-Proton11-7"},
             })
             .size() == 1);
-}
 
-TEST_CASE("DeduplicateBuilds keeps genuinely different builds, in order") {
-  std::vector<model::RunnerBuild> builds = {
+  // Genuinely different builds stay, in order.
+  const std::vector<model::RunnerBuild> different = runner::DeduplicateBuilds({
       {"proton", "GE-Proton11-7", "/a/GE-Proton11-7", "2", "GE-Proton11-7"},
       {"proton", "GE-Proton11-6", "/a/GE-Proton11-6", "1", "GE-Proton11-6"},
       {"wine", "system", "/usr/bin/wine", "wine-11.17", "system"},
-  };
-  const std::vector<model::RunnerBuild> unique = runner::DeduplicateBuilds(builds);
-  REQUIRE(unique.size() == 3);
-  CHECK(unique[0].name == "GE-Proton11-7");  // newest-first order preserved
-  CHECK(unique[2].kind == "wine");
+  });
+  REQUIRE(different.size() == 3);
+  CHECK(different[0].name == "GE-Proton11-7");  // newest-first order preserved
+  CHECK(different[2].kind == "wine");
 }
 
-TEST_CASE("ProvisionGame marks a native game ready with no build") {
-  test::TestEnv env("runner-registry-native-provision");
+TEST_CASE(
+    "RunnerRegistry rejects bad references, provisions native games and keeps a game's own ref") {
+  // Isolated, discovery finds no wine or proton builds at all.
+  test::TestEnv env("runner-registry");
   runner::RunnerRegistry registry(env.config);
+
+  CHECK_FALSE(registry.Resolve("no-colon-here").has_value());
+  CHECK_FALSE(registry.Resolve("not_a_real_kind:whatever").has_value());
+  CHECK_FALSE(registry.Resolve("proton:GE-Proton-Nonexistent").has_value());
+
+  // native has no build concept at all, so it still resolves.
+  auto resolved = registry.Resolve("native:native");
+  REQUIRE(resolved.has_value());
+  CHECK_FALSE(resolved->build.has_value());
 
   model::Game game;
   game.id = "celeste";
   game.platform = model::Platform::Native;
   game.install_path = "/games/Celeste";
   game.exe_path = "Celeste";
+  model::Game provisioned = registry.ProvisionGame(game);
+  CHECK(provisioned.status == model::GameStatus::Ready);
+  CHECK(provisioned.runner_ref == "native:native");
 
-  model::Game result = registry.ProvisionGame(game);
-  CHECK(result.status == model::GameStatus::Ready);
-  CHECK(result.runner_ref == "native:native");
-}
-
-TEST_CASE(
-    "ResolveRef keeps a game's own runner_ref, and an empty one on a native game is the default") {
-  test::TestEnv env("resolveref-explicit");
-  runner::RunnerRegistry registry(env.config);
-
-  model::Game game;
-  game.platform = model::Platform::Windows;
-  game.runner_ref = "wine:system";
-  CHECK(registry.ResolveRef(game) == "wine:system");
-
-  model::Game native;
-  native.platform = model::Platform::Native;
-  CHECK(registry.ResolveRef(native).starts_with("native:"));
+  // An empty ref on a native game is the default; a game's own ref is kept.
+  CHECK(registry.ResolveRef(game).starts_with("native:"));
+  model::Game windows;
+  windows.platform = model::Platform::Windows;
+  windows.runner_ref = "wine:system";
+  CHECK(registry.ResolveRef(windows) == "wine:system");
 }
 
 TEST_CASE("ResolveRef expands \"auto\" to a real installed windows runner, not native") {
@@ -316,31 +296,19 @@ TEST_CASE("Steam's Proton is found in a library on another drive") {
   CHECK(registry.Resolve("proton:Proton 9.0").has_value());
 }
 
-TEST_CASE(
-    "NativeRunner runs an absolute exe_path as-is, in its own folder, whatever install_path is") {
-  model::Game game;
-  game.install_path = "/nonexistent/.var/app/com.example.App";
-  game.exe_path = "/usr/bin/flatpak";
-  game.args = "run com.example.App";
-
-  runner::NativeRunner native;
-  auto command = native.BuildCommand(game, std::nullopt);
-  REQUIRE(command.has_value());
-  CHECK(command->argv == std::vector<std::string>{"/usr/bin/flatpak", "run", "com.example.App"});
-  CHECK(command->cwd == "/usr/bin");
-}
-
 TEST_CASE("RunAndWait kills a timed-out command and what it spawned, output closed or not") {
-  for (const char* script : {"sleep 30 & sleep 30", "exec >/dev/null 2>&1; sleep 30"}) {
+  const auto timed_out = [](const char* script) {
     mira::Command command;
     command.argv = {"sh", "-c", script};
-    command.timeout_s = 1;
-    const auto started = std::chrono::steady_clock::now();
+    command.timeout_s = 1;  // the smallest it takes
     const auto result = mira::runner::RunAndWait(command);
-    REQUIRE_FALSE(result.has_value());
-    CHECK(result.error().code == "exec_timeout");
-    CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(5));
-  }
+    return !result.has_value() && result.error().code == "exec_timeout";
+  };
+  const auto started = std::chrono::steady_clock::now();
+  auto closed = std::async(std::launch::async, timed_out, "exec >/dev/null 2>&1; sleep 30");
+  CHECK(timed_out("sleep 30 & sleep 30"));
+  CHECK(closed.get());
+  CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(5));
 }
 
 TEST_CASE("RunAndWait feeds input to stdin, drops unset_prefixes, and caps input at 4096 bytes") {

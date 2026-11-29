@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <set>
 
 #include "core/Strings.h"
@@ -82,28 +83,20 @@ TEST_CASE("A game installed elsewhere takes the installed folder's name unless i
   CHECK(loose.name == "Hitman Absolution HD");
 }
 
-TEST_CASE("DetectInstallerFormat recognizes Inno Setup near the head") {
-  const fs::path file = TempFile("inno-head.exe");
-  Write(file, "junk...Inno Setup junk", "", 0);
-  CHECK(library::DetectInstallerFormat(file) == library::InstallerFormat::kInnoSetup);
-}
+TEST_CASE("Installers are recognised by their markers, MSI by extension, and run accordingly") {
+  const fs::path inno = TempFile("inno-head.exe");
+  Write(inno, "junk...Inno Setup junk", "", 0);
+  CHECK(library::DetectInstallerFormat(inno) == library::InstallerFormat::kInnoSetup);
 
-TEST_CASE("DetectInstallerFormat recognizes NSIS's marker near the tail of a large file") {
-  const fs::path file = TempFile("nsis-tail.exe");
-  // Bigger than the 2MB sniff window on each end, marker only in the tail --
-  // regression coverage for "don't just read the head of a monolithic
-  // installer".
-  Write(file, std::string(64, 'a'), "...Nullsoft...", 3 * 1024 * 1024);
-  CHECK(library::DetectInstallerFormat(file) == library::InstallerFormat::kNsis);
-}
+  // Bigger than the 2MB sniff window on each end, marker only in the tail.
+  const fs::path nsis = TempFile("nsis-tail.exe");
+  Write(nsis, std::string(64, 'a'), "...Nullsoft...", 3 * 1024 * 1024);
+  CHECK(library::DetectInstallerFormat(nsis) == library::InstallerFormat::kNsis);
 
-TEST_CASE("DetectInstallerFormat reports unknown for a non-installer exe") {
-  const fs::path file = TempFile("plain.exe");
-  Write(file, "just a normal game binary, nothing special here", "", 0);
-  CHECK(library::DetectInstallerFormat(file) == library::InstallerFormat::kUnknown);
-}
+  const fs::path plain = TempFile("plain.exe");
+  Write(plain, "just a normal game binary, nothing special here", "", 0);
+  CHECK(library::DetectInstallerFormat(plain) == library::InstallerFormat::kUnknown);
 
-TEST_CASE("MSI installers are detected by extension and run through msiexec") {
   const fs::path msi = TempFile("setup.msi");
   Write(msi, "Inno Setup", "", 0);
   CHECK(library::DetectInstallerFormat(msi) == library::InstallerFormat::kMsi);
@@ -122,11 +115,11 @@ namespace {
 
 // A game waiting on `installer`, a shell script standing in for the .exe. Tests run
 // Windows games natively, so it runs as itself with the arguments Wine would get.
-model::Game AddWaitingGame(test::LiveServer& server, const fs::path& folder,
+model::Game AddWaitingGame(test::LiveServer& server, const std::string& id, const fs::path& folder,
                            const std::string& script) {
   test::Touch(folder / "setup_celeste.exe", "#!/bin/sh\n" + script, /*executable=*/true);
   model::Game game;
-  game.id = "celeste";
+  game.id = id;
   game.name = strings::CleanGameName(folder.filename().string());
   game.platform = model::Platform::Windows;
   game.status = model::GameStatus::NotSetUp;
@@ -139,230 +132,241 @@ model::Game AddWaitingGame(test::LiveServer& server, const fs::path& folder,
   return game;
 }
 
+// The first `type` event about game `id`, as WaitForEvent finds the first of any game's.
+std::optional<model::Event> WaitForEvent(test::LiveServer& server, std::string_view type,
+                                         const std::string& id) {
+  std::optional<model::Event> found;
+  test::WaitUntil([&] {
+    for (const model::Event& event : server.events().Since(0)) {
+      if (event.type == type && event.payload.value("id", "") == id) found = event;
+    }
+    return found.has_value();
+  });
+  return found;
+}
+
 }  // namespace
 
-TEST_CASE("A recognised installer runs quietly into its prefix, logging as it goes") {
-  const fs::path state = test::TempDir("auto-install-quiet");
-  test::LiveServer server(state);
-  const fs::path release = state / "release";
-  // "Inno Setup" in the file is what marks it as one; it installs where /DIR= says, C: being the
-  // prefix's drive_c, and waits for `release` so the test can read the log meanwhile.
-  const model::Game waiting =
-      AddWaitingGame(server, state / "setup_celeste",
-                     "# Inno Setup\necho \"$@\" > \"$0.args\"\n"
-                     "cat /proc/self/cgroup > \"$0.cgroup\"\n"
-                     "for arg; do case \"$arg\" in\n"
-                     "  /DIR=C:*) dir=" +
-                         (state / "prefix" / "drive_c").string() +
-                         "/$(printf '%s' \"${arg#/DIR=C:}\" | tr '\\\\' /) ;;\n"
-                         "  /LOG=C:*) echo 'Inno: extracting' > " +
-                         (state / "prefix" / "drive_c").string() +
-                         "/\"$(printf '%s' \"${arg#/LOG=C:}\" | tr '\\\\' /)\" ;;\n"
-                         "esac; done\n"
-                         "echo unpacking fg-01.bin\n"
-                         "while [ ! -e '" +
-                         release.string() +
-                         "' ]; do sleep 0.05; done\n"
-                         "mkdir -p \"$dir\"\nprintf game > \"$dir/Celeste.exe\"\n");
-  REQUIRE(server.MutableConfig().Set("install.inno_args", "/QUIET /SP-"));
-  REQUIRE(server.MutableConfig().Set("install.show_progress", false));
-  httplib::Client client = server.Client();
+TEST_CASE(
+    "Installers run in their prefix, report what they installed, and say how to go on when they "
+    "installed nothing") {
+  test::LiveServer server(test::TempDir("auto-install"));
+  {  // An installer that uses a publisher's folder moves the game to the game's own folder
+    const fs::path state = test::TempDir("auto-install-publisher");
+    const fs::path ubisoft = state / "prefix" / "drive_c" / "Program Files" / "Ubisoft";
+    const fs::path game_dir = ubisoft / "Crate Escape";
+    // The publisher's launcher, also new in the prefix, isn't the game.
+    const fs::path launcher_data = ubisoft / "Ubisoft Game Launcher" / "data";
+    AddWaitingGame(server, "publisher", state / "setup_crate_escape",
+                   "mkdir -p '" + game_dir.string() + "/bin' '" + launcher_data.string() +
+                       "'\nprintf cache > '" + launcher_data.string() +
+                       "/cache.bin'\nprintf game > '" + game_dir.string() +
+                       "/bin/CrateEscape.exe'\nprintf x > '" + game_dir.string() +
+                       "/unins000.dat'\n");
+    httplib::Client client = server.Client();
 
-  auto started = client.Post("/v1/games/celeste/install");
-  REQUIRE(started != nullptr);
-  CHECK(started->status == 202);
+    auto started = client.Post("/v1/games/publisher/install");
+    REQUIRE(started != nullptr);
+    REQUIRE(WaitForEvent(server, "game.install.finished", "publisher"));
 
-  // The game's log window shows the installer's output, live, while it runs.
-  nlohmann::json shown_log;
-  CHECK(test::WaitUntil([&] {
-    auto log = client.Get("/v1/logs/game:celeste");
-    if (log == nullptr) return false;
-    shown_log = nlohmann::json::parse(log->body);
-    return shown_log["lines"].dump().contains("unpacking fg-01.bin");
-  }));
-  CHECK(shown_log["active"] == true);
-  test::Touch(release);
-  REQUIRE(test::WaitForEvent(server.events(), "game.install.finished"));
-
-  const fs::path target = state / "prefix" / "drive_c" / "Games" / waiting.name;
-  const auto game = server.games().Find("celeste");
-  REQUIRE(game);
-  CHECK(model::WaitsFor(*game, model::SetupStep::Confirm));
-  CHECK(game->install_path == target.string());
-  CHECK(game->exe_path == "Celeste.exe");
-  CHECK(game->installer_dir == (state / "setup_celeste").string());
-  std::ifstream args(state / "setup_celeste" / "setup_celeste.exe.args");
-  std::string passed;
-  std::getline(args, passed);
-  CHECK(passed.contains("/DIR=C:\\Games\\" + waiting.name));  // into the folder Mira picked
-  // Its own scope, so running out of memory takes the installer, not mirad.
-  const auto cgroup_of = [](const fs::path& file) {
-    std::ifstream in(file);
-    std::string line;
-    std::getline(in, line);
-    return line;
-  };
-  const std::string installer_cgroup =
-      cgroup_of(state / "setup_celeste" / "setup_celeste.exe.cgroup");
-  CHECK(installer_cgroup.ends_with(".scope"));
-  CHECK(installer_cgroup != cgroup_of("/proc/self/cgroup"));
-  auto ended = client.Get("/v1/logs/game:celeste");
-  REQUIRE(ended != nullptr);
-  const auto ended_log = nlohmann::json::parse(ended->body);
-  CHECK(ended_log["lines"].dump().contains("exited with code 0"));
-  CHECK(ended_log["lines"].dump().contains("Inno: extracting"));
-  CHECK(ended_log["active"] == false);
-
-  auto progress = client.Get("/v1/games/celeste/install/progress");
-  REQUIRE(progress != nullptr);
-  const auto shown = nlohmann::json::parse(progress->body);
-  CHECK(shown["state"] == "finished");
-  CHECK(shown["mode"] == "silent");
-
-  auto again = client.Post("/v1/games/celeste/install");
-  REQUIRE(again != nullptr);
-  CHECK(again->status == 409);
-}
-
-TEST_CASE("An installer that puts the game in its prefix moves the game there, renamed to match") {
-  const fs::path state = test::TempDir("auto-install-into-prefix");
-  test::LiveServer server(state);
-  // Offered for deleting only in a library root.
-  const fs::path root = state / "Games";
-  fs::create_directories(root);
-  REQUIRE(server.MutableConfig().Set("other_folders", nlohmann::json::array({root.string()})));
-  const fs::path installed = root / "prefix" / "drive_c" / "Program Files" / "Celeste Classic";
-  AddWaitingGame(server, root / "setup_celeste_1.4",
-                 "mkdir -p '" + installed.string() + "'\nprintf game > '" + installed.string() +
-                     "/Celeste.exe'\n");
-  // Packed beside the installer, as a repack's checksum tool is: not what it installed.
-  test::Touch(state / "setup_celeste_1.4" / "MD5" / "QuickSFV.exe", "tool");
-  httplib::Client client = server.Client();
-
-  auto started = client.Post("/v1/games/celeste/install");
-  REQUIRE(started != nullptr);
-  REQUIRE(test::WaitForEvent(server.events(), "game.install.finished"));
-
-  const auto game = server.games().Find("celeste");
-  REQUIRE(game);
-  CHECK(model::WaitsFor(*game, model::SetupStep::Confirm));
-  CHECK(game->install_path == installed.string());
-  CHECK(game->exe_path == "Celeste.exe");
-  CHECK(game->name == "Celeste Classic");
-  CHECK(game->installer_dir == (root / "setup_celeste_1.4").string());
-  const auto leftover = test::WaitForEvent(server.events(), "game.installer_leftover");
-  REQUIRE(leftover);
-  CHECK(leftover->payload["installer_dir"] == (root / "setup_celeste_1.4").string());
-}
-
-TEST_CASE("An installer that uses a publisher's folder moves the game to the game's own folder") {
-  const fs::path state = test::TempDir("auto-install-publisher");
-  test::LiveServer server(state);
-  const fs::path ubisoft = state / "prefix" / "drive_c" / "Program Files" / "Ubisoft";
-  const fs::path game_dir = ubisoft / "Crate Escape";
-  // The publisher's launcher, also new in the prefix, isn't the game.
-  const fs::path launcher_data = ubisoft / "Ubisoft Game Launcher" / "data";
-  AddWaitingGame(server, state / "setup_crate_escape",
-                 "mkdir -p '" + game_dir.string() + "/bin' '" + launcher_data.string() +
-                     "'\nprintf cache > '" + launcher_data.string() +
-                     "/cache.bin'\nprintf game > '" + game_dir.string() +
-                     "/bin/CrateEscape.exe'\nprintf x > '" + game_dir.string() +
-                     "/unins000.dat'\n");
-  httplib::Client client = server.Client();
-
-  auto started = client.Post("/v1/games/celeste/install");
-  REQUIRE(started != nullptr);
-  REQUIRE(test::WaitForEvent(server.events(), "game.install.finished"));
-
-  const auto game = server.games().Find("celeste");
-  REQUIRE(game);
-  CHECK(game->install_path == game_dir.string());
-  CHECK(game->exe_path == "bin/CrateEscape.exe");
-  CHECK(game->name == "Crate Escape");
-}
-
-TEST_CASE("An installer that installs nothing leaves the game waiting, with a way forward") {
-  const fs::path state = test::TempDir("auto-install-nothing");
-  test::LiveServer server(state);
-  AddWaitingGame(server, state / "setup_celeste", "echo installer ran\nexit 0\n");
-  const fs::path log_file = proc::GameLogPath(server.games().Dir(), "celeste");
-  test::Touch(log_file, "[mira-run] session start, game_id=celeste\nlast launch\n");
-  httplib::Client client = server.Client();
-
-  REQUIRE(client.Post("/v1/games/celeste/install"));
-  const auto failed = test::WaitForEvent(server.events(), "game.install.failed");
-  REQUIRE(failed);
-  CHECK(failed->payload["code"] == "no_executable");
-  CHECK(failed->payload["fix"]["step"] == "exe");
-  const auto game = server.games().Find("celeste");
-  CHECK(model::WaitsFor(*game, model::SetupStep::Install));
-  CHECK_FALSE(game->last_error.empty());
-
-  // Trying again adds to the install's log, so the first run's output is still there to read; the
-  // last launch's log is kept beside it.
-  const auto read = [](const fs::path& path) {
-    std::ifstream in(path);
-    return std::string(std::istreambuf_iterator<char>(in), {});
-  };
-  REQUIRE(client.Post("/v1/games/celeste/install"));
-  const auto failures = [&] {
-    return std::ranges::count(server.events().Since(0), std::string("game.install.failed"),
-                              &model::Event::type);
-  };
-  REQUIRE(test::WaitUntil([&] { return failures() == 2; }));
-  const std::string log = read(log_file);
-  size_t runs = 0;
-  for (size_t at = log.find("installer ran"); at != std::string::npos;
-       at = log.find("installer ran", at + 1)) {
-    ++runs;
+    const auto game = server.games().Find("publisher");
+    REQUIRE(game);
+    CHECK(game->install_path == game_dir.string());
+    CHECK(game->exe_path == "bin/CrateEscape.exe");
+    CHECK(game->name == "Crate Escape");
   }
-  CHECK(runs == 2);
-  CHECK(read(log_file.string() + ".1").contains("last launch"));
-  CHECK_FALSE(log.contains("last launch"));
-}
+  {  // An installer that installs nothing leaves the game waiting, with a way forward
+    const fs::path state = test::TempDir("auto-install-nothing");
+    AddWaitingGame(server, "nothing", state / "setup_celeste", "echo installer ran\nexit 0\n");
+    const fs::path log_file = proc::GameLogPath(server.games().Dir(), "nothing");
+    test::Touch(log_file, "[mira-run] session start, game_id=nothing\nlast launch\n");
+    httplib::Client client = server.Client();
 
-TEST_CASE("An installer's progress is guessed from the storage Steam's requirements ask for") {
-  const fs::path state = test::TempDir("auto-install-estimate");
-  test::LiveServer server(state);
-  const fs::path release = state / "release";
-  const fs::path dir = state / "prefix" / "drive_c" / "Games" / "Celeste";
-  // Writes 1 MiB of a game Steam says needs 2 MB, then waits.
-  AddWaitingGame(server, state / "setup_celeste",
-                 "# Inno Setup\nmkdir -p '" + dir.string() + "'\nhead -c 1048576 /dev/zero > '" +
-                     dir.string() + "/data.bin'\nwhile [ ! -e '" + release.string() +
-                     "' ]; do sleep 0.05; done\nprintf game > '" + dir.string() +
-                     "/Celeste.exe'\n");
-  REQUIRE(server.MutableConfig().Set("install.show_progress", false));
-  REQUIRE(
-      server.games()
-          .Metadata()
-          .Write("celeste",
-                 {{"steam",
-                   {{"pc_requirements",
-                     {{"minimum", "<ul><li><strong>Storage:</strong> 2 MB available space</li>"},
-                      {"recommended", "<strong>Hard Disk Space: 1MB </strong>"}}}}}})
-          .has_value());
-  httplib::Client client = server.Client();
-  const auto installer = nlohmann::json::parse(client.Get("/v1/games/celeste/installer")->body);
-  CHECK(installer["estimated_install_bytes"] == 2 * 1024 * 1024);
+    REQUIRE(client.Post("/v1/games/nothing/install"));
+    const auto failed = WaitForEvent(server, "game.install.failed", "nothing");
+    REQUIRE(failed);
+    CHECK(failed->payload["code"] == "no_executable");
+    CHECK(failed->payload["fix"]["step"] == "exe");
+    const auto game = server.games().Find("nothing");
+    CHECK(model::WaitsFor(*game, model::SetupStep::Install));
+    CHECK_FALSE(game->last_error.empty());
 
-  REQUIRE(client.Post("/v1/games/celeste/install")->status == 202);
-  // The installer writes 1 MB and waits; read before it's done writing, progress is still climbing.
-  nlohmann::json progress;
-  CHECK(test::WaitUntil([&] {
-    progress = nlohmann::json::parse(client.Get("/v1/games/celeste/install/progress")->body);
-    return progress["progress"].get<double>() >= 0.475;
-  }));
-  CHECK(progress["estimated_bytes"] == 2 * 1024 * 1024);
-  CHECK(progress["progress"].get<double>() == doctest::Approx(0.5).epsilon(0.05));
-  test::Touch(release);
-  REQUIRE(test::WaitForEvent(server.events(), "game.install.finished"));
+    // Trying again adds to the install's log, so the first run's output is still there to read; the
+    // last launch's log is kept beside it.
+    const auto read = [](const fs::path& path) {
+      std::ifstream in(path);
+      return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    REQUIRE(client.Post("/v1/games/nothing/install"));
+    const auto failures = [&] {
+      return std::ranges::count(server.events().Since(0), std::string("game.install.failed"),
+                                &model::Event::type);
+    };
+    REQUIRE(test::WaitUntil([&] { return failures() == 2; }));
+    const std::string log = read(log_file);
+    size_t runs = 0;
+    for (size_t at = log.find("installer ran"); at != std::string::npos;
+         at = log.find("installer ran", at + 1)) {
+      ++runs;
+    }
+    CHECK(runs == 2);
+    CHECK(read(log_file.string() + ".1").contains("last launch"));
+    CHECK_FALSE(log.contains("last launch"));
+  }
+  {  // An installer that puts the game in its prefix moves the game there, renamed to match
+    const fs::path state = test::TempDir("auto-install-into-prefix");
+    // Offered for deleting only in a library root.
+    const fs::path root = state / "Games";
+    fs::create_directories(root);
+    REQUIRE(server.MutableConfig().Set("other_folders", nlohmann::json::array({root.string()})));
+    const fs::path installed = root / "prefix" / "drive_c" / "Program Files" / "Celeste Classic";
+    AddWaitingGame(server, "prefix", root / "setup_celeste_1.4",
+                   "mkdir -p '" + installed.string() + "'\nprintf game > '" + installed.string() +
+                       "/Celeste.exe'\n");
+    // Packed beside the installer, as a repack's checksum tool is: not what it installed.
+    test::Touch(state / "setup_celeste_1.4" / "MD5" / "QuickSFV.exe", "tool");
+    httplib::Client client = server.Client();
 
-  // Without a storage line there's no guess.
-  CHECK(library::EstimatedInstallBytes(nlohmann::json::object()) == -1);
-  CHECK(library::EstimatedInstallBytes(
-            {{"steam", {{"pc_requirements", {{"minimum", "<strong>OS:</strong> Windows 10"}}}}}}) ==
-        -1);
+    auto started = client.Post("/v1/games/prefix/install");
+    REQUIRE(started != nullptr);
+    REQUIRE(WaitForEvent(server, "game.install.finished", "prefix"));
+
+    const auto game = server.games().Find("prefix");
+    REQUIRE(game);
+    CHECK(model::WaitsFor(*game, model::SetupStep::Confirm));
+    CHECK(game->install_path == installed.string());
+    CHECK(game->exe_path == "Celeste.exe");
+    CHECK(game->name == "Celeste Classic");
+    CHECK(game->installer_dir == (root / "setup_celeste_1.4").string());
+    const auto leftover = WaitForEvent(server, "game.installer_leftover", "prefix");
+    REQUIRE(leftover);
+    CHECK(leftover->payload["installer_dir"] == (root / "setup_celeste_1.4").string());
+    REQUIRE(server.MutableConfig().Set("other_folders", nlohmann::json::array()));
+  }
+  {  // A recognised installer runs quietly into its prefix, logging as it goes
+    const fs::path state = test::TempDir("auto-install-quiet");
+    const fs::path release = state / "release";
+    // "Inno Setup" in the file is what marks it as one; it installs where /DIR= says, C: being the
+    // prefix's drive_c, and waits for `release` so the test can read the log meanwhile.
+    const model::Game waiting =
+        AddWaitingGame(server, "quiet", state / "setup_celeste",
+                       "# Inno Setup\necho \"$@\" > \"$0.args\"\n"
+                       "cat /proc/self/cgroup > \"$0.cgroup\"\n"
+                       "for arg; do case \"$arg\" in\n"
+                       "  /DIR=C:*) dir=" +
+                           (state / "prefix" / "drive_c").string() +
+                           "/$(printf '%s' \"${arg#/DIR=C:}\" | tr '\\\\' /) ;;\n"
+                           "  /LOG=C:*) echo 'Inno: extracting' > " +
+                           (state / "prefix" / "drive_c").string() +
+                           "/\"$(printf '%s' \"${arg#/LOG=C:}\" | tr '\\\\' /)\" ;;\n"
+                           "esac; done\n"
+                           "echo unpacking fg-01.bin\n"
+                           "while [ ! -e '" +
+                           release.string() +
+                           "' ]; do sleep 0.05; done\n"
+                           "mkdir -p \"$dir\"\nprintf game > \"$dir/Celeste.exe\"\n");
+    REQUIRE(server.MutableConfig().Set("install.inno_args", "/QUIET /SP-"));
+    REQUIRE(server.MutableConfig().Set("install.show_progress", false));
+    httplib::Client client = server.Client();
+
+    auto started = client.Post("/v1/games/quiet/install");
+    REQUIRE(started != nullptr);
+    CHECK(started->status == 202);
+
+    // The game's log window shows the installer's output, live, while it runs.
+    nlohmann::json shown_log;
+    CHECK(test::WaitUntil([&] {
+      auto log = client.Get("/v1/logs/game:quiet");
+      if (log == nullptr) return false;
+      shown_log = nlohmann::json::parse(log->body);
+      return shown_log["lines"].dump().contains("unpacking fg-01.bin");
+    }));
+    CHECK(shown_log["active"] == true);
+    test::Touch(release);
+    REQUIRE(WaitForEvent(server, "game.install.finished", "quiet"));
+
+    const fs::path target = state / "prefix" / "drive_c" / "Games" / waiting.name;
+    const auto game = server.games().Find("quiet");
+    REQUIRE(game);
+    CHECK(model::WaitsFor(*game, model::SetupStep::Confirm));
+    CHECK(game->install_path == target.string());
+    CHECK(game->exe_path == "Celeste.exe");
+    CHECK(game->installer_dir == (state / "setup_celeste").string());
+    std::ifstream args(state / "setup_celeste" / "setup_celeste.exe.args");
+    std::string passed;
+    std::getline(args, passed);
+    CHECK(passed.contains("/DIR=C:\\Games\\" + waiting.name));  // into the folder Mira picked
+    // Its own scope, so running out of memory takes the installer, not mirad.
+    const auto cgroup_of = [](const fs::path& file) {
+      std::ifstream in(file);
+      std::string line;
+      std::getline(in, line);
+      return line;
+    };
+    const std::string installer_cgroup =
+        cgroup_of(state / "setup_celeste" / "setup_celeste.exe.cgroup");
+    CHECK(installer_cgroup.ends_with(".scope"));
+    CHECK(installer_cgroup != cgroup_of("/proc/self/cgroup"));
+    auto ended = client.Get("/v1/logs/game:quiet");
+    REQUIRE(ended != nullptr);
+    const auto ended_log = nlohmann::json::parse(ended->body);
+    CHECK(ended_log["lines"].dump().contains("exited with code 0"));
+    CHECK(ended_log["lines"].dump().contains("Inno: extracting"));
+    CHECK(ended_log["active"] == false);
+
+    auto progress = client.Get("/v1/games/quiet/install/progress");
+    REQUIRE(progress != nullptr);
+    const auto shown = nlohmann::json::parse(progress->body);
+    CHECK(shown["state"] == "finished");
+    CHECK(shown["mode"] == "silent");
+
+    auto again = client.Post("/v1/games/quiet/install");
+    REQUIRE(again != nullptr);
+    CHECK(again->status == 409);
+  }
+  {  // An installer's progress is guessed from the storage Steam's requirements ask for
+    const fs::path state = test::TempDir("auto-install-estimate");
+    const fs::path release = state / "release";
+    const fs::path dir = state / "prefix" / "drive_c" / "Games" / "Celeste";
+    // Writes 1 MiB of a game Steam says needs 2 MB, then waits.
+    AddWaitingGame(server, "estimate", state / "setup_celeste",
+                   "# Inno Setup\nmkdir -p '" + dir.string() + "'\nhead -c 1048576 /dev/zero > '" +
+                       dir.string() + "/data.bin'\nwhile [ ! -e '" + release.string() +
+                       "' ]; do sleep 0.05; done\nprintf game > '" + dir.string() +
+                       "/Celeste.exe'\n");
+    REQUIRE(server.MutableConfig().Set("install.show_progress", false));
+    REQUIRE(
+        server.games()
+            .Metadata()
+            .Write("estimate",
+                   {{"steam",
+                     {{"pc_requirements",
+                       {{"minimum", "<ul><li><strong>Storage:</strong> 2 MB available space</li>"},
+                        {"recommended", "<strong>Hard Disk Space: 1MB </strong>"}}}}}})
+            .has_value());
+    httplib::Client client = server.Client();
+    const auto installer = nlohmann::json::parse(client.Get("/v1/games/estimate/installer")->body);
+    CHECK(installer["estimated_install_bytes"] == 2 * 1024 * 1024);
+
+    REQUIRE(client.Post("/v1/games/estimate/install")->status == 202);
+    // The installer writes 1 MB and waits; read before it's done writing, progress is still
+    // climbing.
+    nlohmann::json progress;
+    CHECK(test::WaitUntil([&] {
+      progress = nlohmann::json::parse(client.Get("/v1/games/estimate/install/progress")->body);
+      return progress["progress"].get<double>() >= 0.475;
+    }));
+    CHECK(progress["estimated_bytes"] == 2 * 1024 * 1024);
+    CHECK(progress["progress"].get<double>() == doctest::Approx(0.5).epsilon(0.05));
+    test::Touch(release);
+    REQUIRE(WaitForEvent(server, "game.install.finished", "estimate"));
+
+    // Without a storage line there's no guess.
+    CHECK(library::EstimatedInstallBytes(nlohmann::json::object()) == -1);
+    CHECK(library::EstimatedInstallBytes(
+              {{"steam",
+                {{"pc_requirements", {{"minimum", "<strong>OS:</strong> Windows 10"}}}}}}) == -1);
+  }
 }
 
 TEST_CASE("A game installed right in C: is found and named by its installer, GOG or its exe") {

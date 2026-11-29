@@ -114,7 +114,7 @@ model::Game WindowsStoreGame(const fs::path& dir, const std::string& source,
 
 // A signed-in legendary whose cloud is <dir>/epic-cloud: files/ holds the saves, manifests one
 // line per upload. The game keeps its saves in `folder` (Epic's placeholder form). With
-// epic-cloud.offline present listing fails; with epic-cloud.slow it takes 8 s.
+// epic-cloud.offline present listing fails; with epic-cloud.slow it takes 3 s.
 fs::path UseFakeLegendary(test::LiveServer& server, std::string_view folder) {
   const fs::path dir = server.config().File().parent_path();
   const fs::path cloud = dir / "epic-cloud";
@@ -126,7 +126,7 @@ case "$1" in
   info) echo '{{"game": {{"cloud_saves_supported": true, "cloud_save_folder": "{}"}}}}' ;;
   list-saves)
     [ -e "$CLOUD.offline" ] && exit 1
-    [ -e "$CLOUD.slow" ] && sleep 8
+    [ -e "$CLOUD.slow" ] && sleep 3
     echo 'Save games:'; echo '- Fir ("Fir")'; cat "$CLOUD/manifests" 2>/dev/null | sed 's/^/ + /' ;;
   sync-saves)
     echo "$*" >> "$0.calls"
@@ -167,7 +167,9 @@ struct Cloud {
 
 }  // namespace
 
-TEST_CASE("GOG cloud saves move the way they're behind, and a conflict moves nothing") {
+TEST_CASE(
+    "GOG and Epic cloud saves move the way they're behind, and a conflict or failure moves "
+    "nothing") {
   test::LiveServer server(test::TempDir("cloud-gog"));
   const fs::path dir = server.config().File().parent_path();
   UseFakeGogdl(server);
@@ -255,52 +257,37 @@ TEST_CASE("GOG cloud saves move the way they're behind, and a conflict moves not
   CHECK(saves["snapshots"].size() == backups + 1);
   CHECK(saves["cloud"]["state"] == "synced");
 
-  // The game's client secret and token stay out of every event.
-  for (const model::Event& event : server.events().Since(0)) {
-    const std::string text = event.payload.dump();
-    CHECK(text.find("secret1") == std::string::npos);
-    CHECK(text.find("cloudtok") == std::string::npos);
-  }
-  CHECK(GetJson(client, "/v1/games/gog-1207/saves").dump().find("secret1") == std::string::npos);
-}
-
-TEST_CASE("A first GOG sync with saves on both sides compares them, and a failed transfer fails") {
-  test::LiveServer server(test::TempDir("cloud-gog-first"));
-  const fs::path dir = server.config().File().parent_path();
-  UseFakeGogdl(server);
-  REQUIRE(server.MutableConfig().Set("saves.cloud", true).has_value());
-  const model::Game game = WindowsStoreGame(dir, "gog", "1207");
-  REQUIRE(server.games().Upsert(game).has_value());
-  auto client = server.Client();
-  Cloud cloud{client, game.id};
-  const fs::path local =
-      library::WindowsUserDir(dir / "prefixes/fir") / "AppData/Roaming/Fir/slot1.sav";
-  const fs::path remote = dir / "gog-cloud/saves/slot1.sav";
-
-  // Different saves on both sides: a conflict, nothing moved.
-  test::Touch(local, "mine");
-  test::Touch(remote, "theirs");
-  REQUIRE(std::system((dir / "gogdl relist").c_str()) == 0);
-  json job = cloud.Run("sync");
+  // A first sync with different saves on both sides compares them: a conflict, nothing moved.
+  model::Game second = WindowsStoreGame(dir, "gog", "1207");
+  second.id = "gog-1207b";
+  second.data_dir = (dir / "prefixes/fir2").string();
+  fs::create_directories(dir / "prefixes/fir2/drive_c");
+  REQUIRE(server.games().Upsert(second).has_value());
+  Cloud first{client, second.id};
+  const fs::path local2 =
+      library::WindowsUserDir(dir / "prefixes/fir2") / "AppData/Roaming/Fir/slot1.sav";
+  test::Touch(local2, "mine");
+  job = first.Run("sync");
   CHECK(job["error"]["code"] == "saves_conflict");
-  CHECK(files::ReadFile(local) == "mine");
+  CHECK(files::ReadFile(local2) == "mine");
 
   // The same saves on both sides: in sync, still nothing moved.
-  test::Touch(remote, "mine");
-  REQUIRE(std::system((dir / "gogdl relist").c_str()) == 0);
-  job = cloud.Run("sync");
+  test::Touch(local2, "cloud 4");
+  const int before = Lines(dir / "gogdl.calls", "save-sync");
+  job = first.Run("sync");
   REQUIRE(job["state"] == "finished");
   CHECK(job["result"]["state"] == "synced");
-  CHECK(Lines(dir / "gogdl.calls", "save-sync") == 0);
+  CHECK(Lines(dir / "gogdl.calls", "save-sync") == before);
 
   // gogdl exits 0 after a failed transfer; Mira doesn't take it as synced.
-  test::Touch(local, "mine, changed");
-  SetTime(local, std::chrono::seconds(60));
+  test::Touch(local2, "cloud 4, changed");
+  SetTime(local2, std::chrono::seconds(300));
   test::Touch(dir / "gog-cloud.fail");
-  job = cloud.Run("sync");
+  job = first.Run("sync");
   REQUIRE(job["state"] == "failed");
   CHECK(job["error"]["code"] == "cloud_sync_failed");
-  CHECK(cloud.State()["state"] == "local_newer");
+  CHECK(first.State()["state"] == "local_newer");
+  fs::remove(dir / "gog-cloud.fail");
 
   // A native GOG game: GOG keeps cloud saves for Windows and Mac games only.
   model::Game native = WindowsStoreGame(dir, "gog", "2000");
@@ -309,38 +296,40 @@ TEST_CASE("A first GOG sync with saves on both sides compares them, and a failed
   REQUIRE(server.games().Upsert(native).has_value());
   Cloud other{client, native.id};
   CHECK(other.Run("check")["error"]["code"] == "cloud_unsupported");
-  const json state = other.State();
-  CHECK(state["state"] == "unsupported");
-  CHECK_FALSE(state["reason"].get<std::string>().empty());
-}
+  const json unsupported = other.State();
+  CHECK(unsupported["state"] == "unsupported");
+  CHECK_FALSE(unsupported["reason"].get<std::string>().empty());
 
-TEST_CASE("Epic cloud saves move through legendary into Mira's own save folder") {
-  test::LiveServer server(test::TempDir("cloud-epic"));
-  const fs::path dir = server.config().File().parent_path();
-  REQUIRE(server.MutableConfig().Set("saves.cloud", true).has_value());
+  // Epic saves go through legendary into Mira's own save folder.
   const fs::path epic_cloud = UseFakeLegendary(server, "{AppData}/Fir/Saved/");
-  const model::Game game = WindowsStoreGame(dir, "epic", "Fir");
-  REQUIRE(server.games().Upsert(game).has_value());
-  auto client = server.Client();
-  Cloud cloud{client, game.id};
+  const model::Game epic_game = WindowsStoreGame(dir, "epic", "Fir");
+  REQUIRE(server.games().Upsert(epic_game).has_value());
+  Cloud epic{client, epic_game.id};
   const fs::path folder = library::WindowsUserDir(dir / "prefixes/fir") / "AppData/Local/Fir/Saved";
-
   test::Touch(folder / "slot.sav", "local 1");
-  json job = cloud.Run("sync");
+  job = epic.Run("sync");
   REQUIRE(job["state"] == "finished");
   CHECK(job["result"]["locations"][0]["moved"] == "upload");
   CHECK(files::ReadFile(epic_cloud / "files/slot.sav") == "local 1");
-  CHECK(cloud.State()["state"] == "synced");
+  CHECK(epic.State()["state"] == "synced");
 
   // A newer upload from elsewhere comes down over the folder, after a backup.
   UploadElsewhere(epic_cloud, "cloud 2", 0);
-  job = cloud.Run("sync");
+  job = epic.Run("sync");
   REQUIRE(job["state"] == "finished");
   CHECK(job["result"]["locations"][0]["moved"] == "download");
   CHECK(files::ReadFile(folder / "slot.sav") == "cloud 2");
   CHECK(GetJson(client, "/v1/games/epic-Fir/saves")["snapshots"][0]["reason"] ==
         "before_cloud_download");
   fs::remove(epic::LegendaryConfigDir() / "user.json");
+
+  // The game's client secret and token stay out of every event.
+  for (const model::Event& event : server.events().Since(0)) {
+    const std::string text = event.payload.dump();
+    CHECK(text.find("secret1") == std::string::npos);
+    CHECK(text.find("cloudtok") == std::string::npos);
+  }
+  CHECK(GetJson(client, "/v1/games/gog-1207/saves").dump().find("secret1") == std::string::npos);
 }
 
 TEST_CASE("Cloud saves sync before a launch and after play, and a conflict waits for a choice") {
@@ -469,8 +458,8 @@ TEST_CASE("Cloud saves sync before a launch and after play, and a conflict waits
   const auto slow = launch(json::object());
   REQUIRE(slow);
   CHECK(slow->status < 300);
-  // Its 1 s timeout, not the cloud's 8.
-  CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(6));
+  // Its 1 s timeout, not the cloud's 3.
+  CHECK(std::chrono::steady_clock::now() - started < std::chrono::milliseconds(2500));
 
   // Played again while the slow sync after play still holds the game: the launch waits for it.
   REQUIRE(test::WaitUntil([&] { return count("game.state") > exits; }));

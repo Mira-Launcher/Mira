@@ -23,8 +23,9 @@ model::Game MakeGame(const std::string& id, const std::string& source,
 
 }  // namespace
 
-TEST_CASE("a store's runner is its default, and games follow only when asked") {
-  test::TestEnv env("source-runner-store");
+TEST_CASE(
+    "a store's runner is its default, a launcher's moves its prefix, and bad ones are refused") {
+  test::TestEnv env("source-runner");
   REQUIRE(env.games.Upsert(MakeGame("epic-a", "epic", "")));
   REQUIRE(env.games.Upsert(MakeGame("epic-b", "epic", "wine:pinned")));
   REQUIRE(env.games.Upsert(MakeGame("epic-native", "epic", "", "", model::Platform::Native)));
@@ -51,10 +52,8 @@ TEST_CASE("a store's runner is its default, and games follow only when asked") {
   CHECK(env.games.Find("epic-b")->runner_ref == "native:native");
   CHECK(env.games.Find("epic-native")->runner_ref.empty());
   CHECK(env.games.Find("gog-a")->runner_ref.empty());
-}
 
-TEST_CASE("a launcher's runner moves the launcher and the games in its prefix") {
-  test::TestEnv env("source-runner-launcher");
+  // A launcher's runner moves the launcher and the games in its prefix.
   const std::string prefix = (env.dir / "prefixes" / "ubisoft").string();
   REQUIRE(env.games.Upsert([&] {
     model::Game host = MakeGame("launcher-ubisoft", "launcher", "wine:old", prefix);
@@ -64,7 +63,7 @@ TEST_CASE("a launcher's runner moves the launcher and the games in its prefix") 
   REQUIRE(env.games.Upsert(MakeGame("ubisoft-1", "ubisoft", "wine:old", prefix)));
   REQUIRE(env.games.Upsert(MakeGame("ubisoft-moved", "ubisoft", "wine:old", "/elsewhere")));
 
-  auto state = library::GetSourceRunner(env.config, env.games, "ubisoft");
+  state = library::GetSourceRunner(env.config, env.games, "ubisoft");
   REQUIRE(state);
   CHECK(state->runner_ref == "wine:old");
   CHECK(state->games == 1);
@@ -75,10 +74,8 @@ TEST_CASE("a launcher's runner moves the launcher and the games in its prefix") 
   CHECK(env.games.Find("launcher-ubisoft")->runner_ref == "native:native");
   CHECK(env.games.Find("ubisoft-1")->runner_ref == "native:native");
   CHECK(env.games.Find("ubisoft-moved")->runner_ref == "wine:old");
-}
 
-TEST_CASE("setting a source's runner refuses what it can't use") {
-  test::TestEnv env("source-runner-refused");
+  // Setting a source's runner refuses what it can't use.
   CHECK(library::GetSourceRunner(env.config, env.games, "steam").error().code == "no_runner");
   CHECK(library::GetSourceRunner(env.config, env.games, "ea").error().code ==
         "launcher_not_installed");

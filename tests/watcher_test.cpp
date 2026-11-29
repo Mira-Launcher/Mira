@@ -24,133 +24,89 @@ namespace {
 // What a test of something the watcher must not do waits for instead of a fixed time: a real game
 // dropped into `root` afterwards. The watcher handles changes in order, and the scan that adds it
 // covers the whole root, so once it's in the library, what came before has been dealt with.
-void DropPartnerGame(const fs::path& root, const store::GameStore& games) {
-  Touch(root / "Hollow Knight" / "hollow_knight", "", /*executable=*/true);
-  REQUIRE(test::WaitUntil([&] { return games.Find("hollow-knight").has_value(); }));
+void DropPartnerGame(const fs::path& root, const std::string& name, const std::string& id,
+                     const store::GameStore& games) {
+  Touch(root / name / "run", "", /*executable=*/true);
+  REQUIRE(test::WaitUntil([&] { return games.Find(id).has_value(); }));
 }
 
 }  // namespace
 
-TEST_CASE("Watcher picks up a new game folder in each of two watched roots") {
+TEST_CASE("Watcher follows its roots, skips its prefixes and runner folders, and offers archives") {
   const fs::path games_root = TempDir("watch-games");
   const fs::path apps_root = TempDir("watch-apps");
-
+  const fs::path runner_root = TempDir("watch-runners");
   test::TestEnv env("watch-state");
-  REQUIRE(
-      env.config
-          .Set("other_folders", nlohmann::json::array({games_root.string(), apps_root.string()}))
-          .has_value());
+  const auto roots = [&](std::vector<fs::path> list) {
+    nlohmann::json array = nlohmann::json::array();
+    for (const fs::path& root : list) array.push_back(root.string());
+    REQUIRE(env.config.Set("other_folders", array).has_value());
+  };
+  roots({games_root, apps_root, runner_root});
+  // runner_root is both a library root and a runner search path, which nothing forbids.
+  REQUIRE(env.config.Set("runner_search_paths", nlohmann::json::array({runner_root.string()}))
+              .has_value());
   REQUIRE(env.config.Set("prefix_root", (games_root / "prefix").string()).has_value());
-  REQUIRE(env.config.Set("scan.delay_s", 0.1).has_value());  // fast, this is a test
+  REQUIRE(env.config.Set("scan.delay_s", 0.1).has_value());
   store::GameStore& games = env.games;
+  library::FoundArchives archives(env.events);
   library::Watcher watcher(env.config, games, env.events);
-
+  watcher.UseFoundArchives(archives);
   std::thread watcher_thread([&] { watcher.Run(); });
   REQUIRE(test::WaitUntil([&] { return watcher.RootsWatched() > 0; }));
 
   // Both native, so this is about two watched roots, not provisioning a prefix.
   Touch(games_root / "Celeste" / "Celeste", "", /*executable=*/true);
   Touch(apps_root / "Hollow Knight" / "hollow_knight", "", /*executable=*/true);
-
-  CHECK(test::WaitUntil([&] { return games.Find("celeste") && games.Find("hollow-knight"); }));
-
-  watcher.Stop();
-  watcher_thread.join();
+  REQUIRE(test::WaitUntil([&] { return games.Find("celeste") && games.Find("hollow-knight"); }));
 
   auto celeste = games.Find("celeste");
-  REQUIRE(celeste.has_value());
   CHECK(model::WaitsFor(*celeste, model::SetupStep::Confirm));
   CHECK(celeste->platform == model::Platform::Native);
   CHECK(celeste->install_path == (games_root / "Celeste").string());
-
   auto hollow_knight = games.Find("hollow-knight");
-  REQUIRE(hollow_knight.has_value());
   CHECK(hollow_knight->platform == model::Platform::Native);
   CHECK(hollow_knight->install_path == (apps_root / "Hollow Knight").string());
-}
 
-TEST_CASE("Watcher follows other_folders after ReloadRoots") {
-  test::TestEnv env("watch-reload");
-  const fs::path old_root = env.dir / "old";
-  const fs::path new_root = env.dir / "new";
-  fs::create_directories(old_root);
-  fs::create_directories(new_root);
-  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({old_root.string()})));
-  REQUIRE(env.config.Set("scan.delay_s", 0.1));
+  // Its own prefix directory is never rediscovered as a game.
+  fs::create_directories(games_root / "prefix" / "balatro" / "drive_c");
+  Touch(games_root / "prefix" / "balatro" / "system.reg");
 
-  library::Watcher watcher(env.config, env.games, env.events);
-  std::thread watcher_thread([&] { watcher.Run(); });
-  REQUIRE(test::WaitUntil([&] { return watcher.RootsWatched() > 0; }));
-
-  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({new_root.string()})));
-  watcher.ReloadRoots();
-  REQUIRE(test::WaitUntil([&] { return watcher.RootsWatched() > 1; }));
-
-  test::Touch(new_root / "Celeste" / "Celeste", "", /*executable=*/true);
-  CHECK(test::WaitUntil([&] { return env.games.Find("celeste").has_value(); }));
-
-  watcher.Stop();
-  watcher_thread.join();
-}
-
-TEST_CASE("Watcher never rediscovers its own prefix directory as a game") {
-  const fs::path root = TempDir("watch-prefix-regression");
-  test::TestEnv env("watch-prefix-state");
-  config::Config& config = env.config;
-  REQUIRE(config.Set("other_folders", nlohmann::json::array({root.string()})).has_value());
-  REQUIRE(config.Set("prefix_root", (root / "prefix").string()).has_value());
-  REQUIRE(config.Set("scan.delay_s", 0.1).has_value());
-
-  store::GameStore& games = env.games;
-  api::EventBus& events = env.events;
-  library::Watcher watcher(config, games, events);
-
-  std::thread watcher_thread([&] { watcher.Run(); });
-  REQUIRE(test::WaitUntil([&] { return watcher.RootsWatched() > 0; }));
-
-  fs::create_directories(root / "prefix" / "celeste" / "drive_c");
-  Touch(root / "prefix" / "celeste" / "system.reg");
-  DropPartnerGame(root, games);
-
-  watcher.Stop();
-  watcher_thread.join();
-
-  CHECK(games.All().size() == 1);
-  CHECK_FALSE(games.Find("celeste").has_value());
-}
-
-TEST_CASE("Watcher offers a dropped archive untouched, unless another app has or extracts it") {
-  const fs::path root = TempDir("watch-archive-root");
-  test::TestEnv env("watch-archive-state");
-  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({root.string()})).has_value());
-  REQUIRE(env.config.Set("prefix_root", (root / "prefix").string()).has_value());
-  REQUIRE(env.config.Set("scan.delay_s", 0.1).has_value());
-  library::FoundArchives archives(env.events);
-  library::Watcher watcher(env.config, env.games, env.events);
-  watcher.UseFoundArchives(archives);
-  std::thread watcher_thread([&] { watcher.Run(); });
-  REQUIRE(test::WaitUntil([&] { return watcher.RootsWatched() > 0; }));
-
+  // A Proton-shaped folder and a tarball in a runner search path are neither a game nor an archive.
+  fs::create_directories(runner_root / "Fake-Proton-1" / "files" / "bin");
+  Touch(runner_root / "Fake-Proton-1" / "proton", "", /*executable=*/true);
   const fs::path staging = TempDir("watch-archive-staging");
-  Touch(staging / "Celeste" / "Celeste", "", /*executable=*/true);
+  Touch(staging / "Hades" / "Hades", "", /*executable=*/true);
+  const fs::path tarball = runner_root / "Hades.tar.gz";
+  REQUIRE(std::system(
+              ("tar -C " + staging.string() + " -czf " + tarball.string() + " Hades").c_str()) ==
+          0);
+  DropPartnerGame(apps_root, "Tunic", "tunic", games);
+  CHECK(games.All().size() == 3);
+  CHECK_FALSE(games.Find("balatro").has_value());
+  CHECK(fs::exists(tarball));
+  CHECK(fs::exists(runner_root / "Fake-Proton-1" / "proton"));
+  CHECK_FALSE(archives.Find(tarball).has_value());
+
+  // A dropped archive is offered untouched.
   const auto pack = [&](const std::string& name) {
     const fs::path made = staging / name;
-    REQUIRE(std::system(
-                ("cd " + staging.string() + " && 7z a -bso0 -bsp0 " + made.string() + " Celeste")
-                    .c_str()) == 0);
-    fs::rename(made, root / name);
-    return root / name;
+    REQUIRE(
+        std::system(("cd " + staging.string() + " && 7z a -bso0 -bsp0 " + made.string() + " Hades")
+                        .c_str()) == 0);
+    fs::rename(made, games_root / name);
+    return games_root / name;
   };
   const fs::path archive = pack("free.zip");
   CHECK(test::WaitUntil([&] { return archives.Find(archive).has_value(); }));
   CHECK(archives.Find(archive)->taken_by.empty());
   CHECK(fs::exists(archive));
-  CHECK(env.games.All().empty());
+  CHECK_FALSE(games.Find("hades").has_value());
 
   // Someone unpacks it after all: the card goes, and the folder is the game.
-  fs::copy(staging / "Celeste", root / "Celeste", fs::copy_options::recursive);
+  fs::copy(staging / "Hades", games_root / "Hades", fs::copy_options::recursive);
   CHECK(test::WaitUntil([&] { return !archives.Find(archive); }));
-  CHECK(test::WaitUntil([&] { return env.games.Find("celeste").has_value(); }));
+  CHECK(test::WaitUntil([&] { return games.Find("hades").has_value(); }));
 
   // Another process that has it open and gets on with it: held back.
   const fs::path busy = staging / "busy.zip";
@@ -158,10 +114,10 @@ TEST_CASE("Watcher offers a dropped archive untouched, unless another app has or
     std::ofstream out(busy);
     out << std::string(1 << 20, 'x');
   }
-  const std::string held = (root / "busy.zip").string();
+  const std::string held = (games_root / "busy.zip").string();
   fs::rename(busy, held);
   REQUIRE(std::system(("setsid -f sh -c 'exec 3<" + held +
-                       "; for i in 1 2 3 4 5 6; do head -c 1000 <&3 >/dev/null; sleep 0.5; done'")
+                       "; for i in 1 2 3 4 5 6; do head -c 1000 <&3 >/dev/null; sleep 0.15; done'")
                           .c_str()) == 0);
   CHECK(test::WaitUntil([&] {
     const auto found = archives.Find(held);
@@ -173,57 +129,16 @@ TEST_CASE("Watcher offers a dropped archive untouched, unless another app has or
     return found && found->taken_by.empty();
   }));
 
-  watcher.Stop();
-  watcher_thread.join();
-}
-
-TEST_CASE(
-    "Watcher never extracts or scans anything under a configured runner_search_paths root, "
-    "even if it overlaps a library root") {
-  // A runner build being downloaded (runner/Downloader.cpp, its own
-  // separate tar) into runner_search_paths must never also be treated as a
-  // droppable archive or a new game folder here -- see Watcher.cpp's
-  // paths::IsWithin for why. This is a real, if unusual, config: nothing
-  // stops other_folders from overlapping runner_search_paths.
-  const fs::path root = TempDir("watch-runner-overlap-root");
-  const fs::path games_root = TempDir("watch-runner-overlap-games");
-  test::TestEnv env("watch-runner-overlap-state");
-  config::Config& config = env.config;
-  REQUIRE(config.Set("other_folders", nlohmann::json::array({root.string(), games_root.string()}))
-              .has_value());
-  REQUIRE(config.Set("runner_search_paths", nlohmann::json::array({root.string()})).has_value());
-  REQUIRE(config.Set("prefix_root", (root / "prefix").string()).has_value());
-  REQUIRE(config.Set("scan.delay_s", 0.1).has_value());
-
-  store::GameStore& games = env.games;
-  api::EventBus& events = env.events;
-  library::Watcher watcher(config, games, events);
-
-  std::thread watcher_thread([&] { watcher.Run(); });
-  REQUIRE(test::WaitUntil([&] { return watcher.RootsWatched() > 0; }));
-
-  // A folder shaped like a Proton build, dropped exactly as
-  // runner/Downloader.cpp would leave one after extracting it.
-  fs::create_directories(root / "Fake-Proton-1" / "files" / "bin");
-  Touch(root / "Fake-Proton-1" / "proton", "", /*executable=*/true);
-
-  // An archive too, in case a tarball briefly exists there mid-download.
-  const fs::path staging = TempDir("watch-runner-overlap-staging");
-  fs::create_directories(staging / "Celeste");
-  Touch(staging / "Celeste" / "Celeste", "", /*executable=*/true);
-  const fs::path archive = root / "Celeste.tar.gz";
-  REQUIRE(std::system(
-              ("tar -C " + staging.string() + " -czf " + archive.string() + " Celeste").c_str()) ==
-          0);
-  // In a library folder of its own, since nothing in the runner folder is ever scanned.
-  DropPartnerGame(games_root, games);
+  // It follows other_folders once they change and ReloadRoots is called.
+  const fs::path new_root = TempDir("watch-new");
+  const int before = watcher.RootsWatched();
+  roots({games_root, apps_root, runner_root, new_root});
+  watcher.ReloadRoots();
+  REQUIRE(test::WaitUntil([&] { return watcher.RootsWatched() > before; }));
+  DropPartnerGame(new_root, "Celeste Two", "celeste-two", games);
 
   watcher.Stop();
   watcher_thread.join();
-
-  CHECK(fs::exists(archive));                            // untouched, not extracted
-  CHECK(fs::exists(root / "Fake-Proton-1" / "proton"));  // untouched, not treated as a game
-  CHECK(games.All().size() == 1);
 }
 
 TEST_CASE(

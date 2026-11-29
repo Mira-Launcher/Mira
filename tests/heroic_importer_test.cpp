@@ -92,7 +92,9 @@ struct HeroicFixture {
 
 }  // namespace
 
-TEST_CASE("HeroicImporter adds the installed games of every Heroic store, with their prefixes") {
+TEST_CASE(
+    "HeroicImporter adds the installed games of every Heroic store, and re-imports as Heroic "
+    "moves") {
   HeroicFixture fx;
   const auto summary = fx.Import();
   REQUIRE(summary.has_value());
@@ -132,10 +134,8 @@ TEST_CASE("HeroicImporter adds the installed games of every Heroic store, with t
   CHECK(sideloaded->platform == model::Platform::Native);
 
   CHECK_FALSE(fx.FindRef("epic:HollowDLC").has_value());
-}
 
-TEST_CASE("HeroicImporter imports Amazon games with their fuel.json arguments") {
-  HeroicFixture fx;
+  // An Amazon game imports with its fuel.json arguments once Heroic has made its prefix.
   test::Touch(fx.heroic / "GamesConfig" / "amzn1.lost.json",
               std::format(R"({{"amzn1.lost": {{"winePrefix": "{}"}}}})",
                           (fx.env.dir / "Prefixes" / "Lost").string()));
@@ -145,35 +145,30 @@ TEST_CASE("HeroicImporter imports Amazon games with their fuel.json arguments") 
   CHECK(amazon->name == "Lost Lands");
   CHECK(amazon->exe_path == "Lost.exe");
   CHECK(amazon->args == R"(--no-launcher "two words")");
-}
 
-TEST_CASE("HeroicImporter's re-import keeps what was changed in Mira and follows Heroic's moves") {
-  HeroicFixture fx;
-  REQUIRE(fx.Import().has_value());
-  auto epic = fx.FindRef("epic:Hollow");
-  REQUIRE(epic.has_value());
-  const std::string id = epic->id;
-
-  // Arguments and prefix changed in Mira stay; the arguments of an untouched game follow Heroic.
-  epic->args = "-mine";
+  // A re-import keeps what was changed in Mira: arguments and prefix stay.
+  auto mine = fx.FindRef("epic:Hollow");
+  REQUIRE(mine.has_value());
+  const std::string id = mine->id;
+  mine->args = "-mine";
   const fs::path own_prefix = fx.env.dir / "MyPrefix";
   fs::create_directories(own_prefix);
-  epic->data_dir = own_prefix.string();
-  REQUIRE(fx.env.games.Upsert(*epic).has_value());
+  mine->data_dir = own_prefix.string();
+  REQUIRE(fx.env.games.Upsert(*mine).has_value());
   test::Touch(fx.heroic / "GamesConfig" / "1207.json",
               std::format(R"({{"1207": {{"winePrefix": "{}"}}}})",
                           (fx.env.dir / "Prefixes" / "Tunic2").string()));
 
-  const auto summary = fx.Import();
-  REQUIRE(summary.has_value());
-  CHECK(summary->added == 0);
-  CHECK(summary->updated == 4);
+  const auto again = fx.Import();
+  REQUIRE(again.has_value());
+  CHECK(again->added == 0);
+  CHECK(again->updated == 5);
 
-  epic = fx.FindRef("epic:Hollow");
-  REQUIRE(epic.has_value());
-  CHECK(epic->id == id);
-  CHECK(epic->args == "-mine");
-  CHECK(epic->data_dir == own_prefix.string());
+  mine = fx.FindRef("epic:Hollow");
+  REQUIRE(mine.has_value());
+  CHECK(mine->id == id);
+  CHECK(mine->args == "-mine");
+  CHECK(mine->data_dir == own_prefix.string());
   // The old prefix still exists, so Mira keeps it.
   CHECK(fx.FindRef("gog:1207")->data_dir == (fx.env.dir / "Prefixes" / "Tunic").string());
 
@@ -184,10 +179,10 @@ TEST_CASE("HeroicImporter's re-import keeps what was changed in Mira and follows
                                            "executable": "Hollow.exe", "platform": "Windows"}}}})",
                           fx.games.string()));
   REQUIRE(fx.Import().has_value());
-  epic = fx.FindRef("epic:Hollow");
-  REQUIRE(epic.has_value());
-  CHECK(epic->id == id);
-  CHECK(epic->install_path == (fx.games / "Hollow2").string());
+  mine = fx.FindRef("epic:Hollow");
+  REQUIRE(mine.has_value());
+  CHECK(mine->id == id);
+  CHECK(mine->install_path == (fx.games / "Hollow2").string());
 }
 
 TEST_CASE("HeroicImporter leaves a folder another store source installed to that source") {

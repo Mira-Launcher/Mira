@@ -4,46 +4,32 @@
 
 #include <atomic>
 #include <thread>
-#include <vector>
-
-#include "api/Jobs.h"
 
 using namespace mira;
 
-TEST_CASE("WaitNext delivers an event published concurrently, with no polling") {
-  // This is the exact shape the SSE handler and the API thread run in
-  // production: one thread blocked in WaitNext, another calling Publish.
-  // Run under the tsan preset, this is what actually exercises the
-  // condition-variable handoff that Server.cpp relies on.
+TEST_CASE("WaitNext delivers a concurrent event, times out cleanly, and wakes on stop") {
+  // The shape the SSE handler and the API thread run in production: one thread blocked in
+  // WaitNext, another calling Publish. Under the tsan preset this exercises the condition-variable
+  // handoff that Server.cpp relies on.
   api::EventBus bus;
   std::atomic<bool> stop{false};
   std::optional<model::Event> received;
-
   std::thread subscriber([&] { received = bus.WaitNext(0, stop, std::chrono::seconds(5)); });
   std::this_thread::sleep_for(std::chrono::milliseconds(20));  // let it start waiting
   bus.Publish("game.added", {{"id", "celeste"}});
   subscriber.join();
-
   REQUIRE(received.has_value());
   CHECK(received->type == "game.added");
   CHECK(received->payload.value("id", "") == "celeste");
-}
 
-TEST_CASE("WaitNext times out cleanly with no event and no stop") {
-  api::EventBus bus;
-  std::atomic<bool> stop{false};
-  auto result = bus.WaitNext(0, stop, std::chrono::milliseconds(50));
-  CHECK_FALSE(result.has_value());
-}
+  // No event and no stop.
+  CHECK_FALSE(bus.WaitNext(received->id, stop, std::chrono::milliseconds(50)).has_value());
 
-TEST_CASE("WaitNext unblocks immediately when stop is set, before or during the wait") {
-  api::EventBus bus;
-  std::atomic<bool> stop{true};
+  // Stop set before the wait, then during it (shutdown's shape).
+  stop = true;
   auto start = std::chrono::steady_clock::now();
-  CHECK_FALSE(bus.WaitNext(0, stop, std::chrono::seconds(30)).has_value());
+  CHECK_FALSE(bus.WaitNext(received->id, stop, std::chrono::seconds(30)).has_value());
   CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(10));
-
-  // Shutdown's shape: stop is set while a stream is already waiting.
   stop = false;
   start = std::chrono::steady_clock::now();
   std::thread stopper([&] {
@@ -51,17 +37,18 @@ TEST_CASE("WaitNext unblocks immediately when stop is set, before or during the 
     stop = true;
     bus.WakeWaiters();
   });
-  CHECK_FALSE(bus.WaitNext(0, stop, std::chrono::seconds(30)).has_value());
+  CHECK_FALSE(bus.WaitNext(received->id, stop, std::chrono::seconds(30)).has_value());
   stopper.join();
   CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(10));
 }
 
-TEST_CASE(
-    "Every game record an event carries gets the record hook, and a state change its own running") {
+TEST_CASE("Events carry their game's record and art from the hooks") {
   api::EventBus bus;
   bus.SetGameRecordHook(
       [](nlohmann::json& game) { game["running"] = game.value("id", "") == "celeste"; });
+  bus.SetArtHook([](const std::string& id) { return nlohmann::json{{"cover", id + "-v2"}}; });
 
+  // Every game record an event carries gets the record hook, and a state change its own running.
   CHECK(bus.Publish("game.updated", {{"id", "celeste"}}).payload.value("running", false));
   CHECK_FALSE(bus.Publish("game.added", {{"id", "hades"}}).payload.value("running", true));
   const auto many =
@@ -75,44 +62,10 @@ TEST_CASE(
             .payload.value("running", false));
   // Not a game record.
   CHECK_FALSE(bus.Publish("game.removed", {{"id", "celeste"}}).payload.contains("running"));
-}
-
-TEST_CASE("Art events carry the game's current art") {
-  api::EventBus bus;
-  bus.SetArtHook([](const std::string& id) { return nlohmann::json{{"cover", id + "-v2"}}; });
 
   for (const char* type :
        {"game.metadata_ready", "game.metadata_failed", "game.artwork_selected"}) {
     CHECK(bus.Publish(type, {{"id", "celeste"}}).payload["art"]["cover"] == "celeste-v2");
   }
   CHECK_FALSE(bus.Publish("game.removed", {{"id", "celeste"}}).payload.contains("art"));
-}
-
-TEST_CASE("A job that throws still fails, and a running job outlives the cap on kept jobs") {
-  api::EventBus bus;
-  std::atomic<bool> release{false};
-  std::string thrower;
-  std::string slow;
-  {
-    api::JobRegistry jobs(bus);
-    thrower = jobs.Start("scan", "", "Scanning",
-                         [](auto&) -> Result<nlohmann::json> { throw std::runtime_error("boom"); });
-    slow = jobs.Start("import", "", "Importing", [&release](auto&) -> Result<nlohmann::json> {
-      while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      return nlohmann::json::object();
-    });
-    for (int i = 0; i < 150; ++i) {
-      jobs.Start("scan", "", "Scanning",
-                 [](auto&) -> Result<nlohmann::json> { return nlohmann::json::object(); });
-    }
-    CHECK(jobs.Find(slow).has_value());
-    release = true;
-  }
-  bool failed = false;
-  for (const model::Event& event : bus.Since(0)) {
-    if (event.type == "job.failed" && event.payload.value("id", "") == thrower) {
-      failed = event.payload["error"].value("code", "") == "internal_error";
-    }
-  }
-  CHECK(failed);
 }

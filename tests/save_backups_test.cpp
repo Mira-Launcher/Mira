@@ -361,8 +361,10 @@ TEST_CASE("Removing a game keeps its save backups unless asked to delete them") 
   CHECK_FALSE(fs::exists(backups));
 }
 
-TEST_CASE("A restore puts a backup's files and times back, after a backup that undoes it") {
+TEST_CASE(
+    "A restore puts back a backup's files and times, waits for the game, and follows its prefix") {
   test::LiveServer server(test::TempDir("saves-restore"));
+  const fs::path dir = server.config().File().parent_path();
   SaverGame saver(server);
   const fs::path slot1 = saver.folder / "saves/slot1.sav";
   test::Touch(slot1, "one");
@@ -432,16 +434,13 @@ TEST_CASE("A restore puts a backup's files and times back, after a backup that u
   CHECK(saver.Saves()["snapshots"].empty());
   CHECK(saver.client.Delete("/v1/games/saver/saves/" + last_kept)->status == 404);
   CHECK(fs::exists(slot1));
-}
 
-TEST_CASE("A restore waits for the game to stop, and lands in the game's current prefix") {
-  test::LiveServer server(test::TempDir("saves-restore-prefix"));
-  const fs::path dir = server.config().File().parent_path();
-  SaverGame saver(server);
+  // From a prefix to another, and a native game has none.
+
   test::Touch(saver.folder / "saves/slot1.sav", "one");
-  json job = saver.BackUp();
+  job = saver.BackUp();
   REQUIRE(job["state"] == "finished");
-  const std::string kept = job["result"]["snapshot"]["id"];
+  const std::string kept_again = job["result"]["snapshot"]["id"];
 
   // Not while it runs.
   test::Touch(saver.folder / "run.sh",
@@ -449,9 +448,9 @@ TEST_CASE("A restore waits for the game to stop, and lands in the game's current
               /*executable=*/true);
   REQUIRE(saver.client.Post("/v1/games/saver/launch")->status < 300);
   REQUIRE(test::WaitUntil([&] { return server.services().supervisor.IsRunning("saver"); }));
-  job = test::AwaitJob(saver.client,
-                       saver.client.Post("/v1/games/saver/saves/restore",
-                                         json{{"snapshot", kept}}.dump(), "application/json"));
+  job = test::AwaitJob(
+      saver.client, saver.client.Post("/v1/games/saver/saves/restore",
+                                      json{{"snapshot", kept_again}}.dump(), "application/json"));
   CHECK(job["error"]["code"] == "game_running");
   test::Touch(saver.folder / "stop");
   REQUIRE(test::WaitUntil([&] { return !server.services().supervisor.IsRunning("saver"); }));
@@ -501,13 +500,8 @@ TEST_CASE("A restore waits for the game to stop, and lands in the game's current
                        saver.client.Post("/v1/games/windowed/saves/restore",
                                          json{{"snapshot", wine}}.dump(), "application/json"));
   CHECK(job["error"]["code"] == "saves_unplaceable");
-}
 
-TEST_CASE(
-    "A game turned native keeps its prefix's saves in a pinned backup, then loses the prefix") {
-  test::LiveServer server(test::TempDir("saves-turned-native"));
-  const fs::path dir = server.config().File().parent_path();
-  SaverGame saver(server);
+  // A game turned native keeps its prefix's saves in a pinned backup, then loses the prefix.
   test::Touch(dir / "endpoints" / "save-locations.yaml", R"yaml(---
 "Ported":
   files:
@@ -518,9 +512,9 @@ TEST_CASE(
   REQUIRE(test::AwaitJob(saver.client, saver.client.Post("/v1/saves/manifest/update"))["state"] ==
           "finished");
   const fs::path prefixes = server.config().GetPath("prefix_root");
-  const fs::path folder = dir / "games/ported";
-  test::Touch(folder / "Ported.exe", "MZ");
-  test::Touch(folder / "ported.x86_64", "#!/bin/sh\n", /*executable=*/true);
+  const fs::path ported_folder = dir / "games/ported";
+  test::Touch(ported_folder / "Ported.exe", "MZ");
+  test::Touch(ported_folder / "ported.x86_64", "#!/bin/sh\n", /*executable=*/true);
   const auto add = [&](const std::string& id, const fs::path& prefix) {
     model::Game game;
     game.id = id;
@@ -528,7 +522,7 @@ TEST_CASE(
     game.source = "manual";
     game.platform = model::Platform::Windows;
     game.status = model::GameStatus::Ready;
-    game.install_path = folder.string();
+    game.install_path = ported_folder.string();
     game.exe_path = "Ported.exe";
     game.runner_ref = "wine:system";
     game.data_dir = prefix.string();

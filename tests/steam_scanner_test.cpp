@@ -74,19 +74,18 @@ TEST_CASE(
   CHECK(kept->last_played_at == 1650000000);
   CHECK(kept->play_seconds == 600);
 
-  SUBCASE("the configured Steam ID picks the account") {
-    REQUIRE(env.config.Set("steam.steamid64", kOtherUser).has_value());
-    REQUIRE(scanner.Scan().has_value());
-    CHECK(env.games.Find("steam-400")->last_played_at == 1800000000);
-  }
+  // The configured Steam ID picks the account.
+  REQUIRE(env.config.Set("steam.steamid64", kOtherUser).has_value());
+  REQUIRE(scanner.Scan().has_value());
+  CHECK(env.games.Find("steam-400")->last_played_at == 1800000000);
 
-  SUBCASE("turning the import off leaves Mira's own record alone") {
-    REQUIRE(env.config.Set("steam.import_playtime", false).has_value());
-    InstallApp(steam, "70", "Half-Life");
-    WriteActivity(steam, kRecentFolder, R"("70" { "LastPlayed" "1700000000" "Playtime" "5" })");
-    REQUIRE(scanner.Scan().has_value());
-    CHECK_FALSE(env.games.Find("steam-70")->last_played_at.has_value());
-  }
+  // Turning the import off leaves Mira's own record alone.
+  REQUIRE(env.config.Set("steam.steamid64", "").has_value());
+  REQUIRE(env.config.Set("steam.import_playtime", false).has_value());
+  InstallApp(steam, "70", "Half-Life");
+  WriteActivity(steam, kRecentFolder, R"("70" { "LastPlayed" "1700000000" "Playtime" "5" })");
+  REQUIRE(scanner.Scan().has_value());
+  CHECK_FALSE(env.games.Find("steam-70")->last_played_at.has_value());
 }
 
 TEST_CASE("Flathub's Steam is found, with its own pid file") {

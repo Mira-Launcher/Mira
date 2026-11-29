@@ -2,8 +2,10 @@
 
 #include <doctest.h>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <thread>
 
 #include "api/EventBus.h"
 #include "runner/Exec.h"
@@ -38,4 +40,33 @@ TEST_CASE("Cancelling a job kills what it runs and ends it as cancelled") {
 
   CHECK(jobs.Cancel(id).error().code == "not_running");
   CHECK(jobs.Cancel("no-such-job").error().code == "job_not_found");
+}
+
+TEST_CASE("A job that throws still fails, and a running job outlives the cap on kept jobs") {
+  api::EventBus bus;
+  std::atomic<bool> release{false};
+  std::string thrower;
+  std::string slow;
+  {
+    api::JobRegistry jobs(bus);
+    thrower = jobs.Start("scan", "", "Scanning",
+                         [](auto&) -> Result<nlohmann::json> { throw std::runtime_error("boom"); });
+    slow = jobs.Start("import", "", "Importing", [&release](auto&) -> Result<nlohmann::json> {
+      while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      return nlohmann::json::object();
+    });
+    for (int i = 0; i < 150; ++i) {
+      jobs.Start("scan", "", "Scanning",
+                 [](auto&) -> Result<nlohmann::json> { return nlohmann::json::object(); });
+    }
+    CHECK(jobs.Find(slow).has_value());
+    release = true;
+  }
+  bool failed = false;
+  for (const model::Event& event : bus.Since(0)) {
+    if (event.type == "job.failed" && event.payload.value("id", "") == thrower) {
+      failed = event.payload["error"].value("code", "") == "internal_error";
+    }
+  }
+  CHECK(failed);
 }

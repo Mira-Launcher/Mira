@@ -100,25 +100,30 @@ struct Fixture : test::TestEnv {
 
 }  // namespace
 
-TEST_CASE("DetectLegendary honours the epic.legendary_bin override") {
-  Fixture fixture("epic-detect");
+TEST_CASE("Legendary is found, read for its saved session, and imported from and cataloged") {
+  Fixture fixture("epic-tool");
   fixture.UseFakeLegendary("", kLoggedOut);
 
-  const runner::ToolStatus status = epic::DetectLegendary(fixture.config);
-  CHECK(status.installed);
-  CHECK(status.source == "override");
-  CHECK(status.path == (fixture.dir / "legendary").string());
-}
+  const runner::ToolStatus tool = epic::DetectLegendary(fixture.config);
+  CHECK(tool.installed);
+  CHECK(tool.source == "override");
+  CHECK(tool.path == (fixture.dir / "legendary").string());
 
-TEST_CASE("Status reads legendary's saved session: signed out, signed in, or expired") {
-  Fixture fixture("epic-status");
-  fixture.UseFakeLegendary("", kLoggedOut);
   runner::AuthStatus status = epic::Status(fixture.config);
   REQUIRE(status.tool.installed);
   CHECK_FALSE(status.authenticated);
   CHECK(status.account.empty());
 
-  fixture.UseFakeLegendary(kNoise, kLoggedIn);
+  const Result<void> login = epic::Login(fixture.config, R"({"redirectUrl": "https://example"})");
+  REQUIRE_FALSE(login);
+  CHECK(login.error().code == "invalid_code");
+
+  // `list` has two titles, only one of them installed: both are cataloged, but only the
+  // installed one is imported.
+  fixture.UseFakeLegendary(
+      kNoise, kLoggedIn,
+      R"([{"app_name": "abc", "title": "A Game", "install_path": "/tmp/mira-tests/agame", "executable": "A.exe"}])",
+      R"([{"app_name": "abc", "app_title": "A Game"}, {"app_name": "xyz", "app_title": "Not Installed"}])");
   status = epic::Status(fixture.config);
   CHECK(status.authenticated);
   CHECK(status.account == "Tester");
@@ -127,22 +132,6 @@ TEST_CASE("Status reads legendary's saved session: signed out, signed in, or exp
   std::ofstream(epic::LegendaryConfigDir() / "user.json")
       << R"({"displayName": "Tester", "refresh_expires_at": "2020-01-01T00:00:00.000Z"})";
   CHECK_FALSE(epic::Status(fixture.config).authenticated);
-}
-
-TEST_CASE("Login rejects a pasted JSON page with no authorizationCode") {
-  Fixture fixture("epic-login-json");
-  fixture.UseFakeLegendary("", kLoggedOut);
-
-  const Result<void> result = epic::Login(fixture.config, R"({"redirectUrl": "https://example"})");
-  REQUIRE_FALSE(result);
-  CHECK(result.error().code == "invalid_code");
-}
-
-TEST_CASE("EpicImporter imports installed titles and tags them") {
-  Fixture fixture("epic-import");
-  fixture.UseFakeLegendary(
-      kNoise, kLoggedIn,
-      R"([{"app_name": "abc", "title": "A Game", "install_path": "/tmp/mira-tests/agame", "executable": "A.exe"}])");
 
   epic::EpicImporter importer(fixture.config, fixture.games, fixture.events);
   const Result<library::ImportSummary> summary = importer.Import();
@@ -161,21 +150,30 @@ TEST_CASE("EpicImporter imports installed titles and tags them") {
   // before provisioning -- the empty data_dir here is what broke a real
   // install with "game has no data_dir set".
   CHECK_FALSE(game->data_dir.empty());
-}
 
-TEST_CASE("EpicImporter is idempotent") {
-  Fixture fixture("epic-import-twice");
-  fixture.UseFakeLegendary(
-      kNoise, kLoggedIn,
-      R"([{"app_name": "abc", "title": "A Game", "install_path": "/tmp/mira-tests/agame", "executable": "A.exe"}])");
-
-  epic::EpicImporter importer(fixture.config, fixture.games, fixture.events);
-  REQUIRE(importer.Import());
+  // Again, nothing is added twice.
   const Result<library::ImportSummary> second = importer.Import();
   REQUIRE(second);
   CHECK(second->added == 0);
   CHECK(second->updated == 1);
   CHECK(fixture.games.All().size() == 1);
+  CHECK_FALSE(fixture.games.Find("epic-xyz"));
+
+  const Result<std::vector<library::CatalogEntry>> entries =
+      library::FindSource("epic")->Catalog(fixture.config, fixture.games);
+  REQUIRE(entries);
+  REQUIRE(entries->size() == 2);
+
+  const auto installed = std::ranges::find(*entries, "abc", &library::CatalogEntry::ref);
+  const auto owned_only = std::ranges::find(*entries, "xyz", &library::CatalogEntry::ref);
+  REQUIRE(installed != entries->end());
+  REQUIRE(owned_only != entries->end());
+
+  CHECK(installed->installed);
+  CHECK(installed->game_id == "epic-abc");
+  CHECK(owned_only->title == "Not Installed");
+  CHECK_FALSE(owned_only->installed);
+  CHECK(owned_only->game_id.empty());
 }
 
 TEST_CASE("Playtime syncs with Epic both ways, counting each played second once") {
@@ -279,53 +277,57 @@ TEST_CASE("Playtime syncs with Epic both ways, counting each played second once"
   serving.join();
 }
 
-TEST_CASE("The Epic catalog reports every entitlement and marks tracked ones") {
-  // `list` has two titles, only one of them installed: both are listed, but
-  // only the installed one may end up in games.toml.
-  Fixture fixture("epic-catalog");
-  fixture.UseFakeLegendary(
-      kNoise, kLoggedIn,
-      R"([{"app_name": "abc", "title": "A Game", "install_path": "/tmp/mira-tests/agame", "executable": "A.exe"}])",
-      R"([{"app_name": "abc", "app_title": "A Game"}, {"app_name": "xyz", "app_title": "Not Installed"}])");
-
-  epic::EpicImporter importer(fixture.config, fixture.games, fixture.events);
-  REQUIRE(importer.Import());
-  CHECK(fixture.games.All().size() == 1);
-  CHECK_FALSE(fixture.games.Find("epic-xyz"));
-
-  const Result<std::vector<library::CatalogEntry>> entries =
-      library::FindSource("epic")->Catalog(fixture.config, fixture.games);
-  REQUIRE(entries);
-  REQUIRE(entries->size() == 2);
-
-  const auto installed = std::ranges::find(*entries, "abc", &library::CatalogEntry::ref);
-  const auto owned_only = std::ranges::find(*entries, "xyz", &library::CatalogEntry::ref);
-  REQUIRE(installed != entries->end());
-  REQUIRE(owned_only != entries->end());
-
-  CHECK(installed->installed);
-  CHECK(installed->game_id == "epic-abc");
-  CHECK(owned_only->title == "Not Installed");
-  CHECK_FALSE(owned_only->installed);
-  CHECK(owned_only->game_id.empty());
-}
-
-TEST_CASE("The library listing answers from the stored list and re-checks the store behind it") {
-  const fs::path state = test::TempDir("epic-api-stored");
+TEST_CASE("Epic's store through the API: sign-in, stored list, install, hiding and pausing") {
+  const fs::path state = test::TempDir("epic-api");
+  const fs::path game_dir = state / "Games" / "AGame";
+  test::Touch(game_dir / "A.exe");
   test::LiveServer server(state);
-  const auto fake = [&](const std::string& list) {
-    WriteFakeLegendary(state / "legendary", kNoise, kLoggedIn, "[]", list);
+  const std::string game_entry = R"({"app_name": "abc", "title": "A Game", "install_path": ")" +
+                                 game_dir.string() + R"(", "executable": "A.exe"})";
+  const auto fake = [&](const std::string& status, const std::string& list) {
+    WriteFakeLegendary(state / "legendary", kNoise, status, "[]", list, "[" + game_entry + "]");
   };
-  fake(R"([{"app_name": "abc", "app_title": "A Game"}])");
-  REQUIRE(server.MutableConfig().Set("epic.legendary_bin", (state / "legendary").string()));
+  const std::string abc = R"({"app_name": "abc", "app_title": "A Game"})";
+  const std::string xyz = R"({"app_name": "xyz", "app_title": "Another"})";
   httplib::Client client = server.Client();
-  const auto titles = [&](const std::string& query = "") {
+  REQUIRE(server.MutableConfig().Set("epic.legendary_bin", (state / "legendary").string()));
+
+  // The count of each event type already dealt with: waits for the next one.
+  std::map<std::string, size_t> seen;
+  const auto await = [&](const std::string& type) {
+    std::optional<model::Event> latest;
+    test::WaitUntil([&] {
+      size_t count = 0;
+      std::optional<model::Event> last;
+      for (const model::Event& event : server.events().Since(0)) {
+        if (event.type != type) continue;
+        ++count;
+        last = event;
+      }
+      if (count <= seen[type]) return false;
+      seen[type] = count;
+      latest = last;
+      return true;
+    });
+    return latest;
+  };
+  const auto library = [&](const std::string& query = "") {
     auto res = client.Get("/v1/library?source=epic" + query);
     REQUIRE(res != nullptr);
     REQUIRE(res->status == 200);
+    return nlohmann::json::parse(res->body);
+  };
+  const auto titles = [&](const std::string& query = "") {
     std::vector<std::string> out;
-    for (const auto& entry : nlohmann::json::parse(res->body)) out.push_back(entry["title"]);
+    for (const auto& entry : library(query)) out.push_back(entry["title"]);
     return out;
+  };
+  const auto entry = [&](const std::string& ref) {
+    for (const auto& item : library()) {
+      if (item["ref"] == ref) return item;
+    }
+    FAIL("no title " << ref);
+    return nlohmann::json();
   };
   const auto last_event = [&] {
     const auto events = server.events().Since(0);
@@ -345,12 +347,31 @@ TEST_CASE("The library listing answers from the stored list and re-checks the st
     });
     return changed;
   };
+  const auto install = [&](const std::string& ref) {
+    const nlohmann::json body = {{"source", "epic"}, {"ref", ref}};
+    return client.Post("/v1/library/install", body.dump(), "application/json");
+  };
 
-  // Never listed: asked at once.
+  // Signed out, an install fails with a way to sign in.
+  WriteFakeLegendary(state / "legendary", "", kLoggedOut, "[]", "[]");
+  auto refused = install("abc");
+  REQUIRE(refused != nullptr);
+  const auto failed = await("library.install.failed");
+  REQUIRE(failed);
+  CHECK(failed->payload["ref"] == "abc");
+  CHECK(failed->payload["code"] == "not_authenticated");
+  CHECK(failed->payload["fix"]["kind"] == "source");
+  CHECK(failed->payload["fix"]["target"] == "epic");
+  CHECK(std::ranges::none_of(server.events().Since(0), [](const model::Event& event) {
+    return event.type == "library.install.finished";
+  }));
+
+  // The listing answers from the stored list and re-checks the store behind it. Never listed:
+  // asked at once.
+  fake(kLoggedIn, "[" + abc + "]");
   CHECK(titles() == std::vector<std::string>{"A Game"});
 
-  fake(
-      R"([{"app_name": "abc", "app_title": "A Game"}, {"app_name": "xyz", "app_title": "Another"}])");
+  fake(kLoggedIn, "[" + abc + ", " + xyz + "]");
   std::int64_t before = last_event();
   CHECK(titles() == std::vector<std::string>{"A Game"});
   CHECK(checked(before) == true);
@@ -365,118 +386,65 @@ TEST_CASE("The library listing answers from the stored list and re-checks the st
                                                          {"total_negative", 13},
                                                          {"total_reviews", 100}}}}));
   before = last_event();
-  auto listed = client.Get("/v1/library?source=epic");
-  REQUIRE(listed != nullptr);
-  const auto entries = nlohmann::json::parse(listed->body);
-  REQUIRE(entries.size() == 2);
-  CHECK_FALSE(entries[0].contains("steam_reviews"));
-  CHECK(entries[1]["steam_reviews"] == nlohmann::json{{"score_description", "Very Positive"},
-                                                      {"percent_positive", 87},
-                                                      {"total_reviews", 100}});
+  const auto reviewed = library();
+  REQUIRE(reviewed.size() == 2);
+  CHECK_FALSE(reviewed[0].contains("steam_reviews"));
+  CHECK(reviewed[1]["steam_reviews"] == nlohmann::json{{"score_description", "Very Positive"},
+                                                       {"percent_positive", 87},
+                                                       {"total_reviews", 100}});
   REQUIRE(checked(before).has_value());
 
   // `fresh` asks now.
-  fake("[]");
+  fake(kLoggedIn, "[]");
   CHECK(titles("&fresh=1").empty());
-}
+  fake(kLoggedIn, "[" + abc + ", " + xyz + "]");
+  CHECK(titles("&fresh=1") == std::vector<std::string>{"A Game", "Another"});
 
-TEST_CASE("Installing an owned Epic title reports progress, then tracks it as installed") {
-  const fs::path state = test::TempDir("epic-api-install");
-  const fs::path game_dir = state / "Games" / "AGame";
-  test::Touch(game_dir / "A.exe");
-  test::LiveServer server(state);
-  WriteFakeLegendary(state / "legendary", kNoise, kLoggedIn, "[]",
-                     R"([{"app_name": "abc", "app_title": "A Game"}])",
-                     R"([{"app_name": "abc", "title": "A Game", "install_path": ")" +
-                         game_dir.string() + R"(", "executable": "A.exe"}])");
-  REQUIRE(server.MutableConfig().Set("epic.legendary_bin", (state / "legendary").string()));
-  httplib::Client client = server.Client();
-  const auto library = [&] {
-    auto res = client.Get("/v1/library?source=epic");
-    REQUIRE(res != nullptr);
-    REQUIRE(res->status == 200);
-    return nlohmann::json::parse(res->body);
-  };
-
-  REQUIRE(library().size() == 1);
-  CHECK_FALSE(library()[0]["installed"].get<bool>());
-
-  const auto install = [&](const std::string& ref) {
-    const nlohmann::json body = {{"source", "epic"}, {"ref", ref}};
-    return client.Post("/v1/library/install", body.dump(), "application/json");
-  };
-  auto started = install("abc");
-  REQUIRE(started != nullptr);
-  CHECK(started->status == 202);
-  REQUIRE(test::WaitForEvent(server.events(), "library.install.finished"));
-  const auto progress = test::WaitForEvent(server.events(), "library.install.progress");
-  REQUIRE(progress);
-  CHECK(progress->payload["progress"] == doctest::Approx(0.5));
-  CHECK(progress->payload["eta"] == 30);
-
-  const auto game = server.games().Find("epic-abc");
-  REQUIRE(game);
-  CHECK(game->install_path == game_dir.string());
-  CHECK(library()[0]["installed"].get<bool>());
-  // Into Mira's Epic folder, not legendary's own default.
-  std::ifstream args_file(state / "legendary.args");
-  std::string args;
-  std::getline(args_file, args);
-  CHECK(args.find("--base-path " + server.config().GetPath("epic.install_root").string()) !=
-        std::string::npos);
-  CHECK(library()[0]["game_id"] == "epic-abc");
-
-  auto bad = install("../x");
-  REQUIRE(bad != nullptr);
-  CHECK(bad->status == 400);
-}
-
-TEST_CASE("A hidden store title stays hidden through installing and removing its game") {
-  const fs::path state = test::TempDir("epic-api-hidden");
-  const fs::path game_dir = state / "Games" / "AGame";
-  test::Touch(game_dir / "A.exe");
-  test::LiveServer server(state);
-  WriteFakeLegendary(
-      state / "legendary", kNoise, kLoggedIn, "[]",
-      R"([{"app_name": "abc", "app_title": "A Game"}, {"app_name": "xyz", "app_title": "Other"}])",
-      R"([{"app_name": "abc", "title": "A Game", "install_path": ")" + game_dir.string() +
-          R"(", "executable": "A.exe"}])");
-  REQUIRE(server.MutableConfig().Set("epic.legendary_bin", (state / "legendary").string()));
-  httplib::Client client = server.Client();
-  const auto hidden = [&](const std::string& ref) {
-    auto res = client.Get("/v1/library?source=epic");
-    REQUIRE(res != nullptr);
-    for (const auto& entry : nlohmann::json::parse(res->body)) {
-      if (entry["ref"] == ref) return entry["hidden"].get<bool>();
-    }
-    FAIL("no title " << ref);
-    return false;
-  };
+  // Hide a title before it's installed.
   const auto set_hidden = [&](const nlohmann::json& refs, bool hide) {
     const nlohmann::json body = {{"source", "epic"}, {"refs", refs}, {"hidden", hide}};
     auto res = client.Post("/v1/library/hidden", body.dump(), "application/json");
     REQUIRE(res != nullptr);
     return res->status;
   };
+  const auto hidden = [&](const std::string& ref) { return entry(ref)["hidden"].get<bool>(); };
   const auto tagged = [&] {
     const auto game = server.games().Find("epic-abc");
     REQUIRE(game);
     return std::ranges::contains(game->tags, std::string("hidden"));
   };
-
+  CHECK_FALSE(entry("abc")["installed"].get<bool>());
   CHECK_FALSE(hidden("abc"));
   CHECK(set_hidden({"abc"}, true) == 200);
   CHECK(hidden("abc"));
   CHECK_FALSE(hidden("xyz"));
-  CHECK(test::WaitForEvent(server.events(), "library.hidden_changed"));
+  CHECK(await("library.hidden_changed"));
 
-  // Installing it hides the game.
-  REQUIRE(
-      client.Post("/v1/library/install", R"({"source": "epic", "ref": "abc"})", "application/json")
-          ->status == 202);
-  REQUIRE(test::WaitForEvent(server.events(), "library.install.finished"));
+  // Installing reports progress and tracks the game, which comes out hidden.
+  auto started = install("abc");
+  REQUIRE(started != nullptr);
+  CHECK(started->status == 202);
+  REQUIRE(await("library.install.finished"));
+  const auto progress = await("library.install.progress");
+  REQUIRE(progress);
+  CHECK(progress->payload["progress"] == doctest::Approx(0.5));
+  CHECK(progress->payload["eta"] == 30);
+  const auto game = server.games().Find("epic-abc");
+  REQUIRE(game);
+  CHECK(game->install_path == game_dir.string());
+  CHECK(entry("abc")["installed"].get<bool>());
+  CHECK(entry("abc")["game_id"] == "epic-abc");
+  // Into Mira's Epic folder, not legendary's own default.
+  std::ifstream args_file(state / "legendary.args");
+  std::string args;
+  std::getline(args_file, args);
+  CHECK(args.find("--base-path " + server.config().GetPath("epic.install_root").string()) !=
+        std::string::npos);
   CHECK(tagged());
   CHECK(hidden("abc"));
+  auto bad = install("../x");
+  REQUIRE(bad != nullptr);
+  CHECK(bad->status == 400);
 
   // While installed, the game's tag is what changes.
   CHECK(set_hidden({"abc"}, false) == 200);
@@ -492,23 +460,13 @@ TEST_CASE("A hidden store title stays hidden through installing and removing its
   CHECK(hidden("abc"));
   CHECK(set_hidden({"abc"}, false) == 200);
   CHECK_FALSE(hidden("abc"));
-
   CHECK(set_hidden({"../x"}, true) == 400);
   CHECK(set_hidden({"abc"}, true) == 200);
   const nlohmann::json no_flag = {{"source", "epic"}, {"refs", {"abc"}}};
   CHECK(client.Post("/v1/library/hidden", no_flag.dump(), "application/json")->status == 400);
-}
 
-TEST_CASE("Pausing an Epic install stops legendary gracefully and installing again resumes it") {
-  const fs::path state = test::TempDir("epic-api-pause");
-  const fs::path game_dir = state / "Games" / "AGame";
-  test::Touch(game_dir / "A.exe");
-  test::LiveServer server(state);
-  WriteFakeLegendary(state / "legendary", kNoise, kLoggedIn, "[]",
-                     R"([{"app_name": "abc", "app_title": "A Game"}])",
-                     R"([{"app_name": "abc", "title": "A Game", "install_path": ")" +
-                         game_dir.string() + R"(", "executable": "A.exe"}])");
-  // The first install stalls until stopped and notes the SIGTERM; the second one finishes.
+  // Pausing an install stops legendary gracefully, and installing again resumes it. The first
+  // install stalls until stopped and notes the SIGTERM; the second one finishes.
   const fs::path slow = state / "legendary-slow";
   std::ofstream(slow)
       << "#!/bin/sh\n"
@@ -521,44 +479,22 @@ TEST_CASE("Pausing an Epic install stops legendary gracefully and installing aga
       << "exec \"" << (state / "legendary").string() << "\" \"$@\"\n";
   fs::permissions(slow, fs::perms::owner_all);
   REQUIRE(server.MutableConfig().Set("epic.legendary_bin", slow.string()));
-  httplib::Client client = server.Client();
   const std::string body = nlohmann::json{{"source", "epic"}, {"ref", "abc"}}.dump();
 
   REQUIRE(client.Post("/v1/library/install", body, "application/json")->status == 202);
-  REQUIRE(test::WaitForEvent(server.events(), "library.install.progress"));
+  REQUIRE(await("library.install.progress"));
   auto paused = client.Post("/v1/library/install/pause", body, "application/json");
   REQUIRE(paused != nullptr);
   CHECK(paused->status == 200);
-  REQUIRE(test::WaitForEvent(server.events(), "library.install.paused"));
+  REQUIRE(await("library.install.paused"));
   CHECK(fs::exists(state / "legendary-slow.term"));
   CHECK(nlohmann::json::parse(client.Get("/v1/library/install/paused")->body).size() == 1);
   CHECK(client.Post("/v1/library/install/pause", body, "application/json")->status == 409);
 
   REQUIRE(client.Post("/v1/library/install", body, "application/json")->status == 202);
-  REQUIRE(test::WaitForEvent(server.events(), "library.install.finished"));
+  REQUIRE(await("library.install.finished"));
   CHECK(server.games().Find("epic-abc"));
   CHECK(nlohmann::json::parse(client.Get("/v1/library/install/paused")->body).empty());
-}
-
-TEST_CASE("An Epic install while signed out fails with a way to sign in") {
-  const fs::path state = test::TempDir("epic-api-install-signed-out");
-  test::LiveServer server(state);
-  WriteFakeLegendary(state / "legendary", "", kLoggedOut, "[]", "[]");
-  REQUIRE(server.MutableConfig().Set("epic.legendary_bin", (state / "legendary").string()));
-  httplib::Client client = server.Client();
-
-  auto started =
-      client.Post("/v1/library/install", R"({"source": "epic", "ref": "abc"})", "application/json");
-  REQUIRE(started != nullptr);
-  const auto failed = test::WaitForEvent(server.events(), "library.install.failed");
-  REQUIRE(failed);
-  CHECK(failed->payload["ref"] == "abc");
-  CHECK(failed->payload["code"] == "not_authenticated");
-  CHECK(failed->payload["fix"]["kind"] == "source");
-  CHECK(failed->payload["fix"]["target"] == "epic");
-  CHECK(std::ranges::none_of(server.events().Since(0), [](const model::Event& event) {
-    return event.type == "library.install.finished";
-  }));
 }
 
 TEST_CASE("ParseProgressLine reads legendary and gogdl download lines") {

@@ -9,6 +9,7 @@
 #include <format>
 #include <fstream>
 #include <json.hpp>
+#include <ranges>
 #include <thread>
 #include <utility>
 
@@ -143,13 +144,21 @@ EnvVar::~EnvVar() {
 }
 
 void Isolate(config::Config& config) {
+  // One save for all of it: each Set rewrites and syncs the file.
+  nlohmann::json patch = nlohmann::json::object();
+  const auto set = [&patch](std::string_view key, nlohmann::json value) {
+    nlohmann::json* at = &patch;
+    for (const auto part : std::views::split(key, '.'))
+      at = &(*at)[std::string(std::string_view(part))];
+    *at = std::move(value);
+  };
   for (const char* key :
        {"metadata.steam_by_name", "umu.match", "anticheat.check", "anticheat.runtimes",
         "steam.import_playtime", "epic.sync_playtime", "runner_scan_common_dirs", "tags.steam",
         "achievements.enabled", "saves.cloud"}) {
-    [[maybe_unused]] auto off = config.Set(key, false);
+    set(key, false);
   }
-  [[maybe_unused]] auto no_fetch = config.Set("metadata.fetch", false);
+  set("metadata.fetch", false);
   // Every folder Mira reads or writes, moved next to the settings file.
   const fs::path dir = config.File().parent_path();
   const std::pair<const char*, nlohmann::json> folders[] = {
@@ -176,7 +185,7 @@ void Isolate(config::Config& config) {
       {"socket_path", (dir / "no-socket-here" / "mirad.sock").string()},
   };
   for (const auto& [key, value] : folders) {
-    [[maybe_unused]] auto set = config.Set(key, value);
+    set(key, value);
   }
   // Legendary's own sign-in and caches, which Mira reads without a setting.
   setenv("LEGENDARY_CONFIG_PATH", (dir / "legendary-config").c_str(), 1);
@@ -189,7 +198,8 @@ void Isolate(config::Config& config) {
            ("file://" + (dir / "endpoints" / name).string()).c_str(), 1);
   }
   // Windows games run natively: provisioning through the machine's Wine builds a real prefix.
-  [[maybe_unused]] auto runner = config.Set("default_runner.windows", "native:native");
+  set("default_runner.windows", "native:native");
+  if (auto patched = config.Patch(patch); !patched) FAIL("Isolate: " << patched.error().message);
 }
 
 TestEnv::TestEnv(std::string_view name)

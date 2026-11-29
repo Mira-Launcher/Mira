@@ -6,6 +6,7 @@
 
 #include "core/Command.h"
 #include "core/Log.h"
+#include "core/Timing.h"
 #include "proc/Cgroup.h"
 #include "runner/Exec.h"
 
@@ -98,7 +99,8 @@ GroupClients::GroupClients(std::filesystem::path group) : group_(std::move(group
   Scan(false);
   thread_ = std::thread([this] {
     std::unique_lock lock(mutex_);
-    while (!wake_.wait_for(lock, std::chrono::seconds(1), [this] { return stopping_; })) {
+    while (!wake_.wait_for(lock, core::Waited(std::chrono::seconds(1)),
+                           [this] { return stopping_; })) {
       lock.unlock();
       Scan(true);
       lock.lock();

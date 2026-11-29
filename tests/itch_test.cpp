@@ -140,54 +140,6 @@ struct Fixture : test::TestEnv {
 
 }  // namespace
 
-TEST_CASE("DetectButler honours the itch.butler_bin override") {
-  Fixture fixture("itch-detect");
-  fixture.UseFakeButler();
-
-  const runner::ToolStatus status = itch::DetectButler(fixture.config);
-  CHECK(status.installed);
-  CHECK(status.source == "override");
-}
-
-TEST_CASE("Call connects, authenticates the transport, and returns a real result") {
-  Fixture fixture("itch-call");
-  fixture.UseFakeButler();
-
-  const Result<nlohmann::json> result =
-      itch::Call(fixture.config, "Fetch.ProfileOwnedKeys", {{"fresh", true}});
-  REQUIRE(result);
-  REQUIRE(result->contains("items"));
-  REQUIRE((*result)["items"].size() == 1);
-  CHECK((*result)["items"][0]["game"]["title"] == "A Fetched Game");
-}
-
-TEST_CASE("Call skips a notification pushed ahead of the real response") {
-  Fixture fixture("itch-call-notification");
-  fixture.UseFakeButler();
-
-  const Result<nlohmann::json> result =
-      itch::Call(fixture.config, "Test.WithNotificationFirst", {});
-  REQUIRE(result);
-  CHECK(result->value("ok", false));
-}
-
-TEST_CASE("Login stores the key only once butlerd actually accepts it") {
-  Fixture fixture("itch-login-bad-key");
-  fixture.UseFakeButler();
-
-  const Result<void> result = itch::Login(fixture.config, "bad-key");
-  REQUIRE_FALSE(result);
-  CHECK_FALSE(fs::exists(itch::ApiKeyFile(fixture.config)));
-}
-
-TEST_CASE("Login stores the key once butlerd accepts it, and Status reflects it") {
-  Fixture fixture("itch-login-good-key");
-  fixture.UseFakeButler();
-
-  REQUIRE(itch::Login(fixture.config, "good-key"));
-  CHECK(itch::Status(fixture.config).authenticated);
-}
-
 TEST_CASE("ParseCollectionLink reads the id from each link form") {
   CHECK(itch::ParseCollectionLink("https://itch.io/c/8213205/ex03s-collection") == 8213205);
   CHECK(itch::ParseCollectionLink("itch.io/c/8213205") == 8213205);
@@ -196,9 +148,33 @@ TEST_CASE("ParseCollectionLink reads the id from each link form") {
   CHECK_FALSE(itch::ParseCollectionLink(""));
 }
 
-TEST_CASE("An itch.io import tracks installed games, finds what to run, and keeps a fixed exe") {
+TEST_CASE(
+    "itch.io: butler is detected, called and logged in to, and its installed games imported") {
   Fixture fixture("itch-import");
   fixture.UseFakeButler();
+
+  const runner::ToolStatus status = itch::DetectButler(fixture.config);
+  CHECK(status.installed);
+  CHECK(status.source == "override");
+
+  // A call connects, authenticates the transport and returns a real result.
+  const Result<nlohmann::json> owned =
+      itch::Call(fixture.config, "Fetch.ProfileOwnedKeys", {{"fresh", true}});
+  REQUIRE(owned);
+  REQUIRE(owned->contains("items"));
+  REQUIRE((*owned)["items"].size() == 1);
+  CHECK((*owned)["items"][0]["game"]["title"] == "A Fetched Game");
+
+  // A notification pushed ahead of the real response is skipped.
+  const Result<nlohmann::json> notified =
+      itch::Call(fixture.config, "Test.WithNotificationFirst", {});
+  REQUIRE(notified);
+  CHECK(notified->value("ok", false));
+
+  // The key is stored only once butlerd accepts it.
+  REQUIRE_FALSE(itch::Login(fixture.config, "bad-key"));
+  CHECK_FALSE(fs::exists(itch::ApiKeyFile(fixture.config)));
+
   const fs::path moss = fixture.dir / "installs" / "moss-moss";
   const fs::path ripples = fixture.dir / "installs" / "ripples";
   test::Touch(moss / "MossMoss.x86_64", "", /*executable=*/true);
@@ -217,6 +193,7 @@ TEST_CASE("An itch.io import tracks installed games, finds what to run, and keep
   itch::ItchImporter importer(fixture.config, fixture.games, fixture.events);
   CHECK_FALSE(importer.Import());  // not signed in yet
   REQUIRE(itch::Login(fixture.config, "good-key"));
+  CHECK(itch::Status(fixture.config).authenticated);
 
   const auto first = importer.Import();
   REQUIRE(first);

@@ -45,17 +45,9 @@ TEST_CASE("archive names: supported formats, split volumes and stems") {
   CHECK(library::VolumesOf(dir / "Rom.zip").size() == 1);
 }
 
-TEST_CASE("AnyOpenForWriting sees a file still being written") {
-  const fs::path file = test::TempDir("archive-writer") / "Game.zip";
-  {
-    std::ofstream out(file);
-    out << "partial" << std::flush;
-    CHECK(library::AnyOpenForWriting({file}));
-  }
-  CHECK_FALSE(library::AnyOpenForWriting({file}));
-}
-
-TEST_CASE("ExtractFound only moves a fully extracted archive into place, and never over a folder") {
+TEST_CASE(
+    "ExtractFound only moves a fully extracted archive into place, and never over a folder; a file "
+    "being written is seen") {
   const fs::path dir = test::TempDir("archive-extract");
   test::Touch(dir / "src" / "Game.exe", std::string(200000, 'x'));
   const fs::path archive = dir / "Game.tar.gz";
@@ -76,6 +68,12 @@ TEST_CASE("ExtractFound only moves a fully extracted archive into place, and nev
   const fs::path truncated = dir / "Broken.tar.gz";
   fs::copy_file(archive, truncated);
   fs::resize_file(truncated, fs::file_size(archive) / 2);
+  {  // AnyOpenForWriting sees a file still being written
+    std::ofstream writing(truncated, std::ios::binary | std::ios::app);
+    writing << std::flush;
+    CHECK(library::AnyOpenForWriting({truncated}));
+  }
+  CHECK_FALSE(library::AnyOpenForWriting({truncated}));
   CHECK_FALSE(extract(truncated, true).has_value());
   CHECK_FALSE(fs::exists(dir / "Broken"));
   CHECK_FALSE(fs::exists(dir / (std::string(library::kExtractingPrefix) + "Broken.tar.gz")));
