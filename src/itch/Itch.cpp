@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <format>
 #include <fstream>
 #include <json.hpp>
 #include <map>
@@ -142,16 +143,18 @@ Result<std::int64_t> CurrentProfileId(const config::Config& config) {
   return id;
 }
 
-Result<void> EnsureInstallLocation(const config::Config& config) {
-  const fs::path path = config.GetPath("itch.install_root");
+Result<std::string> EnsureInstallLocation(const config::Config& config, std::string_view game_id) {
+  const fs::path root = config.GetPath("itch.install_root");
+  const fs::path path = config::InstallParent(config, root, game_id);
+  const std::string id = path == root ? "mira" : std::format("mira-{}", game_id);
   std::error_code ec;
   fs::create_directories(path, ec);  // butlerd expects it to already exist
   if (ec) return Err("install_dir_failed", ec.message());
 
   const Result<nlohmann::json> result =
-      Call(config, "Install.Locations.Add", {{"id", "mira"}, {"path", path.string()}});
+      Call(config, "Install.Locations.Add", {{"id", id}, {"path", path.string()}});
   if (!result) return std::unexpected(result.error());
-  return {};
+  return id;
 }
 
 namespace {

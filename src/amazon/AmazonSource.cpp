@@ -19,9 +19,11 @@ Result<void> Download(config::Config& config, store::GameStore& games, api::Even
                       const std::string& verb, const std::string& ref) {
   if (auto ready = CheckReady(config); !ready) return ready;
   library::StoreProgress progress(events, "amazon", ref);
-  if (auto output = RunNile(
-          config, {verb, ref, "--base-path", config.GetPath("amazon.install_root").string()},
-          [&progress](std::string_view chunk) { progress.Feed(chunk); });
+  // By ID, a new install's folder goes inside one named by its product ID.
+  fs::path base = config.GetPath("amazon.install_root");
+  if (verb == "install") base = config::InstallParent(config, base, ref);
+  if (auto output = RunNile(config, {verb, ref, "--base-path", base.string()},
+                            [&progress](std::string_view chunk) { progress.Feed(chunk); });
       !output) {
     return std::unexpected(output.error());
   }

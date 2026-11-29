@@ -438,7 +438,7 @@ TEST_CASE("Enqueue skips when metadata is off unless forced; a failure is only m
   store::MetadataStore cache(dir);
   cache.Load();
   test::Isolate(config);
-  REQUIRE(config.Set("metadata.disabled", true).has_value());
+  REQUIRE(config.Set("metadata.fetch", false).has_value());
 
   const auto run = [&config, &cache](bool force) {
     api::EventBus events;
@@ -461,7 +461,7 @@ TEST_CASE("Enqueue skips when metadata is off unless forced; a failure is only m
   CHECK(forced[0].payload.value("id", std::string()) == "celeste");
   CHECK(forced[0].payload.value("code", std::string()) == "no_steamgriddb_key");
 
-  REQUIRE(config.Set("metadata.disabled", false).has_value());
+  REQUIRE(config.Set("metadata.fetch", true).has_value());
   const std::vector<model::Event> enabled = run(/*force=*/false);
   REQUIRE(enabled.size() == 1);
   CHECK(enabled[0].type == "game.metadata_failed");
@@ -698,13 +698,13 @@ TEST_CASE("Fetching turned off under the old setting's name stays off") {
   test::TestEnv env("metadata-off-carried");
   test::Touch(env.dir / "settings.toml", "[metadata]\nenabled = false\n");
   env.config.Load();
-  REQUIRE_FALSE(env.config.GetBool("metadata.disabled"));
+  REQUIRE(env.config.GetBool("metadata.fetch"));
   migrate::TurnMetadataOff(env.config);
-  CHECK(env.config.GetBool("metadata.disabled"));
+  CHECK_FALSE(env.config.GetBool("metadata.fetch"));
 
   test::TestEnv on("metadata-on-carried");
   test::Touch(on.dir / "settings.toml", "[metadata]\nenabled = true\n");
   on.config.Load();
   migrate::TurnMetadataOff(on.config);
-  CHECK_FALSE(on.config.GetBool("metadata.disabled"));
+  CHECK(on.config.GetBool("metadata.fetch"));
 }

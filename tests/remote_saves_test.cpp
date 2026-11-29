@@ -574,6 +574,14 @@ TEST_CASE("a remote connected through the API syncs a game before and after play
   CHECK(kept("box") == "one ");
   CHECK(kept("mirror") == "one ");
 
+  // With the check before play turned off, play starts without asking the remote.
+  const std::string asked = files::ReadFile(dir / "calls").value_or("");
+  REQUIRE(server.MutableConfig().Set("saves.sync_before_play", false).has_value());
+  REQUIRE(server.services().SavesBeforeLaunch(game, ""));
+  server.services().saves.WaitIdle();
+  CHECK(files::ReadFile(dir / "calls").value_or("") == asked);
+  REQUIRE(server.MutableConfig().Set("saves.sync_before_play", true).has_value());
+
   // Offline after playing: owed, shown, and sent by the next sync.
   test::Touch(dir / "g/saves/s.sav", "two!");
   test::Touch(dir / "offline");

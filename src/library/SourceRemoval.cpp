@@ -44,7 +44,7 @@ bool Belongs(const model::Game& game, std::string_view source,
 }
 
 std::vector<fs::path> DeleteRoots(const config::Config& config, const std::string& prefix) {
-  std::vector<fs::path> roots = config.GetPathArray("library_roots");
+  std::vector<fs::path> roots = config::LibraryRoots(config);
   std::ranges::move(config::StoreInstallRoots(config), std::back_inserter(roots));
   // A launcher game installed inside its prefix.
   if (!prefix.empty()) roots.push_back(fs::path(prefix) / "drive_c");

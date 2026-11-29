@@ -150,7 +150,7 @@ TEST_CASE("Setting, renaming and removing a tag across the library, with its fol
   LiveServer server(TempDir("tags-set-state"));
   config::Config& config = server.MutableConfig();
   const fs::path root = TempDir("tags-set-games");
-  REQUIRE(config.Set("library_roots", json::array({root.string()})).has_value());
+  REQUIRE(config.Set("other_folders", json::array({root.string()})).has_value());
   REQUIRE(config.Set("tags.sorted_roots", json::array({root.string()})).has_value());
   AddGame(server.games(), "a", root / "A", {"Indie"});
   AddGame(server.games(), "b", root / "B", {"metroidvania", "Indie"});
@@ -266,7 +266,7 @@ TEST_CASE("Fetching Steam tags fills in the games whose metadata has none") {
 TEST_CASE("The preview says which games a folder change would move, counting unsaved tags") {
   LiveServer server(TempDir("tags-preview-state"));
   const fs::path root = TempDir("tags-preview-games");
-  REQUIRE(server.MutableConfig().Set("library_roots", json::array({root.string()})).has_value());
+  REQUIRE(server.MutableConfig().Set("other_folders", json::array({root.string()})).has_value());
   AddGame(server.games(), "quest", root / "Quest", {"RPG"});
   AddGame(server.games(), "plain", root / "Plain", {"Indie"});
   httplib::Client client = server.Client();

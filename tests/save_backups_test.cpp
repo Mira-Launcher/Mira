@@ -178,7 +178,7 @@ TEST_CASE(
   CHECK(saver.client.Post("/v1/games/nope/saves/backup")->status == 404);
 }
 
-TEST_CASE("Backups go to the first Mira folder unless a backup folder is set") {
+TEST_CASE("Backups go to the default Mira folder unless a backup folder is set") {
   test::LiveServer server(test::TempDir("saves-root"));
   const fs::path dir = server.config().File().parent_path();
   SaverGame saver(server);
@@ -190,6 +190,10 @@ TEST_CASE("Backups go to the first Mira folder unless a backup folder is set") {
           .has_value());
   REQUIRE(saver.BackUp()["state"] == "finished");
   CHECK(fs::is_directory(dir / "first/saves/saver"));
+  REQUIRE(server.MutableConfig().Set("default_mira_folder", (dir / "second").string()).has_value());
+  test::Touch(saver.folder / "saves/slot1.sav", "two");
+  REQUIRE(saver.BackUp()["state"] == "finished");
+  CHECK(fs::is_directory(dir / "second/saves/saver"));
 
   REQUIRE(
       server.MutableConfig().Set("saves.backup_root", (dir / "elsewhere").string()).has_value());
@@ -342,7 +346,7 @@ TEST_CASE("Removing a game keeps its save backups unless asked to delete them") 
 
   // Its folder must be in a library folder for purge to delete it.
   REQUIRE(server.MutableConfig()
-              .Set("library_roots", json::array({saver.folder.parent_path().string()}))
+              .Set("other_folders", json::array({saver.folder.parent_path().string()}))
               .has_value());
   const json purged =
       test::AwaitJob(saver.client, saver.client.Delete("/v1/games/saver?purge=true"));

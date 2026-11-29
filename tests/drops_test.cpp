@@ -26,7 +26,7 @@ esac
   const fs::path mira = env.dir / "Mira";
   REQUIRE(env.config.Set("mira_folders", nlohmann::json::array({mira.string()})));
   REQUIRE(env.config.Set(
-      "library_roots",
+      "other_folders",
       nlohmann::json::array({(mira / "Games").string(), (mira / "Applications").string()})));
   REQUIRE(env.config.Set("emulators.roms_root", (mira / "Roms").string()));
   for (const char* id : {"snes9x", "mesen"}) {

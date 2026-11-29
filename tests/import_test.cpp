@@ -16,7 +16,7 @@ TEST_CASE("import moves a dropped path into the right library root") {
   TestEnv env("import");
   const fs::path games = env.dir / "Games";
   const fs::path apps = env.dir / "Applications";
-  REQUIRE(env.config.Set("library_roots", nlohmann::json::array({games.string(), apps.string()}))
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({games.string(), apps.string()}))
               .has_value());
 
   const fs::path folder = env.dir / "dropped" / "Some Game";

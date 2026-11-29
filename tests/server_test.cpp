@@ -235,7 +235,7 @@ TEST_CASE(
   std::ofstream(lib / "Setup Clustertruck" / "setup.exe") << "x";
   fs::create_directories(lib / "Clustertruck");
   REQUIRE(server.MutableConfig()
-              .Set("library_roots", nlohmann::json::array({lib.string()}))
+              .Set("other_folders", nlohmann::json::array({lib.string()}))
               .has_value());
 
   model::Game moved;
@@ -644,7 +644,7 @@ TEST_CASE("PATCH /v1/games sets per-game overrides, and rejects the whole batch 
   CHECK(server.games().Find("a")->overrides["desktop_entries.enabled"] == false);
   CHECK(server.games().Find("b")->overrides["desktop_entries.enabled"] == false);
 
-  auto bad = client.Patch("/v1/games", R"({"ids": ["a"], "config": {"library_roots": []}})",
+  auto bad = client.Patch("/v1/games", R"({"ids": ["a"], "config": {"other_folders": []}})",
                           "application/json");
   REQUIRE(bad != nullptr);
   CHECK(bad->status == 400);
@@ -813,7 +813,7 @@ TEST_CASE("Artwork thumb routes validate the batch and serve only a cached previ
 TEST_CASE(
     "/v1/library/artwork and /metadata serve a store title's cache and skip it when queuing") {
   LiveServer server(TempDir("server-library-artwork"));
-  REQUIRE(server.MutableConfig().Set("metadata.disabled", false).has_value());
+  REQUIRE(server.MutableConfig().Set("metadata.fetch", true).has_value());
 
   const fs::path artwork_dir = metadata::ArtworkDir(server.config(), "epic-Fortnite");
   fs::create_directories(artwork_dir);
@@ -868,7 +868,7 @@ TEST_CASE(
   CHECK(skipped->status == 202);
   CHECK(nlohmann::json::parse(skipped->body)["queued"] == 0);
 
-  REQUIRE(server.MutableConfig().Set("metadata.disabled", true).has_value());
+  REQUIRE(server.MutableConfig().Set("metadata.fetch", false).has_value());
   auto disabled = client.Post("/v1/library/artwork",
                               R"({"source": "epic", "titles": [{"ref": "X", "title": "X"}]})",
                               "application/json");
@@ -959,7 +959,7 @@ TEST_CASE("DELETE /v1/games/{id}?purge=true removes files, prefix, and metadata 
   const fs::path library_root = TempDir("server-delete-purge-library");
   const fs::path prefix_root = TempDir("server-delete-purge-prefix");
   REQUIRE(server.MutableConfig()
-              .Set("library_roots", nlohmann::json::array({library_root.string()}))
+              .Set("other_folders", nlohmann::json::array({library_root.string()}))
               .has_value());
   REQUIRE(server.MutableConfig().Set("prefix_root", prefix_root.string()).has_value());
 
@@ -993,7 +993,7 @@ TEST_CASE(
   LiveServer server(TempDir("server-removed-list"));
   const fs::path library_root = TempDir("server-removed-list-library");
   REQUIRE(server.MutableConfig()
-              .Set("library_roots", nlohmann::json::array({library_root.string()}))
+              .Set("other_folders", nlohmann::json::array({library_root.string()}))
               .has_value());
   test::Touch(library_root / "Celeste" / "Celeste", "elf", /*executable=*/true);
   model::Game celeste;
@@ -1073,7 +1073,7 @@ TEST_CASE(
   const fs::path gog_root = server.config().GetPath("gog.install_root");
   const fs::path library_root = TempDir("server-delete-store-library");
   REQUIRE(server.MutableConfig()
-              .Set("library_roots", nlohmann::json::array({library_root.string()}))
+              .Set("other_folders", nlohmann::json::array({library_root.string()}))
               .has_value());
 
   test::Touch(gog_root / "Sapphire Safari" / "game.exe", "exe");
@@ -1154,7 +1154,7 @@ TEST_CASE(
   const fs::path library_root = TempDir("server-batch-delete-library");
   const fs::path outside = TempDir("server-batch-delete-outside");
   REQUIRE(server.MutableConfig()
-              .Set("library_roots", nlohmann::json::array({library_root.string()}))
+              .Set("other_folders", nlohmann::json::array({library_root.string()}))
               .has_value());
 
   const auto add = [&](const std::string& id, const fs::path& install_path,
@@ -1202,7 +1202,7 @@ TEST_CASE("POST /v1/games/delete deletes a folder shared only by games removed t
   LiveServer server(TempDir("server-batch-delete-shared-state"));
   const fs::path library_root = TempDir("server-batch-delete-shared-library");
   REQUIRE(server.MutableConfig()
-              .Set("library_roots", nlohmann::json::array({library_root.string()}))
+              .Set("other_folders", nlohmann::json::array({library_root.string()}))
               .has_value());
 
   const auto add = [&](const std::string& id, const fs::path& install_path,
@@ -1239,7 +1239,7 @@ TEST_CASE("POST /v1/library/relocate with ids moves only those games") {
   const fs::path library_root = TempDir("server-relocate-ids-library");
   const fs::path elsewhere = TempDir("server-relocate-ids-elsewhere");
   REQUIRE(server.MutableConfig()
-              .Set("library_roots", nlohmann::json::array({library_root.string()}))
+              .Set("other_folders", nlohmann::json::array({library_root.string()}))
               .has_value());
 
   for (const char* id : {"picked", "left"}) {
@@ -1274,7 +1274,7 @@ TEST_CASE("The move plan says what moving each game does, and the move does that
   const fs::path library_root = TempDir("server-relocation-library");
   const fs::path elsewhere = TempDir("server-relocation-elsewhere");
   REQUIRE(server.MutableConfig()
-              .Set("library_roots", nlohmann::json::array({library_root.string()}))
+              .Set("other_folders", nlohmann::json::array({library_root.string()}))
               .has_value());
   const fs::path prefixes = server.config().GetPath("prefix_root");
   const auto add = [&](const std::string& id, const std::string& source, const fs::path& folder,
@@ -1333,7 +1333,7 @@ TEST_CASE("A game can't launch while it's being moved, and can't be moved while 
   const fs::path library_root = TempDir("server-claim-library");
   const fs::path elsewhere = TempDir("server-claim-elsewhere");
   REQUIRE(server.MutableConfig()
-              .Set("library_roots", nlohmann::json::array({library_root.string()}))
+              .Set("other_folders", nlohmann::json::array({library_root.string()}))
               .has_value());
   test::Touch(elsewhere / "Game" / "run.sh", "#!/bin/sh\n", /*executable=*/true);
   model::Game game;
@@ -1746,9 +1746,9 @@ TEST_CASE("Confirming looks up the moved game's art only while automatic metadat
     });
   };
 
-  REQUIRE(server.MutableConfig().Set("metadata.disabled", true).has_value());
+  REQUIRE(server.MutableConfig().Set("metadata.fetch", false).has_value());
   CHECK_FALSE(adopt("off"));
-  REQUIRE(server.MutableConfig().Set("metadata.disabled", false).has_value());
+  REQUIRE(server.MutableConfig().Set("metadata.fetch", true).has_value());
   CHECK(adopt("on"));
 }
 
@@ -1897,11 +1897,11 @@ TEST_CASE("A game's settings override the global ones, all or nothing, until set
       200);
   CHECK(setting("launch.gamemode")["layer"] == "game");
   CHECK(setting("launch.gamemode")["value"] == gamemode);
-  CHECK_FALSE(setting("library_roots")["overridable"].get<bool>());
+  CHECK_FALSE(setting("other_folders")["overridable"].get<bool>());
 
   // A daemon-wide key in the batch rejects all of it.
   CHECK(patch(nlohmann::json{{"launch.log_max_mb", log_mb + 1},
-                             {"library_roots", nlohmann::json::array()}}
+                             {"other_folders", nlohmann::json::array()}}
                   .dump()) == 400);
   CHECK(setting("launch.log_max_mb")["value"] == log_mb);
 
@@ -1945,7 +1945,7 @@ TEST_CASE("A game's settings say which of them it can use") {
   CHECK(for_local["launch.follow_system_theme"]["applies"] == false);
   CHECK(for_steam["metadata.steam_appid"]["applies"] == false);
   CHECK(for_local["launch.gamemode"]["applies"] == true);
-  CHECK_FALSE(for_local["library_roots"].contains("applies"));
+  CHECK_FALSE(for_local["other_folders"].contains("applies"));
 }
 
 TEST_CASE("An installer on a disc gets its prefix off the disc, silent or shown") {
@@ -1966,7 +1966,7 @@ TEST_CASE("An installer on a disc gets its prefix off the disc, silent or shown"
   REQUIRE(server.MutableConfig().Set("install.runner", "wine:wine-9.0-amd64"));
   const fs::path root = state / "Games";
   fs::create_directories(root);
-  REQUIRE(server.MutableConfig().Set("library_roots", nlohmann::json::array({root.string()})));
+  REQUIRE(server.MutableConfig().Set("other_folders", nlohmann::json::array({root.string()})));
   const fs::path disc = TempDir("server-install-disc-media");
   test::Touch(disc / "setup.exe", "...Inno Setup...");
   const auto add = [&](const std::string& id) {
@@ -2162,17 +2162,16 @@ TEST_CASE("Resetting one setting leaves the others alone") {
   // Only a single key here: a full reset would also reset the test's isolation.
   LiveServer server(TempDir("server-config-reset"));
   httplib::Client client = server.Client();
-  auto set =
-      client.Patch("/v1/config", R"({"scan": {"debounce_ms": 9000}, "launch": {"log_max_mb": 6}})",
-                   "application/json");
+  auto set = client.Patch("/v1/config", R"({"scan": {"delay_s": 9}, "launch": {"log_max_mb": 6}})",
+                          "application/json");
   REQUIRE(set != nullptr);
   REQUIRE(set->status == 200);
 
-  auto reset = client.Post("/v1/config/reset?key=scan.debounce_ms");
+  auto reset = client.Post("/v1/config/reset?key=scan.delay_s");
   REQUIRE(reset != nullptr);
   CHECK(reset->status == 200);
-  CHECK(server.config().GetInt("scan.debounce_ms") ==
-        config::Schema::Instance().Find("scan.debounce_ms")->default_value.get<std::int64_t>());
+  CHECK(server.config().GetDouble("scan.delay_s") ==
+        config::Schema::Instance().Find("scan.delay_s")->default_value.get<double>());
   CHECK(server.config().GetInt("launch.log_max_mb") == 6);
 
   auto unknown = client.Post("/v1/config/reset?key=no.such.key");
@@ -2185,7 +2184,7 @@ TEST_CASE("A library scan job adds a new game folder, then marks it missing once
   const fs::path library = state / "Games";
   test::Touch(library / "Celeste" / "Celeste", "", /*executable=*/true);
   LiveServer server(state);
-  REQUIRE(server.MutableConfig().Set("library_roots", nlohmann::json::array({library.string()})));
+  REQUIRE(server.MutableConfig().Set("other_folders", nlohmann::json::array({library.string()})));
   httplib::Client client = server.Client();
 
   const auto first = AwaitJob(client, client.Post("/v1/library/scan"));

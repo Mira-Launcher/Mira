@@ -152,7 +152,7 @@ TEST_CASE(
   test::TestEnv env("emulators-adopt");
   const fs::path root = env.dir / "Applications";
   test::Touch(root / "mGBA-0.10.5-appimage-x64.appimage", "", true);
-  REQUIRE(env.config.Set("library_roots", nlohmann::json::array({root.string()})));
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({root.string()})));
   library::Scanner(env.config, env.games, env.events).ScanAll();
   CHECK(env.games.All().empty());
   CHECK(env.config.GetString("emulators.mgba.bin") ==

@@ -314,8 +314,6 @@ DesktopEntryScanner::DesktopEntryScanner(config::Config& config, store::GameStor
     : config_(config), games_(games), events_(events) {}
 
 Result<std::vector<DesktopEntryCandidate>> DesktopEntryScanner::ListCandidates() const {
-  if (!config_.GetBool("desktop_import.enabled")) return std::vector<DesktopEntryCandidate>{};
-
   std::vector<DesktopEntryCandidate> candidates;
   const std::vector<model::Game> library = games_.All();
   for (const ScannedEntry& entry : ScanAll(config_)) {
@@ -338,10 +336,6 @@ Result<std::vector<DesktopEntryCandidate>> DesktopEntryScanner::ListCandidates()
 
 Result<library::ImportSummary> DesktopEntryScanner::Import(const std::vector<std::string>& ids,
                                                            const std::vector<std::string>& apps) {
-  if (!config_.GetBool("desktop_import.enabled")) {
-    return Err("desktop_import_disabled", "desktop_import.enabled is off");
-  }
-
   const std::set<std::string> wanted(ids.begin(), ids.end());
   library::ImportSummary summary;
 

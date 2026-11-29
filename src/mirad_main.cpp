@@ -145,7 +145,7 @@ int main(int argc, char** argv) {
     mira::metadata::FitCachedArt(config, games.Metadata(),
                                  [&games](const std::string& id) { return !games.Find(id); });
     mira::metadata::PruneOrphanArt(config, games.Metadata());
-    if (config.GetBool("metadata.disabled")) return;
+    if (!config.GetBool("metadata.fetch")) return;
     std::vector<mira::model::Game> stale;
     for (mira::model::Game& game : games.All()) {
       if (!games.Metadata().Has(game.id)) continue;

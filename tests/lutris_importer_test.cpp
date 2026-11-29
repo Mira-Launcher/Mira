@@ -251,7 +251,7 @@ TEST_CASE("LutrisImporter keeps a game Mira moved into its own folders on re-imp
 
   Fixture fx("lutris-moved");
   const fs::path library = fx.state_dir / "library";
-  REQUIRE(fx.config.Set("library_roots", nlohmann::json::array({library.string()})).has_value());
+  REQUIRE(fx.config.Set("other_folders", nlohmann::json::array({library.string()})).has_value());
   const fs::path game_dir = fx.lutris_dir.parent_path() / "lutris-moved-game" / "Blue Prince";
   const fs::path prefix_dir = fx.lutris_dir.parent_path() / "lutris-moved-prefix";
   test::Touch(game_dir / "BLUE PRINCE.exe", "exe");

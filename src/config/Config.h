@@ -141,8 +141,19 @@ std::string_view MiraFolderPart(std::string_view key);
 // folder, since what went into one while another Mira folder was the default is still there.
 std::vector<std::filesystem::path> PathsOf(const Config& config, std::string_view key);
 
-// Where Epic, GOG, itch.io and Amazon have installed games, as PathsOf gives each.
+// Where Epic, GOG, itch.io and Amazon have installed games and Humble downloaded, as PathsOf gives
+// each.
 std::vector<std::filesystem::path> StoreInstallRoots(const Config& config);
+
+// The folders Mira watches for games and apps: Games and Applications in each Mira folder, then
+// other_folders. As written (with "~"), and expanded.
+std::vector<std::string> LibraryRootTexts(const Config& config);
+std::vector<std::filesystem::path> LibraryRoots(const Config& config);
+
+// Where a store puts a new install: inside a folder named by its store ID when
+// install.folder_naming is "id", else `root` itself.
+std::filesystem::path InstallParent(const Config& config, const std::filesystem::path& root,
+                                    std::string_view id);
 
 // Sets `key` in a launch.env list of "KEY=VALUE" strings: drops its earlier entries and appends
 // the new one.

@@ -62,10 +62,21 @@ struct Applies {
   }
 };
 
+// The setting another one only matters with. While `key` doesn't hold `value` (null: while it's
+// off, empty or 0), a screen greys the dependent row out, or folds it away with `fold`.
+struct DependsOn {
+  std::string key = {};
+  nlohmann::json value = nullptr;
+  bool fold = false;
+
+  bool Empty() const { return key.empty(); }
+  bool Met(const nlohmann::json& current) const;
+};
+
 // Declared with designated initializers in Schema.cpp, under the section it
 // shows in.
 struct Entry {
-  std::string key;    // dotted, e.g. "scan.debounce_ms"
+  std::string key;    // dotted, e.g. "scan.delay_s"
   std::string label;  // what a settings screen calls it
   Type type;
   nlohmann::json default_value;
@@ -87,6 +98,7 @@ struct Entry {
   std::string paired_key = {};
   std::string unit = {};  // what a number counts, shown beside it: "s", "MB", "days"
   Applies applies = {};   // per-game settings only
+  DependsOn depends_on = {};
   // Defaults it had before. Older versions wrote every default to settings.toml, so in a file from
   // then a stored one of these was never chosen, and is dropped when the file is cleaned.
   std::vector<nlohmann::json> old_defaults = {};
@@ -125,7 +137,7 @@ class Schema {
   // Validates one value against its declared type and validator.
   std::optional<std::string> Validate(std::string_view key, const nlohmann::json& value) const;
 
-  // "scan.debounce_ms" -> "/scan/debounce_ms"
+  // "scan.delay_s" -> "/scan/delay_s"
   static nlohmann::json::json_pointer Pointer(std::string_view dotted_key);
 
  private:

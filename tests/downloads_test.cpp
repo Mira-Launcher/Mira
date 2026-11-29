@@ -158,7 +158,6 @@ TEST_CASE(
   const fs::path home = paths::Home() / "Mira";
   const fs::path drive = env.dir / "drive" / "Mira";
   REQUIRE(env.config.Set("mira_folders", nlohmann::json::array({drive.string() + "/", "~/Mira"})));
-  REQUIRE(env.config.Set("downloads.parallel", 0));  // nothing starts
   CHECK(config::DefaultMiraFolder(env.config) == home);
   REQUIRE(env.config.Set("default_mira_folder", drive.string()));
   CHECK(config::IsMiraFolder(env.config, drive));

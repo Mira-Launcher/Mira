@@ -41,8 +41,9 @@ TAGS = ["RPG", "Action", "Puzzle", "Platformer", "Strategy", "Co-op", "Indie", "
 SETTINGS = """auto_setup = false
 
 [metadata]
+fetch = false
+# The same, for a base from before metadata.fetch.
 disabled = true
-enabled = false
 
 [launchers]
 auto_import = false

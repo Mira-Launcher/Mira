@@ -285,14 +285,16 @@ Schema::Schema() {
          .path = PathKind::Folder,
          .keywords = "drive disk download location"});
 
-  s.Add({.key = "library_roots",
-         .label = "Library folders",
+  s.Add({.key = "other_folders",
+         .label = "Other folders to watch",
          .type = Type::StringArray,
-         .default_value = json::array({"~/Mira/Games", "~/Mira/Applications"}),
-         .doc = "Folders Mira watches for new games and apps. Drop a folder into one to add it. A "
-                "missing "
-                "folder in your home folder is created.",
-         .path = PathKind::Folder});
+         .default_value = json::array(),
+         .doc = "Folders outside your Mira folders that Mira also watches for new games and apps, "
+                "such as a games folder you already keep elsewhere. Games and Applications in each "
+                "Mira folder are always watched. Drop a game's folder into one to add it. A "
+                "missing folder in your home folder is created.",
+         .path = PathKind::Folder,
+         .keywords = "library folders roots watch scan"});
 
   s.Add({.key = "prefix_root",
          .label = "Prefix folder",
@@ -327,14 +329,6 @@ Schema::Schema() {
              "missing. A missing game keeps its settings and playtime in case a drive or network "
              "share is only offline. Mira never deletes game files either way."});
 
-  s.Add({.key = "auto_setup",
-         .label = "Set up new games automatically",
-         .type = Type::Bool,
-         .default_value = true,
-         .doc = "Set up new games automatically when they are found. When off, new games wait "
-                "until you configure them.",
-         .config_only = true});
-
   s.Group("Hidden games");
 
   s.Add({.key = "hidden.lock_after_minutes",
@@ -343,8 +337,8 @@ Schema::Schema() {
          .default_value = 15,
          .doc = "With a password set, lock hidden games again once Mira has been left alone this "
                 "long, which also leaves hidden mode. Time spent playing a game doesn't count. 0 "
-                "keeps them unlocked until hidden mode is left (with the setting below on) or Mira "
-                "quits.",
+                "keeps them unlocked until hidden mode is left (with Lock hidden games when "
+                "leaving hidden mode on) or Mira quits.",
          .constraint = Range(0, 1440),
          .keywords = "password",
          .unit = "min"});
@@ -353,8 +347,20 @@ Schema::Schema() {
          .label = "Lock hidden games when leaving hidden mode",
          .type = Type::Bool,
          .default_value = true,
-         .doc = "With a password set, ask for it again each time hidden mode is turned on.",
+         .doc = "With a password set, leaving hidden mode locks hidden games again, so turning it "
+                "back on asks for the password.",
          .keywords = "password"});
+
+  s.Group("Achievements");
+
+  s.Add({.key = "achievements.enabled",
+         .label = "Show achievements",
+         .type = Type::Bool,
+         .default_value = true,
+         .doc = "Read achievements for Steam, GOG and Epic games and check them again after you "
+                "play. Steam's come from its files on this computer; GOG and Epic ask the store "
+                "with your sign-in.",
+         .keywords = "trophies unlocked rarity"});
 
   // --- Tags --------------------------------------------------------------
   s.Section("Tags", "Tags");
@@ -386,12 +392,13 @@ Schema::Schema() {
              "page. Needs no key."});
 
   s.Add({.key = "tags.steam_new_games",
-         .label = "Give new games your tags that Steam gives them",
+         .label = "Tag new games (tag source: Steam)",
          .type = Type::Bool,
          .default_value = true,
          .doc = "When a game is added, it gets each of your tags that it has on Steam. Steam tags "
                 "you haven't added yourself are never added, and existing games are not "
-                "retagged."});
+                "retagged.",
+         .depends_on = {.key = "tags.steam"}});
 
   // --- Launching ---------------------------------------------------------
   s.Section("Launching", "Display");
@@ -417,26 +424,17 @@ Schema::Schema() {
                 "monitor, and the game's own HDR option turned on.",
          .keywords = "high dynamic range display monitor"});
 
-  s.Add({.key = "web.fullscreen",
-         .label = "Open HTML games full screen",
-         .type = Type::Bool,
-         .default_value = false,
-         .scope = Scope::PerGame,
-         .doc = "HTML games open full screen. In Firefox that's its kiosk mode, which has no "
-                "close button: quit with Alt+F4 or Mira's Stop.",
-         .applies = {.platforms = {"web"}}});
-
   s.Group("Proton");
   s.ResetTogether();
 
   s.Add({.key = "launch.proton_wayland",
          .label = "Native Wayland",
          .type = Type::Bool,
-         .default_value = true,
+         .default_value = false,
          .scope = Scope::PerGame,
          .doc = "On a Wayland desktop, Proton draws the game through its own Wayland driver "
-                "instead of XWayland. Turn off for a game whose launcher, overlay or mouse "
-                "capture misbehaves with it. HDR always uses it.",
+                "instead of XWayland. Some launchers, overlays and mouse capture still misbehave "
+                "with it, so it's for games that run better that way. HDR always uses it.",
          .keywords = "wayland xwayland x11 proton display",
          .applies = {.platforms = {"windows"}}});
 
@@ -568,23 +566,25 @@ Schema::Schema() {
                                 {"fps", "Frame rate only"},
                                 {"horizontal", "One line"},
                                 {"extended", "Extended"},
-                                {"detailed", "Detailed"}})});
+                                {"detailed", "Detailed"}}),
+         .depends_on = {.key = "launch.mangohud"}});
 
   s.Group("Environment");
   s.ResetTogether();
 
-  s.Add({.key = "command_wrappers",
-         .label = "Command wrappers",
-         .type = Type::StringArray,
-         .default_value = json::array(),
-         .scope = Scope::PerGame,
-         .doc =
-             "Programs that wrap the game's launch command, for example \"gamemoderun\" or "
-             "\"gamescope -W 1920 -H 1080\". The first entry is the outermost wrapper. Each entry "
-             "is split on spaces, so quotes do not work. If a wrapper is not installed, the "
-             "launch fails with an error that names it.",
-         .game_doc = "Programs that wrap this game's launch command. This list replaces the "
-                     "global one for this game. The first entry is the outermost wrapper."});
+  s.Add(
+      {.key = "command_wrappers",
+       .label = "Command wrappers",
+       .type = Type::StringArray,
+       .default_value = json::array(),
+       .scope = Scope::PerGame,
+       .doc =
+           "Programs that wrap the game's launch command, for example \"gamescope -W 2560 -H "
+           "1440 -f\" or \"obs-gamecapture\". The first entry is the outermost wrapper. Each entry "
+           "is split on spaces, so quotes do not work. If a wrapper is not installed, the "
+           "launch fails with an error that names it.",
+       .game_doc = "Programs that wrap this game's launch command. This list replaces the "
+                   "global one for this game. The first entry is the outermost wrapper."});
 
   s.Add({.key = "launch.env",
          .label = "Environment variables",
@@ -592,10 +592,12 @@ Schema::Schema() {
          .default_value = json::array(),
          .scope = Scope::PerGame,
          .doc = "Environment variables (KEY=VALUE) set for every game, for example "
-                "\"MANGOHUD=1\" or \"DXVK_ASYNC=1\". A game given a list of its own uses that one "
-                "instead. They do not apply to Steam games launched through the Steam client.",
-         .game_doc = "Environment variables (KEY=VALUE) for this game, for example \"MANGOHUD=1\". "
-                     "Once changed here, this list replaces the one in Settings for this game."});
+                "\"PROTON_USE_WINED3D=1\" or \"SDL_VIDEODRIVER=x11\". A game given a list of its "
+                "own uses that one instead. They do not apply to Steam games launched through the "
+                "Steam client.",
+         .game_doc = "Environment variables (KEY=VALUE) for this game, for example "
+                     "\"PROTON_USE_WINED3D=1\". Once changed here, this list replaces the one in "
+                     "Settings for this game."});
 
   s.Group("Stopping and logs");
   s.ResetTogether();
@@ -661,7 +663,8 @@ Schema::Schema() {
          .doc = "How long the pre-launch script may run before the launch is cancelled. This stops "
                 "a stuck script from blocking the game.",
          .constraint = Range(1, 600),
-         .unit = "s"});
+         .unit = "s",
+         .depends_on = {.key = "launch.pre_script"}});
 
   s.Add({.key = "launch.post_script",
          .label = "Post-exit script",
@@ -692,7 +695,8 @@ Schema::Schema() {
          .scope = Scope::PerGame,
          .doc = "How long the post-exit script may run before Mira force-kills it.",
          .constraint = Range(1, 600),
-         .unit = "s"});
+         .unit = "s",
+         .depends_on = {.key = "launch.post_script"}});
 
   // --- Runners -----------------------------------------------------------
   s.Section("Runners", "Default runners");
@@ -723,21 +727,17 @@ Schema::Schema() {
          .is_runner_ref = true,
          .runner_kinds = {"browser"}});
 
-  s.Group("Stores, launchers and installers");
+  s.Add({.key = "web.fullscreen",
+         .label = "Open HTML games full screen",
+         .type = Type::Bool,
+         .default_value = false,
+         .scope = Scope::PerGame,
+         .doc = "HTML games open full screen. In Firefox that's its kiosk mode, which has no "
+                "close button: quit with Alt+F4 or Mira's Stop.",
+         .applies = {.platforms = {"web"}}});
 
-  for (const auto& [id, name] :
-       {std::pair{"epic", "Epic Games"}, std::pair{"gog", "GOG"}, std::pair{"itch", "itch.io"},
-        std::pair{"amazon", "Amazon Games"}}) {
-    s.Add({.key = std::format("{}.runner", id),
-           .label = std::format("{} runner", name),
-           .type = Type::String,
-           .default_value = "",
-           .doc = std::format("The runner for {} games that have no runner of their own. Empty "
-                              "uses the default Wine/Proton runner.",
-                              name),
-           .constraint = OptionalRunnerRef(),
-           .is_runner_ref = true});
-  }
+  // Each store's own runner sits with the store (Sources).
+  s.Group("Launchers, apps and installers", Sections::Fold::Collapsed);
 
   s.Add({.key = "launchers.runner",
          .label = "Launcher runner",
@@ -752,12 +752,13 @@ Schema::Schema() {
   s.Add({.key = "launchers.app_runner",
          .label = "Windows app runner",
          .type = Type::String,
-         .default_value = "auto",
-         .doc = "The runner for a Windows app's prefix (Fusion, AutoCAD, QuickBooks). \"auto\" "
-                "picks as for games; a build that isn't installed is downloaded. Empty uses the "
-                "launcher runner.",
+         .default_value = "",
+         .doc = "The runner for a Windows app's prefix (Fusion, AutoCAD, QuickBooks). Empty uses "
+                "the default Wine/Proton runner. A build picked here that isn't installed is "
+                "downloaded when the app is installed.",
          .constraint = OptionalRunnerRef(),
-         .is_runner_ref = true});
+         .is_runner_ref = true,
+         .old_defaults = {"auto"}});
 
   s.Add({.key = "install.runner",
          .label = "Installer runner",
@@ -913,7 +914,8 @@ Schema::Schema() {
          .doc = "Don't back up the saves of Steam games that Steam starts and keeps in Steam "
                 "Cloud.",
          .keywords = "backup steam cloud",
-         .applies = {.sources = {"steam"}}});
+         .applies = {.sources = {"steam"}},
+         .depends_on = {.key = "saves.enabled", .fold = true}});
 
   s.Add({.key = "saves.keep",
          .label = "Backups kept per game",
@@ -924,7 +926,8 @@ Schema::Schema() {
                 "taken. Copies Mira makes before restoring or downloading saves are kept on top "
                 "of these.",
          .constraint = Range(1, 100),
-         .keywords = "backup snapshot retention"});
+         .keywords = "backup snapshot retention",
+         .depends_on = {.key = "saves.enabled", .fold = true}});
 
   s.Add({.key = "saves.max_mb",
          .label = "Largest backup",
@@ -936,13 +939,14 @@ Schema::Schema() {
          .constraint = Range(1, 102400),
          .keywords = "backup size limit",
          .unit = "MB",
+         .depends_on = {.key = "saves.enabled", .fold = true},
          .old_defaults = {1024}});
 
   s.Add({.key = "saves.backup_root",
          .label = "Backup folder",
          .type = Type::String,
          .default_value = "",
-         .doc = "Where backups of saves go. Empty keeps them in a saves folder inside the first "
+         .doc = "Where backups of saves go. Empty keeps them in a saves folder inside the default "
                 "Mira folder. Backups made before a change stay where they are.",
          .path = PathKind::Folder,
          .keywords = "backup location"});
@@ -972,6 +976,18 @@ Schema::Schema() {
          .keywords = "cloud sync gog epic",
          .applies = {.sources = {"gog", "epic"}}});
 
+  s.Add({.key = "saves.sync_before_play",
+         .label = "Check for newer saves before playing",
+         .type = Type::Bool,
+         .default_value = true,
+         .scope = Scope::PerGame,
+         .doc = "Before a game starts, look in its store's cloud or your remote for saves made "
+                "on another computer and download them. Off, games start straight away with the "
+                "saves on this computer, for when it's the only one you play on; they're still "
+                "uploaded after you play, and saves changed elsewhere meanwhile are kept as a "
+                "conflict, never overwritten.",
+         .keywords = "cloud sync download launch startup wait only computer"});
+
   s.Add({.key = "saves.cloud_timeout_s",
          .label = "Longest wait for the cloud before playing",
          .type = Type::Int,
@@ -981,7 +997,8 @@ Schema::Schema() {
              "game starts with the saves on this computer. They're synced after you play.",
          .constraint = Range(1, 300),
          .keywords = "cloud sync timeout offline",
-         .unit = "s"});
+         .unit = "s",
+         .depends_on = {.key = "saves.sync_before_play"}});
 
   s.Add({.key = "saves.remote",
          .label = "Sync saves with your own remote",
@@ -1008,7 +1025,8 @@ Schema::Schema() {
          .doc = "How many versions of each game's saves stay on the remote. Versions in a "
                 "conflict are always kept.",
          .constraint = Range(1, 100),
-         .keywords = "cloud sync remote history"});
+         .keywords = "cloud sync remote history",
+         .depends_on = {.key = "saves.remote"}});
 
   s.Add({.key = "saves.rclone_bin",
          .label = "rclone binary",
@@ -1074,7 +1092,8 @@ Schema::Schema() {
          .scope = Scope::PerGame,
          .doc = "For games launched through the Steam client, start Steam with -silent so a Steam "
                 "that wasn't running stays in the background instead of opening its window.",
-         .applies = {.sources = {"steam"}}});
+         .applies = {.sources = {"steam"}},
+         .depends_on = {.key = "steam.launch_mode", .value = "steam"}});
 
   s.Add({.key = "steam.track_process",
          .label = "Track the game's process",
@@ -1085,14 +1104,18 @@ Schema::Schema() {
                 "Mira shows it as running and records playtime. Crashes and exit codes are not "
                 "detected. When off, the game still launches, but Mira does not show it as "
                 "running.",
-         .applies = {.sources = {"steam"}}});
+         .applies = {.sources = {"steam"}},
+         .depends_on = {.key = "steam.launch_mode", .value = "steam"},
+         .config_only = true});
 
   s.Add({.key = "steam.mira_shortcut",
          .label = "Add Mira to Steam",
          .type = Type::Bool,
-         .default_value = true,
+         .default_value = false,
          .doc = "Keep a \"Mira\" shortcut in Steam that opens Mira's big screen, so Steam's Big "
-                "Picture can switch to Mira. Steam shows it after it restarts."});
+                "Picture can switch to Mira. Steam shows it after it restarts. Set up Mira turns "
+                "this on when you choose to open Mira in big screen.",
+         .old_defaults = {true}});
 
   s.Add({.key = "steam.sync_art",
          .label = "Use the art picked in Mira in Steam",
@@ -1137,6 +1160,15 @@ Schema::Schema() {
          .keywords = "steamid account user number"});
 
   s.Item("epic", "Epic Games");
+
+  s.Add({.key = "epic.runner",
+         .label = "Runner",
+         .type = Type::String,
+         .default_value = "",
+         .doc = "The runner for Epic Games games that have no runner of their own. Empty uses the "
+                "default Wine/Proton runner.",
+         .constraint = OptionalRunnerRef(),
+         .is_runner_ref = true});
 
   s.Add({.key = "epic.legendary_bin",
          .label = "Legendary binary",
@@ -1204,6 +1236,15 @@ Schema::Schema() {
 
   s.Item("gog", "GOG");
 
+  s.Add({.key = "gog.runner",
+         .label = "Runner",
+         .type = Type::String,
+         .default_value = "",
+         .doc = "The runner for GOG games that have no runner of their own. Empty uses the "
+                "default Wine/Proton runner.",
+         .constraint = OptionalRunnerRef(),
+         .is_runner_ref = true});
+
   s.Add({.key = "gog.gogdl_bin",
          .label = "gogdl binary",
          .type = Type::String,
@@ -1257,14 +1298,6 @@ Schema::Schema() {
          .old_defaults = {"~/Mira/Games/GOG", "~/Games/GOG", "~/.local/share/mira/gog"},
          .config_only = true});
 
-  s.Add({.key = "gog.folder_naming",
-         .label = "Folder naming",
-         .type = Type::String,
-         .default_value = "title",
-         .doc = "How each GOG game's folder is named: \"title\" (for example \"Hollow Knight\") or "
-                "\"id\" (the GOG product id).",
-         .constraint = Choices({{"title", "Title"}, {"id", "Product ID"}})});
-
   s.Add({.key = "gog.install_dlc",
          .label = "Install DLC with games",
          .type = Type::Bool,
@@ -1284,6 +1317,15 @@ Schema::Schema() {
          .applies = {.sources = {"gog"}}});
 
   s.Item("itch", "itch.io");
+
+  s.Add({.key = "itch.runner",
+         .label = "Runner",
+         .type = Type::String,
+         .default_value = "",
+         .doc = "The runner for itch.io games that have no runner of their own. Empty uses the "
+                "default Wine/Proton runner.",
+         .constraint = OptionalRunnerRef(),
+         .is_runner_ref = true});
 
   s.Add({.key = "itch.butler_bin",
          .label = "butler binary",
@@ -1351,11 +1393,24 @@ Schema::Schema() {
   s.Add({.key = "humble.download_root",
          .label = "Download folder",
          .type = Type::String,
-         .default_value = "~/Downloads/HumbleBundle",
-         .doc = "The folder Humble Bundle downloads go into, with one subfolder per bundle.",
-         .path = PathKind::Folder});
+         .default_value = "",
+         .doc = "The folder Humble Bundle downloads go into, with one subfolder per bundle. Mira "
+                "never scans it for games, so it can be inside a library folder. Empty is "
+                "Games/Humble in the default Mira folder.",
+         .path = PathKind::Folder,
+         .old_defaults = {"~/Downloads/HumbleBundle"}});
 
   s.Item("amazon", "Amazon Games");
+
+  s.Add({.key = "amazon.runner",
+         .label = "Runner",
+         .type = Type::String,
+         .default_value = "",
+         .doc =
+             "The runner for Amazon Games games that have no runner of their own. Empty uses the "
+             "default Wine/Proton runner.",
+         .constraint = OptionalRunnerRef(),
+         .is_runner_ref = true});
 
   s.Add({.key = "amazon.nile_bin",
          .label = "nile binary",
@@ -1521,10 +1576,9 @@ Schema::Schema() {
   s.Add({.key = "emulators.move_added",
          .label = "Move added games",
          .type = Type::Bool,
-         .default_value = true,
+         .default_value = false,
          .doc = "Games you add to an emulator are moved into its folder. Off copies them, leaving "
-                "the originals.",
-         .old_defaults = {false}});
+                "the originals."});
 
   for (const emulators::Maker& maker : emulators::Makers()) {
     s.Group(std::string(maker.name), Sections::Fold::Collapsed);
@@ -1573,12 +1627,12 @@ Schema::Schema() {
   // --- Art and store info ------------------------------------------------
   s.Section("Art and store info", "Store info");
 
-  s.Add({.key = "metadata.disabled",
-         .label = "Disable fetching art and store info",
+  s.Add({.key = "metadata.fetch",
+         .label = "Fetch art and store info",
          .type = Type::Bool,
-         .default_value = false,
-         .doc = "Fetch no cover art or details (description, genre, ProtonDB rating) for games "
-                "when they're found or at startup, so Mira stays offline, as its tests do. A game "
+         .default_value = true,
+         .doc = "Fetch cover art and details (description, genre, ProtonDB rating) for games when "
+                "they're found and at startup. Off keeps Mira offline, as its tests do; a game "
                 "still fetches when its name or game ID changes or its refresh is asked for.",
          .config_only = true});
 
@@ -1621,15 +1675,6 @@ Schema::Schema() {
                 "ratings and reviews stay current. Art is kept. 0 never refreshes them.",
          .constraint = Range(0, 365),
          .unit = "days"});
-
-  s.Add({.key = "achievements.enabled",
-         .label = "Show achievements",
-         .type = Type::Bool,
-         .default_value = true,
-         .doc = "Read achievements for Steam, GOG and Epic games and check them again after you "
-                "play. Steam's come from its files on this computer; GOG and Epic ask the store "
-                "with your sign-in.",
-         .keywords = "trophies unlocked rarity"});
 
   s.Group("Art");
 
@@ -1684,7 +1729,9 @@ Schema::Schema() {
          .label = "Speed limit",
          .type = Type::Int,
          .default_value = 0,
-         .doc = "The most link downloads may use together. 0 is no limit.",
+         .doc = "The most link downloads may use together. 0 is no limit. Store downloads (Epic, "
+                "GOG, Amazon, itch.io and Humble) aren't limited: their download tools have no "
+                "speed limit of their own.",
          .constraint = Range(0, 100000),
          .unit = "MB/s"});
 
@@ -1692,7 +1739,8 @@ Schema::Schema() {
          .label = "Downloads at once",
          .type = Type::Int,
          .default_value = 2,
-         .doc = "How many games download from links at the same time."});
+         .doc = "How many games download from links at the same time.",
+         .constraint = Range(1, 10)});
 
   s.Add({.key = "downloads.keep_archives",
          .label = "Keep archives",
@@ -1712,6 +1760,24 @@ Schema::Schema() {
          .keywords = "debrid service torrent magnet token"});
 
   s.Group("Installers");
+
+  s.Add({.key = "install.folder_naming",
+         .label = "Name game folders by",
+         .type = Type::String,
+         .default_value = "title",
+         .doc = "How the folder of a game installed from Epic, GOG, Amazon or itch.io is named: "
+                "by its title (\"Hollow Knight\") or by its ID in the store. Only new installs "
+                "are affected.",
+         .constraint = Choices({{"title", "Title"}, {"id", "Store ID"}}),
+         .keywords = "folder name install directory id gog epic amazon itch"});
+
+  s.Add({.key = "auto_setup",
+         .label = "Set up new games automatically",
+         .type = Type::Bool,
+         .default_value = true,
+         .doc = "Set up new games automatically when they are found. When off, new games wait "
+                "until you configure them.",
+         .config_only = true});
 
   s.Add({.key = "downloads.auto_install",
          .label = "Run installers",
@@ -1762,14 +1828,15 @@ Schema::Schema() {
   s.Section("Scanning", "Scanning");
   s.ResetTogether();
 
-  s.Add({.key = "scan.debounce_ms",
+  s.Add({.key = "scan.delay_s",
          .label = "Scan delay",
-         .type = Type::Int,
-         .default_value = 3000,
+         .type = Type::Double,
+         .default_value = 3,
          .doc = "How long a new folder must stay unchanged before Mira scans it. Raise this if "
                 "games arrive over a slow network share.",
-         .constraint = Range(0, 600000),
-         .unit = "ms"});
+         .constraint = Range(0, 600),
+         .keywords = "debounce wait",
+         .unit = "s"});
 
   s.Add({.key = "scan.max_depth",
          .label = "Maximum scan depth",
@@ -1864,7 +1931,8 @@ Schema::Schema() {
          .type = Type::Bool,
          .default_value = false,
          .doc = "Give hidden games menu entries too. Off, a hidden game gets none: hiding a game "
-                "removes its entry and showing it again adds it back."});
+                "removes its entry and showing it again adds it back.",
+         .depends_on = {.key = "desktop_entries.enabled", .fold = true}});
 
   s.Add({.key = "desktop_entries.directory",
          .label = "Menu entries folder",
@@ -1880,17 +1948,10 @@ Schema::Schema() {
          .default_value = "Game;",
          .scope = Scope::PerGame,
          .doc = "The desktop menu categories for new entries, separated by semicolons. They decide "
-                "where the entries appear in your menu."});
+                "where the entries appear in your menu.",
+         .depends_on = {.key = "desktop_entries.enabled", .fold = true}});
 
   s.Group("Importing");
-
-  s.Add({.key = "desktop_import.enabled",
-         .label = "Allow importing from the application menu",
-         .type = Type::Bool,
-         .default_value = true,
-         .doc = "Let Mira read the apps in your application menu so you can add them as games. "
-                "This is how Flatpak apps are added. Nothing is added until you choose which "
-                "ones."});
 
   s.Add({.key = "desktop_import.extra_dirs",
          .label = "Extra application folders",
@@ -1901,7 +1962,7 @@ Schema::Schema() {
          .path = PathKind::Folder});
 
   // --- Advanced ----------------------------------------------------------
-  s.Section("Advanced", "Updates");
+  s.Section("Interface", "General");
 
   s.Add({.key = "updates.check",
          .label = "Check for updates",
@@ -1910,7 +1971,7 @@ Schema::Schema() {
          .doc = "Mira looks for newer releases of itself and of the emulators, store tools and "
                 "runners it downloaded."});
 
-  s.Group("Prefixes");
+  s.Section("Advanced", "Prefixes");
 
   s.Add({.key = "prefix_naming",
          .label = "Prefix folder naming",
@@ -1957,6 +2018,16 @@ bool Applies::Matches(std::string_view source, std::string_view platform,
   return (sources.empty() || in(sources, source)) && !in(except_sources, source) &&
          (platforms.empty() || in(platforms, platform)) &&
          (runners.empty() || in(runners, runner_kind));
+}
+
+bool DependsOn::Met(const json& current) const {
+  if (!value.is_null()) return current == value;
+  if (current.is_boolean()) return current.get<bool>();
+  if (current.is_number()) return current.get<double>() != 0;
+  // json::empty() is false for any string, so a string is checked as one.
+  if (current.is_string()) return !current.get_ref<const std::string&>().empty();
+  if (current.is_array() || current.is_object()) return !current.empty();
+  return false;
 }
 
 const Entry* Schema::Find(std::string_view key) const {

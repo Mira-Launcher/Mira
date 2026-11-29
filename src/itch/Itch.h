@@ -55,10 +55,11 @@ Result<void> Logout(const config::Config& config);
 // with the stored key each time and reads .profile.id back.
 Result<std::int64_t> CurrentProfileId(const config::Config& config);
 
-// Install.Queue needs a registered "install location" id when installing
-// a title for the first time ("installLocationId must be set"). Idempotent,
-// so it's safe to call before every install.
-Result<void> EnsureInstallLocation(const config::Config& config);
+// Registers the install location a new install of `game_id` goes into and returns its id:
+// itch.install_root, or a folder of its own named by the ID when install.folder_naming is "id".
+// butler names the game's folder inside it and takes no folder of its own. Safe before every
+// install: butler saves a location over the one with the same id.
+Result<std::string> EnsureInstallLocation(const config::Config& config, std::string_view game_id);
 
 // A collection link's id: "https://itch.io/c/<id>/<slug>", the same
 // without the slug or scheme, or a bare id.

@@ -79,9 +79,9 @@ TEST_CASE("every setting under a source's row on the Sources page belongs to tha
 
 TEST_CASE("Schema::Validate rejects bad values with a reason") {
   const Schema& schema = Schema::Instance();
-  CHECK_FALSE(schema.Validate("scan.debounce_ms", 5000).has_value());
-  CHECK(schema.Validate("scan.debounce_ms", -1).has_value());
-  CHECK(schema.Validate("scan.debounce_ms", "not a number").has_value());
+  CHECK_FALSE(schema.Validate("downloads.speed_limit_mb", 5000).has_value());
+  CHECK(schema.Validate("downloads.speed_limit_mb", -1).has_value());
+  CHECK(schema.Validate("downloads.speed_limit_mb", "not a number").has_value());
   CHECK(schema.Validate("prefix_naming", "not_a_real_option").has_value());
   CHECK(schema.Validate("nonexistent.key", 1).has_value());
 }
@@ -93,8 +93,8 @@ fs::path TempFile(const char* name) {
   return dir / name;
 }
 
-std::int64_t DefaultDebounce() {
-  return Schema::Instance().Find("scan.debounce_ms")->default_value.get<std::int64_t>();
+std::int64_t DefaultSpeedLimit() {
+  return Schema::Instance().Find("downloads.speed_limit_mb")->default_value.get<std::int64_t>();
 }
 // The stamped backup Load kept as <file><suffix>.<time>, or an empty path; `remove` deletes them.
 fs::path Backup(const fs::path& file, const std::string& suffix, bool remove = false) {
@@ -120,23 +120,23 @@ TEST_CASE("Settings keep only what was set, so every other one follows its defau
   Config config(file);
   config.Load();
   CHECK(fs::exists(file));
-  CHECK(config.GetInt("scan.debounce_ms") == DefaultDebounce());
-  CHECK(ReadText(file).find("debounce_ms") == std::string::npos);
+  CHECK(config.GetInt("downloads.speed_limit_mb") == DefaultSpeedLimit());
+  CHECK(ReadText(file).find("speed_limit_mb") == std::string::npos);
 
   // A value set to what is the default today stays set, and is kept across a reload.
-  REQUIRE(config.Set("scan.debounce_ms", DefaultDebounce()).has_value());
+  REQUIRE(config.Set("downloads.speed_limit_mb", DefaultSpeedLimit()).has_value());
   REQUIRE(config.Patch({{"scan", {{"max_depth", 7}}}}).has_value());
   Config reloaded(file);
   reloaded.Load();
   CHECK(reloaded.GetInt("scan.max_depth") == 7);
-  CHECK(ReadText(file).find("debounce_ms") != std::string::npos);
+  CHECK(ReadText(file).find("speed_limit_mb") != std::string::npos);
 
   // Taking a value back, by reset or by a null, removes it and the table it leaves empty.
-  REQUIRE(config.Reset("scan.debounce_ms").has_value());
+  REQUIRE(config.Reset("downloads.speed_limit_mb").has_value());
   REQUIRE(config.Patch({{"scan", {{"max_depth", nullptr}}}}).has_value());
   const std::string text = ReadText(file);
-  CHECK(text.find("debounce_ms") == std::string::npos);
-  CHECK(text.find("[scan]") == std::string::npos);
+  CHECK(text.find("speed_limit_mb") == std::string::npos);
+  CHECK(text.find("[downloads]") == std::string::npos);
   CHECK(config.GetInt("scan.max_depth") ==
         Schema::Instance().Find("scan.max_depth")->default_value.get<std::int64_t>());
 }
@@ -149,8 +149,8 @@ TEST_CASE("A settings file that holds every default is cleaned once, keeping cho
   Backup(file, ".with-defaults", /*remove=*/true);
   std::ostringstream old_text;
   old_text << "[runner_sources.legendary]\nasset_pattern = " << pattern->old_defaults.front().dump()
-           << "\nrepo = \"me/legendary-fork\"\n\n[scan]\ndebounce_ms = " << DefaultDebounce()
-           << "\n";
+           << "\nrepo = \"me/legendary-fork\"\n\n[downloads]\nspeed_limit_mb = "
+           << DefaultSpeedLimit() << "\n";
   std::ofstream(file, std::ios::trunc) << old_text.str();
 
   Config config(file);
@@ -161,7 +161,7 @@ TEST_CASE("A settings file that holds every default is cleaned once, keeping cho
   const std::string text = ReadText(file);
   CHECK(text.find("me/legendary-fork") != std::string::npos);
   CHECK(text.find("asset_pattern") == std::string::npos);
-  CHECK(text.find("debounce_ms") == std::string::npos);
+  CHECK(text.find("speed_limit_mb") == std::string::npos);
   CHECK(ReadText(Backup(file, ".with-defaults")) == old_text.str());
 
   // Once cleaned, an earlier default chosen on purpose stays.
@@ -179,31 +179,94 @@ TEST_CASE("Loading drops what no setting reads, keeping the file as it was") {
   {
     Config config(file);
     config.Load();
-    REQUIRE(config.Set("scan.debounce_ms", 9000).has_value());
+    REQUIRE(config.Set("downloads.speed_limit_mb", 9000).has_value());
   }
   std::string text = ReadText(file);
-  REQUIRE(text.find("[scan]\n") != std::string::npos);
-  text.insert(text.find("[scan]\n") + 7, "old_knob = 1\n");
-  text.insert(text.find("[scan]"), "prefix_provider = \"x\"\n\n[frontend]\ntile_width = 180\n\n");
+  REQUIRE(text.find("[downloads]\n") != std::string::npos);
+  text.insert(text.find("[downloads]\n") + 12, "old_knob = 1\n");
+  text.insert(text.find("[downloads]"),
+              "prefix_provider = \"x\"\n\n[frontend]\ntile_width = 180\n\n");
   std::ofstream(file, std::ios::trunc) << text;
 
   Config config(file);
   config.Load();
-  CHECK(config.GetInt("scan.debounce_ms") == 9000);
+  CHECK(config.GetInt("downloads.speed_limit_mb") == 9000);
   const std::string saved = ReadText(file);
-  CHECK(saved.find("debounce_ms = 9000") != std::string::npos);
+  CHECK(saved.find("speed_limit_mb = 9000") != std::string::npos);
   for (const char* gone : {"old_knob", "prefix_provider", "tile_width", "[frontend]"})
     CHECK(saved.find(gone) == std::string::npos);
   CHECK(ReadText(Backup(file, ".with-removed-settings")) == text);
 
   // A value of the wrong kind goes back to its default, backed up once and written back.
   Backup(file, ".with-invalid-settings", /*remove=*/true);
-  std::ofstream(file, std::ios::trunc) << "[scan]\ndebounce_ms = \"soon\"\n";
+  std::ofstream(file, std::ios::trunc) << "[downloads]\nspeed_limit_mb = \"soon\"\n";
   Config reset(file);
   reset.Load();
-  CHECK(reset.GetInt("scan.debounce_ms") == DefaultDebounce());
+  CHECK(reset.GetInt("downloads.speed_limit_mb") == DefaultSpeedLimit());
   CHECK(ReadText(file).find("soon") == std::string::npos);
   CHECK(ReadText(Backup(file, ".with-invalid-settings")).find("soon") != std::string::npos);
+}
+
+TEST_CASE("Renamed settings keep their values under the new names, keeping the file as it was") {
+  const fs::path file = TempFile("settings-renamed.toml");
+  Backup(file, ".with-renamed-settings", /*remove=*/true);
+  const std::string old_text =
+      "mira_folders = [\"/srv/one/Mira\", \"~/Mira\"]\n"
+      "library_roots = [\"/srv/one/Mira/Games\", \"~/Mira/Applications\", \"/srv/elsewhere\"]\n\n"
+      "[gog]\nfolder_naming = \"id\"\n\n[metadata]\ndisabled = true\n\n[scan]\ndebounce_ms = "
+      "1500\n";
+  std::ofstream(file, std::ios::trunc) << old_text;
+
+  Config config(file);
+  config.Load();
+  CHECK(config.GetStringArray("other_folders") == std::vector<std::string>{"/srv/elsewhere"});
+  CHECK(LibraryRootTexts(config) ==
+        std::vector<std::string>{"/srv/one/Mira/Games", "/srv/one/Mira/Applications",
+                                 "~/Mira/Games", "~/Mira/Applications", "/srv/elsewhere"});
+  CHECK(config.GetString("install.folder_naming") == "id");
+  CHECK_FALSE(config.GetBool("metadata.fetch"));
+  CHECK(config.GetDouble("scan.delay_s") == doctest::Approx(1.5));
+  const std::string text = ReadText(file);
+  for (const char* gone : {"library_roots", "[gog]", "disabled", "debounce_ms"})
+    CHECK(text.find(gone) == std::string::npos);
+  CHECK(ReadText(Backup(file, ".with-renamed-settings")) == old_text);
+
+  // Fetching that was on, and roots that were only the Mira folders', leave nothing set.
+  std::ofstream(file, std::ios::trunc)
+      << "library_roots = [\"~/Mira/Games\", \"~/Mira/Applications/\"]\n[metadata]\ndisabled = "
+         "false\n";
+  Config plain(file);
+  plain.Load();
+  CHECK(plain.GetBool("metadata.fetch"));
+  CHECK(plain.GetStringArray("other_folders").empty());
+  CHECK(ReadText(file).find("[metadata]") == std::string::npos);
+}
+
+TEST_CASE("every dependency names another setting and a value it can hold") {
+  const Schema& schema = Schema::Instance();
+  int dependent = 0;
+  for (const Entry& entry : schema.Entries()) {
+    if (entry.depends_on.Empty()) continue;
+    INFO("key: ", entry.key);
+    ++dependent;
+    const Entry* on = schema.Find(entry.depends_on.key);
+    REQUIRE(on != nullptr);
+    CHECK(on->key != entry.key);
+    if (!entry.depends_on.value.is_null())
+      CHECK_FALSE(schema.Validate(on->key, entry.depends_on.value).has_value());
+    // A per-game setting can't hang on one a game can't set itself.
+    if (entry.scope != Scope::Global) CHECK(on->scope != Scope::Global);
+  }
+  CHECK(dependent > 0);
+  const DependsOn on{.key = "x"};
+  CHECK(on.Met(true));
+  CHECK(on.Met("script.sh"));
+  CHECK_FALSE(on.Met(false));
+  CHECK_FALSE(on.Met(""));
+  CHECK_FALSE(on.Met(0));
+  const DependsOn steam{.key = "x", .value = "steam"};
+  CHECK(steam.Met("steam"));
+  CHECK_FALSE(steam.Met("direct"));
 }
 
 TEST_CASE(
@@ -214,7 +277,7 @@ TEST_CASE(
   config.Load();
   const auto owner_only = fs::perms::owner_read | fs::perms::owner_write;
   fs::permissions(file, fs::perms::all);  // a save puts it back
-  CHECK(config.Set("scan.debounce_ms", 9000).has_value());
+  CHECK(config.Set("downloads.speed_limit_mb", 9000).has_value());
   CHECK(fs::status(file).permissions() == owner_only);
   fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write |
                             fs::perms::others_read);  // and so does loading
@@ -224,7 +287,7 @@ TEST_CASE(
 
   Config reloaded(file);
   reloaded.Load();
-  CHECK(reloaded.GetInt("scan.debounce_ms") == 9000);
+  CHECK(reloaded.GetInt("downloads.speed_limit_mb") == 9000);
   CHECK(reloaded.FrontendSettings().value("theme", "") == "dark");
 }
 
@@ -236,8 +299,9 @@ TEST_CASE("frontend settings live in their own file, never leaking into settings
 
   Config config(file);
   config.Load();
-  REQUIRE(config.Patch({{"frontend", {{"theme", "dark"}}}, {"scan", {{"debounce_ms", 9000}}}})
-              .has_value());
+  REQUIRE(
+      config.Patch({{"frontend", {{"theme", "dark"}}}, {"downloads", {{"speed_limit_mb", 9000}}}})
+          .has_value());
 
   CHECK(fs::exists(frontend_file));
   std::ifstream backend(file);
@@ -247,7 +311,7 @@ TEST_CASE("frontend settings live in their own file, never leaking into settings
 
   Config reloaded(file);
   reloaded.Load();
-  CHECK(reloaded.GetInt("scan.debounce_ms") == 9000);
+  CHECK(reloaded.GetInt("downloads.speed_limit_mb") == 9000);
   CHECK(reloaded.FrontendSettings().value("theme", "") == "dark");
 }
 
@@ -258,16 +322,17 @@ TEST_CASE(
   fs::remove(file);
   Config config(file);
   config.Load();
-  const auto before = config.GetInt("scan.debounce_ms");
-  auto result = config.Set("scan.debounce_ms", -5);
+  const auto before = config.GetInt("downloads.speed_limit_mb");
+  auto result = config.Set("downloads.speed_limit_mb", -5);
   CHECK_FALSE(result.has_value());
-  CHECK_FALSE(config.Patch({{"scan", {{"debounce_ms", 9000}, {"debounce_mss", 1}}}}).has_value());
-  CHECK(config.GetInt("scan.debounce_ms") == before);
+  CHECK_FALSE(config.Patch({{"downloads", {{"speed_limit_mb", 9000}, {"speed_limit_mbs", 1}}}})
+                  .has_value());
+  CHECK(config.GetInt("downloads.speed_limit_mb") == before);
   // A real setting's dotted name is not a nested table: saved, it would be a stray key.
-  CHECK_FALSE(config.Patch({{"scan.debounce_ms", 9000}}).has_value());
+  CHECK_FALSE(config.Patch({{"downloads.speed_limit_mb", 9000}}).has_value());
   CHECK_FALSE(config.Patch({{"tags", {{"folders.x", 1}}}}).has_value());
-  CHECK(ReadText(file).find("debounce_ms") == std::string::npos);
-  CHECK(config.Patch({{"scan", {{"debounce_ms", 9000}}}, {"library_roots", {"/a", "/b"}}})
+  CHECK(ReadText(file).find("speed_limit_mb") == std::string::npos);
+  CHECK(config.Patch({{"downloads", {{"speed_limit_mb", 9000}}}, {"other_folders", {"/a", "/b"}}})
             .has_value());
   CHECK(config.Patch(nlohmann::json::object()).has_value());
 }
@@ -279,8 +344,9 @@ TEST_CASE("an unparseable settings file is quarantined, not fatal") {
     out << "this is not [ valid toml";
   }
   Config config(file);
-  config.Load();                                                  // must not throw or crash
-  CHECK(config.GetInt("scan.debounce_ms") == DefaultDebounce());  // falls back to defaults
+  config.Load();  // must not throw or crash
+  CHECK(config.GetInt("downloads.speed_limit_mb") ==
+        DefaultSpeedLimit());  // falls back to defaults
   CHECK(fs::exists(file.string() + ".bad"));
   fs::remove(file.string() + ".bad");
 
@@ -289,9 +355,9 @@ TEST_CASE("an unparseable settings file is quarantined, not fatal") {
     std::ofstream out(file);
     out << "this is not [ valid toml";
   }
-  const std::string last_good = "[scan]\ndebounce_ms = 1234\n";
+  const std::string last_good = "[downloads]\nspeed_limit_mb = 1234\n";
   config.Load(last_good);
-  CHECK(config.GetInt("scan.debounce_ms") == 1234);
+  CHECK(config.GetInt("downloads.speed_limit_mb") == 1234);
   CHECK(config.LoadedText() == last_good);
   fs::remove(file.string() + ".bad");
 }
@@ -313,9 +379,9 @@ TEST_CASE("Resolver layers game overrides above the config file above defaults")
 
   // Daemon-only keys must not be overridable per game, even if a game
   // document somehow carries one.
-  Resolver bogus(config, nlohmann::json{{"library_roots", nlohmann::json::array({"/tmp"})}});
-  CHECK_FALSE(Resolver::IsOverridable("library_roots"));
-  CHECK(bogus.Resolve("library_roots").layer != Layer::Game);
+  Resolver bogus(config, nlohmann::json{{"other_folders", nlohmann::json::array({"/tmp"})}});
+  CHECK_FALSE(Resolver::IsOverridable("other_folders"));
+  CHECK(bogus.Resolve("other_folders").layer != Layer::Game);
 }
 
 TEST_CASE("a hand edit is picked up, survives an app change, and a broken one changes nothing") {
@@ -326,26 +392,26 @@ TEST_CASE("a hand edit is picked up, survives an app change, and a broken one ch
     std::ofstream(file, std::ios::trunc) << text;
   };
 
-  write("[scan]\ndebounce_ms = 1234\n");
+  write("[downloads]\nspeed_limit_mb = 1234\n");
   auto changed = config.Reload();
   REQUIRE(changed.has_value());
-  CHECK(*changed == std::vector<std::string>{"scan.debounce_ms"});
-  CHECK(config.GetInt("scan.debounce_ms") == 1234);
+  CHECK(*changed == std::vector<std::string>{"downloads.speed_limit_mb"});
+  CHECK(config.GetInt("downloads.speed_limit_mb") == 1234);
 
   // An edit the watcher hasn't reported yet is merged, not saved over.
-  write("[scan]\ndebounce_ms = 4321\n");
+  write("[downloads]\nspeed_limit_mb = 4321\n");
   REQUIRE(config.Set("log.level", std::string("debug")).has_value());
-  CHECK(config.GetInt("scan.debounce_ms") == 4321);
+  CHECK(config.GetInt("downloads.speed_limit_mb") == 4321);
   Config reread(file);
   reread.Load();
-  CHECK(reread.GetInt("scan.debounce_ms") == 4321);
+  CHECK(reread.GetInt("downloads.speed_limit_mb") == 4321);
   CHECK(reread.GetString("log.level") == "debug");
 
-  write("[scan\ndebounce_ms = 1\n");
+  write("[downloads\nspeed_limit_mb = 1\n");
   auto broken = config.Reload();
   REQUIRE_FALSE(broken.has_value());
   CHECK_FALSE(broken.error().message.empty());
-  CHECK(config.GetInt("scan.debounce_ms") == 4321);
+  CHECK(config.GetInt("downloads.speed_limit_mb") == 4321);
 }
 
 TEST_CASE("window state lives in its store, and frontend.toml keeps only what a person sets") {

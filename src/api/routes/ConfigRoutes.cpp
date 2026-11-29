@@ -77,6 +77,7 @@ void RegisterConfigRoutes(Router& http, Services& s) {
       if (!reveal) body[pointer] = "";
     }
     body["secrets_set"] = std::move(set);
+    body["library_folders"] = config::LibraryRootTexts(s.config);
     body["frontend"] = s.config.FrontendSettings();
     SendJson(res, std::move(body));
   });
@@ -121,6 +122,11 @@ void RegisterConfigRoutes(Router& http, Services& s) {
         list("except_sources", entry.applies.except_sources);
         list("platforms", entry.applies.platforms);
         list("runners", entry.applies.runners);
+      }
+      if (!entry.depends_on.Empty()) {
+        json& depends = entries.back()["depends_on"] = {{"key", entry.depends_on.key}};
+        if (!entry.depends_on.value.is_null()) depends["value"] = entry.depends_on.value;
+        if (entry.depends_on.fold) depends["fold"] = true;
       }
       if (entry.constraint.minimum) entries.back()["minimum"] = *entry.constraint.minimum;
       if (entry.constraint.maximum) entries.back()["maximum"] = *entry.constraint.maximum;

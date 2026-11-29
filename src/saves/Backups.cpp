@@ -128,8 +128,7 @@ using FileKey = std::pair<std::string, std::string>;
 
 fs::path BackupRoot(const config::Config& config) {
   if (fs::path root = config.GetPath("saves.backup_root"); !root.empty()) return root;
-  const std::vector<fs::path> folders = config.GetPathArray("mira_folders");
-  return folders.empty() ? paths::Home() / "Mira" / "saves" : folders.front() / "saves";
+  return config::DefaultMiraFolder(config) / "saves";
 }
 
 fs::path GameBackups(const config::Config& config, std::string_view game_id) {

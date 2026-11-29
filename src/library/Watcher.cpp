@@ -8,7 +8,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
+#include <iterator>
 #include <set>
 #include <vector>
 
@@ -112,7 +114,7 @@ void CreateMissingRoots(const config::Config& config) {
   std::error_code ec;
   const fs::path home = fs::weakly_canonical(paths::Home(), ec);
   const std::vector<fs::path> mira_folders = config.GetPathArray("mira_folders");
-  for (const fs::path& root : config.GetPathArray("library_roots")) {
+  for (const fs::path& root : config::LibraryRoots(config)) {
     const fs::path normal = root.lexically_normal();
     const fs::path relative = fs::weakly_canonical(normal, ec).lexically_relative(home);
     // One in a Mira folder on another disk is made too, while that disk is there.
@@ -134,16 +136,16 @@ namespace {
 
 // What a mirad that stopped part way through extracting left.
 void RemoveUnfinishedExtractions(const config::Config& config) {
-  for (const char* key : {"library_roots", "mira_folders"}) {
-    for (const fs::path& root : config.GetPathArray(key)) {
-      for (const fs::path& entry : paths::ListDir(root)) {
-        std::error_code ec;
-        if (!entry.filename().string().starts_with(kExtractingPrefix) ||
-            !fs::is_directory(fs::symlink_status(entry, ec)))
-          continue;
-        log::Info("removing {}, left by an extraction that didn't finish", entry.string());
-        fs::remove_all(entry, ec);
-      }
+  std::vector<fs::path> roots = config::LibraryRoots(config);
+  std::ranges::move(config.GetPathArray("mira_folders"), std::back_inserter(roots));
+  for (const fs::path& root : roots) {
+    for (const fs::path& entry : paths::ListDir(root)) {
+      std::error_code ec;
+      if (!entry.filename().string().starts_with(kExtractingPrefix) ||
+          !fs::is_directory(fs::symlink_status(entry, ec)))
+        continue;
+      log::Info("removing {}, left by an extraction that didn't finish", entry.string());
+      fs::remove_all(entry, ec);
     }
   }
 }
@@ -159,7 +161,7 @@ void Watcher::WatchRoots() {
   RearmTimer();
   CreateMissingRoots(config_);
 
-  for (const fs::path& root : config_.GetPathArray("library_roots")) {
+  for (const fs::path& root : config::LibraryRoots(config_)) {
     std::error_code ec;
     if (!fs::is_directory(root, ec)) {
       log::Warn("Watcher: library root {} does not exist yet, so it is not watched until it does",
@@ -357,7 +359,7 @@ void Watcher::HandleInotify() {
   // Computed once per call, not per event: a runner build being downloaded
   // (runner/Downloader.cpp) into runner_search_paths/wine_search_paths must
   // never also be treated as a new game folder or a droppable archive here,
-  // and a library_roots entry can overlap these.
+  // and a library folder can overlap these.
   std::vector<fs::path> runner_roots;
   for (const fs::path& p : config_.GetPathArray("runner_search_paths")) runner_roots.push_back(p);
   for (const fs::path& p : config_.GetPathArray("wine_search_paths")) runner_roots.push_back(p);
@@ -375,8 +377,7 @@ void Watcher::HandleInotify() {
       }
 
       if (event->mask & IN_Q_OVERFLOW) {  // events were dropped: rescan every root
-        for (const fs::path& root : config_.GetPathArray("library_roots"))
-          deleted_from.insert(root);
+        for (const fs::path& root : config::LibraryRoots(config_)) deleted_from.insert(root);
         continue;
       }
       const auto watched = watches_.find(event->wd);
@@ -505,7 +506,7 @@ void Watcher::PrepareScanner(Scanner& scanner) {
 
 void Watcher::HandleDebounceTick() {
   const std::int64_t now = NowMs();
-  const std::int64_t debounce_ms = config_.GetInt("scan.debounce_ms");
+  const auto debounce_ms = std::llround(config_.GetDouble("scan.delay_s") * 1000);
   std::vector<std::string> settled;
   if (steam_changed_ms_ != 0 && now - steam_changed_ms_ >= kSteamSettleMs) {
     steam_changed_ms_ = 0;

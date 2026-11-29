@@ -38,10 +38,10 @@ TEST_CASE("Watcher picks up a new game folder in each of two watched roots") {
   test::TestEnv env("watch-state");
   REQUIRE(
       env.config
-          .Set("library_roots", nlohmann::json::array({games_root.string(), apps_root.string()}))
+          .Set("other_folders", nlohmann::json::array({games_root.string(), apps_root.string()}))
           .has_value());
   REQUIRE(env.config.Set("prefix_root", (games_root / "prefix").string()).has_value());
-  REQUIRE(env.config.Set("scan.debounce_ms", 100).has_value());  // fast, this is a test
+  REQUIRE(env.config.Set("scan.delay_s", 0.1).has_value());  // fast, this is a test
   store::GameStore& games = env.games;
   library::Watcher watcher(env.config, games, env.events);
 
@@ -69,20 +69,20 @@ TEST_CASE("Watcher picks up a new game folder in each of two watched roots") {
   CHECK(hollow_knight->install_path == (apps_root / "Hollow Knight").string());
 }
 
-TEST_CASE("Watcher follows library_roots after ReloadRoots") {
+TEST_CASE("Watcher follows other_folders after ReloadRoots") {
   test::TestEnv env("watch-reload");
   const fs::path old_root = env.dir / "old";
   const fs::path new_root = env.dir / "new";
   fs::create_directories(old_root);
   fs::create_directories(new_root);
-  REQUIRE(env.config.Set("library_roots", nlohmann::json::array({old_root.string()})));
-  REQUIRE(env.config.Set("scan.debounce_ms", 100));
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({old_root.string()})));
+  REQUIRE(env.config.Set("scan.delay_s", 0.1));
 
   library::Watcher watcher(env.config, env.games, env.events);
   std::thread watcher_thread([&] { watcher.Run(); });
   REQUIRE(test::WaitUntil([&] { return watcher.RootsWatched() > 0; }));
 
-  REQUIRE(env.config.Set("library_roots", nlohmann::json::array({new_root.string()})));
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({new_root.string()})));
   watcher.ReloadRoots();
   REQUIRE(test::WaitUntil([&] { return watcher.RootsWatched() > 1; }));
 
@@ -97,9 +97,9 @@ TEST_CASE("Watcher never rediscovers its own prefix directory as a game") {
   const fs::path root = TempDir("watch-prefix-regression");
   test::TestEnv env("watch-prefix-state");
   config::Config& config = env.config;
-  REQUIRE(config.Set("library_roots", nlohmann::json::array({root.string()})).has_value());
+  REQUIRE(config.Set("other_folders", nlohmann::json::array({root.string()})).has_value());
   REQUIRE(config.Set("prefix_root", (root / "prefix").string()).has_value());
-  REQUIRE(config.Set("scan.debounce_ms", 100).has_value());
+  REQUIRE(config.Set("scan.delay_s", 0.1).has_value());
 
   store::GameStore& games = env.games;
   api::EventBus& events = env.events;
@@ -122,9 +122,9 @@ TEST_CASE("Watcher never rediscovers its own prefix directory as a game") {
 TEST_CASE("Watcher offers a dropped archive untouched, unless another app has or extracts it") {
   const fs::path root = TempDir("watch-archive-root");
   test::TestEnv env("watch-archive-state");
-  REQUIRE(env.config.Set("library_roots", nlohmann::json::array({root.string()})).has_value());
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({root.string()})).has_value());
   REQUIRE(env.config.Set("prefix_root", (root / "prefix").string()).has_value());
-  REQUIRE(env.config.Set("scan.debounce_ms", 100).has_value());
+  REQUIRE(env.config.Set("scan.delay_s", 0.1).has_value());
   library::FoundArchives archives(env.events);
   library::Watcher watcher(env.config, env.games, env.events);
   watcher.UseFoundArchives(archives);
@@ -184,16 +184,16 @@ TEST_CASE(
   // separate tar) into runner_search_paths must never also be treated as a
   // droppable archive or a new game folder here -- see Watcher.cpp's
   // paths::IsWithin for why. This is a real, if unusual, config: nothing
-  // stops library_roots from overlapping runner_search_paths.
+  // stops other_folders from overlapping runner_search_paths.
   const fs::path root = TempDir("watch-runner-overlap-root");
   const fs::path games_root = TempDir("watch-runner-overlap-games");
   test::TestEnv env("watch-runner-overlap-state");
   config::Config& config = env.config;
-  REQUIRE(config.Set("library_roots", nlohmann::json::array({root.string(), games_root.string()}))
+  REQUIRE(config.Set("other_folders", nlohmann::json::array({root.string(), games_root.string()}))
               .has_value());
   REQUIRE(config.Set("runner_search_paths", nlohmann::json::array({root.string()})).has_value());
   REQUIRE(config.Set("prefix_root", (root / "prefix").string()).has_value());
-  REQUIRE(config.Set("scan.debounce_ms", 100).has_value());
+  REQUIRE(config.Set("scan.delay_s", 0.1).has_value());
 
   store::GameStore& games = env.games;
   api::EventBus& events = env.events;
@@ -235,7 +235,7 @@ TEST_CASE(
   fs::create_directories(home);
   fs::create_directories(outside);
   REQUIRE(env.config
-              .Set("library_roots", nlohmann::json::array({(home / "Mira" / "Games").string(),
+              .Set("other_folders", nlohmann::json::array({(home / "Mira" / "Games").string(),
                                                            (outside / "Games").string()}))
               .has_value());
 

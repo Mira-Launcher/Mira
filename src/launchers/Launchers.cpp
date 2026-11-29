@@ -498,7 +498,8 @@ Result<void> InstallAutodesk(config::Config& config, const Launcher& launcher,
   return {};
 }
 
-// launchers.app_runner, downloaded when it isn't installed. Empty when that setting is.
+// launchers.app_runner, downloaded when it isn't installed. Empty when that setting is, so the app
+// follows the default runner.
 Result<std::string> AppRunner(config::Config& config, const Launcher& launcher) {
   const std::string ref = config.GetString("launchers.app_runner");
   if (ref.empty() || ref == "auto" || runner::RunnerRegistry(config).Resolve(ref)) return ref;
@@ -567,7 +568,9 @@ Result<model::Game> InstallInto(config::Config& config, store::GameStore& games,
     if (!ref) return std::unexpected(ref.error());
     game.runner_ref = *ref;
   }
-  if (game.runner_ref.empty()) game.runner_ref = config.GetString("launchers.runner");
+  // An app left on the default follows default_runner.windows, as a game does.
+  if (game.runner_ref.empty() && !launcher.app)
+    game.runner_ref = config.GetString("launchers.runner");
   // Creative Cloud needs AdobeWine, the build launchers.adobe.adobewine_url picks, also in an entry
   // an older install left on another runner.
   if (launcher.id == "adobe" && config.GetString("launchers.runner").empty()) {

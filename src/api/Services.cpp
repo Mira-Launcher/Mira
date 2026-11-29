@@ -60,9 +60,9 @@ std::filesystem::path SteamArtList(const config::Config& config) {
   return config.File().parent_path() / "steam-art.json";
 }
 
-// `sort_root`: the library folder (as library_roots spells it) the game is sorted in, or null when
-// its folder never moves. `folder_tags`: that folder's folder tags, or null while it isn't sorted.
-// `folder`: the folder tag the game's folder is in, or null when none.
+// `sort_root`: the library folder (as config::LibraryRootTexts spells it) the game is sorted in, or
+// null when its folder never moves. `folder_tags`: that folder's folder tags, or null while it
+// isn't sorted. `folder`: the folder tag the game's folder is in, or null when none.
 void AddSorting(json& record, const library::SortRules& rules, const model::Game& game) {
   record["sort_root"] = nullptr;
   record["folder_tags"] = nullptr;
@@ -114,7 +114,7 @@ Services::Services(config::Config& config_in, store::GameStore& games_in, EventB
     SavesAfterPlay(id, [this, id] { SortByTags({id}); });
   });
   fetches.OnNewGameFetched([this](const std::string& id) { TagFromSteam(id); });
-  library_roots_ = config.GetPathArray("library_roots");
+  library_roots_ = config::LibraryRoots(config);
 }
 
 void Services::TagFromSteam(const std::string& id) {
@@ -298,11 +298,14 @@ void Services::ReloadSettings() {
 }
 
 void Services::SettingsChanged(const std::vector<std::string>& keys) {
-  if (std::ranges::contains(keys, std::string("library_roots"))) MarkLeftRootsMissing();
+  if (std::ranges::any_of(keys, [](const std::string& key) {
+        return key == "other_folders" || key == "mira_folders";
+      }))
+    MarkLeftRootsMissing();
   SyncDesktopEntries();
   // Sorting folders are watched like the roots, and games move to match the new folders.
   if (std::ranges::any_of(keys, [](const std::string& key) {
-        return key == "library_roots" || key == "mira_folders" || key == "tags.folders" ||
+        return key == "other_folders" || key == "mira_folders" || key == "tags.folders" ||
                key == "tags.sorted_roots";
       })) {
     SortingChanged();
@@ -310,8 +313,8 @@ void Services::SettingsChanged(const std::vector<std::string>& keys) {
   // A new SteamGridDB key, or fetching turned back on: the games still without a cover get one.
   if ((std::ranges::contains(keys, std::string("steamgriddb.api_key")) &&
        !config.GetString("steamgriddb.api_key").empty()) ||
-      (std::ranges::contains(keys, std::string("metadata.disabled")) &&
-       !config.GetBool("metadata.disabled"))) {
+      (std::ranges::contains(keys, std::string("metadata.fetch")) &&
+       config.GetBool("metadata.fetch"))) {
     for (const model::Game& game : games.All()) {
       if (!games.Metadata().ArtVersions(game.id).contains("cover"))
         fetches.Enqueue(config, events, game, /*force=*/true, /*announce=*/false);
@@ -822,7 +825,7 @@ void Services::PublishAllGames() {
 }
 
 void Services::MarkLeftRootsMissing() {
-  const std::vector<std::filesystem::path> roots = config.GetPathArray("library_roots");
+  const std::vector<std::filesystem::path> roots = config::LibraryRoots(config);
   std::vector<std::filesystem::path> left;
   {
     const std::lock_guard lock(roots_mutex_);
@@ -931,7 +934,7 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
     std::vector<std::filesystem::path> roots = library::PrefixRoots(config);
     if (const auto own = library::PrefixInGameFolder(config, game);
         own && *own == std::filesystem::path(game.data_dir).lexically_normal() &&
-        paths::IsWithin(game.install_path, config.GetPathArray("library_roots")))
+        paths::IsWithin(game.install_path, config::LibraryRoots(config)))
       roots.push_back(game.install_path);
     if (auto deleted = library::DeleteInside(game.data_dir, roots); !deleted) return deleted;
   }
@@ -1405,7 +1408,10 @@ void Services::RetryRemoteSyncs() {
 }
 
 Result<void> Services::SavesBeforeLaunch(const model::Game& game, std::string_view choice) {
-  if ((CloudSyncs(game) || RemoteSyncs(game)) && choice != "skip") {
+  // A side picked in a conflict is always applied; otherwise only a check that's turned on runs.
+  const bool check =
+      !choice.empty() || config::Resolver(config, game.overrides).GetBool("saves.sync_before_play");
+  if ((CloudSyncs(game) || RemoteSyncs(game)) && choice != "skip" && check) {
     if (auto synced = SyncBeforeLaunch(game, choice); !synced) return synced;
   }
   // A first backup, so even the first session can be undone; after the sync, which tells where

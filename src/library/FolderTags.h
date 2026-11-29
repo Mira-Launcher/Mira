@@ -32,9 +32,9 @@ struct Container {
 struct SortRules {
   SortRules(const config::Config& config);  // NOLINT: implicit, so callers pass their Config
 
-  std::vector<std::filesystem::path> roots;         // normalised, in library_roots order
-  std::vector<std::string> roots_as_written;        // the same, as library_roots spells them
-  std::vector<std::string> folders;                 // tags.folders, in order
+  std::vector<std::filesystem::path> roots;   // normalised, in config::LibraryRoots order
+  std::vector<std::string> roots_as_written;  // the same, as config::LibraryRootTexts spells them
+  std::vector<std::string> folders;           // tags.folders, in order
   std::vector<std::filesystem::path> sorted_roots;  // tags.sorted_roots, normalised
   std::filesystem::path prefix_root;
 };

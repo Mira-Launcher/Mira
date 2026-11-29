@@ -14,8 +14,12 @@ Result<void> InstallTitle(config::Config& config, store::GameStore& games, api::
   library::StoreProgress progress(events, "epic", app_name);
   std::vector<std::string> args = {verb, app_name, "-y"};
   // Without it legendary installs into its own default, ~/Games. An update stays where the game is.
-  if (verb == "install")
-    args.insert(args.end(), {"--base-path", config.GetPath("epic.install_root").string()});
+  // By ID, the game's own folder goes inside one named by its app name.
+  if (verb == "install") {
+    const std::filesystem::path base =
+        config::InstallParent(config, config.GetPath("epic.install_root"), app_name);
+    args.insert(args.end(), {"--base-path", base.string()});
+  }
   if (auto output =
           RunLegendary(config, args, [&progress](std::string_view chunk) { progress.Feed(chunk); });
       !output) {

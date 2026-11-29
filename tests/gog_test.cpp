@@ -167,7 +167,7 @@ TEST_CASE("GogImporter::Import scans install_root's subdirectories") {
   std::ofstream(root / "Alpha" / "goggame-123.info") << "{}";
   fs::create_directories(root / "Beta");
   std::ofstream(root / "Beta" / "goggame-456.info") << "{}";
-  fs::create_directories(root / "789" / "Gamma");  // gog.folder_naming "id"
+  fs::create_directories(root / "789" / "Gamma");  // install.folder_naming "id"
   std::ofstream(root / "789" / "Gamma" / "goggame-789.info") << "{}";
   fs::create_directories(root / "Downloading");  // no goggame-*.info yet: skipped
   REQUIRE(fixture.config.Set("gog.install_root", root.string()));

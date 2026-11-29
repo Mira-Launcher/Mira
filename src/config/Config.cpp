@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <format>
 #include <iterator>
 #include <sstream>
@@ -89,6 +90,74 @@ void DropUnknown(json& table, const std::string& prefix, std::vector<std::string
   }
 }
 
+// The folders inside each Mira folder that are watched for games and apps.
+constexpr std::string_view kMiraFolderLibraries[] = {"Games", "Applications"};
+
+std::string WithoutTrailingSlash(std::string path) {
+  while (path.size() > 1 && path.ends_with('/')) path.pop_back();
+  return path;
+}
+
+// Settings that were renamed or now count in other units. On load an old key's value moves to the
+// new one, converted; a null result drops it. A new key already set wins.
+struct Moved {
+  std::string_view from;
+  std::string_view to;
+  json (*convert)(const json& old, const json& whole);
+};
+
+constexpr Moved kMoved[] = {
+    // Each Mira folder's Games and Applications are watched without being listed now.
+    {"library_roots", "other_folders",
+     [](const json& old, const json& whole) -> json {
+       if (!old.is_array()) return nullptr;
+       const json fallback = Schema::Instance().Find("mira_folders")->default_value;
+       const json& folders = whole.value(Schema::Pointer("mira_folders"), fallback);
+       json others = json::array();
+       for (const json& root : old) {
+         if (!root.is_string()) continue;
+         const std::filesystem::path path =
+             paths::Expand(WithoutTrailingSlash(root.get<std::string>()));
+         const bool inside = std::ranges::any_of(folders, [&](const json& folder) {
+           if (!folder.is_string()) return false;
+           const std::filesystem::path base = paths::Expand(folder.get<std::string>());
+           return std::ranges::any_of(kMiraFolderLibraries,
+                                      [&](std::string_view part) { return path == base / part; });
+         });
+         if (!inside) others.push_back(root);
+       }
+       return others.empty() ? json() : others;
+     }},
+    {"metadata.disabled", "metadata.fetch",
+     [](const json& old, const json&) -> json {
+       return old.is_boolean() && old.get<bool>() ? json(false) : json();
+     }},
+    {"scan.debounce_ms", "scan.delay_s",
+     [](const json& old, const json&) -> json {
+       if (!old.is_number()) return nullptr;
+       const double seconds = old.get<double>() / 1000.0;
+       return seconds == std::floor(seconds) ? json(static_cast<std::int64_t>(seconds))
+                                             : json(seconds);
+     }},
+    {"gog.folder_naming", "install.folder_naming",
+     [](const json& old, const json&) -> json { return old; }},
+};
+
+// Moves what `whole` holds under a renamed key; whether anything was there.
+bool MoveRenamed(json& whole) {
+  bool moved = false;
+  for (const Moved& move : kMoved) {
+    const auto from = Schema::Pointer(move.from);
+    if (!whole.contains(from)) continue;
+    const json value = move.convert(whole[from], whole);
+    Erase(whole, from);
+    moved = true;
+    if (const auto to = Schema::Pointer(move.to); !value.is_null() && !whole.contains(to))
+      whole[to] = value;
+  }
+  return moved;
+}
+
 // A key with a dot above a setting ({"tags.folders": ...}) would be saved as one stray table key,
 // since TOML quotes it: settings nest. Inside a setting's own value, keys are its data.
 void FindDottedKeys(const json& table, const std::string& prefix,
@@ -161,6 +230,7 @@ void Config::Load(const std::string& fallback) {
   };
   const auto apply = [&](const toml::table& table, const std::string& text) {
     json whole = tomljson::ToJson(table);
+    const bool moved = MoveRenamed(whole);
 
     // An individual bad value falls back to its default rather than
     // rejecting the whole file, so one typo cannot leave the user with a
@@ -173,10 +243,11 @@ void Config::Load(const std::string& fallback) {
     std::vector<std::string> unknown;
     DropUnknown(whole, "", unknown);
     const bool cleaned = !text.starts_with(kHeader) && DropWrittenDefaults(whole);
-    if (cleaned || reset || !unknown.empty()) {
+    if (cleaned || reset || moved || !unknown.empty()) {
       // Stamped, so a later release's cleaning never replaces an earlier copy.
       const std::string suffix = std::string(cleaned ? ".with-defaults"
                                              : reset ? ".with-invalid-settings"
+                                             : moved ? ".with-renamed-settings"
                                                      : ".with-removed-settings") +
                                  "." + Stamp();
       std::filesystem::copy_file(file_, std::filesystem::path(file_) += suffix,
@@ -191,6 +262,11 @@ void Config::Load(const std::string& fallback) {
         log::Info(
             "settings: kept only the values that differ from Mira's defaults (the file as it "
             "was is {}{})",
+            file_.string(), suffix);
+      }
+      if (moved) {
+        log::Info(
+            "settings: moved renamed settings to their new names (the file as it was is {}{})",
             file_.string(), suffix);
       }
       if (!unknown.empty()) {
@@ -332,6 +408,7 @@ Result<std::vector<std::string>> Config::SyncLocked() {
                "edit stay in use.");
   }
   json whole = tomljson::ToJson(parsed.table());
+  MoveRenamed(whole);  // a hand edit that still uses an old name
   ResetInvalid(
       whole,
       [this](const Entry& entry) -> std::optional<json> {
@@ -586,9 +663,13 @@ std::filesystem::path DefaultMiraFolder(const Config& config) {
 
 std::string_view MiraFolderPart(std::string_view key) {
   static constexpr std::pair<std::string_view, std::string_view> kParts[] = {
-      {"prefix_root", "prefixes"},         {"relocate.install_root", "Games"},
-      {"epic.install_root", "Games/Epic"}, {"gog.install_root", "Games/GOG"},
-      {"itch.install_root", "Games/Itch"}, {"amazon.install_root", "Games/Amazon"},
+      {"prefix_root", "prefixes"},
+      {"relocate.install_root", "Games"},
+      {"epic.install_root", "Games/Epic"},
+      {"gog.install_root", "Games/GOG"},
+      {"itch.install_root", "Games/Itch"},
+      {"amazon.install_root", "Games/Amazon"},
+      {"humble.download_root", "Games/Humble"},
       {"emulators.roms_root", "Roms"}};
   for (const auto& [setting, part] : kParts)
     if (setting == key) return part;
@@ -608,10 +689,38 @@ std::vector<std::filesystem::path> PathsOf(const Config& config, std::string_vie
 
 std::vector<std::filesystem::path> StoreInstallRoots(const Config& config) {
   std::vector<std::filesystem::path> roots;
-  for (const char* key :
-       {"epic.install_root", "gog.install_root", "itch.install_root", "amazon.install_root"})
+  for (const char* key : {"epic.install_root", "gog.install_root", "itch.install_root",
+                          "amazon.install_root", "humble.download_root"})
     std::ranges::move(PathsOf(config, key), std::back_inserter(roots));
   return roots;
+}
+
+std::vector<std::string> LibraryRootTexts(const Config& config) {
+  std::vector<std::string> roots;
+  const auto add = [&](std::string root) {
+    root = WithoutTrailingSlash(std::move(root));
+    const std::filesystem::path expanded = paths::Expand(root);
+    if (std::ranges::none_of(roots,
+                             [&](const std::string& r) { return paths::Expand(r) == expanded; }))
+      roots.push_back(std::move(root));
+  };
+  for (const std::string& folder : config.GetStringArray("mira_folders")) {
+    const std::string base = WithoutTrailingSlash(folder);
+    for (std::string_view part : kMiraFolderLibraries) add(std::format("{}/{}", base, part));
+  }
+  for (const std::string& other : config.GetStringArray("other_folders")) add(other);
+  return roots;
+}
+
+std::vector<std::filesystem::path> LibraryRoots(const Config& config) {
+  std::vector<std::filesystem::path> roots;
+  for (const std::string& root : LibraryRootTexts(config)) roots.push_back(paths::Expand(root));
+  return roots;
+}
+
+std::filesystem::path InstallParent(const Config& config, const std::filesystem::path& root,
+                                    std::string_view id) {
+  return config.GetString("install.folder_naming") == "id" ? root / id : root;
 }
 
 void SetEnvEntry(nlohmann::json& list, const std::string& key, const std::string& value) {

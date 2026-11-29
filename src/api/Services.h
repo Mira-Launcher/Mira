@@ -130,7 +130,7 @@ class Services {
     std::map<std::string, nlohmann::json> installs_;
   } paused_installs;
 
-  // Called after a request changes library_roots, so the watcher can follow.
+  // Called after a request changes the library folders, so the watcher can follow.
   std::function<void()> on_roots_changed;
   std::atomic<bool> stopping{false};  // checked by open event streams and long work
   // Sets `stopping` and wakes whatever waits on it, so shutdown doesn't wait out a poll or a
@@ -302,8 +302,9 @@ class Services {
   // config.changed with the keys (names only: values can be secrets) and the frontend table, so a
   // client applies another client's change without asking again.
   void SettingsChanged(const std::vector<std::string>& keys);
-  // After library_roots, tags.folders or tags.sorted_roots changed: watches the sorting folders,
-  // tells clients every record changed (sort_root, folder_tags) and moves what's out of place.
+  // After the library folders, tags.folders or tags.sorted_roots changed: watches the sorting
+  // folders, tells clients every record changed (sort_root, folder_tags) and moves what's out of
+  // place.
   void SortingChanged();
   // Moves each game's folder to where its tags put it (tags.folders), as one job when any
   // has to move; nothing when none does. A game that can't be claimed (running, being deleted) is
@@ -367,9 +368,9 @@ class Services {
   std::mutex job_targets_mutex_;
   std::map<std::string, std::string> job_targets_;
 
-  // After library_roots changed: games found in a library folder that was taken out are marked
-  // missing, as if their drive were unplugged. Adding the folder back (or the same games in another
-  // folder, such as a drive mounted elsewhere) finds them again with their history.
+  // After the library folders changed: games found in a library folder that was taken out are
+  // marked missing, as if their drive were unplugged. Adding the folder back (or the same games in
+  // another folder, such as a drive mounted elsewhere) finds them again with their history.
   void MarkLeftRootsMissing();
   std::mutex roots_mutex_;
   std::vector<std::filesystem::path> library_roots_;  // as of the last MarkLeftRootsMissing
