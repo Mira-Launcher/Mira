@@ -406,7 +406,7 @@ BigScreenWindow::BigScreenWindow(LibraryServices services, QWidget* parent)
     if (prefs_.big_screen_idle_suspend.value_or(0) <= 0) return;
     // Only from a quiet Home: nothing playing, nothing installing.
     const bool busy = RunningGame() != nullptr || !installing_.isEmpty() || update_ != nullptr ||
-                      !isActiveWindow();
+                      !launching_.key.isEmpty() || !isActiveWindow();
     if (!busy) PowerAction("Suspend");
   });
   auto* sleep = new SleepWatcher(this);
@@ -467,14 +467,7 @@ BigScreenWindow::BigScreenWindow(LibraryServices services, QWidget* parent)
   connect(&clock_timer_, &QTimer::timeout, chrome_, qOverload<>(&QWidget::update));
   clock_timer_.start();
 
-  api::GetFrontendPrefsAsync(this, [this](FrontendPrefsResult result) {
-    if (!result.ok) return;
-    prefs_ = result.prefs;
-    ApplyInputOptions();
-    RefreshPages();
-    hero_->update();
-    chrome_->update();
-  });
+  LoadPrefs();
   services_.owned_titles->RefreshIfStale();
   SelectTab(0);
   if (!input_->available()) Toast("Controllers need SDL3 (the sdl3 package). The keyboard works.");
@@ -486,7 +479,25 @@ BigScreenWindow::~BigScreenWindow() {
   delete notice_;
 }
 
+void BigScreenWindow::LoadPrefs() {
+  api::GetFrontendPrefsAsync(this, [this](FrontendPrefsResult result) {
+    if (!result.ok) return;
+    prefs_ = result.prefs;
+    prefs_loaded_ = true;
+    ApplyInputOptions();
+    RefreshPages();
+    hero_->update();
+    chrome_->update();
+  });
+}
+
 void BigScreenWindow::SetPrefs(const FrontendPrefs& prefs) {
+  // Saving before they loaded would write every big screen setting as unset; a failed first load
+  // is tried again.
+  if (!prefs_loaded_) {
+    LoadPrefs();
+    return Toast("Settings are still loading");
+  }
   prefs_ = prefs;
   FrontendPrefs saved;
   saved.big_screen_buttons = prefs.big_screen_buttons;
@@ -879,10 +890,12 @@ void BigScreenWindow::ShowBackup(const Item& item, const SaveSnapshot& snapshot)
               });
             });
   };
-  const auto pin = [this, item, snapshot, id] {
+  const auto pin = [this, item, snapshot, id, when] {
     api::PinSaveBackupAsync(this, id, snapshot.id, !snapshot.pinned,
-                            [this, item, snapshot](GameActionResult r) {
+                            [this, item, snapshot, when](GameActionResult r) {
                               if (!r.ok) return Toast("Could not change the backup's pin");
+                              // Backed out of meanwhile: leave the menu closed.
+                              if (!menu_ || !menu_->title.startsWith("Backup from " + when)) return;
                               SaveSnapshot changed = snapshot;
                               changed.pinned = !snapshot.pinned;
                               ShowBackup(item, changed);
@@ -931,7 +944,7 @@ void BigScreenWindow::QuickAction(const Item& item) {
   const QString label = QuickActionLabel(item);
   if (label == "Play") Play(item);
   if (label == "Stop") Stop(item);
-  if (label == "Install") Install(item);
+  if (label == "Install" || label == "Set up") Install(item);
 }
 
 void BigScreenWindow::Exit() {
@@ -1086,6 +1099,12 @@ void BigScreenWindow::ShowPage(Page* page) {
   stack_->setCurrentWidget(page);
   page->Shown();
   chrome_->update();
+}
+
+void BigScreenWindow::CloseGamePage() {
+  QTimer::singleShot(0, this, [this] {
+    if (stack_->currentWidget() == game_page_) Back();
+  });
 }
 
 void BigScreenWindow::Back() {

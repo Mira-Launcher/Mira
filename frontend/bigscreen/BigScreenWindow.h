@@ -56,6 +56,8 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
 
   // The game or owned title with this key, fresh from the library.
   Item Find(const QString& key) const;
+  // Leaves the game page, after the current refresh: its game was removed.
+  void CloseGamePage();
   // Whether big screen lists this game or store title: never hidden ones, apps only when set to.
   bool Browsable(const GameSummary& game) const;
   bool Browsable(const StoreTitle& title) const;
@@ -125,6 +127,7 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
   void resizeEvent(QResizeEvent* event) override;
 
  private:
+  void LoadPrefs();
   friend class Chrome;
   // The store title whose key ("<source>-<ref>") this is, or null.
   const StoreTitle* FindTitle(const QString& key) const;
@@ -190,6 +193,7 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
 
   LibraryServices services_;
   FrontendPrefs prefs_;
+  bool prefs_loaded_ = false;
   GamepadInput* input_ = nullptr;
   HeroBackground* hero_ = nullptr;
   QStackedWidget* stack_ = nullptr;
