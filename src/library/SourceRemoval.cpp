@@ -120,7 +120,8 @@ Result<void> UninstallGame(const config::Config& config, const model::Game& game
 Result<void> DeleteKeeping(const fs::path& dir, const std::vector<std::string>& keep,
                            const fs::path& prefix) {
   std::error_code ec;
-  if (!fs::exists(dir, ec)) return {};
+  // No prefix yet: a relative path would be read from mirad's own folder.
+  if (prefix.empty() || prefix.is_relative() || !fs::exists(dir, ec)) return {};
   for (const fs::directory_entry& entry : fs::directory_iterator(dir, ec)) {
     if (std::ranges::contains(keep, entry.path().filename().string())) continue;
     if (auto deleted = DeleteInside(entry.path().string(), {prefix / "drive_c"}); !deleted)
@@ -213,6 +214,8 @@ Result<void> DeleteInside(const std::string& target, const std::vector<fs::path>
                std::format("\"{}\" isn't inside a Mira folder, so it was left alone", target));
   fs::remove_all(resolved, ec);
   if (ec) return Err("delete_failed", ec.message());
+  // A linked game folder: the link goes with its files.
+  if (fs::is_symlink(target, ec)) fs::remove(target, ec);
   return {};
 }
 
@@ -231,6 +234,7 @@ Result<void> DeleteGameFiles(const config::Config& config, const model::Game& ga
   }
   if (game.source == "itch" && !game.source_ref.empty())
     return UninstallItch(config, game.source_ref);
+  if (game.install_path.empty()) return {};  // nothing on disk to delete
   const Result<OwnFiles> files = FilesToDelete(config, game, library);
   if (!files) return std::unexpected(files.error());
   // Only what the plan calls the game's own, or its store's (a GOG game imported from elsewhere):
@@ -352,7 +356,7 @@ Result<RemovalPlan> PlanRemoval(const config::Config& config, const store::GameS
     if (!Belongs(game, source, launcher)) continue;
     if (!game.data_dir.empty() && !std::ranges::contains(plan.kept, game.data_dir))
       plan.kept.push_back(game.data_dir);
-    if (launcher != nullptr && game.id == launchers::GameId(*launcher)) {
+    if (launcher != nullptr && game.id == launchers::GameId(*launcher) && !game.data_dir.empty()) {
       plan.program_dir = (fs::path(game.data_dir) / "drive_c" / ProgramDir(*launcher)).string();
       for (const std::string& keep : KeptInProgramDir(source)) {
         plan.kept.push_back((fs::path(plan.program_dir) / keep).string());

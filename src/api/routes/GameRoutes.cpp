@@ -389,12 +389,14 @@ void RegisterGameRoutes(Router& http, Services& s) {
     // Save backups are the user's own: never implied by purge.
     const bool backups = BoolParam(req, "delete_saves");
     if (flag("delete_files") && game->source == "steam") {
-      return s.StartJob(req, res, "delete", game->id, "Uninstalling " + game->name,
-                        [&s, game = *game](JobRegistry::Progress&) -> Result<json> {
-                          if (auto handed = s.UninstallThroughSteam(game); !handed)
-                            return std::unexpected(handed.error());
-                          return json{{"handed_to", "steam"}};
-                        });
+      return s.StartJob(
+          req, res, "delete", game->id, "Uninstalling " + game->name,
+          [&s, game = *game, backups,
+           metadata = flag("delete_metadata")](JobRegistry::Progress&) -> Result<json> {
+            if (auto handed = s.UninstallThroughSteam(game, backups, metadata); !handed)
+              return std::unexpected(handed.error());
+            return json{{"handed_to", "steam"}};
+          });
     }
     // Deleting files or a prefix can take minutes (a store's uninstaller, a big folder), so it's
     // a job rather than a request holding one of the server's threads.
@@ -629,7 +631,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
             const auto game = s.games.Find(id);
             if (!game) continue;
             if (files && game->source == "steam") {
-              if (auto handed = s.UninstallThroughSteam(*game); !handed) {
+              if (auto handed = s.UninstallThroughSteam(*game, backups, metadata); !handed) {
                 failed.push_back(BatchFailure(id, handed.error()));
               } else {
                 handed_to_steam.push_back(id);
@@ -666,7 +668,8 @@ void RegisterGameRoutes(Router& http, Services& s) {
     if (!body) return;
     const json& b = *body;
     if (!b.contains("install_path") || !b["install_path"].is_string() || !b.contains("exe_path") ||
-        !b["exe_path"].is_string()) {
+        !b["exe_path"].is_string() || b["install_path"].get<std::string>().empty() ||
+        b["exe_path"].get<std::string>().empty()) {
       return SendError(res, 400, "invalid_body", std::format("expected {}", kShape));
     }
     const std::filesystem::path install_path = b["install_path"].get<std::string>();
@@ -711,7 +714,9 @@ void RegisterGameRoutes(Router& http, Services& s) {
     const std::string default_name = appimage ? std::filesystem::path(exe_path).stem().string()
                                               : install_path.filename().string();
     // Adding a known game again keeps its name and args unless the body sets them.
-    game.name = b.value("name", existing ? game.name : strings::CleanGameName(default_name));
+    game.name = b.value("name", std::string());
+    if (game.name.empty())
+      game.name = existing ? existing->name : strings::CleanGameName(default_name);
     game.id = existing ? game.id : s.games.NextId(game.name, install_path.string(), exe_path);
     game.source = "manual";
     game.install_path = install_path.string();

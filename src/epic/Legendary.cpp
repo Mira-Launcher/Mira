@@ -1,5 +1,7 @@
 #include "epic/Legendary.h"
 
+#include <sys/stat.h>
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -149,13 +151,18 @@ Result<void> Login(const config::Config& config, const std::string& pasted) {
   // invalid or expired code still exits 0, only reporting the failure as an
   // "[cli] ERROR: Login attempt failed" line in its output, so success is
   // checked through status afterwards.
-  if (auto output = RunLegendary(config, {"auth", "--code", code}); !output) {
-    return std::unexpected(output.error());
-  }
+  // Owner-only from the first write: user.json holds the refresh token.
+  const mode_t old_umask = umask(0077);
+  const auto output = RunLegendary(config, {"auth", "--code", code});
+  umask(old_umask);
+  if (!output) return std::unexpected(output.error());
   if (const runner::AuthStatus status = Status(config); !status.authenticated) {
     return Err("login_failed",
                "legendary didn't accept that code. It may be wrong, expired, or already used");
   }
+  std::error_code ec;
+  fs::permissions(LegendaryConfigDir() / "user.json",
+                  fs::perms::owner_read | fs::perms::owner_write, ec);
   return {};
 }
 

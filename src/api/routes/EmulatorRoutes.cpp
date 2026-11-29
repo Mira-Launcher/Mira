@@ -152,8 +152,14 @@ void RegisterEmulatorRoutes(Router& http, Services& s) {
     if (files.empty()) return;
     const json body = json::parse(req.body, nullptr, false);
     const bool replace = body.is_object() && body.value("replace", json(false)) == json(true);
-    if (auto added = emulators::AddFirmware(s.config, *emulator, *firmware, files, replace); !added)
-      return SendError(res, added.error().code == "already_there" ? 409 : 422, added.error());
+    if (auto added = emulators::AddFirmware(s.config, *emulator, *firmware, files, replace);
+        !added) {
+      const std::string& code = added.error().code;
+      const int status = code == "already_there" || code == "emulator_missing" ? 409
+                         : code == "copy_failed"                               ? 500
+                                                                               : 422;
+      return SendError(res, status, added.error());
+    }
     SendJson(res, ToJson(s.config, *emulator));
   });
 

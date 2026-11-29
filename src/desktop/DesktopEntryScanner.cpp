@@ -156,7 +156,15 @@ std::vector<std::string> TokenizeExec(const std::string& exec) {
     have_token = false;
   };
 
-  for (const char c : exec) {
+  for (std::size_t i = 0; i < exec.size(); ++i) {
+    const char c = exec[i];
+    // Inside quotes \" \` \$ and \\ stand for the character itself.
+    if (in_quotes && c == '\\' && i + 1 < exec.size() &&
+        std::string_view("\"`$\\").contains(exec[i + 1])) {
+      current += exec[++i];
+      have_token = true;
+      continue;
+    }
     if (c == '"') {
       in_quotes = !in_quotes;
       have_token = true;

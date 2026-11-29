@@ -47,10 +47,11 @@ struct Manifest {
   json files;
 };
 
-// `windows` with Windows' separators, relative.
+// `windows` with Windows' separators, relative; empty if it leads out of where it starts.
 fs::path Relative(std::string windows) {
   std::ranges::replace(windows, '\\', '/');
-  return fs::path(windows).relative_path();
+  const fs::path rel = fs::path(windows).relative_path().lexically_normal();
+  return !rel.empty() && *rel.begin() == ".." ? fs::path() : rel;
 }
 
 std::optional<Manifest> ReadManifest(const fs::path& prefix, const fs::path& file) {

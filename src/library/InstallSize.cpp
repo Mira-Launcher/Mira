@@ -51,13 +51,14 @@ std::optional<InstallSize> SizeIn(const json& value) {
 
 std::optional<InstallSize> ParseInstallSize(std::string_view output) {
   // The tools log to the same stream; the JSON is what's between the outer braces.
-  const size_t begin = output.find('{');
+  // A log line before it can hold braces of its own, so each '{' is tried in turn.
   const size_t end = output.rfind('}');
-  if (begin == std::string_view::npos || end == std::string_view::npos || end < begin)
-    return std::nullopt;
-  const json parsed = json::parse(output.substr(begin, end - begin + 1), nullptr, false);
-  if (parsed.is_discarded()) return std::nullopt;
-  return SizeIn(parsed);
+  if (end == std::string_view::npos) return std::nullopt;
+  for (size_t begin = output.find('{'); begin < end; begin = output.find('{', begin + 1)) {
+    const json parsed = json::parse(output.substr(begin, end - begin + 1), nullptr, false);
+    if (!parsed.is_discarded()) return SizeIn(parsed);
+  }
+  return std::nullopt;
 }
 
 Result<InstallSize> FetchInstallSize(const config::Config& config, const std::string& source,

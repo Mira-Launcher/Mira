@@ -106,6 +106,8 @@ std::optional<std::string> FindSessionKey(std::string_view text) {
 }
 
 Result<void> Login(const config::Config& config, const std::string& session_key) {
+  if (!DetectHumbleCli(config).installed)
+    return StoreToolMissing(kTool.store, kTool.store_name, kTool.binary);
   // What `humble-cli auth <key>` writes, without the key in a process's arguments for anyone to
   // read.
   const std::filesystem::path key_file = KeyFile();

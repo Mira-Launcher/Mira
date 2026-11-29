@@ -587,15 +587,24 @@ std::vector<fs::path> Named(const fs::path& file, int depth = 0) {
   std::vector<fs::path> named;
   std::ifstream in(file);
   std::string line;
-  static const std::regex cue_file(R"re(^\s*FILE\s+"([^"]+)")re", std::regex::icase);
+  static const std::regex cue_file(R"re(^\s*FILE\s+(?:"([^"]+)"|(\S+)))re", std::regex::icase);
   static const std::regex gdi_track(R"re(^\s*\d+\s+\d+\s+\d+\s+\d+\s+"?([^"]+?)"?\s+\d+\s*$)re");
   while (std::getline(in, line)) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
     std::smatch match;
     std::string name;
-    if (ext == ".cue" && std::regex_search(line, match, cue_file)) name = match[1].str();
+    if (ext == ".cue" && std::regex_search(line, match, cue_file))
+      name = match[1].matched ? match[1].str() : match[2].str();
     if (ext == ".gdi" && std::regex_match(line, match, gdi_track)) name = match[1].str();
-    if (ext == ".m3u" && !line.starts_with('#')) name = line;
+    // A playlist made on Windows, or naming its discs by full path: the disc beside it.
+    if (ext == ".m3u" && !line.starts_with('#')) {
+      std::ranges::replace(line, '\\', '/');
+      name = fs::path(line).is_absolute() ||
+                     (line.size() > 2 && std::isalpha(static_cast<unsigned char>(line[0])) &&
+                      line[1] == ':' && line[2] == '/')
+                 ? fs::path(line).filename().string()
+                 : line;
+    }
     // Only files beside it or below: never another game's, and one named but missing is skipped.
     const fs::path rel = fs::path(name).lexically_normal();
     std::error_code ec;
@@ -706,7 +715,9 @@ Result<void> TransferAll(const std::vector<std::pair<fs::path, fs::path>>& pairs
     if (auto transferred = Transfer(from, to, move); !transferred) {
       for (auto it = done.rbegin(); it != done.rend(); ++it) {
         if (move) {
-          (void)library::MovePath(it->second, it->first, true);
+          if (auto back = library::MovePath(it->second, it->first, true); !back)
+            log::Warn("couldn't move {} back to {}: {}", it->second.string(), it->first.string(),
+                      back.error().message);
         } else {
           fs::remove_all(it->second, ec);
         }
@@ -931,10 +942,16 @@ Result<void> AddFirmware(const config::Config& config, const Emulator& emulator,
       if (auto extracted = runner::Extract(file, dir); !extracted) return extracted;
       continue;
     }
-    fs::copy_file(file, dir / file.filename(), fs::copy_options::overwrite_existing, ec);
-    if (ec)
+    // Through a temporary name, so a copy cut short isn't taken for the firmware.
+    const fs::path partial = dir / (file.filename().string() + ".mira-partial");
+    fs::copy_file(file, partial, fs::copy_options::overwrite_existing, ec);
+    if (!ec) fs::rename(partial, dir / file.filename(), ec);
+    if (ec) {
+      const std::string message = ec.message();
+      fs::remove(partial, ec);
       return Err("copy_failed",
-                 std::format("couldn't copy {}: {}", file.filename().string(), ec.message()));
+                 std::format("couldn't copy {}: {}", file.filename().string(), message));
+    }
   }
   return {};
 }

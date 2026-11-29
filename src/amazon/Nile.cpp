@@ -61,19 +61,28 @@ Result<std::string> RunNile(const config::Config& config, std::vector<std::strin
   return runner::RunTool(config, kTool, args, on_output);
 }
 
-runner::AuthStatus Status(const config::Config& config) {
+// nile's error when it couldn't say, rather than reading that as signed out.
+static Result<runner::AuthStatus> ReadStatus(const config::Config& config) {
   runner::AuthStatus status;
   status.tool = DetectNile(config);
   if (!status.tool.installed) return status;
   const Result<std::string> output = RunNile(config, {"auth", "--status"});
-  if (!output) return status;
-  const json parsed = core::ParseJsonTail(*output);
-  status.authenticated = core::JsonBool(parsed, "LoggedIn");
+  if (!output) return std::unexpected(output.error());
+  status.authenticated = core::JsonBool(core::ParseJsonTail(*output), "LoggedIn");
+  return status;
+}
+
+runner::AuthStatus Status(const config::Config& config) {
+  if (auto status = ReadStatus(config)) return *status;
+  runner::AuthStatus status;
+  status.tool = DetectNile(config);
   return status;
 }
 
 Result<void> CheckReady(const config::Config& config) {
-  return runner::CheckStoreReady(kTool, Status(config));
+  const auto status = ReadStatus(config);
+  if (!status) return std::unexpected(status.error());
+  return runner::CheckStoreReady(kTool, *status);
 }
 
 Result<std::string> BeginLogin(const config::Config& config) {

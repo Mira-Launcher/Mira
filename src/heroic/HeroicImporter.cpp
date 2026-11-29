@@ -160,6 +160,10 @@ void ReadSideloaded(const fs::path& dir, std::vector<Installed>& out,
   const json library = ReadJson(dir / "sideload_apps" / "library.json");
   if (!library.is_object() || !library.contains("games") || !library["games"].is_array()) return;
   for (const json& entry : library["games"]) {
+    if (!entry.is_object()) {
+      ++summary.incomplete;
+      continue;
+    }
     const json install = entry.value("install", json::object());
     const std::string platform = strings::ToLower(core::JsonString(install, "platform"));
     const fs::path exe = core::JsonString(install, "executable");

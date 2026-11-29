@@ -31,7 +31,7 @@ library::DetectorSettings DefaultSettings() {
 
 }  // namespace
 
-TEST_CASE("Detector picks the exe matching the folder name over an installer") {
+TEST_CASE("Detector leaves out an uninstaller beside the game, and offers it only when alone") {
   const fs::path dir = TempDir("celeste-detect");
   Touch(dir / "Celeste.exe");
   Touch(dir / "unins000.exe");
@@ -39,9 +39,12 @@ TEST_CASE("Detector picks the exe matching the folder name over an installer") {
   const library::Detector detector(DefaultSettings());
   auto result = detector.Detect(dir);
 
-  REQUIRE(result.candidates.size() == 2);
+  REQUIRE(result.candidates.size() == 1);
   CHECK(result.candidates[0].rel_path == "Celeste.exe");
   CHECK(result.candidates[0].chosen);
+
+  fs::remove(dir / "Celeste.exe");
+  REQUIRE(detector.Detect(dir).candidates.size() == 1);
 }
 
 TEST_CASE("Detector prefers the shallower, name-matching exe in a nested folder") {
@@ -338,7 +341,7 @@ TEST_CASE("Scanner retries provisioning for games left setting_up or failed by a
   CHECK(env.games.Find("celeste")->status == model::GameStatus::Ready);
 }
 
-TEST_CASE("An installer is told by its name alone and ranks between the game and its helpers") {
+TEST_CASE("An installer is told by its name alone and ranks under the game; helpers drop out") {
   const auto detect = [](const fs::path& dir) {
     library::DetectorSettings settings = DefaultSettings();
     settings.installer_name_patterns = {"setup*", "*setup*", "install*", "*installer*"};
@@ -350,20 +353,18 @@ TEST_CASE("An installer is told by its name alone and ranks between the game and
   fs::create_directories(repack / "MD5");
   Touch(repack / "MD5" / "QuickSFV.EXE");
   const auto packed = detect(repack);
-  REQUIRE(packed.size() == 2);
+  REQUIRE(packed.size() == 1);
   CHECK(packed[0].rel_path == "setup.exe");
   CHECK(packed[0].is_installer);
-  CHECK_FALSE(packed[1].is_installer);
 
   const fs::path installed = TempDir("installed-detect");
   Touch(installed / "Genesis.exe");
   Touch(installed / "setup.exe");
   Touch(installed / "unins000.exe");
   const auto game = detect(installed);
-  REQUIRE(game.size() == 3);
+  REQUIRE(game.size() == 2);
   CHECK(game[0].rel_path == "Genesis.exe");
   CHECK(game[1].is_installer);
-  CHECK_FALSE(game[2].is_installer);
 }
 
 TEST_CASE("Nothing in a redistributables, hidden or underscored folder is a candidate") {

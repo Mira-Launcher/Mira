@@ -201,7 +201,11 @@ bool FetchQueue::Run(const config::Config& config, api::EventBus& events, const 
 
   if (auto fetched = Fetch(config, cache_, game); !fetched) {
     const Error& error = fetched.error();
-    log::Warn("metadata fetch failed for {}: {}", game.id, error.message);
+    // Expected on every start without a SteamGridDB key, so not a warning then.
+    if (error.code == "no_steamgriddb_key")
+      log::Debug("metadata fetch failed for {}: {}", game.id, error.message);
+    else
+      log::Warn("metadata fetch failed for {}: {}", game.id, error.message);
     events.Publish("game.metadata_failed", api::FailedEvent({{"id", game.id}}, error));
     if (job.announce && fetched.error().code != "no_steamgriddb_key") {
       events.PublishNotification(

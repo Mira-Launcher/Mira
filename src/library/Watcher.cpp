@@ -378,6 +378,12 @@ void Watcher::HandleInotify() {
 
       if (event->mask & IN_Q_OVERFLOW) {  // events were dropped: rescan every root
         for (const fs::path& root : config::LibraryRoots(config_)) deleted_from.insert(root);
+        for (const auto& [wd, watch] : watches_) {
+          if (!watch.emulator.empty()) roms_deleted.insert(watch.emulator);
+          if (watch.mira_folder) {
+            for (const fs::path& entry : paths::ListDir(watch.dir)) ScheduleDrop(watch.dir, entry);
+          }
+        }
         continue;
       }
       const auto watched = watches_.find(event->wd);

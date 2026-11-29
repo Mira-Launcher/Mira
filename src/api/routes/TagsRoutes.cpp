@@ -88,10 +88,8 @@ Result<void> SaveFolders(Services& s, const std::vector<std::string>& folders) {
 
 // After games' tags changed: one games.updated for them, then their folders follow, unless the
 // folder tags changed too, which sorts every game anyway (Services::SettingsChanged).
-// `folders_saved`: whether tags.folders, saved after the games, made it; the games' change is
-// announced either way.
 void Changed(Services& s, const std::vector<model::Game>& updated, bool folders_changed,
-             Response& res, const Result<void>& folders_saved = {}) {
+             Response& res) {
   json games = json::array();
   std::vector<std::string> ids;
   const Services::RecordSettings settings = s.CurrentRecordSettings();
@@ -100,7 +98,6 @@ void Changed(Services& s, const std::vector<model::Game>& updated, bool folders_
     ids.push_back(game.id);
   }
   if (!updated.empty()) s.events.Publish("games.updated", {{"games", games}});
-  if (!folders_saved) return SendError(res, 500, folders_saved.error());
   SendJson(res, {{"games", std::move(games)}});
   if (folders_changed) {
     s.SettingsChanged({"tags.folders"});
@@ -195,6 +192,9 @@ void RegisterTagsRoutes(Router& http, Services& s) {
     if (folders) {
       if (auto problem = config::Schema::Instance().Validate("tags.folders", *folders))
         return SendError(res, 400, "invalid_setting", *problem);
+      // Saved before the games: a folder tag no game has yet is harmless, a half-applied change
+      // isn't.
+      if (auto saved = SaveFolders(s, *folders); !saved) return SendError(res, 500, saved.error());
     }
     std::vector<std::string> touched;
     for (const model::Game& game : s.games.All()) {
@@ -213,8 +213,7 @@ void RegisterTagsRoutes(Router& http, Services& s) {
       return true;
     });
     if (!updated) return SendStoreError(res, updated.error());
-    Changed(s, *updated, folders.has_value(), res,
-            folders ? SaveFolders(s, *folders) : Result<void>{});
+    Changed(s, *updated, folders.has_value(), res);
   });
 
   // Every spelling of `from` becomes `to`, in place, on every game and in tags.folders.
@@ -241,6 +240,7 @@ void RegisterTagsRoutes(Router& http, Services& s) {
       }
       if (auto problem = config::Schema::Instance().Validate("tags.folders", folders))
         return SendError(res, 400, "invalid_setting", *problem);
+      if (auto saved = SaveFolders(s, folders); !saved) return SendError(res, 500, saved.error());
     }
     std::vector<std::string> touched;
     for (const model::Game& game : s.games.All()) {
@@ -261,8 +261,7 @@ void RegisterTagsRoutes(Router& http, Services& s) {
       return true;
     });
     if (!updated) return SendStoreError(res, updated.error());
-    Changed(s, *updated, folder_renamed, res,
-            folder_renamed ? SaveFolders(s, folders) : Result<void>{});
+    Changed(s, *updated, folder_renamed, res);
   });
 
   // Takes `name` off every game, and out of tags.folders.
@@ -277,6 +276,9 @@ void RegisterTagsRoutes(Router& http, Services& s) {
     if (IsMeaningTag(name))
       return SendError(res, 400, "invalid_body", std::format("\"{}\" has its own actions", name));
     const auto folders = FoldersWith(s.config, name, false);
+    if (folders) {
+      if (auto saved = SaveFolders(s, *folders); !saved) return SendError(res, 500, saved.error());
+    }
     std::vector<std::string> touched;
     for (const model::Game& game : s.games.All()) {
       if (std::ranges::any_of(game.tags,
@@ -289,8 +291,7 @@ void RegisterTagsRoutes(Router& http, Services& s) {
       return true;
     });
     if (!updated) return SendStoreError(res, updated.error());
-    Changed(s, *updated, folders.has_value(), res,
-            folders ? SaveFolders(s, *folders) : Result<void>{});
+    Changed(s, *updated, folders.has_value(), res);
   });
 
   // Which games would move if tags.folders and tags.sorted_roots were these, and games had these

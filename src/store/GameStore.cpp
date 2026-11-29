@@ -227,7 +227,8 @@ constexpr std::array<std::string_view, 13> kKeptFields = {
 
 // An id names folders (its artwork's, among others), so it must be one plain path segment.
 Result<void> CheckId(const std::string& id) {
-  if (id.empty() || id == "." || id == ".." || id.find_first_of("/\\") != std::string::npos) {
+  if (id.empty() || id == "." || id == ".." ||
+      id.find_first_of(std::string_view("/\\\0", 3)) != std::string::npos) {
     return Err("invalid_id", std::format("\"{}\" can't be a game id", id));
   }
   return {};
@@ -515,6 +516,7 @@ std::vector<std::string> GameStore::PendingRemoteSyncs(const std::string& slot) 
   select->Bind(1, slot);
   while (true) {
     const auto row = select->Step();
+    if (!row) log::Error("couldn't read the pending save syncs: {}", row.error().message);
     if (!row || !*row) break;
     ids.push_back(select->Text(0));
   }
