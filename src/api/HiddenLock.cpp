@@ -65,6 +65,7 @@ Result<void> HiddenLock::Unlock(const std::string& password) {
     return WrongPassword();
   }
   std::lock_guard lock(mutex_);
+  if (hash_ != hash) return WrongPassword();  // changed while matching
   unlocked_ = true;
   active_ = std::chrono::steady_clock::now();
   return {};

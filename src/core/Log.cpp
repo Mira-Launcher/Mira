@@ -44,6 +44,13 @@ void SetLevel(Level level) {
   g_level.store(level, std::memory_order_relaxed);
 }
 
+void SetLevel(std::string_view name) {
+  SetLevel(name == "debug"   ? Level::Debug
+           : name == "warn"  ? Level::Warn
+           : name == "error" ? Level::Error
+                             : Level::Info);
+}
+
 void Write(Level level, std::string_view message) {
   if (level < g_level.load(std::memory_order_relaxed)) return;
   // journald captures stderr and adds its own timestamps, so we add none.

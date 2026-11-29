@@ -88,6 +88,7 @@ class EventBus {
   std::function<void(nlohmann::json& game)> game_hook_;
   std::function<nlohmann::json(const std::string& id)> art_hook_;
   Filter filter_;
+  std::atomic<std::uint64_t> refilters_{0};  // Refilter runs so far
   mutable std::mutex mutex_;
   std::condition_variable cv_;
   std::deque<model::Event> events_;

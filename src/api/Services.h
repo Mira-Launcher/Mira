@@ -99,8 +99,6 @@ class Services {
   library::Drops drops{config, games, events};
   // The archives in library and Mira folders that wait for the user to say who extracts them.
   library::FoundArchives found_archives{events};
-  // After everything a job's work touches, so it's joined first on the way down.
-  JobRegistry jobs{events};
 
   // Store installs stopped by POST /v1/library/install/pause, by "<source>-<ref>". Their files
   // stay and installing again continues them. Kept in memory only.
@@ -219,7 +217,9 @@ class Services {
                               bool files, bool prefix, bool forget, bool backups);
   // Opens Steam's own uninstall for a Steam game. The game stays until Steam has uninstalled it,
   // then leaves the library keeping its record, as if a Steam import found it gone.
-  Result<void> UninstallThroughSteam(const model::Game& game);
+  // `backups` and `metadata` are carried out once Steam has removed it.
+  Result<void> UninstallThroughSteam(const model::Game& game, bool backups = false,
+                                     bool metadata = false);
   // Installs a runner build as a job, publishing runners.download.* as well.
   // With `replacing` ("kind:name"), games and the default using it move over.
   void InstallRunner(const httplib::Request& req, httplib::Response& res, const std::string& kind,
@@ -405,7 +405,12 @@ class Services {
 
   // Steam games handed to Steam's own uninstall, by id, with when to stop waiting for it.
   std::mutex steam_uninstalls_mutex_;
-  std::map<std::string, std::chrono::steady_clock::time_point> steam_uninstalls_;
+  struct SteamUninstall {
+    std::chrono::steady_clock::time_point until;
+    bool backups = false;
+    bool metadata = false;
+  };
+  std::map<std::string, SteamUninstall> steam_uninstalls_;
   // Removes, keeping their records, the handed-over games Steam no longer has installed. True
   // while any are still waited for.
   bool CheckSteamUninstalls();
@@ -413,6 +418,10 @@ class Services {
   std::mutex stop_mutex_;
   std::condition_variable stop_wake_;  // wakes WatchExternalGames as soon as `stopping` is set
   std::thread external_watch_;
+
+ public:
+  // Last, after everything a job's work touches, so it's joined first on the way down.
+  JobRegistry jobs{events};
 };
 
 }  // namespace mira::api

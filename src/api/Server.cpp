@@ -119,11 +119,12 @@ void Server::RegisterRoutes() {
   // A body field of the wrong type throws out of a route; answer in the JSON envelope instead of a
   // bare 500.
   http_->set_exception_handler(
-      [](const httplib::Request&, httplib::Response& res, std::exception_ptr error) {
+      [](const httplib::Request& req, httplib::Response& res, std::exception_ptr error) {
         try {
           std::rethrow_exception(error);
         } catch (const nlohmann::json::exception& e) {
-          SendError(res, 400, "invalid_body", e.what());
+          log::Debug("invalid body for {}: {}", req.path, e.what());
+          SendError(res, 400, "invalid_body", "a field in the request has the wrong type");
         } catch (const std::exception& e) {
           SendError(res, 500, "internal_error", e.what());
         }
