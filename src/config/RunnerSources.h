@@ -16,8 +16,8 @@ namespace mira::config::runner_sources {
 inline constexpr std::string_view kProtonGERepo = "GloriousEggroll/proton-ge-custom";
 inline constexpr std::string_view kProtonGEAssetPattern = "*x86_64.tar.gz";
 
+// Archived: no new releases, kept so its builds still show where they came from.
 inline constexpr std::string_view kWineGERepo = "GloriousEggroll/wine-ge-custom";
-inline constexpr std::string_view kWineGEAssetPattern = "*x86_64.tar.xz";
 
 // CachyOS's Proton, the generic x86_64 build (not _v3, not arm64).
 inline constexpr std::string_view kProtonCachyOSRepo = "CachyOS/proton-cachyos";
@@ -40,8 +40,10 @@ inline constexpr std::string_view kUmuLauncherRepo = "Open-Wine-Components/umu-l
 inline constexpr std::string_view kUmuLauncherAssetPattern = "umu-launcher-*-zipapp.tar";
 
 // Kron4ek's Wine builds: vanilla, staging and staging-tkg in every release,
-// checksummed by one sha256sums.txt.
+// checksummed by one sha256sums.txt. Its wine-proton releases are another build.
+// The default Wine download is staging-tkg, the 64-bit one with 32-bit support.
 inline constexpr std::string_view kKron4ekRepo = "Kron4ek/Wine-Builds";
+inline constexpr std::string_view kWineAssetPattern = "wine-*-staging-tkg-amd64.tar.xz";
 
 // Legendary (a native Epic Games Store CLI client) publishes a single file per
 // architecture, not an archive; see runner::InstallLegendaryBinary

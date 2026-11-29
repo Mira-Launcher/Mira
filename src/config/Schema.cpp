@@ -879,19 +879,21 @@ Schema::Schema() {
          .doc = "A glob pattern that picks which file of a release to download. The default skips "
                 "non-x86_64 builds and checksum files."});
 
-  s.Item("wine_ge", "Wine-GE");
+  s.Item("wine", "Wine");
 
-  s.Add({.key = "runner_sources.wine_ge.repo",
+  s.Add({.key = "runner_sources.wine.repo",
          .label = "Repository",
          .type = Type::String,
-         .default_value = std::string(runner_sources::kWineGERepo),
-         .doc = "The GitHub repository (\"owner/repo\") that Wine-GE is downloaded from."});
+         .default_value = std::string(runner_sources::kKron4ekRepo),
+         .doc = "The GitHub repository (\"owner/repo\") that Wine is downloaded from when a game "
+                "needs it, Kron4ek's Wine-Builds by default."});
 
-  s.Add({.key = "runner_sources.wine_ge.asset_pattern",
+  s.Add({.key = "runner_sources.wine.asset_pattern",
          .label = "File pattern",
          .type = Type::String,
-         .default_value = std::string(runner_sources::kWineGEAssetPattern),
-         .doc = "A glob pattern that picks which file of a release to download."});
+         .default_value = std::string(runner_sources::kWineAssetPattern),
+         .doc = "A glob pattern that picks which file of a release to download. The default is "
+                "the staging-tkg build for 64-bit systems."});
 
   // --- Saves -------------------------------------------------------------
   s.Section("Saves", "Backups");

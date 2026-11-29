@@ -464,7 +464,7 @@ Download sources, preferred first: `[{"id": "proton_ge", "kind": "proton", "labe
 - Proton: `proton_ge`, `proton_cachyos`, `proton_umu`, `proton_em`, `proton_sarek`.
 - Wine: `wine_staging_tkg`, `wine_staging`, `wine_vanilla` (Kron4ek), `wine_ge`, `wine_lutris`.
 
-GE-Proton and Wine-GE read their repo and asset pattern from `runner_sources.*`.
+GE-Proton reads its repo and asset pattern from `runner_sources.proton_ge.*`, and Kron4ek's staging-tkg, the default Wine download, from `runner_sources.wine.*`. Kron4ek's wine-proton builds aren't listed as plain Wine.
 
 ### `GET /v1/runners/catalog?kind=&source=`
 Every release from one source (the kind's first by default, UMU-Proton for Proton), up to the newest 500, newest first, cached for 10 minutes to stay under GitHub's rate limit:
