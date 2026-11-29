@@ -166,6 +166,7 @@ class ArtPickerPanel : public QWidget {
   std::set<std::int64_t> query_loaded_;
   // The candidate each slot's Apply() is waiting to hear back on.
   std::map<std::string, std::int64_t> applying_;
+  std::set<std::string> retry_;  // slots saved while their apply ran, sent when it answers
   // A pick made on another tab, kept until Apply or Cancel, with what it needs to be shown and
   // applied again.
   struct Kept {
@@ -191,6 +192,7 @@ class ArtPickerPanel : public QWidget {
   QWidget* match_row_ = nullptr;
   QComboBox* match_ = nullptr;
   QLineEdit* match_search_ = nullptr;
+  int match_request_ = 0;  // the latest SteamGridDB search, so an older answer is dropped
   QStackedWidget* stack_ = nullptr;
   QListWidget* grid_ = nullptr;
   QWidget* message_page_ = nullptr;

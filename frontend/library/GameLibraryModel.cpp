@@ -65,6 +65,11 @@ void GameLibraryModel::Remove(const std::vector<std::string>& ids) {
     if (const auto found = rows_.find(id); found != rows_.end()) rows.push_back(found->second);
   }
   if (rows.empty()) return;
+  for (const std::string& id : ids) {
+    launching_.erase(id);
+    saves_doing_.erase(id);
+  }
+  if (launching_.empty()) launch_tick_->stop();
   std::ranges::sort(rows, std::greater{});
   rows.erase(std::ranges::unique(rows).begin(),
              rows.end());  // an id twice would remove its neighbour too
@@ -129,6 +134,12 @@ void GameLibraryModel::TickLaunching() {
     Touch(id);
   }
   if (launching_.empty()) launch_tick_->stop();
+}
+
+void GameLibraryModel::ClearSavesDoing() {
+  std::vector<std::string> ids;
+  for (const auto& [id, doing] : saves_doing_) ids.push_back(id);
+  for (const std::string& id : ids) SetSavesDoing(id, {});
 }
 
 void GameLibraryModel::SetSavesDoing(const std::string& id, const std::string& doing) {

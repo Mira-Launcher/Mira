@@ -17,7 +17,6 @@ void EventHub::Start() {
   stream_.Start(
       this,
       [this](std::string type, std::string data) {
-        // A resumed connection sends no stream.live: everything it replays is news.
         if (type == "stream.live") live_ = true;
         emit Received(type, data, live_);
         if (live_ && (type == "runners.removed" || type == "runners.download.finished"))

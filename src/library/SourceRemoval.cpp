@@ -284,12 +284,24 @@ GameRemoval PlanGameRemoval(const config::Config& config, const model::Game& gam
     plan.files = game.install_path;
     return plan;
   }
+  // "C:\\Games\\X" when the files are inside the prefix it may delete.
+  const auto in_prefix = [&](const std::string& files) {
+    const fs::path drive_c = fs::path(game.data_dir) / "drive_c";
+    if (plan.prefix.empty() || files.empty() || !paths::IsWithin(files, {drive_c})) return;
+    std::string inside = fs::weakly_canonical(files, ec)
+                             .lexically_relative(fs::weakly_canonical(drive_c, ec))
+                             .string();
+    std::ranges::replace(inside, '/', '\\');
+    plan.files_in_prefix = "C:\\" + inside;
+  };
   const launchers::Launcher* launcher = launchers::Find(game.source);
   plan.kind = "external";
   // A ROM in its emulator's folders is deleted with it, or the next scan brings it back.
   const bool rom = emulators::ForGame(game) != nullptr;
   if (game.source == "desktop-entry" || (FilesOwnedElsewhere(game.source) && !rom) ||
       launcher != nullptr || (game.source == "launcher" && game.install_path.empty())) {
+    // A launcher's game, installed in the prefix the remove card can delete.
+    if (launcher != nullptr) in_prefix(game.install_path);
     return plan;
   }
   // A game whose folder is its prefix (an old import's) goes with the prefix.
@@ -310,14 +322,7 @@ GameRemoval PlanGameRemoval(const config::Config& config, const model::Game& gam
     return plan;
   plan.kind = inside ? "folder" : "outside";
   plan.files = files->paths.front().string();
-  const fs::path drive_c = fs::path(game.data_dir) / "drive_c";
-  if (!plan.prefix.empty() && paths::IsWithin(plan.files, {drive_c})) {
-    std::string inside = fs::weakly_canonical(plan.files, ec)
-                             .lexically_relative(fs::weakly_canonical(drive_c, ec))
-                             .string();
-    std::ranges::replace(inside, '/', '\\');
-    plan.files_in_prefix = "C:\\" + inside;
-  }
+  in_prefix(plan.files);
   return plan;
 }
 

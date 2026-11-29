@@ -44,6 +44,8 @@ class GameLibraryModel : public QAbstractListModel {
   // What mirad is doing with a game's saves (game.saves_activity), which its tile shows instead
   // of "Launching"; a launch waits for it, so the launching time only starts once it's done.
   void SetSavesDoing(const std::string& id, const std::string& doing);
+  // After mirad restarted: a sync it was running sends no end event.
+  void ClearSavesDoing();
   std::string SavesDoing(const std::string& id) const;
   // Repaints one game's row: its cover arrived, or its install moved along.
   void Touch(const std::string& id);

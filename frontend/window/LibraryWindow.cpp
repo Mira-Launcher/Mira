@@ -1312,24 +1312,31 @@ void LibraryWindow::RefreshGames(std::function<void()> done, std::function<void(
   // Hidden games included (unless they're locked), so Ctrl+H is a client-side filter switch, not a
   // round trip.
   const int request = ++games_request_;
+  const int events_seen = game_events_;
   // Kept until a refresh lands, so a newer one superseding this still runs it.
   if (done) refresh_done_.push_back(std::move(done));
   if (failed) refresh_failed_.push_back(std::move(failed));
-  mira_gui::api::ListAllGamesAsync(this, [this, request](mira_gui::GamesResult result) {
-    if (request != games_request_) return;  // a newer refresh is on its way
-    mirad_reachable_ = result.ok;
-    const auto failing = std::exchange(refresh_failed_, {});
-    if (!result.ok) {
-      mira_gui::notify::FailedRequest(this, "Could not list games", result.error);
-      for (const auto& failed : failing) failed();
-      return;  // what's shown stays, and the callbacks wait for the next refresh
-    }
-    const auto waiting = std::exchange(refresh_done_, {});
-    // Before the tiles paint, so a game without art is never asked for it.
-    for (const mira_gui::GameSummary& game : result.games) artwork_->NoteArt(game.id, game.art);
-    library_->Replace(result.games);
-    for (const auto& done : waiting) done();
-  });
+  mira_gui::api::ListAllGamesAsync(
+      this, [this, request, events_seen](mira_gui::GamesResult result) {
+        if (request != games_request_) return;  // a newer refresh is on its way
+        mirad_reachable_ = result.ok;
+        // A game.updated landed while this was in flight, and the list may predate it. Asked again
+        // once, so a busy scan can't keep the list from ever landing; the callbacks wait for it.
+        if (result.ok && events_seen != game_events_ && !std::exchange(games_retried_, true))
+          return RefreshGames();
+        games_retried_ = false;
+        const auto failing = std::exchange(refresh_failed_, {});
+        if (!result.ok) {
+          mira_gui::notify::FailedRequest(this, "Could not list games", result.error);
+          for (const auto& failed : failing) failed();
+          return;  // what's shown stays, and the callbacks wait for the next refresh
+        }
+        const auto waiting = std::exchange(refresh_done_, {});
+        // Before the tiles paint, so a game without art is never asked for it.
+        for (const mira_gui::GameSummary& game : result.games) artwork_->NoteArt(game.id, game.art);
+        library_->Replace(result.games);
+        for (const auto& done : waiting) done();
+      });
 }
 
 void LibraryWindow::ConnectionChanged(bool connected) {
@@ -1362,10 +1369,10 @@ void LibraryWindow::ConnectionChanged(bool connected) {
   link_downloads_->Load();
   // mirad restarted or came back: what changed meanwhile may be past its replay.
   if (std::exchange(stream_dropped_, false)) {
-    RefreshGames();
-    sidebar_->RefreshSources();
-    downloads_->RecheckJobs();
-    downloads_->LoadPaused();
+    library_->ClearSavesDoing();
+    // Also what a gap asks for: settings and runner lists changed meanwhile aren't replayed.
+    emit mira_gui::EventHub::Instance() -> Received("stream.gap", "{}", true);
+    emit mira_gui::EventHub::Instance() -> RunnersChanged();
   }
 }
 
@@ -1467,10 +1474,12 @@ const mira_gui::GameSummary* LibraryWindow::FindGame(const std::string& id) cons
 }
 
 void LibraryWindow::UpsertGames(const std::vector<mira_gui::GameSummary>& games) {
+  ++game_events_;
   // A rename changes the placeholder's initials, and a new source (a game moved to another
   // emulator) its logo, so the rendered tile is stale even though the fetched artwork behind it
   // isn't. Only then: drawn covers are fetched again to be redrawn.
   for (const mira_gui::GameSummary& game : games) {
+    HideHoverCardOf(game.id);
     const mira_gui::GameSummary* known = library_->Find(game.id);
     if (known == nullptr || known->name != game.name || known->source != game.source)
       artwork_->InvalidateRendering(game.id);
@@ -1480,12 +1489,19 @@ void LibraryWindow::UpsertGames(const std::vector<mira_gui::GameSummary>& games)
 }
 
 void LibraryWindow::RemoveGame(const std::string& id) {
+  HideHoverCardOf(id);
   library_->Remove({id});
+  owned_titles_->Refresh();  // the title is installable again
   for (const char* kind : {"setup:", "installer-leftover:", "programs-found:"}) DropCard(kind + id);
 }
 
 void LibraryWindow::HideHoverCard() {
   if (hover_card_ != nullptr) hover_card_->hide();
+}
+
+void LibraryWindow::HideHoverCardOf(const std::string& id) {
+  if (hover_card_ != nullptr && hover_card_->isVisible() && hover_card_->GameId() == id)
+    hover_card_->hide();
 }
 
 void LibraryWindow::ShowHoverCardFor(const mira_gui::GameSummary& game, const QRect& anchor,
@@ -1559,8 +1575,12 @@ void LibraryWindow::OfferSetup(const std::string& id) {
     QueueCard(key, [this, id, key] { LoadSetupCard(id, key); });
   };
   if (!isVisible() || isMinimized()) {
+    // The notification can outlive this window.
     mira_gui::notify::AskOutOfSight(this, QString::fromStdString(found->name) + " is new",
-                                    "Choose the program that starts it", "Set up…", queue);
+                                    "Choose the program that starts it", "Set up…",
+                                    [self = QPointer<LibraryWindow>(this), queue] {
+                                      if (self != nullptr) queue();
+                                    });
   }
   queue();
 }
@@ -1620,7 +1640,10 @@ void LibraryWindow::OfferArchive(const mira_gui::FoundArchive& archive) {
   };
   if (!isVisible() || isMinimized()) {
     mira_gui::notify::AskOutOfSight(this, QString::fromStdString(archive.name) + " arrived",
-                                    "Extract it and add what's inside?", "Set up…", queue);
+                                    "Extract it and add what's inside?", "Set up…",
+                                    [self = QPointer<LibraryWindow>(this), queue] {
+                                      if (self != nullptr) queue();
+                                    });
   }
   queue();
 }
@@ -2150,7 +2173,13 @@ void LibraryWindow::ChooseSaves(const std::string& id,
   if ((!isVisible() || isMinimized()) &&
       mira_gui::notify::AskOutOfSight(
           this, QString::fromStdString(game->name) + "'s saves changed here and elsewhere",
-          "Choose which to start with", "Choose…", show)) {
+          "Choose which to start with", "Choose…",
+          [self = QPointer<LibraryWindow>(this), show, chosen] {
+            if (self != nullptr)
+              show();
+            else
+              chosen({});
+          })) {
     return;
   }
   show();
@@ -2613,7 +2642,10 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
   }
   if (type == "games.removed") {
     const std::vector<std::string> ids = mira_gui::events::ParseRemovedIds(data);
-    if (!ids.empty()) library_->Remove(ids);
+    if (!ids.empty()) {
+      library_->Remove(ids);
+      owned_titles_->Refresh();
+    }
     return;
   }
 
@@ -2631,7 +2663,9 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
         mira_gui::events::ParseGameSummary(data, &game) && !game.name.empty()) {
       game.running = state.state == "running";
       UpsertGames({game});
+      library_->SetRunning(game.id, game.running);  // also ends its Launching label
     } else {
+      HideHoverCardOf(state.id);
       library_->SetRunning(state.id, state.state == "running");
     }
     // mirad only reports a real crash, a kill or a failed start; a non-zero exit alone is a normal

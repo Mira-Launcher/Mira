@@ -79,6 +79,10 @@ void EventStream::Start(QObject* context, std::function<void(std::string, std::s
           [&](const httplib::Response& response) {
             connected = response.status == 200;
             if (connected) report(true);
+            // mirad sends no stream.live to a resumed stream, which only carries news; say it here
+            // in case the first connection dropped before its own.
+            if (connected && !last_event_id.empty())
+              async::Deliver(guard, [on_event] { on_event("stream.live", "{}"); });
             return connected;
           },
           [&](const char* data, size_t length) {

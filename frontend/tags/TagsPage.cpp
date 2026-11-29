@@ -504,7 +504,7 @@ void TagsPage::SetShowingHidden(bool showing) {
 void TagsPage::Leave() {
   if (end_rename_) end_rename_();
   if (PickerOpen()) emit picker_->Closed();
-  if (!bar_->isHidden()) emit bar_->DiscardClicked();
+  emit bar_->DiscardClicked();  // also drops a question whose preview hasn't answered yet
 }
 
 void TagsPage::resizeEvent(QResizeEvent* event) {
@@ -862,6 +862,8 @@ void TagsPage::OpenPicker(const QString& name, bool existing) {
       sections.push_back({QString("Tagged %1 on Steam").arg(name), tag->ids, true});
   }
   picker_->Open(name, existing, std::move(sections), games_, folder, tags_.tags);
+  // An open or pending folder question would save the tag's games from before the picker.
+  emit bar_->DiscardClicked();
   stack_->setCurrentWidget(picker_);
   emit PickerToggled();
 }

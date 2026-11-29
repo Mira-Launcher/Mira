@@ -29,7 +29,7 @@ LinkDownloads::LinkDownloads(QObject* parent) : QObject(parent) {
 
 void LinkDownloads::Load() {
   api::GetDownloadsAsync(this, [this](DownloadsResult result) {
-    if (!result.ok) return;
+    if (!result.ok) return Failed("Could not read the downloads", result.error);
     std::vector<std::string> gone;
     for (const DownloadInfo& old : downloads_) {
       if (std::ranges::none_of(result.downloads,

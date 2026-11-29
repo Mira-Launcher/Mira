@@ -186,6 +186,8 @@ class LibraryWindow : public QMainWindow,
   void ShowHoverCardFor(const mira_gui::GameSummary& game, const QRect& anchor,
                         const QString& hint = QString());
   void HideHoverCard();
+  // When the card shows `id`, whose record just changed or went.
+  void HideHoverCardOf(const std::string& id);
   void ToggleRunning(const std::string& id);
   // A double-click that didn't play anything says why, on that game's tile, for a few seconds.
   void ExplainDoubleClickOff(const std::string& id);
@@ -374,6 +376,8 @@ class LibraryWindow : public QMainWindow,
   bool stream_dropped_ = false;  // the event stream lost mirad; its return resyncs the list
   // Bumped per RefreshGames, so an older reply landing late can't undo a newer one.
   int games_request_ = 0;
+  int game_events_ = 0;  // game records applied from events, so a list reply can tell it is old
+  bool games_retried_ = false;  // the list was already asked again for that
   std::vector<std::function<void()>>
       refresh_done_;  // RefreshGames callbacks waiting on the latest reply
   std::vector<std::function<void()>> refresh_failed_;  // and those to run if it fails

@@ -868,6 +868,7 @@ void GameEditForm::ChangeFolder(bool prefix) {
           data_dir_ = picked.toStdString();
           ShowDataDir();
         } else {
+          install_path_ = picked.toStdString();
           install_path_edit_->setText(picked);
           ShowPathStart(install_path_edit_);
         }

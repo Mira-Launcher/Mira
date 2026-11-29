@@ -128,7 +128,12 @@ RemoveGamesCard::RemoveGamesCard(std::vector<GameSummary> games, std::vector<Rem
         return size.arg(Size(plan.id, false), where);
       });
     } else if (plan.kind != "outside") {
-      AddInfoRow("Its files", [] { return QString("Stay where they are"); });
+      // A launcher's game is installed in that prefix, which the switch below can delete.
+      AddInfoRow("Its files", [plan] {
+        return HasPrefixToDelete(plan) && !plan.files_in_prefix.empty()
+                   ? QString::fromStdString(plan.files_in_prefix) + " in its prefix"
+                   : QString("Stay where they are");
+      });
     }
     if (!plan.prefix.empty() && !plan.prefix_shared_with.empty()) {
       AddInfoRow("Its prefix", [plan] {
