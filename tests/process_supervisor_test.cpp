@@ -13,6 +13,7 @@
 
 #include "api/EventBus.h"
 #include "core/Command.h"
+#include "core/Files.h"
 #include "proc/Cgroup.h"
 #include "proc/ProcessIndex.h"
 #include "proc/ProcessSupervisor.h"
@@ -73,6 +74,7 @@ TEST_CASE("Games launched under mira-run or tracked from Steam run, stop and end
   const auto cgroup = add("cgroup-stop");
   const auto steam = add("steam-game");
   const auto unconfirmed = add("never-shows-up");
+  const auto orphaned = add("wrapper-killed");
 
   // Simulate Steam's own wrapper: a process named reaper with "SteamLaunch AppId=<id>" in its
   // command line. The test is its parent, so it reaps it (a zombie still passes kill(pid, 0)).
@@ -107,7 +109,9 @@ TEST_CASE("Games launched under mira-run or tracked from Steam run, stop and end
   REQUIRE(cgroup_dir.has_value());
   REQUIRE(supervisor.Stop("cgroup-stop").has_value());
 
-  REQUIRE(LaunchUnderMiraRun(supervisor, quick, db, {"--post", "touch " + marker.string()},
+  // The post script records the signals it ignores: none of mira-run's own.
+  REQUIRE(LaunchUnderMiraRun(supervisor, quick, db,
+                             {"--post", "grep SigIgn /proc/self/status > " + marker.string()},
                              {"sh", "-c", "exit 0"}) > 0);
   const pid_t long_wrapper = LaunchUnderMiraRun(supervisor, long_running, db, {}, {"sleep", "5"});
   REQUIRE(long_wrapper > 0);
@@ -119,7 +123,13 @@ TEST_CASE("Games launched under mira-run or tracked from Steam run, stop and end
   CHECK(second.error().code == "already_running");
   REQUIRE(supervisor.Stop("long-running").has_value());
 
-  CHECK(test::WaitUntil([&] { return fs::exists(marker); }, std::chrono::seconds(5)));
+  CHECK(test::WaitUntil([&] { return !files::ReadFile(marker).value_or("").empty(); },
+                        std::chrono::seconds(5)));
+  {
+    const std::string line = files::ReadFile(marker).value_or("");
+    const auto ignored = std::stoull(line.substr(line.find_last_of('\t') + 1), nullptr, 16);
+    CHECK((ignored & ((1ULL << (SIGTERM - 1)) | (1ULL << (SIGINT - 1)))) == 0);
+  }
   CHECK(test::WaitUntil([&] { return !supervisor.IsRunning("quick-exit"); },
                         std::chrono::seconds(5)));
   auto stored = env.games.Find("quick-exit");
@@ -146,6 +156,17 @@ TEST_CASE("Games launched under mira-run or tracked from Steam run, stop and end
   CHECK(test::WaitUntil([&] { return !supervisor.IsRunning("cgroup-stop"); },
                         std::chrono::seconds(6)));
   CHECK(test::WaitUntil([&] { return proc::cgroup::Pids(*cgroup_dir).empty(); },
+                        std::chrono::seconds(5)));
+
+  // A mira-run killed outright takes its game with it, rather than leaving it running untracked.
+  const pid_t killed_wrapper = LaunchUnderMiraRun(supervisor, orphaned, db, {}, {"sleep", "300"});
+  REQUIRE(killed_wrapper > 0);
+  const auto orphan_group = WaitForGameGroup(killed_wrapper);
+  REQUIRE(orphan_group.has_value());
+  ::kill(killed_wrapper, SIGKILL);
+  CHECK(test::WaitUntil([&] { return !proc::cgroup::Populated(*orphan_group); },
+                        std::chrono::seconds(5)));
+  CHECK(test::WaitUntil([&] { return !supervisor.IsRunning("wrapper-killed"); },
                         std::chrono::seconds(5)));
 
   // Quitting mirad leaves a running game alone and doesn't wait for its whole 30 s.
@@ -306,10 +327,13 @@ TEST_CASE("Reconcile archives, flags and re-adopts the sessions a previous mirad
   dead.game_id = "dead";
   dead.wrapper_pid = gone;
   dead.started_at = 1700000000;
-  dead.finished = false;  // still "in flight" as far as the file says
+  dead.finished = false;                 // still "in flight" as far as the file says
+  dead.ended_at = dead.started_at + 90;  // mira-run's last checkpoint
+  dead.duration_seconds = 90;
   REQUIRE(proc::WriteSessionRecord(env.games.File(), dead).has_value());
   supervisor.Reconcile();
   CHECK(proc::UncountedSessions(env.games.File()).empty());
+  CHECK(env.games.Find("dead")->play_seconds == 90);  // not the years since started_at
   CHECK_FALSE(env.games.Find("dead")->last_error.empty());
 
   // A session whose wrapper is still alive is re-adopted as running. Reconcile can never waitpid()

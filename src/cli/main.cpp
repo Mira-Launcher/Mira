@@ -615,6 +615,7 @@ int CmdInstall(int argc, char** argv) {
   if (argc < 1) {
     std::fprintf(stderr,
                  "usage: mira install <id> [--interactive] [--installer PATH] [--into ROOT]\n"
+                 "       (a relative PATH is in the game's folder, else the current one)\n"
                  "       mira install <id> --info [--installer PATH]\n"
                  "       mira install <id> --progress\n");
     return 2;
@@ -636,7 +637,7 @@ int CmdInstall(int argc, char** argv) {
     } else if (arg == "--progress") {
       progress = true;
     } else if (arg == "--installer" && i + 1 < argc) {
-      installer = std::filesystem::absolute(argv[++i]).string();
+      installer = argv[++i];
     } else {
       std::fprintf(stderr, "mira: unknown install option \"%s\"\n", argv[i]);
       return 2;
@@ -644,6 +645,17 @@ int CmdInstall(int argc, char** argv) {
   }
 
   auto client = Connect();
+  // A relative installer is the game folder's, like the API's, or else this shell's.
+  if (!installer.empty() && std::filesystem::path(installer).is_relative()) {
+    const auto game = client.Get(std::format("/v1/games/{}", Seg(id)));
+    std::error_code ec;
+    const json record = Ok(game) ? json::parse(game->body, nullptr, false) : json();
+    const bool in_game =
+        record.is_object() && !record.value("install_path", "").empty() &&
+        std::filesystem::is_regular_file(
+            std::filesystem::path(record.value("install_path", "")) / installer, ec);
+    if (!in_game) installer = std::filesystem::absolute(installer).string();
+  }
   httplib::Result res;
   if (info) {
     httplib::Params params;

@@ -5,6 +5,7 @@
 #include <json.hpp>
 
 #include "core/Files.h"
+#include "library/ScriptPresets.h"
 #include "proc/Session.h"
 #include "support/LiveServer.h"
 #include "support/TestEnv.h"
@@ -20,6 +21,14 @@ std::string Read(const fs::path& path) {
 }
 
 }  // namespace
+
+TEST_CASE("A relative own script is looked for in the game's folder") {
+  const fs::path dir = test::TempDir("own-script");
+  test::Touch(dir / "game" / "before.sh", "echo hi\n");
+  const std::string quoted = "sh '" + (dir / "game" / "before.sh").string() + "'";
+  CHECK(library::OwnScript("before.sh", dir / "game") == quoted);
+  CHECK(library::OwnScript("before.sh") == "before.sh");  // no folder: commands
+}
 
 TEST_CASE(
     "Ready-made launch steps change the computer only while the game runs, and bad ones are "

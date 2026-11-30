@@ -1,5 +1,7 @@
 #include "amazon/Nile.h"
 
+#include <sys/stat.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -117,11 +119,17 @@ Result<void> FinishLogin(const config::Config& config, const std::string& redire
     pending = *pending_login;
   }
   const std::string code = FindCode(redirect).value_or(redirect);
-  if (auto registered = RunNile(config, {"register", "--code", code, "--client-id",
-                                         core::JsonString(pending, "client_id"), "--code-verifier",
-                                         core::JsonString(pending, "code_verifier"), "--serial",
-                                         core::JsonString(pending, "serial")});
-      !registered) {
+  // Owner-only from the first write: nile's user.json holds the tokens.
+  const mode_t old_umask = umask(0077);
+  auto registered = RunNile(
+      config, {"register", "--code", code, "--client-id", core::JsonString(pending, "client_id"),
+               "--code-verifier", core::JsonString(pending, "code_verifier"), "--serial",
+               core::JsonString(pending, "serial")});
+  umask(old_umask);
+  std::error_code ec;
+  fs::permissions(NileConfigDir() / "user.json", fs::perms::owner_read | fs::perms::owner_write,
+                  ec);
+  if (!registered) {
     return Err("login_failed", "nile couldn't register this device: " + registered.error().message,
                "The code may be wrong or expired.");
   }

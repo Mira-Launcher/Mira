@@ -287,9 +287,9 @@ Result<Command> PrepareCommand(Services& s, model::Game& game,
   }
 
   model::Game target = game;
+  const bool windows_path = program && program->exe_path.size() > 1 && program->exe_path[1] == ':';
   if (program) {
     // Wine would start and fail out of sight, so a program that isn't there is refused here.
-    const bool windows_path = program->exe_path.size() > 1 && program->exe_path[1] == ':';
     const std::filesystem::path full = std::filesystem::path(game.install_path) / program->exe_path;
     if (std::error_code ec; !windows_path && !std::filesystem::is_regular_file(full, ec)) {
       const bool exists = std::filesystem::exists(full, ec);
@@ -312,6 +312,14 @@ Result<Command> PrepareCommand(Services& s, model::Game& game,
   // or its launcher wouldn't start until they closed.
   if (program && !program->as_game && !program->native)
     command->env.try_emplace("PROTON_VERB", "run");
+  // A Windows path starts in its own folder inside the prefix.
+  if (program && windows_path && !game.data_dir.empty()) {
+    std::string dir = program->exe_path.substr(2);
+    std::ranges::replace(dir, '\\', '/');
+    command->cwd = (library::PrefixRoot(game.data_dir) / "drive_c" /
+                    std::filesystem::path(dir).relative_path().parent_path())
+                       .lexically_normal();
+  }
   // Otherwise the spawned child's chdir fails and it exits 127 before anything is logged.
   if (std::error_code ec;
       !command->cwd.empty() && !std::filesystem::is_directory(command->cwd, ec)) {
@@ -732,7 +740,7 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
 
     const config::Resolver resolver(s.config, game->overrides);
     const library::LaunchScripts scripts =
-        library::ResolveLaunchScripts(s.config, resolver, s.runtime_dir);
+        library::ResolveLaunchScripts(s.config, resolver, s.runtime_dir, game->install_path);
     const std::string& pre_script = scripts.pre;
     if (game->platform == model::Platform::Windows &&
         resolver.GetBool("launch.follow_system_theme") && !game->runner_ref.starts_with("steam:")) {
@@ -817,7 +825,9 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
         const bool track = resolver.GetBool("steam.track_process");
         // Untracked, nothing runs at exit to undo the pre-launch steps, so they don't start either.
         if (auto ran = RunPreScriptInline(
-                track ? pre_script : library::OwnScript(resolver.GetString("launch.pre_script")),
+                track ? pre_script
+                      : library::OwnScript(resolver.GetString("launch.pre_script"),
+                                           game->install_path),
                 static_cast<int>(resolver.GetInt("launch.pre_timeout_s")));
             !ran) {
           return SendError(res, 409, ran.error());

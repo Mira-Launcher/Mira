@@ -553,7 +553,8 @@ void Services::WatchExternalGames() {
     const auto post_script = [&](const model::Game& game) {
       // Not its post-exit steps: started outside Mira, the game never ran its pre-launch ones.
       return library::OwnScript(
-          config::Resolver(config, game.overrides).GetString("launch.post_script"));
+          config::Resolver(config, game.overrides).GetString("launch.post_script"),
+          game.install_path);
     };
     const auto post_timeout = [&](const model::Game& game) {
       return config::Resolver(config, game.overrides).GetInt("launch.post_timeout_s");

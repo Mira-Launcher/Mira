@@ -87,18 +87,17 @@ std::vector<std::string> UserSessionEnv() {
   }
   // Outside the lock: a hung user bus holds up this launch, not every other one.
   std::vector<std::string> found;
-  FILE* pipe = popen("systemctl --user show-environment 2>/dev/null", "r");
-  if (pipe == nullptr) return found;
-  char line[4096];
-  while (std::fgets(line, sizeof(line), pipe) != nullptr) {
-    std::string entry(line);
-    if (!entry.empty() && entry.back() == '\n') entry.pop_back();
+  Command command;
+  command.argv = {"systemctl", "--user", "show-environment"};
+  command.timeout_s = 10;
+  const Result<ExecResult> shown = RunAndWait(command);
+  if (!shown || shown->exit_code != 0) return found;  // not kept, so the next launch asks again
+  for (const std::string& entry : strings::Split(shown->output, '\n')) {
     for (const char* key : {"DISPLAY=", "WAYLAND_DISPLAY=", "XAUTHORITY=", "XDG_SESSION_TYPE=",
                             "XDG_CURRENT_DESKTOP="}) {
       if (entry.starts_with(key)) found.push_back(entry);
     }
   }
-  if (pclose(pipe) != 0) return found;  // not kept, so the next launch asks again
   const std::lock_guard lock(mutex);
   cached = found;
   read_at = now;

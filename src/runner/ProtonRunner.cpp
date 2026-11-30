@@ -147,7 +147,7 @@ Result<Command> ProtonRunner::BuildCommand(const model::Game& game,
   if (game.exe_path.empty()) return NoExecutable(game);
   if (game.data_dir.empty()) return NoPrefix(game);
 
-  const fs::path exe = fs::path(game.install_path) / game.exe_path;
+  const fs::path exe = GameExe(game);
 
   Command command;
   command.argv = {UmuRunPath()};

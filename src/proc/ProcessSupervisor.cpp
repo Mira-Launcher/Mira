@@ -257,14 +257,16 @@ bool ProcessSupervisor::PollWaitStopping() {
   return stop_wake_.wait_for(lock, core::Waited(kPollInterval), stopped);
 }
 
-// A record still unfinished once its mira-run is gone (killed with the game) has only its start;
-// close it out with the elapsed time.
+// A record still unfinished once its mira-run is gone (killed with the game, or a reboot) is
+// credited up to mira-run's last checkpoint, kept in ended_at and duration_seconds; none means it
+// never made one.
 static void CloseOutUnfinished(SessionRecord& record) {
   if (record.finished) return;
-  const std::int64_t now = model::NowSeconds();
   record.finished = true;
-  record.ended_at = now;
-  record.duration_seconds = std::max<std::int64_t>(0, now - record.started_at);
+  if (record.ended_at <= record.started_at) {
+    record.ended_at = record.started_at;
+    record.duration_seconds = 0;
+  }
 }
 
 void ProcessSupervisor::AdoptWatcher(const std::string& game_id, std::function<void()> body) {
@@ -296,6 +298,7 @@ Result<void> ProcessSupervisor::LaunchWrapped(const model::Game& game, pid_t wra
       return Err("already_running", std::format("\"{}\" is already running", game.id));
     }
     running_[game.id] = wrapper_pid;
+    launch_tag_[game.id] = session_started_at;
     AdoptWatcher(game.id, [this, id = game.id, wrapper_pid, session_started_at] {
       WatchWrapped(id, wrapper_pid, session_started_at);
     });
@@ -400,8 +403,9 @@ void ProcessSupervisor::Release(const std::string& game_id) {
 
 namespace {
 
-std::string CompanionPrefix(const std::string& game_id) {
-  return "mira-with-" + strings::Slugify(game_id) + ".";
+// `tag` is the launch's start, so a relaunch's scopes never match the old launch's pattern.
+std::string CompanionPrefix(const std::string& game_id, std::int64_t tag) {
+  return std::format("mira-with-{}.{}-", strings::Slugify(game_id), tag);
 }
 
 void StopUnits(const std::string& pattern) {
@@ -416,12 +420,14 @@ void StopUnits(const std::string& pattern) {
 
 std::string ProcessSupervisor::CompanionUnit(const std::string& game_id,
                                              const std::string& option_id) const {
+  std::int64_t tag = 0;
   {
     std::lock_guard lock(mutex_);
     if (!running_.contains(game_id) && !external_.contains(game_id)) return {};
+    if (const auto it = launch_tag_.find(game_id); it != launch_tag_.end()) tag = it->second;
   }
   const auto now = std::chrono::system_clock::now().time_since_epoch();
-  return std::format("{}{}-{}.scope", CompanionPrefix(game_id), strings::Slugify(option_id),
+  return std::format("{}{}-{}.scope", CompanionPrefix(game_id, tag), strings::Slugify(option_id),
                      std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
 }
 
@@ -440,16 +446,20 @@ Result<void> ProcessSupervisor::StartTool(const std::string& game_id, Tool tool,
   // make one (no systemd user session) and the tool never ran.
   std::optional<std::filesystem::path> group;
   bool reaped = false;
+  int status = 0;
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
   while (!group && !reaped && std::chrono::steady_clock::now() < deadline) {
     if (const auto of = cgroup::Of(*pid); of && of->filename() == unit) group = of;
-    int status = 0;
     if (!group) {
       const pid_t waited = ::waitpid(*pid, &status, WNOHANG);
       reaped = waited == *pid || (waited < 0 && errno != EINTR);
       if (!reaped) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
   }
+  // It ran, but was over before its scope could be seen.
+  if (!group && reaped && WIFEXITED(status) && WEXITSTATUS(status) == 0)
+    return Err("tool_exited", tool.name + " exited as soon as it started",
+               "It may need the game running first, or different arguments.");
   if (!group && reaped) {
     return Err("cgroup_unavailable",
                "systemd-run couldn't start " + tool.name + " in its own scope",
@@ -575,6 +585,15 @@ void ProcessSupervisor::StopShared(const std::string& name) {
     log::Warn("couldn't stop {}: {}", name, ran.error().message);
 }
 
+// mira-run waits for its game's group to empty, so one left populated means mira-run was killed:
+// the game goes with it rather than running on untracked.
+static void EndOrphanedGame(const std::string& game_id,
+                            const std::optional<std::filesystem::path>& group) {
+  if (!group || !cgroup::Populated(*group)) return;
+  log::Warn("mira-run for {} ended while its game ran; ending the game", game_id);
+  cgroup::Kill(*group);
+}
+
 // Stop()'s SIGKILL escalation, for WatchWrapped and WatchReconciledLive: a game that
 // ignored SIGTERM past its deadline gets SIGKILL to its whole cgroup.
 void ProcessSupervisor::KillIfOverdue(const std::string& game_id, pid_t wrapper_pid) {
@@ -596,8 +615,12 @@ void ProcessSupervisor::WatchWrapped(std::string game_id, pid_t wrapper_pid,
   // waitpid() would never notice. On shutdown this returns at once: mira-run
   // outlives mirad and its session record is picked up by Reconcile() on the
   // next start.
+  // Found while mira-run is alive (it makes the group just after starting): once it's gone its
+  // pid no longer leads to the group.
+  std::optional<std::filesystem::path> group;
   int status = 0;
   while (!stopping_.load(std::memory_order_relaxed)) {
+    if (!group) group = WrappedGroup(wrapper_pid);
     const pid_t waited = ::waitpid(wrapper_pid, &status, WNOHANG);
     if (waited == wrapper_pid) break;
     if (waited < 0 && errno != EINTR) break;  // wrapper_pid vanished; treat as exited
@@ -606,6 +629,7 @@ void ProcessSupervisor::WatchWrapped(std::string game_id, pid_t wrapper_pid,
     if (PollWaitStopping()) break;
   }
   if (stopping_.load(std::memory_order_relaxed)) return;  // daemon going away
+  EndOrphanedGame(game_id, group);
 
   auto record = ReadSessionRecord(games_.File(), game_id, started_at);
   const bool requested_stop = Forget(game_id);
@@ -623,14 +647,19 @@ void ProcessSupervisor::WatchWrapped(std::string game_id, pid_t wrapper_pid,
 
 bool ProcessSupervisor::Forget(const std::string& game_id) {
   bool requested_stop = false;
+  std::int64_t tag = 0;
   {
     std::lock_guard lock(mutex_);
+    if (const auto it = launch_tag_.find(game_id); it != launch_tag_.end()) {
+      tag = it->second;
+      launch_tag_.erase(it);
+    }
     running_.erase(game_id);
     external_.erase(game_id);
     kill_deadlines_.erase(game_id);
     requested_stop = stop_requested_.erase(game_id) > 0;
   }
-  StopUnits(CompanionPrefix(game_id) + "*");
+  StopUnits(CompanionPrefix(game_id, tag) + "*");
   return requested_stop;
 }
 
@@ -688,12 +717,15 @@ void ProcessSupervisor::FinalizeWrappedSession(const std::string& game_id,
 
 void ProcessSupervisor::WatchReconciledLive(std::string game_id, pid_t wrapper_pid,
                                             std::int64_t started_at) {
+  std::optional<std::filesystem::path> group;
   // Not this mirad's child, so waitpid() can't work -- poll liveness instead.
   while (!stopping_.load(std::memory_order_relaxed) && IsMiraRun(wrapper_pid)) {
+    if (!group) group = WrappedGroup(wrapper_pid);
     KillIfOverdue(game_id, wrapper_pid);
     if (PollWaitStopping()) break;
   }
   if (stopping_.load(std::memory_order_relaxed)) return;  // daemon going away
+  EndOrphanedGame(game_id, group);
 
   auto record = ReadSessionRecord(games_.File(), game_id, started_at);
   const bool requested_stop = Forget(game_id);
@@ -724,6 +756,7 @@ void ProcessSupervisor::Reconcile() {
                 record.wrapper_pid);
       std::lock_guard lock(mutex_);
       running_[record.game_id] = record.wrapper_pid;
+      launch_tag_[record.game_id] = record.started_at;
       AdoptWatcher(record.game_id, [this, id = record.game_id, wrapper_pid = record.wrapper_pid,
                                     started_at = record.started_at] {
         WatchReconciledLive(id, wrapper_pid, started_at);
@@ -780,6 +813,7 @@ Result<void> ProcessSupervisor::TrackExternal(const model::Game& game, ExternalM
     // eventually find the same real process. 0 is never a real pid (see
     // Stop()'s guard below) so it's unambiguous as "not confirmed yet".
     running_[game.id] = 0;
+    launch_tag_[game.id] = model::NowSeconds();
     external_[game.id] = match;  // for Stop()/WatchExternal()'s kill escalation
     AdoptWatcher(game.id,
                  [this, id = game.id, match = std::move(match), requested_at = model::NowSeconds(),
@@ -832,7 +866,14 @@ void ProcessSupervisor::WatchExternal(std::string game_id, ExternalMatch match,
     index.Refresh();
     const std::set<pid_t> current = MatchExternal(index, match);
     if (current.empty() && !AnyAlive(matched)) break;
-    if (!current.empty()) matched = current;
+    if (!current.empty()) {
+      matched = current;
+      // Stop signals running_'s pid: keep it one that's still the game's, not a reused number.
+      std::lock_guard lock(mutex_);
+      if (const auto it = running_.find(game_id);
+          it != running_.end() && !matched.contains(it->second))
+        it->second = *matched.begin();
+    }
 
     // SIGKILL escalation, as KillIfOverdue does for a mira-run game: without it a Steam
     // game that ignored Stop's SIGTERM kept running with mirad unable to tell.

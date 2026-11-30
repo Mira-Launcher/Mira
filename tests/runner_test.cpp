@@ -26,6 +26,7 @@
 #include "runner/RefMigration.h"
 #include "runner/RunnerRegistry.h"
 #include "runner/UmuDatabase.h"
+#include "runner/WineRunner.h"
 #include "support/TestEnv.h"
 
 using namespace mira;
@@ -93,6 +94,16 @@ TEST_CASE(
   std::error_code ec;
   CHECK((fs::status(appimage, ec).permissions() & fs::perms::owner_exec) != fs::perms::none);
   fs::remove_all(dir);
+
+  // A Windows drive path runs as written, not under install_path.
+  const runner::WineRunner wine;
+  game = {};
+  game.install_path = "/games/Foo";
+  game.data_dir = "/prefixes/foo";
+  game.exe_path = "C:\\Tools\\setup.exe";
+  command = wine.BuildCommand(game, model::RunnerBuild{"wine", "system", "/usr/bin/wine", "", ""});
+  REQUIRE(command.has_value());
+  CHECK(command->argv == std::vector<std::string>{"/usr/bin/wine", "C:\\Tools\\setup.exe"});
 }
 
 TEST_CASE(

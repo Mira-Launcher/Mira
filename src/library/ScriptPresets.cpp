@@ -60,20 +60,22 @@ const std::vector<ScriptStep>& PostExitSteps() {
   return steps;
 }
 
-std::string OwnScript(std::string_view script) {
+std::string OwnScript(std::string_view script, const std::filesystem::path& base) {
   const std::string text = strings::Trim(script);
   if (text.empty() || text.find('\n') != std::string::npos) return std::string(script);
   std::error_code ec;
-  const std::filesystem::path file = paths::Expand(text);
+  std::filesystem::path file = paths::Expand(text);
+  if (file.is_relative() && !base.empty()) file = base / file;
   if (!std::filesystem::is_regular_file(file, ec)) return std::string(script);
   const std::string quoted = strings::ShellQuote(file.string());
   return ::access(file.c_str(), X_OK) == 0 ? quoted : "sh " + quoted;
 }
 
 LaunchScripts ResolveLaunchScripts(const config::Config& config, const config::Resolver& resolver,
-                                   const std::filesystem::path& runtime_dir) {
-  LaunchScripts scripts{OwnScript(resolver.GetString("launch.pre_script")),
-                        OwnScript(resolver.GetString("launch.post_script"))};
+                                   const std::filesystem::path& runtime_dir,
+                                   const std::filesystem::path& base) {
+  LaunchScripts scripts{OwnScript(resolver.GetString("launch.pre_script"), base),
+                        OwnScript(resolver.GetString("launch.post_script"), base)};
   // In the table's order, which is how a settings screen shows them.
   const auto chosen = [&](std::string_view key, const std::vector<ScriptStep>& table) {
     const std::vector<std::string> ids = resolver.GetStringArray(key);
