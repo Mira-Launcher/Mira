@@ -106,7 +106,8 @@ std::filesystem::path PrefixDir(const config::Config& config, const store::GameS
   if (const std::string kept = games.KeptDataDir(game.id); !kept.empty()) return kept;
   if (auto own = PrefixInGameFolder(config, game)) return *own;
   std::set<std::filesystem::path> taken;
-  for (const model::Game& other : *games.Snapshot()) {
+  const auto library = games.Snapshot();
+  for (const model::Game& other : *library) {
     if (other.id != game.id && !other.data_dir.empty()) taken.insert(other.data_dir);
   }
   return NamedDir(config, game, PrefixRoot(config, game), {}, taken);

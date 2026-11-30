@@ -314,12 +314,15 @@ void DownloadTracker::AddNotice(const QString& text, const QString& detail, bool
 }
 
 void DownloadTracker::LoadPaused() {
-  const int request = ++paused_request_;  // a cancel since then makes the reply stale
+  const int request = ++paused_request_;  // only the newest reply counts
+  cancelled_since_load_.clear();
   api::ListPausedInstallsAsync(this, [this, request](PausedInstallsResult result) {
     if (!result.ok || request != paused_request_) return;
     for (const PausedInstall& install : result.installs) {
       const QString source = QString::fromStdString(install.source);
       const QString ref = QString::fromStdString(install.ref);
+      // Cancelled while the reply was on its way.
+      if (cancelled_since_load_.contains(KeyFor(Kind::Title, source, ref))) continue;
       Entry& entry = Upsert(Kind::Title, source, ref);
       if (entry.state != State::Running) {
         entry.state = State::Paused;
@@ -434,7 +437,7 @@ bool DownloadTracker::HandleEvent(const std::string& type, const std::string& da
 
 bool DownloadTracker::DropIfCancelled(const Entry& entry) {
   if (entry.state != State::Failed || entry.error.code != "cancelled") return false;
-  ++paused_request_;
+  cancelled_since_load_.insert(entry.key);
   const QString key = entry.key;
   std::erase_if(entries_, [&key](const Entry& e) { return e.key == key; });
   emit Changed(key);

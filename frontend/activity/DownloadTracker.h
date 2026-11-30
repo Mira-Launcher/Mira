@@ -142,6 +142,7 @@ class DownloadTracker : public QObject {
 
   std::vector<Entry> entries_;
   int paused_request_ = 0;
+  QSet<QString> cancelled_since_load_;
   QSet<QString> progress_pending_;            // games with a GetInstallProgress call in flight
   QHash<QString, QString> titles_;            // "<source>:<ref>" -> title
   QSet<QString> asked_sources_;               // title lists already fetched to name entries

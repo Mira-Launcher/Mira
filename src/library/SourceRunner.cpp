@@ -90,7 +90,8 @@ Result<SourceRunner> SetSourceRunner(config::Config& config, store::GameStore& g
   }
 
   std::vector<std::string> ids;
-  for (const model::Game& game : *games.Snapshot()) {
+  const auto library = games.Snapshot();
+  for (const model::Game& game : *library) {
     if (moves(game) && game.runner_ref != runner_ref) ids.push_back(game.id);
   }
   // One write for all of them.

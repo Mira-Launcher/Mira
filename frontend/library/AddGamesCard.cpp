@@ -440,8 +440,11 @@ void AddGamesCard::AddInstaller(const QString& path, const ImportGuessResult& gu
   const std::string program = folder ? guess.programs.front().path : file.fileName().toStdString();
   const std::string platform =
       guess.programs.empty() ? std::string() : guess.programs.front().platform;
+  const int request = request_;
   api::AddManualGameAsync(this, install_path, program, name.toStdString(), platform,
-                          /*is_installer=*/true, /*app=*/false, [this](GameDetailResult result) {
+                          /*is_installer=*/true, /*app=*/false,
+                          [this, request](GameDetailResult result) {
+                            if (!result.ok && request != request_) return;  // its page was left
                             if (!result.ok) return Fail("Could not add it: ", result.error);
                             emit SetupRequested(QString::fromStdString(result.game.id));
                             Close();
@@ -570,6 +573,7 @@ void AddGamesCard::ShowLinks() {
 
 void AddGamesCard::ShowAppMenu() {
   if (!candidates_ || !candidates_->ok) return;
+  ++request_;  // a pick still being read no longer opens its page
   SheetCard* page = NewPage();
   page->SetBack([this] { ShowMenu(); });
   page->SetHeading("From your app menu");

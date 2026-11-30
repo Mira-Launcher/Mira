@@ -364,7 +364,13 @@ Result<ExecResult> RunAndWait(const Command& command, const OutputFn& on_output)
     setpgid(0, 0);
     dup2(pipe_fds[1], STDOUT_FILENO);
     dup2(pipe_fds[1], STDERR_FILENO);
-    if (input_fds[0] >= 0) dup2(input_fds[0], STDIN_FILENO);
+    if (input_fds[0] >= 0) {
+      dup2(input_fds[0], STDIN_FILENO);
+    } else if (const int null_fd = open("/dev/null", O_RDONLY); null_fd >= 0) {
+      // Not mirad's terminal: a background group reading it would be stopped by SIGTTIN.
+      dup2(null_fd, STDIN_FILENO);
+      close(null_fd);
+    }
     if (!prepared.cwd.empty() && chdir(prepared.cwd.c_str()) != 0) _exit(127);
     execvpe(prepared.exec_path.c_str(), prepared.argv.data(), prepared.envp.data());
     _exit(127);  // only reached if exec failed

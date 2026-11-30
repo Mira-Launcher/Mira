@@ -377,6 +377,7 @@ Result<void> RestoreSnapshot(const config::Config& config, const model::Game& ga
     fs::path aside;
     if (fs::exists(target, ec)) {
       aside = target.parent_path() / ("." + target.filename().string() + ".mira-before");
+      fs::remove(aside, ec);  // one left by a crash
       fs::rename(target, aside, ec);
     }
     if (!ec) fs::rename(temp, target, ec);
