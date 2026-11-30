@@ -61,6 +61,51 @@ foreach(dir IN LISTS MIRA_GUI_DIRS)
   list(APPEND MIRA_GUI_SOURCES ${dir_sources})
 endforeach()
 
+# What the app and its tests both use, compiled once for both.
+file(GLOB MIRA_GUI_API_SOURCES CONFIGURE_DEPENDS client/api/*.cpp)
+set(MIRA_GUI_SHARED_SOURCES ${MIRA_GUI_API_SOURCES}
+  activity/DownloadTracker.cpp
+  app/DaemonSupervisor.cpp
+  app/DesktopController.cpp
+  app/ErrorHelp.cpp
+  bigscreen/GamepadInput.cpp
+  client/EventHub.cpp
+  client/EventStream.cpp
+  client/Events.cpp
+  client/Jobs.cpp
+  client/JsonMapping.cpp
+  client/Transport.cpp
+  downloads/LinkText.cpp
+  game/CardColumns.cpp
+  game/GamePanel.cpp
+  game/HeroBackdrop.cpp
+  game/SavesText.cpp
+  library/ArtworkStore.cpp
+  library/CoverArt.cpp
+  library/GameLibraryModel.cpp
+  library/LibrarySort.cpp
+  library/OwnedTitles.cpp
+  library/PlayChoices.cpp
+  library/TitleRatings.cpp
+  library/ZoomSettle.cpp
+  settings/SettingsSearch.cpp
+  setup/SetupFlow.cpp
+  sources/Sources.cpp
+  updates/UpdateRows.cpp)
+list(TRANSFORM MIRA_GUI_SHARED_SOURCES PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/ REGEX "^[^/]")
+qt_add_library(mira_gui_shared STATIC ${MIRA_GUI_SHARED_SOURCES})
+target_link_libraries(mira_gui_shared PUBLIC mira_gui_components Qt6::Widgets Qt6::DBus Qt6::Network
+  mira_third_party)
+target_compile_features(mira_gui_shared PUBLIC cxx_std_20)
+target_compile_options(mira_gui_shared PRIVATE -Wall -Wextra)
+if(MIRA_PCH)
+  target_precompile_headers(mira_gui_shared PRIVATE ${MIRA_GUI_PCH})
+endif()
+if(TARGET mira_glibc_compat)
+  target_link_libraries(mira_gui_shared PRIVATE mira_glibc_compat)
+endif()
+list(REMOVE_ITEM MIRA_GUI_SOURCES ${MIRA_GUI_SHARED_SOURCES})
+
 qt_add_executable(mira-gui ${MIRA_GUI_SOURCES})
 
 # The placeholder app icon, embedded so mira-gui has a window/taskbar icon
@@ -104,7 +149,7 @@ qt_add_resources(mira-gui "themes"
 # backend code, so linking it does not violate the "never link mira_core"
 # rule in docs/backend.md: it's the same REST-client toolkit `mira`
 # uses, not a shortcut past the API.
-target_link_libraries(mira-gui PRIVATE mira_gui_components Qt6::Widgets Qt6::DBus Qt6::Network Qt6::Multimedia mira_third_party Threads::Threads)
+target_link_libraries(mira-gui PRIVATE mira_gui_shared mira_gui_components Qt6::Widgets Qt6::DBus Qt6::Network Qt6::Multimedia mira_third_party Threads::Threads)
 target_compile_features(mira-gui PRIVATE cxx_std_20)
 
 # Optional: lets big screen focus a game's X11/XWayland window as it opens.
@@ -147,38 +192,8 @@ set_target_properties(mira-gui PROPERTIES
 # here: client/JsonMapping (JSON <-> Types.h) and the parts of the client
 # that are pure functions. Anything needing a live mirad is exercised
 # against the real daemon instead; see docs/backend.md.
-file(GLOB MIRA_GUI_TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp client/api/*.cpp)
-add_executable(mira_gui_tests
-  ${MIRA_GUI_TEST_SOURCES}
-  activity/DownloadTracker.cpp
-  app/DaemonSupervisor.cpp
-  app/DesktopController.cpp
-  app/ErrorHelp.cpp
-  bigscreen/GamepadInput.cpp
-  client/EventHub.cpp
-  client/EventStream.cpp
-  client/Events.cpp
-  client/Jobs.cpp
-  client/JsonMapping.cpp
-  client/Transport.cpp
-  downloads/LinkText.cpp
-  game/CardColumns.cpp
-  game/GamePanel.cpp
-  game/HeroBackdrop.cpp
-  game/SavesText.cpp
-  library/ArtworkStore.cpp
-  library/CoverArt.cpp
-  library/GameLibraryModel.cpp
-  library/LibrarySort.cpp
-  library/OwnedTitles.cpp
-  library/PlayChoices.cpp
-  library/TitleRatings.cpp
-  library/ZoomSettle.cpp
-  settings/SettingsSearch.cpp
-  setup/SetupFlow.cpp
-  sources/Sources.cpp
-  updates/UpdateRows.cpp
-)
+file(GLOB MIRA_GUI_TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp)
+add_executable(mira_gui_tests ${MIRA_GUI_TEST_SOURCES})
 target_include_directories(mira_gui_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 qt_add_resources(mira_gui_tests "test_themes"
   PREFIX "/themes"
@@ -191,7 +206,7 @@ qt_add_resources(mira_gui_tests "test_themes"
 # the tests that open a window (offscreen).
 # Test for QAbstractItemModelTester, which checks the models' row signals.
 find_package(Qt6 REQUIRED COMPONENTS Test)
-target_link_libraries(mira_gui_tests PRIVATE mira_gui_components mira_third_party Qt6::Widgets Qt6::Test)
+target_link_libraries(mira_gui_tests PRIVATE mira_gui_shared mira_gui_components mira_third_party Qt6::Widgets Qt6::Test)
 target_compile_features(mira_gui_tests PRIVATE cxx_std_20)
 target_compile_options(mira_gui_tests PRIVATE -Wall -Wextra)
 if(MIRA_PCH)
