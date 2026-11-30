@@ -122,6 +122,10 @@ Services::Services(config::Config& config_in, store::GameStore& games_in, EventB
     SavesAfterPlay(id, [this, id] { SortByTags({id}); });
   });
   fetches.OnNewGameFetched([this](const std::string& id) { TagFromSteam(id); });
+  fetches.KeepFor([this](const std::string& id) {
+    return games.Find(id).has_value() ||
+           std::ranges::any_of(games.Removed(), [&](const auto& gone) { return gone.id == id; });
+  });
   library_roots_ = config::LibraryRoots(config);
 }
 
@@ -659,9 +663,10 @@ void Services::ReconcileSessions() {
 
 void Services::StartJob(const httplib::Request& req, httplib::Response& res,
                         const std::string& kind, const std::string& target,
-                        const std::string& label, JobRegistry::Work work, Lane* lane) {
-  const std::string id =
-      jobs.Start(kind, target, label, std::move(work), req.get_param_value("job"), lane);
+                        const std::string& label, JobRegistry::Work work, Lane* lane,
+                        std::function<void()> cancelled) {
+  const std::string id = jobs.Start(kind, target, label, std::move(work),
+                                    req.get_param_value("job"), lane, std::move(cancelled));
   SendJson(res, {{"status", "running"}, {"job", id}}, 202);
 }
 
@@ -721,6 +726,12 @@ void Services::ProvisionLater(const model::Game& game) {
       [this, id = game.id](JobRegistry::Progress&) -> Result<json> {
         const auto current = games.Find(id);
         if (!current) return Err("game_not_found", "the game was removed");
+        // Stopped by mirad stopping: still Setting up, so the next start sets it up.
+        if (ThisTaskStop().stop_requested()) return Err("cancelled", "Cancelled");
+        // A scan is setting it up already.
+        if (!library::StartProvisioning(id)) return Record(*current);
+        const std::unique_ptr<const std::string, void (*)(const std::string*)> provisioning(
+            &id, [](const std::string* done) { library::EndProvisioning(*done); });
         const model::Game provisioned = runner::RunnerRegistry(config).ProvisionGame(*current);
         auto saved = games.Update(id, [&](model::Game& g) {
           runner::TakeRunner(g, provisioned);
@@ -735,7 +746,13 @@ void Services::ProvisionLater(const model::Game& game) {
           return Err("provision_failed", saved->last_error);
         return record;
       },
-      std::string(), &operations);
+      std::string(), &operations,
+      // Cancelled by the user: not left showing "Setting up".
+      [this, id = game.id] {
+        if (auto saved =
+                games.Update(id, [](model::Game& g) { g.status = model::GameStatus::NotSetUp; }))
+          events.Publish("game.updated", Record(*saved));
+      });
 }
 
 void Services::DropPrefixLater(const model::Game& windows) {
@@ -785,6 +802,8 @@ void Services::DropPrefixLater(const model::Game& windows) {
 
 Result<proc::ProcessSupervisor::Reservation> Services::Claim(const std::string& game_id,
                                                              const std::string& purpose) {
+  // Its installer may be writing in its folder and prefix.
+  if (library::Installing(game_id)) return std::unexpected(GameBusyError(game_id, "installed"));
   if (auto claim = supervisor.Reserve(game_id, purpose)) return std::move(*claim);
   if (supervisor.IsRunning(game_id)) return std::unexpected(GameRunningError(game_id));
   return std::unexpected(GameBusyError(game_id, supervisor.ReservedFor(game_id)));

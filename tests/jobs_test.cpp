@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "api/EventBus.h"
+#include "core/Lane.h"
 #include "runner/Exec.h"
 #include "support/TestEnv.h"
 
@@ -40,6 +41,37 @@ TEST_CASE("Cancelling a job kills what it runs and ends it as cancelled") {
 
   CHECK(jobs.Cancel(id).error().code == "not_running");
   CHECK(jobs.Cancel("no-such-job").error().code == "job_not_found");
+}
+
+TEST_CASE("A job cancelled while it waits its turn never runs, and its cleanup does") {
+  api::EventBus events;
+  api::JobRegistry jobs(events);
+  Lane lane("jobs-test", 1);
+  std::atomic<bool> release = false;
+  std::atomic<bool> ran = false;
+  std::atomic<bool> cleaned = false;
+  const auto ok = [](api::JobRegistry::Progress&) -> Result<nlohmann::json> { return {}; };
+  const std::string blocker = jobs.Start(
+      "delete", "a", "Busy",
+      [&](api::JobRegistry::Progress&) -> Result<nlohmann::json> {
+        while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return {};
+      },
+      "", &lane);
+  const std::string queued = jobs.Start(
+      "delete", "b", "Removing",
+      [&](api::JobRegistry::Progress& progress) {
+        ran = true;
+        return ok(progress);
+      },
+      "", &lane, [&] { cleaned = true; });
+  REQUIRE(jobs.Cancel(queued).has_value());
+  release = true;
+  CHECK(test::WaitUntil([&] { return jobs.Find(queued)->value("state", "") != "running"; }));
+  CHECK(jobs.Find(queued)->at("error").value("code", "") == "cancelled");
+  CHECK_FALSE(ran);
+  CHECK(cleaned);
+  CHECK(test::WaitUntil([&] { return jobs.Find(blocker)->value("state", "") == "finished"; }));
 }
 
 TEST_CASE("A job that throws still fails, and a running job outlives the cap on kept jobs") {

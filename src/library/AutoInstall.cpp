@@ -884,6 +884,10 @@ Result<void> RunInstall(config::Config& config, store::GameStore& games, api::Ev
   return {};
 }
 
+void CancelInstall(const std::string& id) {
+  Finish(id, "Cancelled");
+}
+
 bool BeginInstall(const std::string& id) {
   const std::lock_guard lock(tracked_mutex);
   const auto it = tracked.find(id);

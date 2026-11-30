@@ -20,6 +20,7 @@
 #include "config/Resolver.h"
 #include "core/Files.h"
 #include "core/Json.h"
+#include "core/Lane.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Result.h"
@@ -722,6 +723,11 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
       return SendError(res, 409, "already_running",
                        std::format("\"{}\" is already running", game->id));
     }
+    // Its installer, or apps being added, run in the prefix that starting it would end.
+    if (const launchers::Launcher* launcher = launchers::ForGame(*game);
+        launcher && s.jobs.RunningFor(launcher->id))
+      return SendError(res, 409, "install_running",
+                       std::format("{} is still being set up", launcher->name));
     if (reservation) {
       // The last session's saves are still uploading: they're the newest, so there's nothing to
       // fetch first.
@@ -1126,6 +1132,10 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
         req, res, "install", game->id, "Installing " + game->name,
         [&s, id = game->id, interactive, installer,
          target](JobRegistry::Progress&) -> Result<json> {
+          if (ThisTaskStop().stop_requested()) {  // mirad stopping
+            library::CancelInstall(id);
+            return std::unexpected(Error{"cancelled", "Cancelled", "", {}});
+          }
           if (auto done = library::RunInstall(
                   s.config, s.games, s.events, &s.fetches, id,
                   interactive ? library::InstallMode::kInteractive : library::InstallMode::kAuto,
@@ -1135,7 +1145,8 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
           }
           return json{{"id", id}};
         },
-        &s.operations);
+        // Stopped before it ran: its queued state ends here, as RunInstall would.
+        &s.operations, [id = game->id] { library::CancelInstall(id); });
   });
 
   // The user's answers for a game that isn't set up: what starts it, its name, which title it is.
@@ -1295,6 +1306,18 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
             s.events.Publish("tricks.failed", FailedEvent({{"id", id}, {"verb", verb}}, removed));
             return std::unexpected(removed);
           }
+          if (ThisTaskStop().stop_requested()) {  // mirad stopping
+            const Error cancelled{"cancelled", "Cancelled", "", {}};
+            s.events.Publish("tricks.failed", FailedEvent({{"id", id}, {"verb", verb}}, cancelled));
+            return std::unexpected(cancelled);
+          }
+          // Its prefix isn't moved, deleted or run in while the verb installs into it.
+          const auto claim = s.Claim(id, "set up with winetricks");
+          if (!claim) {
+            s.events.Publish("tricks.failed",
+                             FailedEvent({{"id", id}, {"verb", verb}}, claim.error()));
+            return std::unexpected(claim.error());
+          }
           if (auto ran = runner::RunTricksVerb(registry, *game, verb); !ran) {
             log::Error("winetricks {} failed for {}: {}", verb, id, ran.error().message);
             s.events.Publish("tricks.failed",
@@ -1304,7 +1327,11 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
           s.events.Publish("tricks.finished", {{"id", id}, {"verb", verb}});
           return json{{"id", id}, {"verb", verb}};
         },
-        &s.tricks);
+        &s.tricks,
+        [&s, id, verb] {
+          s.events.Publish("tricks.failed", FailedEvent({{"id", id}, {"verb", verb}},
+                                                        Error{"cancelled", "Cancelled", "", {}}));
+        });
   });
 }
 

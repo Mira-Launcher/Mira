@@ -69,8 +69,25 @@ pid_t g_started_daemon = 0;
 
 void StopStartedDaemon() {
   if (g_started_daemon <= 0) return;
-  ::kill(g_started_daemon, SIGTERM);
-  ::waitpid(g_started_daemon, nullptr, 0);
+  // The mirad this command started dies with it, so its jobs (an install, a download) finish first.
+  bool told = false;
+  // Not forever: a stuck job would keep the command from ever ending.
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::hours(6);
+  bool exited = false;
+  while (!(exited = ::waitpid(g_started_daemon, nullptr, WNOHANG) != 0) &&
+         std::chrono::steady_clock::now() < deadline) {
+    const auto res = ConnectRunning().Get("/v1/jobs");
+    if (!res || res->status != 200) break;
+    const json body = json::parse(res->body, nullptr, false);
+    if (!body.is_object() || body.value("running", 0) == 0) break;
+    if (!std::exchange(told, true)) std::fprintf(stderr, "waiting for Mira's work to finish...\n");
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+  }
+  // Not once reaped: its pid may belong to another process by now.
+  if (!exited) {
+    ::kill(g_started_daemon, SIGTERM);
+    ::waitpid(g_started_daemon, nullptr, 0);
+  }
   g_started_daemon = 0;
 }
 

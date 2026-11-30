@@ -145,6 +145,8 @@ void FetchQueue::Work(const config::Config& config, api::EventBus& events) {
     bool ok = false;
     try {
       ok = Run(config, events, job);
+      if ((job.kind == Kind::Full || job.kind == Kind::Details) && wanted_ && !wanted_(job.game.id))
+        cache_.Remove(job.game.id);
     } catch (const std::exception& error) {
       log::Warn("metadata fetch threw for {}: {}", job.game.id, error.what());
     }

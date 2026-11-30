@@ -16,6 +16,11 @@ using nlohmann::json;
 }  // namespace
 
 void RegisterConfigRoutes(Router& http, Services& s) {
+  // Only a count: a job's target can be a hidden game.
+  http.Get("/v1/jobs", [&s](const Request&, Response& res) {
+    SendJson(res, {{"running", s.jobs.RunningCount()}});
+  });
+
   http.Get("/v1/jobs/([A-Za-z0-9_-]+)", [&s](const Request& req, Response& res) {
     const auto job = s.jobs.Find(req.matches[1].str());
     if (!job)

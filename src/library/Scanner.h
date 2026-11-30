@@ -44,6 +44,11 @@ struct ScanSummary {
 // already-identified game folder. A known game whose folder was moved by hand
 // within the library roots is followed, not marked missing.
 //
+// Marks `id` as being set up; false when a scan or a setup job already is, so a game's prefix is
+// never set up twice at once. EndProvisioning when done.
+bool StartProvisioning(const std::string& id);
+void EndProvisioning(const std::string& id);
+
 // A directory already known to GameStore (by install_path) is never
 // re-detected, so a scan never overwrites a user's changes. Scan only adds
 // new games, reconciles missing/restored ones and retries provisioning.

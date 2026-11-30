@@ -5,6 +5,7 @@
 #include "api/Http.h"
 #include "api/Routes.h"
 #include "api/Services.h"
+#include "core/Lane.h"
 #include "core/Log.h"
 #include "launchers/Launchers.h"
 #include "launchers/Office.h"
@@ -82,9 +83,20 @@ void RegisterLauncherRoutes(Router& http, Services& s) {
                        std::format("{} is already installing", launcher->name));
     }
     s.events.Publish("launcher.install.started", {{"id", launcher->id}});
+    // Stopped before it ran: the install begun above ends here.
+    const auto stopped = [&s, launcher] {
+      launchers::CancelInstall(*launcher);
+      s.events.Publish(
+          "launcher.install.failed",
+          FailedEvent({{"id", launcher->id}}, Error{"cancelled", "Cancelled", "", {}}));
+    };
     s.StartJob(
         req, res, "install", launcher->id, "Installing " + launcher->name,
-        [&s, launcher, installer](JobRegistry::Progress&) -> Result<json> {
+        [&s, launcher, installer, stopped](JobRegistry::Progress&) -> Result<json> {
+          if (ThisTaskStop().stop_requested()) {  // mirad stopping
+            stopped();
+            return std::unexpected(Error{"cancelled", "Cancelled", "", {}});
+          }
           const auto done = launchers::Install(
               s.config, s.games, *launcher,
               [&s, launcher](double fraction) {
@@ -114,7 +126,7 @@ void RegisterLauncherRoutes(Router& http, Services& s) {
           if (launcher->id == "office") (void)AddOfficeApps(s, {});
           return json{{"id", launcher->id}};
         },
-        &s.operations);
+        &s.operations, stopped);
   });
 
   http.Post("/v1/launchers/office/apps", [&s](const Request& req, Response& res) {

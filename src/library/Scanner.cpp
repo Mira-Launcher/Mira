@@ -25,6 +25,21 @@
 #include "runner/RunnerRegistry.h"
 
 namespace mira::library {
+
+namespace {
+std::mutex provisioning_mutex;
+std::set<std::string> provisioning;
+}  // namespace
+
+bool StartProvisioning(const std::string& id) {
+  const std::lock_guard lock(provisioning_mutex);
+  return provisioning.insert(id).second;
+}
+
+void EndProvisioning(const std::string& id) {
+  const std::lock_guard lock(provisioning_mutex);
+  provisioning.erase(id);
+}
 namespace {
 
 namespace fs = std::filesystem;
@@ -53,17 +68,8 @@ model::GameStatus RestoredStatus(const model::Game& game) {
 void TryProvision(model::Game game, const runner::RunnerRegistry& runners, store::GameStore& games,
                   api::EventBus& events) {
   if (game.status != model::GameStatus::SettingUp) return;
-  // Scans no longer hold the folders lock while provisioning, so two can reach the same game.
-  static std::mutex provisioning_mutex;
-  static std::set<std::string> provisioning;
-  {
-    const std::lock_guard lock(provisioning_mutex);
-    if (!provisioning.insert(game.id).second) return;
-  }
-  const auto done = [&] {
-    const std::lock_guard lock(provisioning_mutex);
-    provisioning.erase(game.id);
-  };
+  if (!StartProvisioning(game.id)) return;
+  const auto done = [&] { EndProvisioning(game.id); };
   const model::Game provisioned = runners.ProvisionGame(game);
   auto result = games.Update(game.id, [&](model::Game& stored) {
     runner::TakeRunner(stored, provisioned);

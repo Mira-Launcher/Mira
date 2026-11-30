@@ -27,15 +27,21 @@ void RunCancellable(std::stop_token cancel, const std::function<void()>& body) {
   const std::stop_token outer = current_stop;
   const std::stop_callback on_shutdown(outer, [&either] { either.request_stop(); });
   const std::stop_callback on_cancel(cancel, [&either] { either.request_stop(); });
-  current_stop = either.get_token();
-  current_cancel = cancel;
   struct Restore {
     std::stop_token stop;
+    std::stop_token cancel;  // an outer RunCancellable's
     ~Restore() {
       current_stop = stop;
-      current_cancel = {};
+      current_cancel = cancel;
     }
-  } restore{outer};
+  } restore{outer, current_cancel};
+  // This step's cancel or the job's around it, which a nested step mustn't hide.
+  std::stop_source cancelled;
+  const std::stop_callback on_outer_cancel(restore.cancel,
+                                           [&cancelled] { cancelled.request_stop(); });
+  const std::stop_callback on_own_cancel(cancel, [&cancelled] { cancelled.request_stop(); });
+  current_stop = either.get_token();
+  current_cancel = cancelled.get_token();
   body();
 }
 
