@@ -145,8 +145,20 @@ Result<void> FinishLogin(const config::Config& config, const std::string& redire
 }
 
 Result<void> Logout(const config::Config& config) {
-  if (auto output = RunNile(config, {"auth", "--logout"}); !output)
-    return std::unexpected(output.error());
+  std::error_code ec;
+  const fs::path dir = NileConfigDir();
+  if (DetectNile(config).installed) {
+    if (auto output = RunNile(config, {"auth", "--logout"}); !output)
+      return std::unexpected(output.error());
+  } else {
+    // Without nile, its session file is all there is to sign out of.
+    if (!dir.is_absolute())
+      return Err("logout_failed", "couldn't find nile's settings folder to sign out",
+                 "Set HOME, or install nile and sign out again.");
+    fs::remove(dir / "user.json", ec);
+  }
+  // The cached library is this account's; the next one fetches its own.
+  if (dir.is_absolute()) fs::remove(dir / "library.json", ec);
   return {};
 }
 

@@ -1016,6 +1016,8 @@ bool GameEditForm::Save() {
   };
   const auto succeed = [this, current] {
     setEnabled(true);
+    // A change made elsewhere while this was being edited shows now.
+    if (stale_) Load();
     UpdateModified();
     emit Loaded(QString::fromStdString(current.name.value_or(std::string())));
     emit SaveFinished(true, QString());

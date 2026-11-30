@@ -47,6 +47,13 @@ Result<void> WriteFileAtomic(const std::filesystem::path& path, std::string_view
 
   std::filesystem::rename(temp, path, ec);
   if (ec) return failed(std::format("couldn't save {}: {}", path.string(), ec.message()));
+  if (durable) {
+    // The rename itself survives a power cut only once the folder is on disk.
+    if (const int dir = ::open(path.parent_path().c_str(), O_RDONLY | O_DIRECTORY); dir >= 0) {
+      ::fsync(dir);
+      ::close(dir);
+    }
+  }
   return {};
 }
 

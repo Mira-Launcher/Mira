@@ -237,6 +237,13 @@ TEST_CASE("A pinned backup outlives saves.keep until it's unpinned") {
   const std::string fourth = back_up("four");
   CHECK(ids() == std::vector<std::string>{fourth});
 
+  // One a later backup lacks files of (its folder gone) stays: the last copy that has them.
+  test::Touch(saver.folder / "saves/slot2.sav", "two");
+  const std::string full = back_up("five");
+  fs::remove(saver.folder / "saves/slot2.sav");
+  const std::string partial = back_up("six");
+  CHECK(ids() == std::vector<std::string>{partial, full});
+
   CHECK(pin("20200101T000000Z", R"({"pinned": true})") == 404);
   CHECK(pin(fourth, R"({"pinned": "yes"})") == 400);
 }

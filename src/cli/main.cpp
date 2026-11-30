@@ -2179,6 +2179,10 @@ int CmdSetup(int argc, char** argv) {
   }
   if (remove) {
     const auto removed = mira::setup::Remove(paths);
+    if (!removed) {
+      std::fprintf(stderr, "%s\n", removed.error().message.c_str());
+      return 1;
+    }
     for (const auto& path : *removed) std::printf("removed %s\n", path.c_str());
     bool removed_appimage = false;
     if (uninstall) {
@@ -2194,6 +2198,9 @@ int CmdSetup(int argc, char** argv) {
       if (appimage_env && *appimage_env && std::filesystem::remove(appimage_env, ec)) {
         std::printf("removed %s\n", appimage_env);
         removed_appimage = true;
+      } else if (ec) {
+        std::fprintf(stderr, "couldn't remove %s: %s\n", appimage_env, ec.message().c_str());
+        return 1;
       }
     }
     if (removed->empty() && !removed_appimage) std::puts("nothing to remove");

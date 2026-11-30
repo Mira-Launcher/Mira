@@ -122,6 +122,7 @@ class Config {
   std::function<void(const std::string&)> on_valid_text_;
   bool keep_file_ = false;
   bool keep_frontend_file_ = false;
+  std::filesystem::path unbacked_copy_;  // a backup the load couldn't make yet
   std::atomic<std::uint64_t> revision_{0};
 };
 

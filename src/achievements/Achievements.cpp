@@ -323,8 +323,12 @@ void PruneIcons(const fs::path& dir, const GameAchievements& set) {
   std::error_code ec;
   std::vector<fs::path> dropped;
   for (const fs::directory_entry& entry : fs::directory_iterator(dir, ec)) {
-    // A download still being written; it renames itself into place.
-    if (entry.path().extension() == ".part") continue;
+    // A download still being written renames itself into place; one an hour old was left by a
+    // crash.
+    if (entry.path().extension() == ".part" &&
+        fs::last_write_time(entry.path(), ec) >
+            fs::file_time_type::clock::now() - std::chrono::hours(1))
+      continue;
     if (!kept.contains(entry.path().stem().string())) dropped.push_back(entry.path());
   }
   for (const fs::path& path : dropped) fs::remove(path, ec);

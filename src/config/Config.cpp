@@ -216,6 +216,7 @@ void Config::Load(const std::string& fallback) {
   ++revision_;
   keep_file_ = false;
   keep_frontend_file_ = false;
+  unbacked_copy_.clear();
   loaded_text_.clear();
 
   std::error_code ec;
@@ -283,7 +284,10 @@ void Config::Load(const std::string& fallback) {
       }
       // Written back too, so the next start doesn't back the same values up again.
       SetLocked(std::move(whole));
-      if (!backed_up) return;
+      if (!backed_up) {
+        unbacked_copy_ = std::filesystem::path(file_) += suffix;  // tried again before a save
+        return;
+      }
       loaded_text_ = TextLocked();
       write_text(loaded_text_);
       return;
@@ -337,8 +341,14 @@ void Config::Load(const std::string& fallback) {
   // frontend.toml is opaque (no schema, nothing to validate) and entirely
   // optional: nothing has necessarily ever written to it yet.
   if (std::filesystem::exists(frontend_file_, ec)) {
-    toml::parse_result parsed = toml::parse_file(frontend_file_.string());
-    if (!parsed) {
+    const auto read = files::ReadFile(frontend_file_);
+    toml::parse_result parsed = toml::parse(read.value_or(""), frontend_file_.string());
+    if (!read) {
+      // Unreadable is not broken: setting it aside would lose every display setting.
+      keep_frontend_file_ = true;
+      log::Error("could not read the frontend settings at {}; continuing with none and not saving",
+                 frontend_file_.string());
+    } else if (!parsed) {
       if (const auto broken = SetAside(frontend_file_)) {
         log::Error(
             "frontend settings at {} could not be parsed ({}); kept it as {} and continuing with "
@@ -462,6 +472,20 @@ Result<void> Config::ChangeAndSave(const std::function<void()>& change) {
   if (keep_file_) {
     SetLocked(std::move(before));
     return KeptFileError(file_);
+  }
+  // The file as the user wrote it is copied aside before it's first saved over.
+  if (!unbacked_copy_.empty()) {
+    std::error_code ec;
+    std::filesystem::copy_file(file_, unbacked_copy_, std::filesystem::copy_options::skip_existing,
+                               ec);
+    if (ec) {
+      SetLocked(std::move(before));
+      return Err("config_write_failed",
+                 std::format("couldn't copy {} to {} before saving over it: {}", file_.string(),
+                             unbacked_copy_.string(), ec.message()),
+                 "Check there's space and that the settings folder is writable.");
+    }
+    unbacked_copy_.clear();
   }
   const std::string text = TextLocked();
   if (auto written = WriteFileAtomic(file_, text, "config_write_failed", true, kSettingsMode);

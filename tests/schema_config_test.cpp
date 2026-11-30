@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iterator>
 #include <json.hpp>
+#include <limits>
 #include <sstream>
 
 #include "config/Config.h"
@@ -89,6 +90,7 @@ TEST_CASE("The schema's entries are well-formed, grouped, apply by game and vali
     CHECK_FALSE(schema.Validate("downloads.speed_limit_mb", 5000).has_value());
     CHECK(schema.Validate("downloads.speed_limit_mb", -1).has_value());
     CHECK(schema.Validate("downloads.speed_limit_mb", "not a number").has_value());
+    CHECK(schema.Validate("scan.delay_s", std::numeric_limits<double>::quiet_NaN()).has_value());
     CHECK(schema.Validate("prefix_naming", "not_a_real_option").has_value());
     CHECK(schema.Validate("nonexistent.key", 1).has_value());
   }

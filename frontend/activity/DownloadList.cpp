@@ -116,9 +116,10 @@ DownloadList::DownloadList(DownloadTracker* tracker, ArtworkStore* artwork, Styl
   rows_ = new QVBoxLayout(this);
   rows_->setContentsMargins(0, 0, 0, 0);
   rows_->setSpacing(0);
-  // The page's lists live only while it's open, and an empty one is hidden, so it listens anyway.
+  // The page's lists live only while it's open. An empty list is hidden, so its window (the
+  // popover) is what says it's showing.
   connect(tracker_, &DownloadTracker::Changed, this, [this](const QString& key) {
-    if ((isVisible() || style_ == Style::Full) && !UpdateRow(key)) Rebuild();
+    if ((window()->isVisible() || style_ == Style::Full) && !UpdateRow(key)) Rebuild();
   });
   // Only the rows showing that cover: a library-wide cover load would otherwise rebuild every row
   // per cover.

@@ -108,7 +108,10 @@ void RegisterRemoteRoutes(Router& http, Services& s) {
     const auto body = BodyObject(req, res, R"({"host": "...", "port"?: "22"})");
     if (!body) return;
     const std::string host = core::JsonString(*body, "host");
-    const std::string port = core::JsonString(*body, "port");
+    // A port given as a number is taken as one.
+    const std::string port = body->contains("port") && (*body)["port"].is_number_unsigned()
+                                 ? std::to_string((*body)["port"].get<unsigned>())
+                                 : core::JsonString(*body, "port");
     s.StartJob(
         req, res, "saves", "remote-host", "Checking " + host,
         [host, port](JobRegistry::Progress&) { return saves::remote::ScanHost(host, port); });
@@ -194,6 +197,10 @@ void RegisterSaveRoutes(Router& http, Services& s) {
     const std::string id = req.matches[1];
     const auto body = BodyObject(req, res, kShape);
     if (!body) return;
+    for (const char* key : {"add", "remove", "matching"}) {
+      if (body->contains(key) && !(*body)[key].is_string())
+        return SendError(res, 400, "invalid_body", std::format("expected {}", kShape));
+    }
     const std::string add = core::JsonString(*body, "add");
     const std::string remove = core::JsonString(*body, "remove");
     const std::string matching = core::JsonString(*body, "matching");
