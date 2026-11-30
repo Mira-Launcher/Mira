@@ -195,6 +195,10 @@ Result<OwnFiles> FilesToDelete(const config::Config& config, const model::Game& 
   if (const emulators::Emulator* emulator = emulators::ForGame(game)) {
     OwnFiles files{.paths = emulators::GameFiles(config, game),
                    .roots = emulators::GameRoots(config, *emulator)};
+    // A track another cue beside it still names stays.
+    const std::set<fs::path> shared = emulators::NamedByOthers(files.paths);
+    std::erase_if(files.paths,
+                  [&](const fs::path& path) { return shared.contains(path.lexically_normal()); });
     std::ranges::move(config::PathsOf(config, "emulators.roms_root"),
                       std::back_inserter(files.roots));
     return files;
@@ -455,7 +459,11 @@ Result<RemovalResult> RemoveSource(config::Config& config, store::GameStore& gam
         std::erase_if(library, [&](const model::Game& known) { return known.id == game->id; });
         continue;
       } else {
+        // Its file stays where it is; only the record goes.
         result.problems.push_back(std::format("{}: {}", game->name, moved.error().message));
+        forget(game->id);
+        std::erase_if(library, [&](const model::Game& known) { return known.id == game->id; });
+        continue;
       }
     }
     // A game that didn't move keeps its file.
