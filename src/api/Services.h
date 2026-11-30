@@ -320,7 +320,8 @@ class Services {
   // left for later: its exit sorts it again.
   void SortByTags(std::vector<std::string> ids);
   void SortAllByTags();
-  // One games.updated with every record, after a setting that changes what records say.
+  // One library.changed, so clients refetch every record, after a setting that changes what records
+  // say.
   void PublishAllGames();
 
   // Picks up games started outside Mira (the Steam client, a running launcher) so they show as

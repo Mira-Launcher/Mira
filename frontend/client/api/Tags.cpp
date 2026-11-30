@@ -62,12 +62,14 @@ void FetchSteamTagsAsync(QObject* context, std::function<void(SteamTagsFetchResu
       std::move(callback));
 }
 
-void SetTagAsync(QObject* context, const std::string& name, const std::vector<std::string>& ids,
-                 std::optional<bool> folder, std::function<void(PatchGamesResult)> callback) {
+void SetTagAsync(QObject* context, const std::string& name,
+                 std::optional<std::vector<std::string>> ids, std::optional<bool> folder,
+                 std::function<void(PatchGamesResult)> callback) {
   async::Run(
       context,
       [name, ids, folder] {
-        json body = {{"name", name}, {"ids", ids}};
+        json body = {{"name", name}};
+        if (ids) body["ids"] = *ids;
         if (folder) body["folder"] = *folder;
         return GamesReply(transport::PostJson("/v1/tags/set", body), "POST /v1/tags/set");
       },

@@ -171,15 +171,19 @@ void RegisterTagsRoutes(Router& http, Services& s) {
   });
 
   // Exactly the games in `ids` have `name` afterwards: it's added where missing (at the end) and
-  // taken off the rest. `folder` also makes it a folder tag, or stops it being one.
+  // taken off the rest. `folder` also makes it a folder tag, or stops it being one; with no `ids`
+  // that's all it does.
   http.Post("/v1/tags/set", [&s](const Request& req, Response& res) {
-    constexpr std::string_view kShape = R"({"name": "...", "ids": [...], "folder"?: bool})";
+    constexpr std::string_view kShape = R"({"name": "...", "ids"?: [...], "folder"?: bool})";
     const auto parsed = BodyObject(req, res, kShape);
     if (!parsed) return;
     const json& body = *parsed;
-    const auto ids = StringList(body, "ids");
     const json folder = body.value("folder", json());
-    if (!ids || !body.contains("name") || !body["name"].is_string() ||
+    const auto ids = !body.contains("ids") && folder.is_boolean()
+                         ? std::optional<std::vector<std::string>>()
+                         : StringList(body, "ids");
+    if ((!ids && !folder.is_boolean()) || (body.contains("ids") && !ids) ||
+        !body.contains("name") || !body["name"].is_string() ||
         body["name"].get<std::string>().empty() || !(folder.is_null() || folder.is_boolean())) {
       return SendError(res, 400, "invalid_body", std::format("expected {}", kShape));
     }
@@ -196,6 +200,7 @@ void RegisterTagsRoutes(Router& http, Services& s) {
       // isn't.
       if (auto saved = SaveFolders(s, *folders); !saved) return SendError(res, 500, saved.error());
     }
+    if (!ids) return Changed(s, {}, true, res);
     std::vector<std::string> touched;
     for (const model::Game& game : s.games.All()) {
       if (s.Conceals(game))

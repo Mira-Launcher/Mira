@@ -185,6 +185,26 @@ TEST_CASE("Editing a game by PATCH keeps what it should and refuses what it can'
     REQUIRE(stored.has_value());
     CHECK(stored->env.empty());
   }
+  {  // launch merges by key, so a patch of one key keeps the others
+    model::Game game;
+    game.id = "celeste";
+    game.name = "Celeste";
+    game.launch = {{"options", nlohmann::json::array({{{"id", "a"}, {"name", "A"}, {"exe", "a"}}})},
+                   {"default", "a"},
+                   {"only", false}};
+    REQUIRE(server.games().Upsert(game).has_value());
+
+    httplib::Client client = server.Client();
+    auto res =
+        client.Patch("/v1/games/celeste", R"({"launch": {"only": true}})", "application/json");
+    REQUIRE(res != nullptr);
+    CHECK(res->status == 200);
+    auto stored = server.games().Find("celeste");
+    REQUIRE(stored.has_value());
+    CHECK(stored->launch["only"] == true);
+    CHECK(stored->launch["default"] == "a");
+    CHECK(stored->launch["options"].size() == 1);
+  }
   {  // PATCH /v1/games/{id} tags replaces the array wholesale
 
     model::Game game;
@@ -2289,6 +2309,11 @@ TEST_CASE("The library scan and event stream report and replay what happened") {
         [](const std::vector<Frame>& frames) { return frames.back().event == "game.added"; });
     CHECK(std::ranges::none_of(resumed,
                                [](const Frame& frame) { return frame.event == "stream.gap"; }));
+    // One from a mirad whose ids ran ahead of this one's is told it missed what it can't know.
+    const std::string ahead = std::to_string(std::stoll(first.back().id) + 1'000'000);
+    const auto told = ReadEvents(client, {{"Last-Event-ID", ahead}},
+                                 [](const std::vector<Frame>& frames) { return !frames.empty(); });
+    CHECK(told.front().event == "stream.gap");
   }
   {  // A library scan job adds a new game folder, then marks it missing once it's gone
     const fs::path state = TempDir("server-library-scan");

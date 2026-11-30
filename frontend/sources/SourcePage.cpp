@@ -873,7 +873,10 @@ void SourcePage::UpdateCover(const QString& id) {
 
 void SourcePage::RefreshStatus() {
   if (IsStore()) {
-    api::GetStoreStatusAsync(this, id_, [this](StoreStatusResult s) { ApplyStoreStatus(s); });
+    const int request = ++status_request_;  // an older reply may predate a sign-out
+    api::GetStoreStatusAsync(this, id_, [this, request](StoreStatusResult s) {
+      if (request == status_request_) ApplyStoreStatus(s);
+    });
   } else if (IsLauncher()) {
     api::GetLaunchersAsync(this, [this](LaunchersResult result) {
       if (!result.ok) {

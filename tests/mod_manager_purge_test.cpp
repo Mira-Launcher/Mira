@@ -126,6 +126,7 @@ VortexGame DeployVortex(const fs::path& prefix, const GamesDir& games, const std
                                         {{"relPath", "textures\\b.dds"}, {"source", "ModA"}},
                                         {{"relPath", "c.esm"}, {"source", "ModA"}},
                                         {{"relPath", "d.esp"}, {"source", "ModA"}},
+                                        {{"relPath", 7}, {"source", "ModA"}},  // not a path
                                     })}};
   const json symlinks = {{"gameId", vortex_id},
                          {"deploymentMethod", "symlink"},
@@ -139,6 +140,12 @@ VortexGame DeployVortex(const fs::path& prefix, const GamesDir& games, const std
   test::Touch(staging / "vortex.deployment.json", hardlinks.dump());
   test::Touch(install / "vortex.deployment.dinput.json", symlinks.dump());
   test::Touch(staging / "vortex.deployment.dinput.json", symlinks.dump());
+  // A game id that's a path must not name a folder to delete.
+  test::Touch(install / "vortex.deployment.odd.json", json{{"gameId", ".."},
+                                                           {"targetPath", windows_install},
+                                                           {"stagingPath", windows_staging},
+                                                           {"files", json::array()}}
+                                                          .dump());
   return {data, vortex, staging};
 }
 

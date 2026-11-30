@@ -83,9 +83,12 @@ model::Game ParseGamePatch(const model::Game& base, const json& patch) {
   if (patch.contains("folder_tag") && patch["folder_tag"].is_string())
     game.folder_tag = patch["folder_tag"];
   DropStalePick(game);
-  // Replaced, not merged.
-  if (patch.contains("launch") && patch["launch"].is_object())
-    game.launch = WithLaunchIds(patch["launch"]);
+  // Merged by key; the options list is replaced whole.
+  if (patch.contains("launch") && patch["launch"].is_object()) {
+    json launch = game.launch.is_object() ? game.launch : json::object();
+    launch.merge_patch(patch["launch"]);
+    game.launch = WithLaunchIds(std::move(launch));
+  }
   // "env": null clears every entry; {"K": null} removes just K.
   if (patch.contains("env") && patch["env"].is_null()) {
     game.env.clear();

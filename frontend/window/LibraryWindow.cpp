@@ -2561,6 +2561,10 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
     link_downloads_->Load();
     return;
   }
+  if (type == "library.changed") {
+    if (live) RefreshGames();
+    return;
+  }
   if (type == "config.changed") {
     if (!live) return;
     ApplyChangedPrefs(data);

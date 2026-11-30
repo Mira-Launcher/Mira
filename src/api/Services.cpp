@@ -839,10 +839,7 @@ void Services::SortByTags(std::vector<std::string> ids) {
 }
 
 void Services::PublishAllGames() {
-  json records = json::array();
-  const RecordSettings settings = CurrentRecordSettings();
-  for (const model::Game& game : games.All()) records.push_back(Record(game, &settings));
-  if (!records.empty()) events.Publish("games.updated", {{"games", std::move(records)}});
+  events.Publish("library.changed", json::object());
 }
 
 void Services::MarkLeftRootsMissing() {

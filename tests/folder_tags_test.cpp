@@ -720,18 +720,15 @@ TEST_CASE("Records say how their game is sorted") {
   const json quest = json::parse(client.Get("/v1/games/quest")->body);
   CHECK(quest["sort_root"] == root.string());
   CHECK(quest["folder_tags"].is_null());  // not sorted yet
-  // Turning sorting on tells clients every record changed, not only the games that move.
+  // Turning sorting on tells clients to refetch, not a payload with every record.
   const auto patched =
       client.Patch("/v1/config", Sorting(root, {"RPG"}).dump(), "application/json");
   REQUIRE(patched != nullptr);
   REQUIRE(patched->status == 200);
-  const auto announced = test::WaitForEvent(server.events(), "games.updated");
+  const auto announced = test::WaitForEvent(server.events(), "library.changed");
   REQUIRE(announced.has_value());
-  const json& records = announced->payload["games"];
-  const auto plain =
-      std::ranges::find_if(records, [](const json& game) { return game["id"] == "plain"; });
-  REQUIRE(plain != records.end());
-  CHECK((*plain)["folder_tags"] == json::array({"RPG"}));
+  CHECK_FALSE(announced->payload.contains("games"));
+  CHECK(json::parse(client.Get("/v1/games/plain")->body)["folder_tags"] == json::array({"RPG"}));
   CHECK(json::parse(client.Get("/v1/games/quest")->body)["folder_tags"] == json::array({"RPG"}));
   CHECK(json::parse(client.Get("/v1/games/store")->body)["sort_root"].is_null());
 }

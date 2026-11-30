@@ -180,6 +180,7 @@ class SourcePage : public QWidget {
   DownloadTracker* downloads_ = nullptr;
   bool tool_installed_ = false;
   bool authenticated_ = false;
+  int status_request_ = 0;
   bool launcher_installed_ = false;
   bool launcher_installing_ = false;
   bool tool_updating_ = false;
