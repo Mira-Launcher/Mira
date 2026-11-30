@@ -178,7 +178,7 @@ TEST_CASE(
   CHECK(saver.client.Post("/v1/games/nope/saves/backup")->status == 404);
 }
 
-TEST_CASE("Backups go to the default Mira folder unless a backup folder is set") {
+TEST_CASE("Backups go to the default Mira folder unless a backup folder is set, and all are kept") {
   test::LiveServer server(test::TempDir("saves-root"));
   const fs::path dir = server.config().File().parent_path();
   SaverGame saver(server);
@@ -194,6 +194,15 @@ TEST_CASE("Backups go to the default Mira folder unless a backup folder is set")
   test::Touch(saver.folder / "saves/slot1.sav", "two");
   REQUIRE(saver.BackUp()["state"] == "finished");
   CHECK(fs::is_directory(dir / "second/saves/saver"));
+  // The one made in the first folder is still listed, and restores from where it is.
+  const json listed = saver.Saves()["snapshots"];
+  REQUIRE(listed.size() == 2);
+  const std::string older = listed[1]["id"];
+  const json restored = test::AwaitJob(
+      saver.client, saver.client.Post("/v1/games/saver/saves/restore",
+                                      json{{"snapshot", older}}.dump(), "application/json"));
+  CHECK(restored["state"] == "finished");
+  CHECK(files::ReadFile(saver.folder / "saves/slot1.sav") == "one");
 
   REQUIRE(
       server.MutableConfig().Set("saves.backup_root", (dir / "elsewhere").string()).has_value());
@@ -243,6 +252,19 @@ TEST_CASE("A pinned backup outlives saves.keep until it's unpinned") {
   fs::remove(saver.folder / "saves/slot2.sav");
   const std::string partial = back_up("six");
   CHECK(ids() == std::vector<std::string>{partial, full});
+
+  // The clock went back since the newest backup: the next one still counts as newer.
+  fs::path newest;
+  for (const auto& entry :
+       fs::recursive_directory_iterator(fs::path(server.config().GetString("saves.backup_root"))))
+    if (entry.path().filename() == partial) newest = entry.path();
+  REQUIRE(!newest.empty());
+  json doc = json::parse(*files::ReadFile(newest / "snapshot.json"));
+  doc["taken_at"] = 32503680000;  // 3000-01-01
+  test::Touch(newest / "snapshot.json", doc.dump());
+  fs::rename(newest, newest.parent_path() / "30000101T000000Z");
+  back_up("seven");
+  CHECK(ids() == std::vector<std::string>{"30000101T000000Z-2", full});
 
   CHECK(pin("20200101T000000Z", R"({"pinned": true})") == 404);
   CHECK(pin(fourth, R"({"pinned": "yes"})") == 400);

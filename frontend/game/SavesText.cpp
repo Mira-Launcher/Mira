@@ -98,7 +98,7 @@ QString UseTheirs(const CloudSaves& cloud) {
 
 QString KeepEffect(const CloudSaves& cloud) {
   return cloud.remote ? "Becomes the newest on " + QString::fromStdString(cloud.store)
-                      : QString("Uploads them over the cloud's");
+                      : QString("Replaces the cloud's, with no copy kept");
 }
 
 QString CloudState(const CloudSaves& cloud) {

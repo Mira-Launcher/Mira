@@ -1309,7 +1309,7 @@ Result<json> Services::RestoreSaves(const std::string& id, const std::string& sn
   if (!claim) return std::unexpected(claim.error());
   const auto game = games.Find(id);
   if (!game) return Err("game_not_found", "no such game");
-  const auto snapshot = saves::FindSnapshot(saves::GameBackups(config, id), snapshot_id);
+  const auto snapshot = saves::FindGameSnapshot(config, id, snapshot_id);
   if (!snapshot) return Err("snapshot_not_found", "no such backup");
 
   const SavesWork work(*this, id, "restoring");
@@ -1547,7 +1547,7 @@ Result<void> Services::SavesBeforeLaunch(const model::Game& game, std::string_vi
     looked = !first_backups_.insert(game.id).second;
   }
   if (!looked && saves::PlanFor(config, game, std::nullopt).backup &&
-      saves::ListSnapshots(saves::GameBackups(config, game.id)).empty()) {
+      saves::ListGameSnapshots(config, game.id).empty()) {
     const saves::Survey survey = saves::SurveyFor(config, games.Metadata(), game);
     if (survey.plan.backup) {
       const SavesWork work(*this, game.id, "backing_up");

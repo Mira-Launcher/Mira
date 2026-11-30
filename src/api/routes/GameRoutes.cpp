@@ -43,10 +43,11 @@ json UnknownGame(const std::string& id) {
 
 // A game's save backups folder for the remove card, or null when it has none.
 json SavesFolder(const config::Config& config, const std::string& id) {
-  const std::filesystem::path dir = saves::GameBackups(config, id);
+  if (saves::GameBackups(config, id).empty()) return nullptr;
   std::error_code ec;
-  return !dir.empty() && std::filesystem::is_directory(dir, ec) ? json(dir.string())
-                                                                : json(nullptr);
+  for (const std::filesystem::path& root : saves::BackupRoots(config))
+    if (std::filesystem::is_directory(root / id, ec)) return (root / id).string();
+  return nullptr;
 }
 
 // Whether the game's Proton build has its protonfix, and an installed build that does when it
@@ -476,8 +477,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
     for (const store::RemovedGame& game : s.games.Removed()) {
       if (s.Conceals(game)) continue;
       const std::string prefix = s.games.KeptDataDir(game.id);
-      const std::filesystem::path backups = saves::GameBackups(s.config, game.id);
-      const std::uintmax_t backup_bytes = saves::BackupBytes(backups);
+      const std::uintmax_t backup_bytes = saves::GameBackupBytes(s.config, game.id);
       std::error_code ec;
       const bool files =
           !game.install_path.empty() &&
@@ -661,7 +661,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
             if (!plan.files_in_prefix.empty()) prefix -= std::min(prefix, files);
             sizes[id] = {{"files", files},
                          {"prefix", prefix},
-                         {"saves", saves::BackupBytes(saves::GameBackups(s.config, id))}};
+                         {"saves", saves::GameBackupBytes(s.config, id)}};
           }
           return sizes;
         });

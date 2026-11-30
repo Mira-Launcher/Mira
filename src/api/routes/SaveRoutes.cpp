@@ -109,8 +109,13 @@ void RegisterRemoteRoutes(Router& http, Services& s) {
     if (!body) return;
     const std::string host = core::JsonString(*body, "host");
     // A port given as a number is taken as one.
-    const std::string port = body->contains("port") && (*body)["port"].is_number_unsigned()
-                                 ? std::to_string((*body)["port"].get<unsigned>())
+    const json* given = body->contains("port") ? &(*body)["port"] : nullptr;
+    if (given && given->is_number() &&
+        (!given->is_number_unsigned() || given->get<std::uint64_t>() < 1 ||
+         given->get<std::uint64_t>() > 65535))
+      return SendError(res, 400, "invalid_body", "port must be a number from 1 to 65535");
+    const std::string port = given && given->is_number()
+                                 ? std::to_string(given->get<std::uint64_t>())
                                  : core::JsonString(*body, "port");
     s.StartJob(
         req, res, "saves", "remote-host", "Checking " + host,
@@ -156,7 +161,7 @@ void RegisterSaveRoutes(Router& http, Services& s) {
     const auto body = BodyObject(req, res, kShape);
     if (!body) return;
     const std::string snapshot = body->value("snapshot", std::string());
-    if (!saves::FindSnapshot(saves::GameBackups(s.config, id), snapshot))
+    if (!saves::FindGameSnapshot(s.config, id, snapshot))
       return SendError(res, 404, "snapshot_not_found", "no such backup");
     s.StartJob(
         req, res, "saves", id, std::format("Restoring {}'s saves", game->name),
