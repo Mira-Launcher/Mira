@@ -1784,6 +1784,15 @@ TEST_CASE("Adding games by hand classifies and sets them up") {
     CHECK(parsed.value("last_error", "x").empty());
     // The installer runs in the game's prefix, so it needs one before it can run.
     CHECK_FALSE(parsed.value("data_dir", "").empty());
+
+    // Added again as the game's program, it no longer waits to install.
+    const nlohmann::json program = {{"install_path", outside_dir.string()},
+                                    {"exe_path", "Setup.exe"}};
+    auto again = client.Post("/v1/games/manual", program.dump(), "application/json");
+    REQUIRE(again != nullptr);
+    const auto readded = nlohmann::json::parse(again->body);
+    CHECK(readded.value("id", "") == parsed.value("id", ""));
+    CHECK(readded.value("setup", "x").empty());
   }
   {  // POST /v1/games/manual to the same install_path updates rather than duplicates
     const fs::path outside_dir = TempDir("server-manual-add-dup-outside");

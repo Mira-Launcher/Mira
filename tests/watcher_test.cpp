@@ -145,10 +145,13 @@ TEST_CASE("Watcher follows its roots, skips its prefixes and runner folders, and
 
   // It follows other_folders once they change and ReloadRoots is called.
   const fs::path new_root = TempDir("watch-new");
+  // A game already in it is found when it's added, not only what changes later.
+  Touch(new_root / "Hollow" / "hollow", "", /*executable=*/true);
   const int before = watcher.RootsWatched();
   roots({games_root, apps_root, runner_root, new_root});
   watcher.ReloadRoots();
   REQUIRE(test::WaitUntil([&] { return watcher.RootsWatched() > before; }));
+  CHECK(test::WaitUntil([&] { return games.Find("hollow").has_value(); }));
   DropPartnerGame(new_root, "Celeste Two", "celeste-two", games);
   // A copy still settling when the roots reload is scanned once it settles.
   REQUIRE(env.config.Set("scan.delay_s", 1.0).has_value());

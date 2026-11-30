@@ -7,6 +7,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <optional>
 
 #include "api/Http.h"
@@ -269,12 +270,15 @@ void RegisterGameRoutes(Router& http, Services& s) {
       if (picked.kind != model::Platform::Unknown) patch["platform"] = model::ToString(picked.kind);
     }
     PatchGame(s, id, patch, res, [&](model::Game& game) {
+      // Checked again on the stored game: a program confirmed during the walk stays.
+      const bool found_now =
+          first_found && game.exe_path.empty() && model::WaitsFor(game, model::SetupStep::Failed);
       game.candidates = detected.candidates;
-      if (first_found) game.exe_path = game.candidates.front().rel_path;
+      if (found_now) game.exe_path = game.candidates.front().rel_path;
       for (model::Candidate& candidate : game.candidates)
         candidate.chosen = candidate.rel_path == game.exe_path;
       game.reviewed = false;
-      if (first_found) {
+      if (found_now) {
         game.platform = game.candidates.front().kind;
         game.setup = game.candidates.front().is_installer ? model::SetupStep::Install
                                                           : model::SetupStep::Confirm;
@@ -742,6 +746,9 @@ void RegisterGameRoutes(Router& http, Services& s) {
   // --- manual add -----------------------------------------------------------
 
   http.Post("/v1/games/manual", [&s](const Request& req, Response& res) {
+    // One at a time: two programs whose names slug alike would get the same new id.
+    static std::mutex adding;
+    const std::lock_guard lock(adding);
     constexpr std::string_view kShape =
         R"({"install_path": "...", "exe_path": "...", "name"?, "platform"?, "is_installer"?, "app"?})";
     const auto body = BodyObject(req, res, kShape);
@@ -817,6 +824,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
       // setting_up until then.
       game.status = model::NeedsRunnerSetup(platform) ? model::GameStatus::SettingUp
                                                       : model::GameStatus::Ready;
+      game.setup = model::SetupStep::None;  // its program, picked by hand: no installer to wait on
       game.last_error.clear();
     }
     // An installer needs the prefix too: it installs the game into it. A web game keeps its browser
