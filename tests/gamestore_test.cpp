@@ -179,6 +179,14 @@ TEST_CASE("a removed game takes back what the user set on it when it's added aga
   REQUIRE(store.Upsert(game).has_value());
   REQUIRE(store.Remove("epic-abc").has_value());
   CHECK(store.KeptDataDir("epic-abc") == prefix.string());
+  // A prefix another removed game kept too isn't this one's to delete.
+  model::Game sibling = MakeGame("epic-def", "Sibling");
+  sibling.data_dir = prefix.string();
+  REQUIRE(store.Upsert(sibling).has_value());
+  REQUIRE(store.Remove("epic-def").has_value());
+  CHECK(store.KeptDataDir("epic-abc").empty());
+  REQUIRE(store.ForgetRemoved("epic-def", false).has_value());
+  CHECK(store.KeptDataDir("epic-abc") == prefix.string());
 
   // As a store import adds it back: its own name, exe and a new prefix path.
   model::Game found = MakeGame("epic-abc", "A Game");

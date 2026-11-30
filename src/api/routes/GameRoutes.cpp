@@ -542,6 +542,8 @@ void RegisterGameRoutes(Router& http, Services& s) {
                  int done = 0;
                  for (const std::string& id : ids) {
                    progress.Report(done++, static_cast<int>(ids.size()));
+                   // A scan can't bring the game back while its kept prefix is deleted.
+                   const auto folders_lock = s.games.LockFolders();
                    if (s.games.Contains(id)) {
                      failed.push_back(
                          BatchFailure(id, Error{"game_in_library", "the game is back", {}, {}}));

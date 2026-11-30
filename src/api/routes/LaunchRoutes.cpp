@@ -1257,6 +1257,8 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
                  folders_lock.unlock();
                  if (!saved) return std::unexpected(saved.error());
                  s.SyncDesktopEntry(saved->id);
+                 // A game sorted by a link needs its link pointed at its new folder.
+                 s.SortByTags({saved->id});
                  json record = s.Record(*saved);
                  s.events.Publish("game.updated", record);
                  return record;

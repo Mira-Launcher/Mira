@@ -252,7 +252,6 @@ int CmdStatus() {
   auto client = ConnectRunning();
   const std::optional<json> reply = Reply(client.Get("/v1/health"));
   if (!reply) return 1;
-  std::puts("mirad is running");
   const json health = *reply;
   if (!health.is_object() || health.value("api", 0) != mira::kApiVersion) {
     std::fprintf(
@@ -260,6 +259,7 @@ int CmdStatus() {
         "mira: the running Mira is a different version; quit it from the tray and try again\n");
     return 1;
   }
+  std::puts("mirad is running");
   return 0;
 }
 
@@ -312,7 +312,7 @@ int PrintList(const std::string& path, const char* empty,
 
 int CmdRunnersSources(int argc, char** argv) {
   const std::string kind = argc > 0 ? argv[0] : "";
-  return PrintList("/v1/runners/sources?kind=" + kind, "(no sources)", [](const json& s) {
+  return PrintList("/v1/runners/sources?kind=" + Seg(kind), "(no sources)", [](const json& s) {
     std::printf("%-20s %-8s %s\n", s.value("id", "").c_str(), s.value("kind", "").c_str(),
                 s.value("label", "").c_str());
   });
@@ -754,11 +754,11 @@ int CmdRemove(int argc, char** argv) {
     std::fprintf(
         stderr,
         "usage: mira remove <id> [--delete-files] [--delete-prefix] [--delete-metadata] [--purge]\n"
-        "  removes the game, keeping what you set on it for when it's added again;\n"
-        "  nothing on disk is touched unless you ask for it explicitly, and only\n"
-        "  paths that are really inside a configured root.\n"
-        "  --delete-files     removes the game's own install folder (a Steam game\n"
-        "                     opens Steam's own uninstall)\n"
+        "  removes the game, keeping what you set on it for when it's added again.\n"
+        "  A game in Mira's folders or a store's is deleted with it, as in the app,\n"
+        "  so a scan doesn't add it back; another app's games are never deleted.\n"
+        "  --delete-files     also deletes the game's own folder when it is outside\n"
+        "                     Mira's folders\n"
         "  --delete-prefix    removes its Wine/Proton prefix; use --delete-files\n"
         "                     alone to remove the game but leave the prefix in place\n"
         "  --delete-metadata  forgets it entirely: store info, picked art and what\n"
@@ -784,6 +784,16 @@ int CmdRemove(int argc, char** argv) {
     }
   }
   auto client = Connect();
+  // As the app does: files Mira or a store put there go with the game, so a scan doesn't add it
+  // back; another app's games and folders outside Mira's stay unless asked for.
+  if (!delete_files) {
+    const auto plans =
+        Reply(client.Post("/v1/games/removal", json{{"ids", {id}}}.dump(), "application/json"));
+    if (!plans) return 1;
+    const std::string kind =
+        plans->is_array() && !plans->empty() ? (*plans)[0].value("kind", "") : "";
+    delete_files = !kind.empty() && kind != "external" && kind != "outside";
+  }
   std::string path = std::format("/v1/games/{}", Seg(id));
   if (delete_files || delete_prefix || delete_metadata || purge) {
     path += "?";
@@ -1780,7 +1790,11 @@ int CmdHiddenPassword(httplib::Client& client, const json& state, bool remove) {
 
 int CmdHidden(int argc, char** argv) {
   const std::string_view action = argc > 0 ? argv[0] : "status";
-  if (action != "status" && action != "unlock" && action != "lock" && action != "password") {
+  // Only password takes an option, and only --remove.
+  const bool extra =
+      argc > (action == "password" && argc > 1 && std::string_view(argv[1]) == "--remove" ? 2 : 1);
+  if ((action != "status" && action != "unlock" && action != "lock" && action != "password") ||
+      extra) {
     std::fprintf(stderr,
                  "usage: mira hidden [status]          whether hidden games are locked\n"
                  "       mira hidden unlock | lock\n"
@@ -1863,6 +1877,10 @@ int CmdShow(int argc, char** argv) {
   }
   const std::string id = argv[0];
   const bool effective = argc > 1 && std::string_view(argv[1]) == "--effective";
+  if (argc > (effective ? 2 : 1)) {
+    std::fprintf(stderr, "usage: mira show <id> [--effective]\n");
+    return 2;
+  }
 
   auto client = Connect();
   const std::optional<json> reply =

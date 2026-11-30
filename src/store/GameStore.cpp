@@ -1041,6 +1041,12 @@ std::string GameStore::KeptDataDir(const std::string& id) const {
   if (!row || !*row) return {};
   const std::string dir = select->Text(0);
   if (dir.empty() || std::ranges::contains(Games(), dir, &model::Game::data_dir)) return {};
+  // Another removed game kept it too, and still has it to come back to.
+  auto shared = db_.Prepare(
+      "SELECT 1 FROM removed_games WHERE id != ?1 AND json_extract(record, '$.data_dir') = ?2 "
+      "LIMIT 1");
+  if (!shared) return {};
+  if (const auto other = shared->Bind(1, id).Bind(2, dir).Step(); !other || *other) return {};
   std::error_code ec;
   return fs::is_directory(dir, ec) ? dir : std::string();
 }

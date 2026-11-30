@@ -9,6 +9,7 @@
 #include "api/Routes.h"
 #include "api/Services.h"
 #include "config/Schema.h"
+#include "core/Log.h"
 #include "core/Strings.h"
 #include "library/FolderTags.h"
 #include "metadata/MetadataFetcher.h"
@@ -242,6 +243,7 @@ void RegisterTagsRoutes(Router& http, Services& s) {
       return SendError(res, 400, "invalid_body", "favorite, hidden and app have their own actions");
     }
     std::vector<std::string> folders = s.config.GetStringArray("tags.folders");
+    const std::vector<std::string> folders_before = folders;
     const bool folder_renamed = std::ranges::any_of(
         folders, [&](const std::string& f) { return library::SameTag(f, from); });
     if (folder_renamed) {
@@ -270,7 +272,13 @@ void RegisterTagsRoutes(Router& http, Services& s) {
       if (library::SameTag(game.folder_tag, from)) game.folder_tag = to;
       return true;
     });
-    if (!updated) return SendStoreError(res, updated.error());
+    if (!updated) {
+      // The games keep the old name, so the folder list does too.
+      if (folder_renamed)
+        if (auto back = SaveFolders(s, folders_before); !back)
+          log::Warn("couldn't put back tags.folders: {}", back.error().message);
+      return SendStoreError(res, updated.error());
+    }
     Changed(s, *updated, folder_renamed, res);
   });
 
