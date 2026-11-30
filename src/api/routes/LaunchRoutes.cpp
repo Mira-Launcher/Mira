@@ -692,7 +692,8 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
     // An app that's already open is handed the documents anyway; the running one stays tracked.
     // Played again right after exiting: its saves are backed up and synced first, which
     // game.saves_activity tells clients.
-    if (!s.WaitForSavesWork(game->id))
+    const Services::SavesWait waited = s.WaitForSavesWork(game->id);
+    if (waited == Services::SavesWait::kStopping)
       return SendError(res, 503, "shutting_down", "mirad is stopping");
     const auto reservation = s.supervisor.Reserve(game->id);
     if (!reservation) {
@@ -706,7 +707,13 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
                        std::format("\"{}\" is already running", game->id));
     }
     if (reservation) {
-      if (auto ready = s.SavesBeforeLaunch(*game, saves_choice); !ready)
+      // The last session's saves are still uploading: they're the newest, so there's nothing to
+      // fetch first.
+      if (waited == Services::SavesWait::kUploading)
+        log::Info("starting {} while its saves from the last session upload", game->id);
+      if (auto ready = s.SavesBeforeLaunch(
+              *game, waited == Services::SavesWait::kUploading ? "skip" : saves_choice);
+          !ready)
         return SendError(res, 409, ready.error());
     }
 

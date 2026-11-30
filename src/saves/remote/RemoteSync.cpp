@@ -64,6 +64,13 @@ std::vector<RevisionFile> FilesOf(const std::string& text) {
   return revision ? revision->files : std::vector<RevisionFile>();
 }
 
+// Where a remote's manifests of the game, once read, are kept.
+fs::path KnownRevisions(const config::Config& config, const model::Game& game,
+                        const store::RemoteSync& row) {
+  return StagingFolder(config, game).parent_path() / ".remote-revisions" /
+         std::format("{}-{}", row.remote_id, row.key);
+}
+
 // The user's own name for the game's folder; empty for none.
 std::string ChosenKey(const config::Config& config, const model::Game& game) {
   const std::string chosen =
@@ -98,7 +105,8 @@ std::string KeyFor(const model::Game& game, const std::string& entry_name) {
 
 Result<json> RunRemote(const config::Config& config, const store::MetadataStore& cache,
                        store::GameStore& games, const model::Game& game, const Device& device,
-                       CloudAction action, const std::function<Result<void>()>& before_download) {
+                       CloudAction action, const std::function<Result<void>()>& before_download,
+                       const std::function<void()>& uploading) {
   const auto info = FindRemote(config, "primary");
   if (!info) return Err("remote_none", "No remote is connected.");
   const Remote remote = RemoteFor(config, *info);
@@ -147,7 +155,7 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
   if (!finished) return failed(finished.error());
   if (!finished->empty()) survey = SurveyFor(config, cache, game);
 
-  const auto listed = ListRevisions(config, remote, row.key);
+  const auto listed = ListRevisions(config, remote, row.key, KnownRevisions(config, game, row));
   if (!listed) return failed(listed.error());
   const std::vector<Revision> leaves = Leaves(*listed);
   std::vector<SaveFile> local = LocalFiles(survey);
@@ -305,6 +313,7 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
                       .taken_at = model::NowSeconds(),
                       .files = *staged};
     for (const Revision& leaf : leaves) revision.parents.push_back(leaf.id);
+    if (uploading) uploading();
     if (auto sent = UploadRevision(config, remote, row.key, revision, upload); !sent)
       return failed(sent.error());
     in_sync(revision, now);
@@ -373,7 +382,7 @@ Result<void> RunMirror(const config::Config& config, const store::MetadataStore&
     return {};
   }
   const Remote remote = RemoteFor(config, *mirror);
-  const auto listed = ListRevisions(config, remote, row.key);
+  const auto listed = ListRevisions(config, remote, row.key, KnownRevisions(config, game, row));
   if (!listed) return failed(listed.error());
   std::vector<Revision> all = *listed;
   if (std::ranges::find(all, from->base, &Revision::id) == all.end()) {

@@ -42,6 +42,7 @@
 #include "../components/Format.h"
 #include "../components/IconButton.h"
 #include "../components/Labels.h"
+#include "../components/MenuPlacement.h"
 #include "../components/ModalOverlay.h"
 #include "../components/PopupDialog.h"
 #include "../components/ProgressRail.h"
@@ -1675,7 +1676,7 @@ void SourcePage::ShowOwnedMenu(const QPoint& pos) {
     }
     hide_action = menu.addAction(counted(hide ? "Hide" : "Unhide", selected.size()));
   }
-  QAction* chosen = menu.exec(owned_grid_->viewport()->mapToGlobal(pos));
+  QAction* chosen = ExecInWindow(menu, owned_grid_->viewport()->mapToGlobal(pos));
   if (chosen != nullptr && chosen == cover_action) {
     emit TitleCoverRequested(QString::fromStdString(id_), QString::fromStdString(selected.front()),
                              index.data(GameTileDelegate::NameRole).toString());
@@ -1717,7 +1718,7 @@ void SourcePage::ShowRemovedMenu(const QPoint& pos) {
   menu.addSeparator();
   // One at a time: each asks first.
   QAction* forget = picked.size() == 1 ? menu.addAction("Forget…") : nullptr;
-  QAction* chosen = menu.exec(owned_grid_->viewport()->mapToGlobal(pos));
+  QAction* chosen = ExecInWindow(menu, owned_grid_->viewport()->mapToGlobal(pos));
   if (chosen == nullptr) return;
   if (chosen == forget) {
     actions::ForgetRemovedGame(this, picked.front(), [this] { RefreshOwned(); });

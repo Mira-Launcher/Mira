@@ -1700,8 +1700,9 @@ Schema::Schema() {
          .scope = Scope::GameOnly,
          .doc = "The SteamGridDB game this game's art comes from, for art only. 0 finds it by the "
                 "Steam game this is, else the top search result for its name. Enter the ID from "
-                "the game's steamgriddb.com page address when that's the wrong game.",
-         .constraint = Range(0, 1e12),
+                "the game's steamgriddb.com page address when that's the wrong game; -1 says it "
+                "isn't on SteamGridDB.",
+         .constraint = Range(-1, 1e12),
          .keywords = "sgdb"});
 
   s.Add({.key = "steamgriddb.nsfw",

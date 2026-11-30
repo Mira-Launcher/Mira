@@ -27,9 +27,10 @@ enum class Align { Start, End };
 // Global top-left for a popover of `size` `gap` px under `anchor` (global), its `align` edge on
 // the anchor's, or above it when there's no room below. Kept inside `area` (global).
 QPoint PlaceBelow(const QRect& anchor, QSize size, Align align, int gap, const QRect& area);
-// The same, kept on the anchor's screen.
-QPoint PlaceBelow(const QRect& anchor, QSize size, Align align, int gap);
-// The same, under `anchor` widget.
+// The same, under `anchor` widget and kept inside its window.
 QPoint PlaceBelow(const QWidget* anchor, QSize size, Align align, int gap);
+// `widget`'s window, global. On Wayland Qt can't see where a window is on the screen, so a popup
+// kept to the screen can still land off the window.
+QRect WindowArea(const QWidget* widget);
 
 }  // namespace mira_gui::popup

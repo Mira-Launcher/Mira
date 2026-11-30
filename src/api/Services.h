@@ -281,11 +281,14 @@ class Services {
   nlohmann::json RemoteState();
   // Syncs every game RemoteSyncs, reporting each: {synced, failed}. A game in use is left out.
   Result<nlohmann::json> SyncAllRemote(JobRegistry::Progress& progress);
-  // What's being done with a game's saves now: "backing_up", "restoring", "syncing", or "".
+  // What's being done with a game's saves now: "backing_up", "restoring", "syncing", "uploading"
+  // or "".
   std::string SavesDoing(const std::string& id);
-  // Blocks until nothing is being done with the game's saves, so a launch right after a session
-  // waits for its backup and sync; that work ends on its own. False when mirad began stopping.
-  bool WaitForSavesWork(const std::string& id);
+  // Blocks while something is being done with the game's saves, so a launch right after a session
+  // waits for its backup and sync, but not for an upload of saves already copied aside (which can
+  // take minutes on a slow remote).
+  enum class SavesWait { kFree, kUploading, kStopping };
+  SavesWait WaitForSavesWork(const std::string& id);
   // Before a launch, under its claim: a first backup for a game that has none, then for a game
   // whose cloud saves are synced, a sync that gets saves.cloud_timeout_s. `choice` settles a
   // conflict ("keep_local", "use_cloud") or skips the sync ("skip"). Errs only saves_conflict:
@@ -327,6 +330,8 @@ class Services {
     ~SavesWork();
     SavesWork(const SavesWork&) = delete;
     SavesWork& operator=(const SavesWork&) = delete;
+    // Now doing `doing` instead, published the same way.
+    void Now(const std::string& doing) const;
 
    private:
     Services& services_;
@@ -334,9 +339,11 @@ class Services {
   };
   // saves::RunCloud, or RunRemote when RemoteEligible, with a before_cloud_download snapshot before
   // anything local is overwritten, once `before_download` agreed. Publishes game.saves_changed when
-  // done.
+  // done. `uploading` runs as a remote upload starts, from then on reading nothing of the game's,
+  // so a caller can let go of its claim there.
   Result<nlohmann::json> SyncCloud(const model::Game& game, saves::CloudAction action,
-                                   const std::function<Result<void>()>& before_download);
+                                   const std::function<Result<void>()>& before_download,
+                                   const std::function<void()>& uploading = {});
   // Whether `game`'s saves are synced with its store's cloud, as far as is known without asking.
   bool CloudSyncs(const model::Game& game) const;
   // Copies the game's saves to the mirror, on the saves lane.
@@ -376,6 +383,10 @@ class Services {
   std::vector<std::filesystem::path> library_roots_;  // as of the last MarkLeftRootsMissing
 
   std::mutex save_manifest_mutex_;  // so two requests don't both start an update
+  // One remote sync per game at a time: an upload goes on after its claim is let go, and the next
+  // sync would empty the folder it uploads from.
+  std::mutex remote_syncs_mutex_;
+  std::map<std::string, std::shared_ptr<std::mutex>> remote_syncs_;
   // Games looked at for a first backup this run, so later launches skip the survey.
   std::mutex first_backups_mutex_;
   std::set<std::string> first_backups_;

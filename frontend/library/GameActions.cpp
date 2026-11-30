@@ -17,6 +17,7 @@
 #include "../client/api/Library.h"
 #include "../client/api/ModManagers.h"
 #include "../components/Format.h"
+#include "../components/MenuPlacement.h"
 #include "../components/WindowCards.h"
 #include "../dialogs/LogWindow.h"
 #include "../game/MoveGamesCard.h"
@@ -119,7 +120,7 @@ void ChoosePlay(QWidget* parent, const GameSummary& game,
       Launch(parent, id, option, {});
     });
   }
-  menu.exec(QCursor::pos());
+  ExecInWindow(menu, QCursor::pos());
 }
 
 void Stop(QWidget* parent, const std::string& id) {

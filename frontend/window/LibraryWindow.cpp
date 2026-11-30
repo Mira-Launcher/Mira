@@ -1819,6 +1819,7 @@ void LibraryWindow::OpenSettings(const QString& focus_key) {
     return;
   }
 
+  focus_before_settings_ = QApplication::focusWidget();
   // Fresh instance each time: starts synced to what's actually saved,
   // not stale edits left in the widgets from a discarded previous open.
   if (settings_page_ != nullptr) {
@@ -1846,8 +1847,14 @@ void LibraryWindow::OpenSettings(const QString& focus_key) {
 
 void LibraryWindow::CloseSettings() {
   settings_loading_ = false;  // a load that failed never showed it
+  const bool focus_in_settings =
+      settings_page_ != nullptr && settings_page_->isAncestorOf(QApplication::focusWidget());
   content_stack_->setCurrentWidget(splitter_);
   SetSettingsChromeVisible(false);
+  // The focused control left with the page, and Qt would give the keyboard to the top bar next.
+  if (focus_in_settings && focus_before_settings_ != nullptr &&
+      focus_before_settings_->isVisible() && focus_before_settings_->isEnabled())
+    focus_before_settings_->setFocus(Qt::OtherFocusReason);
   // Torn down rather than left alive off-screen: IsDirty() on a discarded
   // panel would otherwise still read dirty, and wrongly prompt again on the
   // next Ctrl+Q from the grid.

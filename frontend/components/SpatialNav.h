@@ -15,7 +15,8 @@ bool Move(QWidget* window, QWidget* focus, int arrow);
 
 // Tab goes through a window by where things are too: each container's controls together, in rows
 // top to bottom and left to right. A widget marked here (window chrome, like the top bar) comes
-// after everything beside it instead.
+// after everything beside it instead. The chain is kept in that order from when a window comes to
+// the front, so focus Qt hands out by itself follows it too.
 void TabLast(QWidget* widget);
 
 }  // namespace mira_gui::spatial_nav

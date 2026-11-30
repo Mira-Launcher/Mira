@@ -662,12 +662,12 @@ std::set<fs::path> ProgramFolders(const config::Config& config, const fs::path& 
 std::vector<InstalledApp> NewPrograms(const config::Config& config, const fs::path& prefix,
                                       const std::set<fs::path>& before) {
   // What runtimes and redistributables install (.NET, the VC++ build tools, DirectX and XNA,
-  // PhysX, OpenAL), which nobody starts themselves.
-  static const std::vector<std::string> kRuntimeFolders = {"dotnet",       "microsoft*",
-                                                           "windows kits", "reference assemblies",
-                                                           "msbuild",      "nvidia corporation",
-                                                           "*physx*",      "openal*",
-                                                           "*redist*",     "temp"};
+  // PhysX, OpenAL, and the copies Windows Installer keeps in ProgramData's Package Cache), which
+  // nobody starts themselves.
+  static const std::vector<std::string> kRuntimeFolders = {
+      "dotnet",   "microsoft*",         "windows kits", "reference assemblies",
+      "msbuild",  "nvidia corporation", "*physx*",      "openal*",
+      "*redist*", "package cache",      "temp"};
   // Besides detect.deny_name_patterns' helpers: a program's updater and uninstaller.
   static const std::vector<std::string> kNotOffered = {"update.exe", "*updater*", "*uninst*"};
   const DetectorSettings settings = SettingsFromConfig(config);

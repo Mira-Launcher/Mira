@@ -147,11 +147,13 @@ QWidget* Nearest(QWidget* window, QWidget* within, const QRect& f, QWidget* from
   return best;
 }
 
+std::vector<QWidget*> OrderTabs(QWidget* window);
+
 // The first control in `within`'s tab order: for a window with nothing focused yet, or a page whose
-// scroll has focus.
+// scroll has focus. Taken in screen order: Qt's own chain starts with the widgets made first,
+// such as the top bar.
 QWidget* First(QWidget* window, QWidget* within) {
-  for (QWidget* w = within->nextInFocusChain(); w != nullptr && w != within;
-       w = w->nextInFocusChain()) {
+  for (QWidget* w : OrderTabs(window)) {
     if (within->isAncestorOf(w) && Focusable(w, window)) return w;
   }
   return nullptr;
@@ -273,8 +275,8 @@ QHash<QWidget*, int> ReadingRanks(QWidget* parent) {
 }
 
 // Relinks `window`'s Tab chain into reading order, just before Tab uses it, so rows built after
-// the rest (a sidebar's sources, a page's cards) still fall in place.
-void OrderTabs(QWidget* window) {
+// the rest (a sidebar's sources, a page's cards) still fall in place. Returns the stops in order.
+std::vector<QWidget*> OrderTabs(QWidget* window) {
   QHash<QWidget*, QHash<QWidget*, int>> ranks;  // per container
   std::vector<std::pair<std::vector<int>, QWidget*>> stops;
   for (QWidget* widget : window->findChildren<QWidget*>()) {
@@ -293,6 +295,9 @@ void OrderTabs(QWidget* window) {
                    [](const auto& a, const auto& b) { return a.first < b.first; });
   for (size_t i = 1; i < stops.size(); ++i)
     QWidget::setTabOrder(stops[i - 1].second, stops[i].second);
+  std::vector<QWidget*> ordered;
+  for (const auto& stop : stops) ordered.push_back(stop.second);
+  return ordered;
 }
 
 // After Tab moved focus: on past controls under a card, as the arrows never land there.
@@ -335,6 +340,26 @@ class Keys : public QObject {
       auto* area = qobject_cast<QScrollArea*>(watched);
       if (area != nullptr && (area->focusPolicy() & Qt::TabFocus))
         area->setFocusPolicy(Qt::ClickFocus);
+      return false;
+    }
+    // Qt gives focus from the Tab chain on its own too: to the first control when a window comes
+    // to the front with nothing focused, and to the next one when the focused control hides. In
+    // the order widgets were made, that's the window's chrome, so the chain follows the screen
+    // from when the window shows, which comes before it's brought to the front.
+    if (event->type() == QEvent::Show) {
+      auto* window = qobject_cast<QWidget*>(watched);
+      if (window != nullptr && window->isWindow() &&
+          (window->windowType() == Qt::Window || window->windowType() == Qt::Dialog) &&
+          !FocusRing::LeftOut(window)) {
+        const std::vector<QWidget*> stops = OrderTabs(window);
+        // Not active yet, so this is what it focuses once it comes to the front.
+        if (window->focusWidget() == nullptr) {
+          auto first = std::ranges::find_if(stops, [window](QWidget* stop) {
+            return stop->isVisibleTo(window) && stop->isEnabled();
+          });
+          if (first != stops.end()) (*first)->setFocus(Qt::OtherFocusReason);
+        }
+      }
       return false;
     }
     // Tabbing into a list: its current item (else its first) selected, so focus shows on a game

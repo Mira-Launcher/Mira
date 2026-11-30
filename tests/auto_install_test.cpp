@@ -378,6 +378,10 @@ TEST_CASE("A game installed right in C: is found and named by its installer, GOG
   test::Touch(game / "hollow_knight.exe", "game");
   test::Touch(game / "unins000.exe", "uninstaller");
   test::Touch(prefix / "drive_c" / "Tiny" / "tiny.exe", "x");  // smaller: not the game
+  // Bigger, but a runtime the game set up, kept by Windows Installer.
+  test::Touch(
+      prefix / "drive_c" / "ProgramData" / "Package Cache" / "{F4499EE3}" / "vc_runtime.exe",
+      std::string(100000, 'x'));
   const auto found = library::NewInstall(env.config, prefix, before);
   REQUIRE(found);
   CHECK(found->dir.filename() == "HollowKnight");
