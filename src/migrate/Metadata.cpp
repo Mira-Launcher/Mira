@@ -11,7 +11,7 @@ void TurnMetadataOff(config::Config& config) {
   if (section == document.end() || !section->is_object()) return;
   const auto enabled = section->find("enabled");
   if (enabled == section->end() || *enabled != false) return;
-  if (auto set = config.Set("metadata.disabled", true); !set) {
+  if (auto set = config.Set("metadata.fetch", false); !set) {
     log::Warn("could not keep fetching off: {}", set.error().message);
   }
 }

@@ -124,7 +124,7 @@ AddGamesCard::AddGamesCard(QWidget* parent) : QWidget(parent) {
   ShowMenu();
   api::GetConfigAsync(this, [this](ConfigResult config) {
     if (!config.ok) return;
-    library_roots_ = ListSetting(config, "library_roots");
+    library_roots_ = ListSetting(config, "library_folders");
     const QStringList folders = ListSetting(config, "mira_folders");
     mira_folder_ = folders.isEmpty() ? QDir::homePath() + "/Mira" : folders.front();
     mira_folders_.clear();

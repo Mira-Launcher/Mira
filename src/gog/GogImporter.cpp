@@ -29,7 +29,7 @@ std::optional<std::string> GogIdIn(const fs::path& dir) {
 }
 
 // The game directory itself when it holds a goggame-*.info; otherwise the single subdirectory of
-// gog.folder_naming "id"'s <install_root>/<id>/<Title>/ layout, or `dir`.
+// install.folder_naming "id"'s <install_root>/<id>/<Title>/ layout, or `dir`.
 fs::path ResolveGameDir(const fs::path& dir) {
   if (GogIdIn(dir)) return dir;
   std::error_code ec;

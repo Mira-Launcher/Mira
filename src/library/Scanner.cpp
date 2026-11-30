@@ -300,7 +300,7 @@ Scanner::Scanner(config::Config& config, store::GameStore& games, api::EventBus&
 
 ScanSummary Scanner::ScanAll() {
   ScanSummary total;
-  for (const fs::path& root : config_.GetPathArray("library_roots")) {
+  for (const fs::path& root : config::LibraryRoots(config_)) {
     ScanSummary partial = ScanRoot(root);
     total.added += partial.added;
     total.missing += partial.missing;

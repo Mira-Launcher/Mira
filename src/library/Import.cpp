@@ -122,7 +122,7 @@ Result<fs::path> ImportInto(const config::Config& config, const fs::path& droppe
     return Err("invalid_kind", "kind must be \"game\" or \"app\"");
   }
 
-  const std::vector<fs::path> roots = config.GetPathArray("library_roots");
+  const std::vector<fs::path> roots = config::LibraryRoots(config);
   const bool apps = kind == ImportKind::kApp;
   const auto fits = [&](const fs::path& r) { return IsApplicationsRoot(r) == apps; };
   // Dropped into a Mira folder: that folder's own Games or Applications.
@@ -131,8 +131,8 @@ Result<fs::path> ImportInto(const config::Config& config, const fs::path& droppe
   });
   if (root == roots.end()) root = std::ranges::find_if(roots, fits);
   if (root == roots.end()) {
-    return Err("no_library_root", apps ? "No Applications folder in library_roots"
-                                       : "No games folder in library_roots");
+    return Err("no_library_root", apps ? "No Applications folder among the library folders"
+                                       : "No games folder among the library folders");
   }
   if (paths::IsWithin(path, roots)) {
     return Err("already_in_library", std::format("{} is already in the library", path.string()));

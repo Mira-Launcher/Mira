@@ -149,11 +149,13 @@ void Isolate(config::Config& config) {
         "achievements.enabled", "saves.cloud"}) {
     [[maybe_unused]] auto off = config.Set(key, false);
   }
-  [[maybe_unused]] auto no_fetch = config.Set("metadata.disabled", true);
+  [[maybe_unused]] auto no_fetch = config.Set("metadata.fetch", false);
   // Every folder Mira reads or writes, moved next to the settings file.
   const fs::path dir = config.File().parent_path();
   const std::pair<const char*, nlohmann::json> folders[] = {
-      {"library_roots", nlohmann::json::array()},
+      {"other_folders", nlohmann::json::array()},
+      // Each Mira folder's Games and Applications are watched, and the default is in the real home.
+      {"mira_folders", nlohmann::json::array()},
       {"prefix_root", (dir / "prefixes").string()},
       {"emulators.roms_root", (dir / "Roms").string()},
       {"epic.install_root", (dir / "epic").string()},

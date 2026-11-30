@@ -81,7 +81,7 @@ struct GameSummary {
   // Slot ("cover", "hero", ...) -> version, only for slots with an image.
   // Unset when the record didn't say, which means nothing is known either way.
   std::optional<ArtVersions> art;
-  // The library folder (as library_roots spells it) whose folders this game is sorted into by
+  // The library folder (as library_folders spells it) whose folders this game is sorted into by
   // tag; empty when its folder never moves. `folder_tags` are that folder's folder tags, unset
   // while it isn't sorted (docs/api.md, Folders by tag).
   std::string sort_root;
@@ -688,6 +688,13 @@ struct ConfigSchemaEntry {
   std::string keywords;    // extra search terms, space-separated
   std::string shown_in;    // shown inside that setting's row instead of a row of its own
   std::string paired_key;  // the setting whose choices pair with these
+  // The setting this one only matters with: greyed out, or folded away with `fold`, while `key`
+  // doesn't show `value` (unset: while it's off, empty or 0). An empty key depends on nothing.
+  struct DependsOn {
+    std::string key;
+    std::optional<std::string> value;  // as an editor shows it
+    bool fold = false;
+  } depends_on;
 };
 
 struct ConfigSchemaResult {
@@ -700,7 +707,7 @@ struct ConfigResult {
   bool ok = false;
   ApiError error;
   // Every leaf of GET /v1/config's document, flattened to dotted keys
-  // matching Schema entries' own `key` (e.g. "scan.debounce_ms"), each
+  // matching Schema entries' own `key` (e.g. "scan.delay_s"), each
   // stringified for display/editing: a bool as "true"/"false", a number in
   // its natural text form, an array as JSON (mapping::ParseListText). The opaque
   // `frontend` table (docs/backend.md) is excluded because it isn't part of
@@ -749,7 +756,7 @@ struct RunnersResult {
 // resolved through default -> settings.toml -> this game's overrides,
 // tagged with which layer supplied it. Only entries with `overridable: true`
 // (config::Resolver::IsOverridable) make sense to show as editable, since some
-// settings describe the daemon rather than a game (e.g. `library_roots`)
+// settings describe the daemon rather than a game (e.g. `other_folders`)
 // and are excluded there for exactly that reason.
 struct GameConfigEntry {
   std::string key;
@@ -1092,6 +1099,11 @@ struct ArchiveContentsResult {
 // Every field is optional because the file is allowed to be absent, partial
 // or hand-edited: an unset field means "use the built-in default", not
 // zero.
+// Whether Mira keeps an autostart entry, and whether it opens its window when started at login,
+// while FrontendPrefs::start_on_login and login_opens_window are unset.
+inline constexpr bool kStartOnLogin = true;
+inline constexpr bool kLoginOpensWindow = true;
+
 struct FrontendPrefs {
   // The unmaximized size, so un-maximizing after a restart has a size to go back to.
   std::optional<int> window_width;
@@ -1144,8 +1156,9 @@ struct FrontendPrefs {
   std::optional<bool> library_continue_row;
   std::optional<int> library_continue_count;
   std::optional<bool> library_continue_apps;  // apps in the Continue row; off by default
-  std::optional<bool> library_apps_in_all;    // apps under the All tab; on by default
-  std::optional<bool> library_apps;  // apps in the library at all, not only in sources and search
+  // Where the library lists apps: "all" (under All and Apps, the default), "tab" (only under
+  // Apps) or "search" (only on their source's page and in a search).
+  std::optional<std::string> library_apps_shown;
   // What a tile draws over its cover besides the title.
   std::optional<bool> tile_status;
   std::optional<bool> tile_source_mark;  // the source's name on the status line
@@ -1154,8 +1167,8 @@ struct FrontendPrefs {
   std::optional<std::string> big_screen_buttons;
   std::optional<bool> big_screen_large_text;
   std::optional<bool> big_screen_at_start;
-  std::optional<bool> start_on_login;
-  std::optional<bool> login_opens_window;  // started at login, the window shows, not just the tray
+  std::optional<bool> start_on_login;      // kStartOnLogin when unset
+  std::optional<bool> login_opens_window;  // kLoginOpensWindow when unset
   // Closing the main window hides it to the tray (default), or quits Mira when false.
   std::optional<bool> close_to_tray;
   // Big screen navigation sounds and controller vibration, both on by default.

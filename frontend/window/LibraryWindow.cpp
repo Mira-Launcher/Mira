@@ -49,6 +49,7 @@
 #include "../app/Notify.h"
 #include "../app/Tray.h"
 #include "../bigscreen/BigScreenWindow.h"
+#include "../bigscreen/Session.h"
 #include "../client/EventHub.h"
 #include "../client/Events.h"
 #include "../client/api/Artwork.h"
@@ -2422,7 +2423,7 @@ void LibraryWindow::OpenSourcesPage(bool catalog) {
   });
   connect(page, &mira_gui::SourcesPage::SettingsRequested, this, [this](const QString& id) {
     // Local's settings are the library folders; the others open over their page.
-    if (id == "local") return OpenSettings("library_roots");
+    if (id == "local") return OpenSettings("other_folders");
     const mira_gui::SourceInfo* source = mira_gui::FindSourceInfo(id);
     if (source == nullptr) return;
     OpenSource(*source);
@@ -2529,7 +2530,11 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
     return;
   }
   if (type == "config.changed") {
-    if (live) ApplyChangedPrefs(data);
+    if (!live) return;
+    ApplyChangedPrefs(data);
+    // Turned on: the shortcut is added now, not at the next start (turning it off is mirad's).
+    if (std::ranges::contains(mira_gui::events::ParseChangedKeys(data), "steam.mira_shortcut"))
+      mira_gui::bigscreen::UpdateSteamShortcut(this);
     return;
   }
   if (mira_gui::events::HiddenStateEvent state;

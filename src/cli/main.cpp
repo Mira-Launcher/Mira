@@ -712,11 +712,12 @@ int CmdConfirm(int argc, char** argv) {
 
 int CmdRelocate(int argc, char** argv) {
   if (argc < 1) {
-    std::fprintf(stderr,
-                 "usage: mira relocate <id>\n"
-                 "  moves this game's files into Mira's own canonical layout under\n"
-                 "  library_roots/prefix_root (see prefix_naming) -- the escape hatch after a\n"
-                 "  Lutris import, or after changing where prefix_root points.\n");
+    std::fprintf(
+        stderr,
+        "usage: mira relocate <id>\n"
+        "  moves this game's files into Mira's own canonical layout under\n"
+        "  the library folders/prefix_root (see prefix_naming) -- the escape hatch after a\n"
+        "  Lutris import, or after changing where prefix_root points.\n");
     return 2;
   }
   auto client = Connect();

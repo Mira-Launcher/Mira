@@ -487,7 +487,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
     if (const std::string prefix = s.games.KeptDataDir(id); !prefix.empty()) {
       // In a prefixes folder, or kept in the game's own folder on a library disk.
       std::vector<std::filesystem::path> roots = library::PrefixRoots(s.config);
-      std::ranges::move(s.config.GetPathArray("library_roots"), std::back_inserter(roots));
+      std::ranges::move(config::LibraryRoots(s.config), std::back_inserter(roots));
       if (auto deleted = library::DeleteInside(prefix, roots); !deleted)
         return SendError(res, 409, deleted.error());
     }

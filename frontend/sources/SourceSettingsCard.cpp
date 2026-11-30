@@ -93,6 +93,7 @@ void SourceSettingsCard::UpdateButtons() {
   save_->setEnabled(dirty && !saving_);
   if (runner_row_ != nullptr) runner_row_->SetModified(RunnerDirty());
   for (const SettingEditor& editor : settings_) editor.row->SetModified(editor.Changed());
+  ApplyDependencies(settings_, [](SettingRow* row, bool shown) { row->setVisible(shown); });
   // Switching every game to a runner that isn't saved yet would be a surprise.
   if (runner_apply_ != nullptr) runner_apply_->setVisible(runner_can_apply_ && !RunnerDirty());
 }
@@ -248,7 +249,7 @@ void SourceSettingsCard::SelectRunner(const QString& runner_ref) {
 
 void SourceSettingsCard::FillRunners(const RunnersResult& runners, const QString& pick) {
   runner_->clear();
-  runner_->addItem("Default (from Runners settings)", QString());
+  runner_->addItem("Default runner", QString());
   runner_->addItem("Auto (best available)", QString("auto"));
   if (runners.ok) {
     for (const RunnerInfo& info : runners.runners) {

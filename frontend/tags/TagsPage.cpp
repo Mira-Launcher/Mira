@@ -584,10 +584,11 @@ void TagsPage::Refresh() {
       const auto found = result.values.find(key);
       return found != result.values.end() ? found->second : std::string();
     };
-    settings_.roots = mapping::ParseListText(value("library_roots"));
+    settings_.roots = mapping::ParseListText(value("library_folders"));
     settings_.sorted_roots = mapping::ParseListText(value("tags.sorted_roots"));
     settings_.folders = mapping::ParseListText(value("tags.folders"));
     settings_.steam = value("tags.steam") != "false";
+    settings_.steam_new_games = value("tags.steam_new_games") != "false";
     settings_.steam_by_name = value("metadata.steam_by_name") != "false";
     settings_loaded_ = true;
     Sync();
@@ -810,6 +811,12 @@ void TagsPage::SyncSettings() {
         "never added to "
         "a game on their own.",
         [this](bool on) { PatchSetting("tags.steam", "a boolean", on ? "true" : "false"); });
+    add("tags.steam_new_games", "Tag new games (tag source: Steam)",
+        "When a game is added, it gets each of your tags that it has on Steam. Steam tags you "
+        "haven't added yourself are never added, and existing games are not retagged.",
+        [this](bool on) {
+          PatchSetting("tags.steam_new_games", "a boolean", on ? "true" : "false");
+        });
     add("metadata.steam_by_name", "Match other games to Steam by name",
         "Also get Steam tags, reviews and a ProtonDB rating for a game from another source from "
         "the Steam game of its name. This sends the game's name to Steam's public search.",
@@ -828,6 +835,9 @@ void TagsPage::SyncSettings() {
         }));
   }
   set("tags.steam", settings_.steam);
+  set("tags.steam_new_games", settings_.steam_new_games);
+  // Only does anything while Steam's tags are fetched.
+  setting_switches_.at("tags.steam_new_games")->parentWidget()->setEnabled(settings_.steam);
   set("metadata.steam_by_name", settings_.steam_by_name);
   QTimer::singleShot(0, this, &TagsPage::FitLeft);
 }

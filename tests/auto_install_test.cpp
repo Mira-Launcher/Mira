@@ -230,7 +230,7 @@ TEST_CASE("An installer that puts the game in its prefix moves the game there, r
   // Offered for deleting only in a library root.
   const fs::path root = state / "Games";
   fs::create_directories(root);
-  REQUIRE(server.MutableConfig().Set("library_roots", nlohmann::json::array({root.string()})));
+  REQUIRE(server.MutableConfig().Set("other_folders", nlohmann::json::array({root.string()})));
   const fs::path installed = root / "prefix" / "drive_c" / "Program Files" / "Celeste Classic";
   AddWaitingGame(server, root / "setup_celeste_1.4",
                  "mkdir -p '" + installed.string() + "'\nprintf game > '" + installed.string() +

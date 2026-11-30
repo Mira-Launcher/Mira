@@ -340,12 +340,10 @@ WelcomePage::WelcomePage(const SetupContext& context) : context_(context) {
   ShowFolder();
   api::GetConfigAsync(this, [this](ConfigResult result) {
     if (!result.ok) return;
-    const nlohmann::json roots =
-        nlohmann::json::parse(result.values["library_roots"], nullptr, false);
-    if (roots.is_array() && !roots.empty() && roots.front().is_string()) {
-      const QString first = ExpandHome(QString::fromStdString(roots.front().get<std::string>()));
-      folder_ = QFileInfo(first).path();
-    }
+    const nlohmann::json folders =
+        nlohmann::json::parse(result.values["mira_folders"], nullptr, false);
+    if (folders.is_array() && !folders.empty() && folders.front().is_string())
+      folder_ = ExpandHome(QString::fromStdString(folders.front().get<std::string>()));
     ShowFolder();
   });
   api::GetSystemPackagesAsync(this, {}, [this](SystemPackagesResult result) {
@@ -377,21 +375,21 @@ void WelcomePage::ShowFolder() {
 
 void WelcomePage::ChooseFolder(const QString& folder) {
   // A library folder that already holds games stays watched; only empty ones move.
-  QStringList roots = {folder + "/Games", folder + "/Applications"};
+  QStringList others;
   for (const QString& old : {folder_ + "/Games", folder_ + "/Applications"}) {
     const QDir dir(old);
-    if (dir.exists() && !dir.isEmpty() && !roots.contains(old)) roots << old;
+    if (folder_ != folder && dir.exists() && !dir.isEmpty()) others << old;
   }
   const std::vector<ConfigEdit> edits = {
       {"mira_folders", "an array of strings", Json(QStringList{folder}).toStdString()},
-      {"library_roots", "an array of strings", Json(roots).toStdString()},
+      {"other_folders", "an array of strings", Json(others).toStdString()},
       // Empty puts prefixes and store installs in the default Mira folder, which is this one.
       {"prefix_root", "a string", ""},
       {"epic.install_root", "a string", ""},
       {"gog.install_root", "a string", ""},
       {"itch.install_root", "a string", ""},
       {"amazon.install_root", "a string", ""},
-      {"humble.download_root", "a string", (folder + "/Humble Bundle").toStdString()},
+      {"humble.download_root", "a string", ""},
   };
   const QString before = folder_;
   folder_ = folder;
@@ -960,13 +958,15 @@ void AppsPage::Enter() {
   line_->setText(context_.choices->office
                      ? "Its Windows setup starts getting ready when you continue."
                      : "More applications are coming");
-  in_all_->setChecked(context_.prefs->library_apps_in_all.value_or(true));
+  in_all_->setChecked(context_.prefs->library_apps_shown.value_or("all") == "all");
   big_screen_->setChecked(context_.prefs->big_screen_show_apps.value_or(false));
 }
 
 void AppsPage::Leave() {
   FrontendPrefs change;
-  change.library_apps_in_all = in_all_->isChecked();
+  // Only between All and the Apps tab: an earlier "search" stays unless this is turned on.
+  if (in_all_->isChecked() || context_.prefs->library_apps_shown.value_or("all") == "all")
+    change.library_apps_shown = in_all_->isChecked() ? "all" : "tab";
   change.big_screen_show_apps = big_screen_->isChecked();
   SaveSetupPrefs(context_, change);
   if (context_.choices->office) context_.work->PrepareOffice(window());
@@ -1175,7 +1175,7 @@ DonePage::DonePage(const SetupContext& context) : context_(context) {
   QFrame* switches = SetupCard(this);
   QVBoxLayout* switch_rows = SetupColumn(switches, kSetupListMargins);
   login_ = new Switch(switches);
-  login_->setChecked(context.prefs->start_on_login.value_or(true));
+  login_->setChecked(context.prefs->start_on_login.value_or(kStartOnLogin));
   QWidget* login_row = SetupRow(switches, "Start Mira when I log in (in the tray)",
                                 "Opens to the tray, so games are ready when you are", login_);
   switch_rows->addWidget(login_row);
@@ -1354,6 +1354,11 @@ void DonePage::Leave() {
   change.start_on_login = login_->isChecked();
   if (big_screen_ != nullptr) change.big_screen_at_start = big_screen_->isChecked();
   SaveSetupPrefs(context_, change);
+  // Steam's Big Picture can then switch to Mira's big screen.
+  if (BigScreen()) {
+    api::PatchConfigAsync(this, {{"steam.mira_shortcut", "a boolean", "true"}},
+                          [](const PatchConfigResult&) {});
+  }
   bigscreen::ApplyStartOnLogin(login_->isChecked());
 }
 

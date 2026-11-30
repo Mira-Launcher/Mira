@@ -126,7 +126,7 @@ TEST_CASE(
   test::Isolate(config);
   const fs::path library = TempDir("relocate-only-given-lib");
   const fs::path elsewhere = TempDir("relocate-only-given-elsewhere");
-  REQUIRE(config.Set("library_roots", nlohmann::json::array({library.string()})).has_value());
+  REQUIRE(config.Set("other_folders", nlohmann::json::array({library.string()})).has_value());
   REQUIRE(config.Set("prefix_root", TempDir("relocate-only-given-prefixes").string()).has_value());
   fs::create_directories(library / "old" / "Celeste");
   fs::create_directories(elsewhere / "pfx" / "drive_c");
@@ -216,7 +216,7 @@ struct RelocateEnv {
   fs::path outside = env.dir / "lutris-games";
 
   RelocateEnv() {
-    REQUIRE(env.config.Set("library_roots", nlohmann::json::array({library.string()})).has_value());
+    REQUIRE(env.config.Set("other_folders", nlohmann::json::array({library.string()})).has_value());
   }
 
   model::Game LutrisGame(const std::string& id, const std::string& name, const fs::path& install,
@@ -381,7 +381,7 @@ TEST_CASE("PrefixDir puts a game on another disk in that disk's Mira folder") {
   fs::create_directories(drive / "Games" / "Celeste");
   REQUIRE(config.Set("mira_folders", nlohmann::json::array()).has_value());
   REQUIRE(
-      config.Set("library_roots", nlohmann::json::array({(drive / "Games").string()})).has_value());
+      config.Set("other_folders", nlohmann::json::array({(drive / "Games").string()})).has_value());
   game.install_path = (drive / "Games" / "Celeste").string();
   CHECK(library::PrefixDir(config, game) == drive / "Games" / "Celeste" / "prefix");
 }
@@ -394,7 +394,7 @@ TEST_CASE("PrefixDir puts a library folder outside a Mira folder in its disk's p
   const fs::path prefix_root = home / "Mira" / "prefixes";
   REQUIRE(config.Set("prefix_root", prefix_root.string()).has_value());
   REQUIRE(
-      config.Set("library_roots", nlohmann::json::array({(home / "Games").string()})).has_value());
+      config.Set("other_folders", nlohmann::json::array({(home / "Games").string()})).has_value());
   model::Game game;
   game.id = "celeste";
   game.name = "Celeste";
@@ -410,7 +410,7 @@ TEST_CASE("PrefixDir puts a library folder outside a Mira folder in its disk's p
   REQUIRE(
       config.Set("mira_folders", nlohmann::json::array({(drive / "Mira").string()})).has_value());
   REQUIRE(
-      config.Set("library_roots", nlohmann::json::array({(drive / "Games").string()})).has_value());
+      config.Set("other_folders", nlohmann::json::array({(drive / "Games").string()})).has_value());
   game.install_path = (drive / "Games" / "Celeste").string();
   CHECK(library::PrefixDir(config, game) == drive / "Mira" / "prefixes" / "celeste");
 }

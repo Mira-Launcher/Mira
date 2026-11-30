@@ -94,7 +94,7 @@ TEST_CASE("AutoSetup stores a native game as ready and a windows game as setting
   library::Detector::Result native_result;
   native_result.candidates.push_back({"Celeste", model::Platform::Native, 4.5, true});
   const fs::path root = test::TempDir("autosetup-games");
-  REQUIRE(env.config.Set("library_roots", nlohmann::json::array({root.string()})).has_value());
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({root.string()})).has_value());
   model::Game native_game = auto_setup.CreateGame(root / "Celeste", native_result);
   CHECK(model::WaitsFor(native_game, model::SetupStep::Confirm));
   CHECK(native_game.id == "celeste");
@@ -127,7 +127,7 @@ TEST_CASE("Scanner adds new games, skips known ones, and marks missing folders")
   Touch(lib / "Celeste" / "Celeste", "", /*executable=*/true);
 
   test::TestEnv env("scan-state");
-  REQUIRE(env.config.Set("library_roots", nlohmann::json::array({lib.string()})).has_value());
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({lib.string()})).has_value());
   REQUIRE(env.config.Set("prefix_root", (lib / "prefix").string()).has_value());
   library::Scanner scanner(env.config, env.games, env.events);
 
@@ -165,7 +165,7 @@ TEST_CASE(
   Touch(lib / "Celeste" / "Celeste", "", /*executable=*/true);
 
   test::TestEnv env("scan-unreadable-state");
-  REQUIRE(env.config.Set("library_roots", nlohmann::json::array({lib.string()})).has_value());
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({lib.string()})).has_value());
   REQUIRE(env.config.Set("library.remove_missing", true).has_value());
   library::Scanner scanner(env.config, env.games, env.events);
   REQUIRE(scanner.ScanAll().added == 1);
@@ -187,7 +187,7 @@ TEST_CASE("Scanner finds an AppImage loose in a library folder as a game of its 
   Touch(lib / "notes.txt", "not a game");
 
   test::TestEnv env("scan-appimage-state");
-  REQUIRE(env.config.Set("library_roots", nlohmann::json::array({lib.string()})).has_value());
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({lib.string()})).has_value());
   library::Scanner scanner(env.config, env.games, env.events);
 
   CHECK(scanner.ScanAll().added == 1);
@@ -262,7 +262,7 @@ TEST_CASE("A scan never provisions a game nobody has confirmed") {
   Touch(lib / "Celeste" / "Celeste.exe");
 
   test::TestEnv env("scan-no-autosetup-state");
-  REQUIRE(env.config.Set("library_roots", nlohmann::json::array({lib.string()})).has_value());
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({lib.string()})).has_value());
   REQUIRE(env.config.Set("prefix_root", (lib / "prefix").string()).has_value());
   library::Scanner scanner(env.config, env.games, env.events);
 
@@ -280,7 +280,7 @@ TEST_CASE("Scanner leaves alone the folder of an installer whose game now lives 
   const fs::path lib = TempDir("scan-installer-dir-library");
   Touch(lib / "Setup Clustertruck" / "setup_clustertruck.exe");
   test::TestEnv env("scan-installer-dir-state");
-  REQUIRE(env.config.Set("library_roots", nlohmann::json::array({lib.string()})).has_value());
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({lib.string()})).has_value());
   REQUIRE(env.config.Set("auto_setup", false).has_value());
 
   model::Game installed;
@@ -310,7 +310,7 @@ TEST_CASE("Scanner retries provisioning for games left setting_up or failed by a
   Touch(lib / "Celeste" / "Celeste.exe");
 
   test::TestEnv env("scan-retry-state");
-  REQUIRE(env.config.Set("library_roots", nlohmann::json::array({lib.string()})).has_value());
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({lib.string()})).has_value());
   REQUIRE(env.config.Set("auto_setup", false).has_value());
   library::Scanner scanner(env.config, env.games, env.events);
 
@@ -416,7 +416,7 @@ TEST_CASE("a restored game keeps waiting for its installer instead of becoming l
   }
 
   test::TestEnv env("restore-installer-state");
-  REQUIRE(env.config.Set("library_roots", nlohmann::json::array({lib.string()})).has_value());
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({lib.string()})).has_value());
   REQUIRE(env.config.Set("prefix_root", (lib / "prefixes").string()).has_value());
   library::Scanner scanner(env.config, env.games, env.events);
 
@@ -439,7 +439,7 @@ TEST_CASE("a restored windows game with no prefix is not claimed ready") {
   Touch(lib / "Celeste" / "Celeste.exe");
 
   test::TestEnv env("restore-unprovisioned-state");
-  REQUIRE(env.config.Set("library_roots", nlohmann::json::array({lib.string()})).has_value());
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({lib.string()})).has_value());
   REQUIRE(env.config.Set("prefix_root", (lib / "prefixes").string()).has_value());
   REQUIRE(env.config.Set("auto_setup", false).has_value());  // never provisioned
   library::Scanner scanner(env.config, env.games, env.events);

@@ -137,7 +137,7 @@ RelocatePart Move(const fs::path& from, const fs::path& to) {
 std::string SharedFolder(const config::Config& config, const model::Game& game,
                          std::span<const model::Game> library) {
   const std::vector<fs::path> install = {game.install_path};
-  for (const fs::path& root : config.GetPathArray("library_roots")) {
+  for (const fs::path& root : config::LibraryRoots(config)) {
     if (paths::IsWithin(root, install, /*allow_equal=*/true)) return "a library folder";
   }
   for (const model::Game& other : library) {
@@ -223,7 +223,7 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
     // A program the game only runs (an emulator in ~/Applications) stays where it is.
     plan.files = Part("stay", game.install_path, "The program it runs stays where it is");
   } else {
-    const std::vector<fs::path> library_roots = config.GetPathArray("library_roots");
+    const std::vector<fs::path> library_roots = config::LibraryRoots(config);
     fs::path target;
     if (request.install_path) {
       target = *request.install_path;
@@ -236,13 +236,13 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
     }
     if (target.empty()) {
       return Err("no_library_roots", "there's no library folder to move it into",
-                 "Add a library folder.", Fix::Setting("library_roots"));
+                 "Add a library folder.", Fix::Setting("other_folders"));
     }
     if (!paths::IsWithin(target, library_roots)) {
       return Err("path_outside_root",
                  std::format("\"{}\" is not inside a configured library root", target.string()),
                  "Pick a folder inside one of the library folders, or add it as one.",
-                 Fix::Setting("library_roots"));
+                 Fix::Setting("other_folders"));
     }
     if (fs::path(game.install_path) == target) {
       plan.files = Part("in_place", game.install_path, "Already in Mira's folders");

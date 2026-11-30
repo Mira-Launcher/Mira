@@ -75,7 +75,7 @@ TEST_CASE("A game's folder follows its tags in a library folder sorted by tag") 
   const fs::path games_root = TempDir("folder-tags-follow-games");
   const fs::path apps_root = TempDir("folder-tags-follow-apps");
   config::Config& config = server.MutableConfig();
-  REQUIRE(config.Set("library_roots", json::array({games_root.string(), apps_root.string()}))
+  REQUIRE(config.Set("other_folders", json::array({games_root.string(), apps_root.string()}))
               .has_value());
   REQUIRE(config.Patch(Sorting(games_root, {"RPG", "Strategy"})).has_value());
   AddGame(server.games(), "quest", games_root / "Quest");
@@ -123,7 +123,7 @@ TEST_CASE("Sorting by tag: batch folder_tag, a taken target, and moving the whol
   LiveServer server(TempDir("folder-tags-batch-state"));
   const fs::path root = TempDir("folder-tags-batch-games");
   config::Config& config = server.MutableConfig();
-  REQUIRE(config.Set("library_roots", json::array({root.string()})).has_value());
+  REQUIRE(config.Set("other_folders", json::array({root.string()})).has_value());
   REQUIRE(config.Patch(Sorting(root, {"RPG", "Strategy"})).has_value());
   AddGame(server.games(), "alpha", root / "alpha", {"Strategy"});
   AddGame(server.games(), "beta", root / "beta");
@@ -171,7 +171,7 @@ TEST_CASE("A running game is sorted once it exits") {
   LiveServer server(TempDir("folder-tags-running-state"));
   const fs::path root = TempDir("folder-tags-running-games");
   config::Config& config = server.MutableConfig();
-  REQUIRE(config.Set("library_roots", json::array({root.string()})).has_value());
+  REQUIRE(config.Set("other_folders", json::array({root.string()})).has_value());
   REQUIRE(config.Patch(Sorting(root, {"RPG"})).has_value());
   AddGame(server.games(), "quest", root / "Quest");
   // Runs until the test lets it end.
@@ -196,7 +196,7 @@ TEST_CASE("A running game is sorted once it exits") {
 TEST_CASE("A scan finds games in sorting folders, tags them by place, and leaves empty ones") {
   test::TestEnv env("folder-tags-scan-state");
   const fs::path root = TempDir("folder-tags-scan-games");
-  REQUIRE(env.config.Set("library_roots", json::array({root.string()})).has_value());
+  REQUIRE(env.config.Set("other_folders", json::array({root.string()})).has_value());
   REQUIRE(env.config.Patch(Sorting(root, {"RPG", "Strategy"})).has_value());
   for (const fs::path& game : {root / "RPG" / "Alpha", root / ".hidden" / "RPG" / "Beta",
                                root / ".hidden" / "Gamma", root / "Other" / "Delta"}) {
@@ -229,7 +229,7 @@ TEST_CASE("A scan finds games in sorting folders, tags them by place, and leaves
 TEST_CASE("A scan follows folders moved by hand and prunes what they left") {
   test::TestEnv env("folder-tags-moved-state");
   const fs::path root = TempDir("folder-tags-moved-games");
-  REQUIRE(env.config.Set("library_roots", json::array({root.string()})).has_value());
+  REQUIRE(env.config.Set("other_folders", json::array({root.string()})).has_value());
   REQUIRE(env.config.Patch(Sorting(root, {"RPG"})).has_value());
   for (const fs::path& game :
        {root / "RPG" / "Alpha", root / ".hidden" / "RPG" / "Beta", root / ".hidden" / "Gamma"}) {
@@ -298,7 +298,7 @@ TEST_CASE("A scan follows folders moved by hand and prunes what they left") {
 TEST_CASE("Pruning removes a sorting folder only when it holds no game and nothing but leftovers") {
   test::TestEnv env("folder-tags-prune-state");
   const fs::path root = TempDir("folder-tags-prune-games");
-  REQUIRE(env.config.Set("library_roots", json::array({root.string()})).has_value());
+  REQUIRE(env.config.Set("other_folders", json::array({root.string()})).has_value());
   REQUIRE(env.config.Patch(Sorting(root, {"RPG", "Strategy"})).has_value());
   Touch(root / ".hidden" / "RPG" / ".directory");
   Touch(root / "Strategy" / "notes.txt");
@@ -317,9 +317,9 @@ TEST_CASE("Pruning removes a sorting folder only when it holds no game and nothi
 TEST_CASE("The watcher finds games dropped into a sorting folder and follows ones moved there") {
   test::TestEnv env("folder-tags-watch-state");
   const fs::path root = TempDir("folder-tags-watch-games");
-  REQUIRE(env.config.Set("library_roots", json::array({root.string()})).has_value());
+  REQUIRE(env.config.Set("other_folders", json::array({root.string()})).has_value());
   REQUIRE(env.config.Patch(Sorting(root, {"RPG", "Strategy"})).has_value());
-  REQUIRE(env.config.Set("scan.debounce_ms", 100).has_value());
+  REQUIRE(env.config.Set("scan.delay_s", 0.1).has_value());
   Touch(root / "Alpha" / "run.sh", "#!/bin/sh\n", /*executable=*/true);
   Touch(root / "RPG" / ".directory");
   library::Scanner(env.config, env.games, env.events).ScanAll();
@@ -357,7 +357,7 @@ TEST_CASE("A folder linked into a library folder by hand is a game, scan after s
   test::TestEnv env("folder-tags-own-link-state");
   const fs::path root = TempDir("folder-tags-own-link-games");
   const fs::path elsewhere = TempDir("folder-tags-own-link-elsewhere");
-  REQUIRE(env.config.Set("library_roots", json::array({root.string()})).has_value());
+  REQUIRE(env.config.Set("other_folders", json::array({root.string()})).has_value());
   REQUIRE(env.config.Patch(Sorting(root, {"RPG"})).has_value());
   REQUIRE(env.config.Set("library.remove_missing", true).has_value());
   Touch(elsewhere / "Witcher" / "run.sh", "#!/bin/sh\n", /*executable=*/true);
@@ -375,7 +375,7 @@ TEST_CASE("A game moved by hand into another library folder keeps its history") 
   test::TestEnv env("folder-tags-cross-root-state");
   const fs::path games_root = TempDir("folder-tags-cross-root-games");
   const fs::path apps_root = TempDir("folder-tags-cross-root-apps");
-  REQUIRE(env.config.Set("library_roots", json::array({games_root.string(), apps_root.string()}))
+  REQUIRE(env.config.Set("other_folders", json::array({games_root.string(), apps_root.string()}))
               .has_value());
   // Removing missing games must not take it before the other folder's scan finds it.
   REQUIRE(env.config.Set("library.remove_missing", true).has_value());
@@ -399,7 +399,7 @@ TEST_CASE("A game moved outside Mira is pointed at its new folder, and a store g
   const fs::path games_root = TempDir("repoint-games");
   const fs::path elsewhere = TempDir("repoint-elsewhere");
   config::Config& config = server.MutableConfig();
-  REQUIRE(config.Set("library_roots", json::array({games_root.string()})).has_value());
+  REQUIRE(config.Set("other_folders", json::array({games_root.string()})).has_value());
   REQUIRE(config.Patch(Sorting(games_root, {"RPG"})).has_value());
   AddGame(server.games(), "quest", games_root / "RPG" / "Quest", {"RPG"});
   REQUIRE(server.games()
@@ -485,7 +485,7 @@ TEST_CASE("A game's art is fetched again when what it's found by changes, and on
 TEST_CASE("A hand edit of the sorting settings sorts the library as a request would") {
   LiveServer server(TempDir("folder-tags-hand-edit-state"));
   const fs::path root = TempDir("folder-tags-hand-edit-games");
-  REQUIRE(server.MutableConfig().Set("library_roots", json::array({root.string()})).has_value());
+  REQUIRE(server.MutableConfig().Set("other_folders", json::array({root.string()})).has_value());
   AddGame(server.games(), "quest", root / "Quest", {"RPG"});
 
   // Another writer of settings.toml, as an editor would be; mirad's watcher then reloads.
@@ -499,7 +499,7 @@ TEST_CASE("A hand edit of the sorting settings sorts the library as a request wo
 TEST_CASE("An unclear move is listed and settled through the API, as the game or as a new one") {
   LiveServer server(TempDir("folder-tags-unclear-state"));
   const fs::path root = TempDir("folder-tags-unclear-games");
-  REQUIRE(server.MutableConfig().Set("library_roots", json::array({root.string()})).has_value());
+  REQUIRE(server.MutableConfig().Set("other_folders", json::array({root.string()})).has_value());
   for (const char* id : {"first", "second"}) AddGame(server.games(), id, root / id);
   httplib::Client client = server.Client();
   fs::remove_all(root / "first");
@@ -552,7 +552,7 @@ TEST_CASE("A folder settled as a new game is set up like one a scan adds") {
   // The games it could have been came from another library folder, so no scan of this one follows.
   const fs::path other_root = TempDir("folder-tags-settle-new-other");
   REQUIRE(server.MutableConfig()
-              .Set("library_roots", json::array({root.string(), other_root.string()}))
+              .Set("other_folders", json::array({root.string(), other_root.string()}))
               .has_value());
   for (const char* id : {"first", "second"}) {
     AddGame(server.games(), id, other_root / id);
@@ -582,7 +582,7 @@ TEST_CASE("A folder settled as a new game is set up like one a scan adds") {
 TEST_CASE("A game already marked missing isn't taken for a new folder of another name") {
   test::TestEnv env("folder-tags-missing-match-state");
   const fs::path root = TempDir("folder-tags-missing-match-games");
-  REQUIRE(env.config.Set("library_roots", json::array({root.string()})).has_value());
+  REQUIRE(env.config.Set("other_folders", json::array({root.string()})).has_value());
   Touch(root / "Old" / "run.sh", "#!/bin/sh\n", /*executable=*/true);
   library::Scanner scanner(env.config, env.games, env.events);
   scanner.ScanAll();
@@ -607,7 +607,7 @@ TEST_CASE("A game installed in its prefix is sorted by a link the scanner never 
   const fs::path root = TempDir("folder-tags-link-games");
   const fs::path prefixes = TempDir("folder-tags-link-prefixes");
   config::Config& config = server.MutableConfig();
-  REQUIRE(config.Set("library_roots", json::array({root.string()})).has_value());
+  REQUIRE(config.Set("other_folders", json::array({root.string()})).has_value());
   REQUIRE(config.Set("prefix_root", prefixes.string()).has_value());
   const fs::path install = prefixes / "quest" / "drive_c" / "Games" / "Quest";
   model::Game quest = AddGame(server.games(), "quest", install);
@@ -683,7 +683,7 @@ TEST_CASE("A game's own link left pointing at its old folder is replaced") {
   test::TestEnv env("folder-tags-stale-link-state");
   const fs::path root = TempDir("folder-tags-stale-link-games");
   const fs::path prefixes = TempDir("folder-tags-stale-link-prefixes");
-  REQUIRE(env.config.Set("library_roots", json::array({root.string()})).has_value());
+  REQUIRE(env.config.Set("other_folders", json::array({root.string()})).has_value());
   REQUIRE(env.config.Set("prefix_root", prefixes.string()).has_value());
   REQUIRE(env.config.Patch(Sorting(root, {"RPG"})).has_value());
   const fs::path before = prefixes / "quest" / "drive_c" / "Games" / "Quest";
@@ -711,7 +711,7 @@ TEST_CASE("A game's own link left pointing at its old folder is replaced") {
 TEST_CASE("Records say how their game is sorted") {
   LiveServer server(TempDir("folder-tags-records-state"));
   const fs::path root = TempDir("folder-tags-records-games");
-  REQUIRE(server.MutableConfig().Set("library_roots", json::array({root.string()})).has_value());
+  REQUIRE(server.MutableConfig().Set("other_folders", json::array({root.string()})).has_value());
   AddGame(server.games(), "quest", root / "Quest", {"RPG"});
   AddGame(server.games(), "plain", root / "Plain", {"Indie"});
   AddGame(server.games(), "store", root / "Store", {"RPG"}, "steam");
@@ -756,7 +756,7 @@ TEST_CASE("Games in a library folder taken out are missing, and found again wher
     json list = json::array();
     for (const fs::path& root : roots) list.push_back(root.string());
     const auto res =
-        client.Patch("/v1/config", json{{"library_roots", list}}.dump(), "application/json");
+        client.Patch("/v1/config", json{{"other_folders", list}}.dump(), "application/json");
     REQUIRE(res != nullptr);
     REQUIRE(res->status == 200);
   };
@@ -803,7 +803,7 @@ TEST_CASE("A game on a disk with no Mira folder keeps its prefix in its own fold
   const fs::path& drive = *other_disk;
   httplib::Client client = server.Client();
   const auto set =
-      client.Patch("/v1/config", json{{"library_roots", {(drive / "Games").string()}}}.dump(),
+      client.Patch("/v1/config", json{{"other_folders", {(drive / "Games").string()}}}.dump(),
                    "application/json");
   REQUIRE(set != nullptr);
   REQUIRE(set->status == 200);

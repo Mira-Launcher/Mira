@@ -475,8 +475,9 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     if (!s.config.GetBool("steam.mira_shortcut")) return SendJson(res, {{"status", "disabled"}});
     const auto root = steam::FindSteamRoot(s.config);
     if (!root) return SendError(res, 404, "steam_not_found", "Steam isn't installed");
-    const auto change = steam::EnsureShortcut(*root, "Mira", body.value("exe", std::string()),
-                                              body.value("launch_options", std::string()));
+    const auto change =
+        steam::EnsureShortcut(*root, steam::kMiraShortcut, body.value("exe", std::string()),
+                              body.value("launch_options", std::string()));
     if (!change) return SendError(res, 500, change.error());
     SendJson(res, {{"status", "ok"},
                    {"added", change->added},
@@ -907,7 +908,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
         !b["titles"].is_array()) {
       return SendError(res, 400, "invalid_body", std::format("expected {}", kShape));
     }
-    if (s.config.GetBool("metadata.disabled")) return SendJson(res, {{"queued", 0}});
+    if (!s.config.GetBool("metadata.fetch")) return SendJson(res, {{"queued", 0}});
 
     std::vector<model::Game> titles;
     for (const json& entry : b["titles"]) {

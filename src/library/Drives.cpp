@@ -140,7 +140,6 @@ void SetUpDrives(config::Config& config, store::GameStore& games) {
   nlohmann::json seen = nlohmann::json::parse(games.Secret(kSetUpKey), nullptr, false);
   if (!seen.is_array()) seen = nlohmann::json::array();
   std::vector<fs::path> folders = config.GetPathArray("mira_folders");
-  std::vector<fs::path> roots = config.GetPathArray("library_roots");
   bool changed = false;
   for (const Drive& drive : GameDrives()) {
     if (std::ranges::contains(seen, nlohmann::json(drive.id))) continue;
@@ -161,8 +160,6 @@ void SetUpDrives(config::Config& config, store::GameStore& games) {
     seen.push_back(drive.id);
     log::Info("set up {} for games", folder.string());
     folders.push_back(folder);
-    roots.push_back(folder / "Games");
-    roots.push_back(folder / "Applications");
     changed = true;
   }
   if (auto saved = games.SetSecret(kSetUpKey, seen.dump()); !saved)
@@ -173,9 +170,7 @@ void SetUpDrives(config::Config& config, store::GameStore& games) {
     for (const fs::path& path : list) out.push_back(path.string());
     return out;
   };
-  if (auto saved =
-          config.Patch({{"mira_folders", strings(folders)}, {"library_roots", strings(roots)}});
-      !saved)
+  if (auto saved = config.Patch({{"mira_folders", strings(folders)}}); !saved)
     log::Warn("couldn't add the new drives' Mira folders: {}", saved.error().message);
 }
 

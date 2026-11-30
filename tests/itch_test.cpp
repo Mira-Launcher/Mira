@@ -8,6 +8,7 @@
 #include "config/Config.h"
 #include "itch/Butlerd.h"
 #include "itch/ItchImporter.h"
+#include "itch/ItchInstaller.h"
 #include "support/TestEnv.h"
 
 using namespace mira;
@@ -53,6 +54,8 @@ srv.settimeout(5)  # a client that never connects fails the test instead of hang
 conn, _ = srv.accept()
 buf = b""
 f = conn.makefile("rwb")
+locations = {}
+queued = {}
 while True:
     line = f.readline()
     if not line:
@@ -89,6 +92,34 @@ while True:
         with open(os.path.join(shared, "itch-caves.json")) as caves:
             f.write((json.dumps({"jsonrpc": "2.0", "id": rid,
                                  "result": {"items": json.load(caves)}}) + "\n").encode())
+    elif method == "Install.Locations.Add":
+        # butler saves a location over the one with the same id.
+        locations[req["params"]["id"]] = req["params"]["path"]
+        f.write((json.dumps({"jsonrpc": "2.0", "id": rid, "result": {}}) + "\n").encode())
+    elif method == "Install.Queue":
+        game = req["params"]["game"]
+        queued["install-%d" % game["id"]] = (locations[req["params"]["installLocationId"]], game)
+        f.write((json.dumps({"jsonrpc": "2.0", "id": rid, "result": {
+            "id": "install-%d" % game["id"], "stagingFolder": "/nonexistent/staging"}}) + "\n").encode())
+    elif method == "Install.Perform":
+        # Like butler: the game's folder is named by its URL's slug, else "game-<id>", inside
+        # the location; the install becomes a cave.
+        location, game = queued.pop(req["params"]["id"])
+        folder = os.path.join(location, "game-%d" % game["id"])
+        os.makedirs(folder, exist_ok=True)
+        exe = os.path.join(folder, "Game.x86_64")
+        open(exe, "w").close()
+        os.chmod(exe, 0o755)
+        shared = os.path.dirname(os.path.dirname(sys.argv[0]))
+        with open(os.path.join(shared, "itch-caves.json")) as caves:
+            items = json.load(caves)
+        items.append({"id": "cave-%d" % game["id"],
+                      "game": {"id": game["id"], "title": "Game %d" % game["id"]},
+                      "installInfo": {"installFolder": folder},
+                      "upload": {"platforms": {"linux": "all"}}})
+        with open(os.path.join(shared, "itch-caves.json"), "w") as caves:
+            json.dump(items, caves)
+        f.write((json.dumps({"jsonrpc": "2.0", "id": rid, "result": {}}) + "\n").encode())
     else:
         f.write((json.dumps({"jsonrpc": "2.0", "id": rid, "result": {}}) + "\n").encode())
     f.flush()
@@ -207,4 +238,23 @@ TEST_CASE("An itch.io import tracks installed games, finds what to run, and keep
   REQUIRE(second);
   CHECK(second->updated == 2);
   CHECK(fixture.games.Find("itch-202")->exe_path == "bin/Launcher.exe");
+}
+
+TEST_CASE("An itch.io install goes into the store folder, or a folder named by its ID") {
+  Fixture fixture("itch-install");
+  fixture.UseFakeButler();
+  test::Touch(fixture.dir.parent_path() / "itch-caves.json", "[]");
+  REQUIRE(itch::Login(fixture.config, "good-key"));
+  const fs::path root = fixture.config.GetPath("itch.install_root");
+
+  REQUIRE(itch::InstallTitle(fixture.config, fixture.games, fixture.events, "55"));
+  const auto by_title = fixture.games.Find("itch-55");
+  REQUIRE(by_title);
+  CHECK(fs::path(by_title->install_path).parent_path() == root);
+
+  REQUIRE(fixture.config.Set("install.folder_naming", "id"));
+  REQUIRE(itch::InstallTitle(fixture.config, fixture.games, fixture.events, "56"));
+  const auto by_id = fixture.games.Find("itch-56");
+  REQUIRE(by_id);
+  CHECK(fs::path(by_id->install_path).parent_path() == root / "56");
 }

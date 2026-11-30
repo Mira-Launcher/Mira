@@ -12,12 +12,10 @@ Result<void> InstallTitle(config::Config& config, store::GameStore& games, api::
 
   // gogdl creates <root>/<Title>/ itself. An update reuses wherever the
   // game already is, so an old <id>/<Title>/ install isn't duplicated.
-  std::filesystem::path root = config.GetPath("gog.install_root");
-  if (const std::filesystem::path existing = FindGameDir(config, id); !existing.empty()) {
+  std::filesystem::path root =
+      config::InstallParent(config, config.GetPath("gog.install_root"), id);
+  if (const std::filesystem::path existing = FindGameDir(config, id); !existing.empty())
     root = existing.parent_path();
-  } else if (config.GetString("gog.folder_naming") == "id") {
-    root /= id;
-  }
   library::StoreProgress progress(events, "gog", id);
   const char* dlcs = config.GetBool("gog.install_dlc") ? "--with-dlcs" : "--skip-dlcs";
   if (auto output =

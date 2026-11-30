@@ -154,7 +154,7 @@ fs::path NormalRoot(const std::string& root) {
 SortRules::SortRules(const config::Config& config)
     : folders(config.GetStringArray("tags.folders")),
       prefix_root(Normal(config.GetPath("prefix_root"))) {
-  for (const std::string& root : config.GetStringArray("library_roots")) {
+  for (const std::string& root : config::LibraryRootTexts(config)) {
     roots.push_back(NormalRoot(root));
     roots_as_written.push_back(root);
   }

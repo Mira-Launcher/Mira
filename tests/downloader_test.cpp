@@ -177,6 +177,7 @@ TEST_CASE("Installed builds map to their download source") {
         "wine_staging_tkg");
   CHECK(family("wine", "wine-11.18-staging-amd64", "wine-11.18-staging-amd64") == "wine_staging");
   CHECK(family("wine", "wine-11.18-amd64", "wine-11.18-amd64") == "wine_vanilla");
+  CHECK(family("wine", "wine-proton-11.0-3-amd64", "wine-proton-11.0-3-amd64") != "wine_vanilla");
   CHECK(family("wine", "lutris-GE-Proton8-26-x86_64", "lutris-GE-Proton8-26-x86_64") == "wine_ge");
   CHECK(family("proton", "cachyos-11.0-20260703-slr", "Proton-CachyOS Latest") == "proton_cachyos");
   CHECK(family("wine", "system", "usr").empty());

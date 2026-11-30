@@ -291,13 +291,14 @@ void SettingsPanel::BuildInterfacePage() {
             "font text size points larger smaller", &FrontendPrefs::text_size, text_sizes, 0);
 
   Card* general = page->AddCard("General");
-  AddToggle(general, "Start Mira when you log in",
-            "Starts Mira when you log in, in big screen if that's set to open at start.",
-            "autostart login boot startup", &FrontendPrefs::start_on_login, false);
-  AddToggle(general, "Open the window when Mira starts at login",
-            "Off, Mira starts in the tray and its window opens from there.",
-            "autostart login boot startup window tray minimized",
-            &FrontendPrefs::login_opens_window, false);
+  start_on_login_ =
+      AddToggle(general, "Start Mira when you log in",
+                "Starts Mira when you log in, in big screen if that's set to open at start.",
+                "autostart login boot startup", &FrontendPrefs::start_on_login, kStartOnLogin);
+  login_window_ = AddToggle(general, "Open the window when Mira starts at login",
+                            "Off, Mira starts in the tray and its window opens from there.",
+                            "autostart login boot startup window tray minimized",
+                            &FrontendPrefs::login_opens_window, kLoginOpensWindow);
   AddToggle(general, "Keep Mira in the tray when its window closes",
             "Off, closing the window quits Mira, as Quit in the menu does.",
             "tray close quit exit minimize dock background", &FrontendPrefs::close_to_tray, true);
@@ -340,15 +341,18 @@ void SettingsPanel::BuildInterfacePage() {
                 .revert = [this] { continue_count_->setValue(continue_count_saved_); },
                 .reset = [this] { continue_count_->setValue(3); },
                 .mark_saved = [this] { continue_count_saved_ = continue_count_->value(); }});
-  AddToggle(library, "Apps in library",
-            "Show apps in the library. Off, they're only on their source's page and in a search.",
-            "library apps hide search sources", &FrontendPrefs::library_apps, true);
-  AddToggle(library, "Apps under All", "List apps under the All tab too, not only under Apps",
-            "library apps all tab filter", &FrontendPrefs::library_apps_in_all, true);
-  AddToggle(library, "Apps in Continue playing",
-            "Show recently used apps in the Continue playing row, not only games.",
-            "library cards recently played recent apps", &FrontendPrefs::library_continue_apps,
-            false);
+  AddChoice(library, "Apps in the library",
+            "Where the library lists apps. Wherever they're listed, their source's page and a "
+            "search always show them.",
+            "library apps hide search sources all tab filter", &FrontendPrefs::library_apps_shown,
+            std::vector<std::pair<std::string, QString>>{{"all", "Under All and Apps"},
+                                                         {"tab", "Only under Apps"},
+                                                         {"search", "Only in sources and search"}},
+            std::string("all"));
+  continue_apps_ = AddToggle(library, "Apps in Continue playing",
+                             "Show recently used apps in the Continue playing row, not only games.",
+                             "library cards recently played recent apps",
+                             &FrontendPrefs::library_continue_apps, false);
   tile_status_ = AddToggle(library, "Status on tiles",
                            "Show Setting up, Missing, Playing and the like on a tile.",
                            "tile badge", &FrontendPrefs::tile_status, true);
@@ -483,9 +487,24 @@ void SettingsPanel::UpdatePreviews() {
                                panel_radius_.current.value_or(panel_radius_.theme_default),
                                control_radius_.current.value_or(control_radius_.theme_default)});
   }
+  // Rows that only matter with another one on: greyed out, or a feature's rows folded away.
   if (continue_count_row_ != nullptr && continue_row_ != nullptr) {
     continue_count_row_->setEnabled(continue_row_->isChecked());
+    continue_apps_->parentWidget()->setEnabled(continue_row_->isChecked());
   }
+  if (login_window_ != nullptr)
+    login_window_->parentWidget()->setEnabled(start_on_login_->isChecked());
+  if (trailers_ != nullptr) {
+    for (QWidget* row : trailer_rows_) ShowRow(row, trailers_->isChecked());
+    trailer_volume_->parentWidget()->setEnabled(trailer_sound_->isChecked());
+  }
+}
+
+void SettingsPanel::ShowRow(QWidget* row, bool shown) {
+  const QVariant before = row->property("dependency_met");
+  if (before.isValid() && before.toBool() == shown) return;
+  row->setProperty("dependency_met", shown);
+  nav_->SetRowGateVisible(row, shown);
 }
 
 QString SettingsPanel::SelectedTheme() const {
@@ -607,22 +626,30 @@ void SettingsPanel::BuildBigScreenPage() {
             bigscreen::kRumble, std::string("light"));
 
   Card* trailers = page->AddCard("Trailers");
-  AddToggle(trailers, "Trailers", "A trailer plays behind the game you rest on",
-            "big screen trailer video", &FrontendPrefs::big_screen_trailers, true);
-  AddSeconds(trailers, "Start after", "How long to rest on a game before its trailer starts",
-             "big screen trailer delay wait", &FrontendPrefs::big_screen_trailer_delay_ms, 3000,
-             10);
-  AddSeconds(trailers, "Skip the opening",
-             "Starts trailers this far in, past rating cards and logos. Trailers under 20 seconds "
-             "always start at the beginning.",
-             "big screen trailer skip intro rating", &FrontendPrefs::big_screen_trailer_skip_ms,
-             3000, 15);
-  AddToggle(trailers, "HD trailers only",
-            "Skips trailers below 720p instead of showing them blurry.",
-            "big screen trailer quality low resolution", &FrontendPrefs::big_screen_trailer_hd_only,
-            false);
-  AddToggle(trailers, "Trailer sound", "Plays a trailer's sound, not only its picture",
-            "big screen trailer audio sound mute", &FrontendPrefs::big_screen_trailer_sound, false);
+  trailers_ = AddToggle(trailers, "Trailers", "A trailer plays behind the game you rest on",
+                        "big screen trailer video", &FrontendPrefs::big_screen_trailers, true);
+  trailer_rows_.push_back(AddSeconds(trailers, "Start after",
+                                     "How long to rest on a game before its trailer starts",
+                                     "big screen trailer delay wait",
+                                     &FrontendPrefs::big_screen_trailer_delay_ms, 3000, 10)
+                              ->parentWidget());
+  trailer_rows_.push_back(
+      AddSeconds(
+          trailers, "Skip the opening",
+          "Starts trailers this far in, past rating cards and logos. Trailers under 20 seconds "
+          "always start at the beginning.",
+          "big screen trailer skip intro rating", &FrontendPrefs::big_screen_trailer_skip_ms, 3000,
+          15)
+          ->parentWidget());
+  trailer_rows_.push_back(AddToggle(trailers, "HD trailers only",
+                                    "Skips trailers below 720p instead of showing them blurry.",
+                                    "big screen trailer quality low resolution",
+                                    &FrontendPrefs::big_screen_trailer_hd_only, false)
+                              ->parentWidget());
+  trailer_sound_ = AddToggle(
+      trailers, "Trailer sound", "Plays a trailer's sound, not only its picture",
+      "big screen trailer audio sound mute", &FrontendPrefs::big_screen_trailer_sound, false);
+  trailer_rows_.push_back(trailer_sound_->parentWidget());
   auto* volume_row =
       new SettingRow("Trailer volume", "How loud a trailer plays when its sound is on");
   trailer_volume_ = new QSpinBox(volume_row);
@@ -633,6 +660,7 @@ void SettingsPanel::BuildBigScreenPage() {
   trailer_volume_->setFixedWidth(kNumberWidth);
   volume_row->AddControl(trailer_volume_);
   trailers->AddRow(volume_row);
+  trailer_rows_.push_back(volume_row);
   nav_->RegisterRow(volume_row, "big screen trailer volume loud");
   connect(trailer_volume_, &QSpinBox::valueChanged, this, &SettingsPanel::Refresh);
   AddPrefField({.row = volume_row,

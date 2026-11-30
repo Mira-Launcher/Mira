@@ -1079,7 +1079,7 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
       }
     }
     std::optional<std::filesystem::path> target;
-    const std::vector<std::filesystem::path> roots = s.config.GetPathArray("library_roots");
+    const std::vector<std::filesystem::path> roots = config::LibraryRoots(s.config);
     if (!body.contains("target")) {
       // A disc or a mounted image is full or read-only: the first root unless one is picked.
       if (!roots.empty() && !paths::IsWithin(game->install_path, roots, /*allow_equal=*/true))
@@ -1090,7 +1090,7 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
               ? std::ranges::find(roots, paths::Expand(body["target"].get<std::string>()))
               : roots.end();
       if (it == roots.end())
-        return SendError(res, 400, "invalid_body", "target must be one of library_roots");
+        return SendError(res, 400, "invalid_body", "target must be one of the library folders");
       target = *it;
     }
     const bool installable = model::WaitsFor(*game, model::SetupStep::Install) ||

@@ -29,7 +29,7 @@ void CreateMissingRoots(const config::Config& config);
 //
 // One inotify watch per root and per sorting folder in it (.hidden, a folder
 // tag's folder), non-recursive. A new directory is debounced
-// (rescanned once its size is unchanged for `scan.debounce_ms`) rather than
+// (rescanned once its size is unchanged for `scan.delay_s`) rather than
 // scanned mid-copy. epoll_wait blocks with no timeout except while a
 // directory is being watched for size stability.
 //
@@ -42,13 +42,13 @@ class Watcher {
   Watcher(const Watcher&) = delete;
   Watcher& operator=(const Watcher&) = delete;
 
-  // Watches library_roots as they are when Run() starts; ReloadRoots()
+  // Watches the library folders as they are when Run() starts; ReloadRoots()
   // re-reads them. Both Stop() and ReloadRoots() are safe from any thread.
   void Run();
   void Stop();
   void ReloadRoots();
-  // How many times Run() has put watches on library_roots: 1 once it first is, one more after each
-  // ReloadRoots(). A change made after it rises is seen.
+  // How many times Run() has put watches on the library folders: 1 once it first is, one more after
+  // each ReloadRoots(). A change made after it rises is seen.
   int RootsWatched() const { return roots_watched_; }
 
   // Fetch through `queue` instead of a queue of its own, so one set of workers and one dedupe serve
@@ -102,9 +102,8 @@ class Watcher {
   bool ArchiveIsFree(const std::filesystem::path& archive, Pending& entry, std::int64_t now);
   void PrepareScanner(Scanner& scanner);
   void RearmTimer();
-  // Drops every root watch and adds library_roots, each added emulator's games folder and each
-  // Mira folder afresh.
-  // Run()'s thread only.
+  // Drops every root watch and adds the library folders, each added emulator's games folder and
+  // each Mira folder afresh. Run()'s thread only.
   void WatchRoots();
   // Watches `dir` for changes in `root`, and the sorting folders inside it (FolderTags.h).
   void WatchFolder(const std::filesystem::path& root, const std::filesystem::path& dir);

@@ -319,8 +319,7 @@ Result<model::Game> RunInstaller(config::Config& config, const model::Game& game
   const Detector detector(SettingsFromConfig(config));
   // An installer in a game's own folder may install beside itself; one loose in Downloads or on a
   // disc never does, and that folder's other programs aren't the game.
-  const bool own_folder =
-      paths::IsWithin(game.install_path, config.GetPathArray("library_roots"), false);
+  const bool own_folder = paths::IsWithin(game.install_path, config::LibraryRoots(config), false);
   const ExeTimes existed = own_folder ? Executables(detector, game.install_path) : ExeTimes{};
   const std::set<fs::path> before = ProgramFolders(config, provisioned.data_dir);
   const std::uintmax_t baseline_bytes = TreeBytes(game.install_path);
@@ -709,7 +708,7 @@ Result<InstallerInfo> DescribeInstaller(const config::Config& config, const mode
   info.format = DetectInstallerFormat(info.path);
   info.silent = info.format != InstallerFormat::kUnknown;
   info.silent_args = SilentArgsFor(config, info.format);
-  const std::vector<fs::path> roots = config.GetPathArray("library_roots");
+  const std::vector<fs::path> roots = config::LibraryRoots(config);
   if (!paths::IsWithin(game.install_path, roots, /*allow_equal=*/true)) {
     for (const fs::path& root : roots) {
       const fs::space_info space = fs::space(root, ec);
@@ -798,7 +797,7 @@ void AnnounceInstallerLeftover(const config::Config& config, api::EventBus& even
   std::error_code ec;
   if (game.installer_dir.empty() || !fs::is_directory(game.installer_dir, ec)) return;
   // A disc or someone else's folder isn't Mira's to offer to delete.
-  if (!paths::IsWithin(game.installer_dir, config.GetPathArray("library_roots"))) return;
+  if (!paths::IsWithin(game.installer_dir, config::LibraryRoots(config))) return;
   events.Publish("game.installer_leftover", {{"id", game.id},
                                              {"installer_dir", game.installer_dir},
                                              {"bytes", TreeBytes(game.installer_dir)}});
@@ -826,8 +825,7 @@ Result<void> DeleteInstallerFolder(const config::Config& config, const model::Ga
                    std::format("the installer folder also holds {}", other.name));
     }
   }
-  if (auto deleted = DeleteInside(game.installer_dir, config.GetPathArray("library_roots"));
-      !deleted) {
+  if (auto deleted = DeleteInside(game.installer_dir, config::LibraryRoots(config)); !deleted) {
     return std::unexpected(deleted.error());
   }
   return {};

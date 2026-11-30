@@ -26,15 +26,15 @@ Result<void> InstallTitle(config::Config& config, store::GameStore& games, api::
 
   const Result<std::int64_t> profile_id = CurrentProfileId(config);
   if (!profile_id) return std::unexpected(profile_id.error());
-  if (auto location = EnsureInstallLocation(config); !location)
-    return std::unexpected(location.error());
+  const Result<std::string> location = EnsureInstallLocation(config, game_id);
+  if (!location) return std::unexpected(location.error());
 
   // Per butlerd's spec, Install.Queue
   // picks an upload and returns {id, stagingFolder}; Install.Perform
   // fetches it using exactly those two values back.
-  const Result<json> queued = Call(
-      config, "Install.Queue",
-      {{"game", {{"id", numeric_id}}}, {"profileId", *profile_id}, {"installLocationId", "mira"}});
+  const json params = {
+      {"game", {{"id", numeric_id}}}, {"profileId", *profile_id}, {"installLocationId", *location}};
+  const Result<json> queued = Call(config, "Install.Queue", params);
   if (!queued) return std::unexpected(queued.error());
 
   const std::string install_id = queued->value("id", std::string());

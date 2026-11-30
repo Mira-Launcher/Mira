@@ -202,7 +202,7 @@ TEST_CASE("The removal plan says what each kind of game loses, and how much") {
   LiveServer server(TempDir("removal-plan"));
   const fs::path library_root = TempDir("removal-plan-library");
   REQUIRE(server.MutableConfig()
-              .Set("library_roots", nlohmann::json::array({library_root.string()}))
+              .Set("other_folders", nlohmann::json::array({library_root.string()}))
               .has_value());
   const fs::path prefixes = server.config().GetPath("prefix_root");
   const auto add = [&](model::Game game) {

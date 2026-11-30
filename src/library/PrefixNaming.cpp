@@ -90,7 +90,7 @@ std::optional<std::filesystem::path> PrefixInGameFolder(const config::Config& co
     return std::nullopt;
   // A loose program right in a library folder has no folder of its own to keep one in.
   const std::filesystem::path folder = std::filesystem::path(game.install_path).lexically_normal();
-  for (const std::filesystem::path& root : config.GetPathArray("library_roots")) {
+  for (const std::filesystem::path& root : config::LibraryRoots(config)) {
     if (root.lexically_normal() == folder) return std::nullopt;
   }
   return folder / "prefix";

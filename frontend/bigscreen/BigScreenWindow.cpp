@@ -509,7 +509,7 @@ void BigScreenWindow::SetPrefs(const FrontendPrefs& prefs) {
   saved.big_screen_idle_suspend = prefs.big_screen_idle_suspend;
   saved.big_screen_recent_searches = prefs.big_screen_recent_searches;
   ApplyInputOptions();
-  if (!ApplyStartOnLogin(prefs.start_on_login.value_or(false)))
+  if (!ApplyStartOnLogin(prefs.start_on_login.value_or(kStartOnLogin)))
     Toast("Couldn't change start on login");
   api::SaveFrontendPrefsAsync(this, saved, [](PatchConfigResult) {});
   RefreshPages();
