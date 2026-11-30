@@ -139,13 +139,13 @@ void RegisterGameRoutes(Router& http, Services& s) {
   // Leaves out games tagged "hidden" unless a tag is asked for or include_hidden=true (and always
   // while hidden games are locked).
   http.Get("/v1/games", [&s](const Request& req, Response& res) {
-    std::vector<model::Game> all = s.games.All();
+    const auto all = s.games.Snapshot();
     json out = json::array();
     const auto status_filter = req.params.find("status");
     const auto tag_filter = req.params.find("tag");
     const bool include_hidden = BoolParam(req, "include_hidden");
     const Services::RecordSettings settings = s.CurrentRecordSettings();
-    for (const model::Game& game : all) {
+    for (const model::Game& game : *all) {
       if (s.Conceals(game)) continue;
       if (status_filter != req.params.end() &&
           status_filter->second != model::ToString(game.status)) {

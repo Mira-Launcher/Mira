@@ -89,12 +89,18 @@ Result<SourceRunner> SetSourceRunner(config::Config& config, store::GameStore& g
     moves = [host = *host](const model::Game& game) { return IsLauncherGame(game, host); };
   }
 
-  std::vector<std::string> changed;
-  for (const model::Game& game : games.All()) {
-    if (!moves(game) || game.runner_ref == runner_ref) continue;
-    if (games.Update(game.id, [&](model::Game& g) { g.runner_ref = runner_ref; }))
-      changed.push_back(game.id);
+  std::vector<std::string> ids;
+  for (const model::Game& game : *games.Snapshot()) {
+    if (moves(game) && game.runner_ref != runner_ref) ids.push_back(game.id);
   }
+  // One write for all of them.
+  const auto updated = games.UpdateMany(ids, [&](model::Game& g) {
+    g.runner_ref = runner_ref;
+    return true;
+  });
+  if (!updated) return std::unexpected(updated.error());
+  std::vector<std::string> changed;
+  for (const model::Game& game : *updated) changed.push_back(game.id);
   auto out = GetSourceRunner(config, games, source);
   if (out) out->changed = std::move(changed);
   return out;

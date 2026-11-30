@@ -249,7 +249,7 @@ Result<model::Game> Scanner::Repoint(const std::string& id, const fs::path& foun
   } else {
     followed = Follow(*game, found, loose, RootOf(rules, folder), rules);
   }
-  if (followed && !old_place.empty()) PruneEmptyContainers(config_, old_place, games_.All());
+  if (followed && !old_place.empty()) PruneEmptyContainers(config_, old_place, *games_.Snapshot());
   return followed;
 }
 
@@ -269,7 +269,7 @@ Result<model::Game> Scanner::Settle(const fs::path& folder, const std::optional<
     if (!game) return Err("game_not_found", "no such game");
     auto followed = Follow(*game, folder, loose, root, rules);
     if (!followed) return followed;
-    PruneEmptyContainers(config_, SortingFolderOf(rules, *game), games_.All());
+    PruneEmptyContainers(config_, SortingFolderOf(rules, *game), *games_.Snapshot());
     settled = *followed;
   } else {
     AutoSetup auto_setup(config_, games_, events_);
@@ -356,7 +356,8 @@ ScanSummary Scanner::ScanRoot(const fs::path& root) {
   std::vector<model::Game> moved_away;
   // Games sorted by a link to their folder, by that folder: a link to one of them is Mira's.
   std::map<fs::path, model::Game> linked_by_target;
-  for (const model::Game& game : games_.All()) {
+  const auto library = games_.Snapshot();
+  for (const model::Game& game : *library) {
     if (!game.installer_dir.empty()) installer_dirs.insert(game.installer_dir);
     if (SortsByLink(rules, game))
       linked_by_target.emplace(fs::path(game.install_path).lexically_normal(), game);
@@ -660,8 +661,8 @@ ScanSummary Scanner::ScanRoot(const fs::path& root) {
   }
 
   if (!left_folders.empty()) {
-    const std::vector<model::Game> library = games_.All();
-    for (const fs::path& left : left_folders) PruneEmptyContainers(config_, left, library);
+    const auto library = games_.Snapshot();
+    for (const fs::path& left : left_folders) PruneEmptyContainers(config_, left, *library);
   }
   if (!list_ec && unclear_moves_ != nullptr) unclear_moves_->Replace(root, unclear, games_);
   summary.unclear = std::move(unclear);
@@ -680,7 +681,7 @@ ScanSummary Scanner::ScanRoot(const fs::path& root) {
 
   // The application menu follows the library: a game that just became
   // launchable gains an entry, one that vanished loses it.
-  if (auto synced = desktop::DesktopEntries(config_, games_.Metadata()).Sync(games_.All());
+  if (auto synced = desktop::DesktopEntries(config_, games_.Metadata()).Sync(*games_.Snapshot());
       !synced) {
     log::Warn("could not update application menu entries: {}", synced.error().message);
   }
@@ -719,7 +720,8 @@ bool Reprovision(const runner::RunnerRegistry& runners, store::GameStore& games,
 namespace {
 
 void SyncMenu(config::Config& config, store::GameStore& games) {
-  if (auto synced = desktop::DesktopEntries(config, games.Metadata()).Sync(games.All()); !synced) {
+  if (auto synced = desktop::DesktopEntries(config, games.Metadata()).Sync(*games.Snapshot());
+      !synced) {
     log::Warn("could not update application menu entries: {}", synced.error().message);
   }
 }

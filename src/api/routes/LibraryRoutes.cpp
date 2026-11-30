@@ -12,6 +12,7 @@
 #include "api/Services.h"
 #include "core/Command.h"
 #include "core/Json.h"
+#include "core/Lane.h"
 #include "core/Log.h"
 #include "core/Strings.h"
 #include "desktop/DesktopEntryScanner.h"
@@ -143,7 +144,10 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                  std::vector<std::string> moved_ids;
                  int done = 0;
                  json errors = json::array();
+                 bool stopped = false;
                  for (const model::Game& listed : games) {
+                   // Between games, so the one moving finishes and the rest stay put.
+                   if ((stopped = ThisTaskStop().stop_requested())) break;
                    progress.Report(done++, static_cast<int>(games.size()), listed.name);
                    // Per game, so scans can run between moves.
                    auto folders_lock = s.games.LockFolders();
@@ -194,6 +198,8 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                  s.SyncDesktopEntries();
                  // A game sorted by a link needs its link pointed at its new folder.
                  s.SortByTags(std::move(moved_ids));
+                 if (stopped)
+                   return Err("cancelled", std::format("Stopped after moving {}.", moved));
                  const int failed = static_cast<int>(errors.size());
                  return json{{"moved", moved},
                              {"failed", failed},

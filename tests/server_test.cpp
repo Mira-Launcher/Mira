@@ -1418,6 +1418,43 @@ TEST_CASE("Moving games plans, moves and refuses while a game is claimed") {
     CHECK(server.games().Find("left")->install_path == (elsewhere / "left").string());
     CHECK(fs::exists(elsewhere / "left" / "run.sh"));
   }
+  {  // Cancelling a batch move stops it between games: the one in hand finishes, the rest stay
+    const fs::path library_root = TempDir("server-relocate-cancel-library");
+    const fs::path elsewhere = TempDir("server-relocate-cancel-elsewhere");
+    REQUIRE(server.MutableConfig()
+                .Set("other_folders", nlohmann::json::array({library_root.string()}))
+                .has_value());
+    for (const char* id : {"cancel-a", "cancel-b", "cancel-c"}) {
+      test::Touch(elsewhere / id / "run.sh", "#!/bin/sh\n", /*executable=*/true);
+      model::Game game;
+      game.id = id;
+      game.name = id;
+      game.source = "manual";
+      game.platform = model::Platform::Native;
+      game.install_path = (elsewhere / id).string();
+      game.exe_path = "run.sh";
+      REQUIRE(server.games().Upsert(game).has_value());
+    }
+    httplib::Client client = server.Client();
+    auto folders = server.games().LockFolders();  // holds the first move until the cancel is in
+    const auto started =
+        client.Post("/v1/library/relocate?job=cancel-move",
+                    R"({"ids": ["cancel-a", "cancel-b", "cancel-c"]})", "application/json");
+    REQUIRE(started != nullptr);
+    REQUIRE(test::WaitUntil([&] {
+      const auto job = client.Get("/v1/jobs/cancel-move");
+      return job != nullptr && nlohmann::json::parse(job->body).contains("progress");
+    }));
+    REQUIRE(client.Post("/v1/jobs/cancel-move/cancel") != nullptr);
+    folders.unlock();
+    const auto job = AwaitJob(client, started);
+    CHECK(job["state"] == "failed");
+    CHECK(job["error"]["code"] == "cancelled");
+    int moved = 0;
+    for (const char* id : {"cancel-a", "cancel-b", "cancel-c"})
+      moved += fs::path(server.games().Find(id)->install_path).parent_path() == library_root;
+    CHECK(moved == 1);
+  }
   {  // A game can't launch while it's being moved, and can't be moved while it's launching
     const fs::path library_root = TempDir("server-claim-library");
     const fs::path elsewhere = TempDir("server-claim-elsewhere");

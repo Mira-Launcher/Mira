@@ -277,9 +277,9 @@ int CmdLibraryRelocate() {
   auto client = Connect();
   json summary;
   if (!AwaitJob(client, client.Post("/v1/library/relocate"), summary)) return 1;
-  std::printf("moved: %lld  failed: %lld\n", summary.value("moved", 0LL),
-              summary.value("failed", 0LL));
-  return 0;
+  const long long failed = summary.value("failed", 0LL);
+  std::printf("moved: %lld  failed: %lld\n", summary.value("moved", 0LL), failed);
+  return failed > 0 ? 1 : 0;
 }
 
 int CmdRunnersList() {

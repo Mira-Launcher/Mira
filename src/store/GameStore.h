@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -144,7 +145,11 @@ class GameStore {
   // Changes whenever the library does, so a caller can keep what it derived from it until then.
   std::uint64_t Revision() const { return revision_.load(); }
 
+  // A copy of every game, for a caller that edits it.
   std::vector<model::Game> All() const;
+  // Every game as the library stood when called, without copying: a later change builds a new
+  // list and leaves this one as it was. Games carry no steam_match (Find and All add it).
+  std::shared_ptr<const std::vector<model::Game>> Snapshot() const;
   std::optional<model::Game> Find(const std::string& id) const;
   bool Contains(const std::string& id) const;
   // Games per SourceIdOf, leaving out hidden ones when `skip_hidden`.
@@ -267,7 +272,11 @@ class GameStore {
   std::filesystem::path file_;
   mutable Database db_;  // mutable for reads; guarded by mutex_
   MetadataStore metadata_;
-  std::vector<model::Game> games_;
+  // Swapped for a copy when a change finds a Snapshot still holding it. Guarded by mutex_.
+  std::shared_ptr<std::vector<model::Game>> games_ = std::make_shared<std::vector<model::Game>>();
+  const std::vector<model::Game>& Games() const { return *games_; }
+  // The list to change: a private copy first if a Snapshot still holds the current one.
+  std::vector<model::Game>& Mutable();
   // A copy of `game` to hand out, with what cache.db knows that the game record doesn't.
   model::Game HandOut(model::Game game) const;
   std::set<std::string> hidden_titles_;

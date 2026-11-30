@@ -532,7 +532,8 @@ void Services::WatchExternalGames() {
     if (built_for != revisions) {
       built_for = revisions;
       candidates.clear();
-      for (const model::Game& game : games.All()) {
+      const auto library = games.Snapshot();
+      for (const model::Game& game : *library) {
         if (game.runner_ref.starts_with("steam:")) {
           if (config::Resolver(config, game.overrides).GetBool("steam.track_process")) {
             candidates.push_back({game, game.runner_ref.substr(6), ""});
@@ -786,6 +787,7 @@ void Services::SortByTags(std::vector<std::string> ids) {
                std::optional<Error> last_error;
                int done = 0;
                for (const std::string& id : ids) {
+                 if (ThisTaskStop().stop_requested()) break;  // the rest stay as they are
                  progress.Report(done++, static_cast<int>(ids.size()));
                  // Per game, so scans can run between moves.
                  auto folders_lock = games.LockFolders();
@@ -793,8 +795,7 @@ void Services::SortByTags(std::vector<std::string> ids) {
                  if (!game || !library::NeedsPlacing(config, *game)) continue;  // changed meanwhile
                  const auto claim = Claim(id, "moved");
                  if (!claim) continue;
-                 std::vector<model::Game> library = games.All();
-                 auto placed = library::Place(config, *game, library);
+                 auto placed = library::Place(config, *game, *games.Snapshot());
                  if (!placed) {
                    log::Warn("couldn't sort {} by its tags: {}", id, placed.error().message);
                    failed.push_back(BatchFailure(id, placed.error()));
@@ -825,11 +826,8 @@ void Services::SortByTags(std::vector<std::string> ids) {
                    last_error = saved.error();
                    continue;
                  }
-                 // The snapshot as saved, rather than a second copy of the library.
-                 std::ranges::replace_if(
-                     library, [&](const model::Game& g) { return g.id == id; }, *saved);
                  library::PruneEmptyContainers(config, library::SortingFolderOf(config, *game),
-                                               library);
+                                               *games.Snapshot());
                  folders_lock.unlock();
                  events.Publish("game.updated", Record(*saved));
                  moved.push_back(id);
