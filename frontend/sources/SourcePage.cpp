@@ -886,13 +886,14 @@ void SourcePage::UpdateCover(const QString& id) {
 }
 
 void SourcePage::RefreshStatus() {
+  const int request = ++status_request_;  // an older reply may predate a sign-out or install
   if (IsStore()) {
-    const int request = ++status_request_;  // an older reply may predate a sign-out
     api::GetStoreStatusAsync(this, id_, [this, request](StoreStatusResult s) {
       if (request == status_request_) ApplyStoreStatus(s);
     });
   } else if (IsLauncher()) {
-    api::GetLaunchersAsync(this, [this](LaunchersResult result) {
+    api::GetLaunchersAsync(this, [this, request](LaunchersResult result) {
+      if (request != status_request_) return;
       if (!result.ok) {
         setup_card_->ShowError("Could not ask mirad about " + source_.name + ".", result.error);
         return;
@@ -902,7 +903,8 @@ void SourcePage::RefreshStatus() {
       }
     });
   } else if (IsEmulator()) {
-    api::GetEmulatorsAsync(this, [this](EmulatorsResult result) {
+    api::GetEmulatorsAsync(this, [this, request](EmulatorsResult result) {
+      if (request != status_request_) return;
       if (!result.ok) {
         setup_card_->ShowError("Could not ask mirad about " + source_.name + ".", result.error);
         return;

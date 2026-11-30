@@ -115,6 +115,7 @@ class DownloadTracker : public QObject {
   // there's none.
   const Entry* LinkForGame(const QString& game_id) const;
   int RunningCount() const;
+  bool AnyClearable() const;  // what ClearFinished would take
   void ClearFinished();
 
   // A display name for an entry. Store titles use NoteTitle's names, then

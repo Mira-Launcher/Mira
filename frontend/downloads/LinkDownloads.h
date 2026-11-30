@@ -47,6 +47,7 @@ class LinkDownloads : public QObject {
   void Failed(const QString& what, const ApiError& error);
 
   std::vector<DownloadInfo> downloads_;
+  int events_ = 0;  // download events seen, so Load can tell its reply is older
   std::set<std::string> skipped_;
   std::set<std::string> seen_failures_;
 };

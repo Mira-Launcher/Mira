@@ -100,6 +100,7 @@ bool GameKeyboard::EnsureDevice(QString* error) {
 
 bool GameKeyboard::Open(QString* error) {
   if (!EnsureDevice(error)) return false;
+  shift_ = false;  // a Shift left on when it closed isn't held for the next word
   // Along the bottom of the screen the game is on.
   const QRect screen = window_->screen()->geometry();
   const int w = std::min(screen.width(), qRound(screen.height() * 1.25));

@@ -923,6 +923,8 @@ void GameEditForm::UpdateModified() {
                                    : nlohmann::json();
     field.row->SetModified(runner_config_.value(field.key, nlohmann::json()) != was);
   }
+  // Edits undone by hand: what changed elsewhere meanwhile shows now.
+  if (stale_ && !IsDirty()) Load();
   emit Changed();
 }
 

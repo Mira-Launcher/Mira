@@ -95,7 +95,8 @@ void OwnedTitles::Refresh(bool fresh) {
   loading_ = true;
   api::GetStoreLibraryAsync(this, std::string(), fresh, [this](StoreLibraryResult result) {
     loading_ = false;
-    if (std::exchange(again_, false)) Refresh(std::exchange(again_fresh_, false));
+    // Older than a change (hidden games locked): the next reply is shown instead.
+    if (std::exchange(again_, false)) return Refresh(std::exchange(again_fresh_, false));
     failed_ = !result.ok;
     if (failed_) {
       // The last list stays; a store that's down isn't worth a notice, but a first list that never

@@ -145,6 +145,7 @@ int main(int argc, char** argv) {
           // Set up Mira opens instead of the main window, which shows once it closes.
           QObject::connect(window->OpenSetup(prefs), &mira_gui::SetupWindow::Finished, window,
                            [window](bool big_screen) {
+                             if (mira_gui::tray::Quitting()) return;  // closed by Quit
                              if (big_screen) return window->OpenBigScreen();
                              window->show();
                            });

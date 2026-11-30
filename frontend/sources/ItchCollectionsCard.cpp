@@ -47,8 +47,10 @@ ItchCollectionsCard::ItchCollectionsCard(QWidget* parent)
 
 void ItchCollectionsCard::Refresh() {
   SetStatus("Loading…");
-  api::GetItchCollectionsAsync(this,
-                               [this](ItchCollectionsResult result) { ShowCollections(result); });
+  const int request = ++request_;  // Add and Remove refresh too: only the newest reply counts
+  api::GetItchCollectionsAsync(this, [this, request](ItchCollectionsResult result) {
+    if (request == request_) ShowCollections(result);
+  });
 }
 
 void ItchCollectionsCard::SetStatus(const QString& text, bool error) {

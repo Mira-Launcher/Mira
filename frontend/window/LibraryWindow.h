@@ -7,6 +7,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -380,8 +381,12 @@ class LibraryWindow : public QMainWindow,
   bool stream_dropped_ = false;  // the event stream lost mirad; its return resyncs the list
   // Bumped per RefreshGames, so an older reply landing late can't undo a newer one.
   int games_request_ = 0;
+  std::set<std::string>
+      settled_;          // card keys settled since the unclear and archive lists were asked
   int game_events_ = 0;  // game records applied from events, so a list reply can tell it is old
   int games_retry_ = 0;  // the request that asked again, which doesn't ask again itself
+  // While the retry is out: the game events since, applied again over its list.
+  std::optional<std::vector<std::function<void()>>> replay_;
   std::vector<std::function<void()>>
       refresh_done_;  // RefreshGames callbacks waiting on the latest reply
   std::vector<std::function<void()>> refresh_failed_;  // and those to run if it fails

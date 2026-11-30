@@ -511,11 +511,18 @@ int DownloadTracker::RunningCount() const {
                                         [](const Entry& e) { return e.state == State::Running; }));
 }
 
+// A link's row leaves when LinkDownloads removes it, so the two never disagree.
+static bool Clearable(const DownloadTracker::Entry& e) {
+  return e.kind != DownloadTracker::Kind::Link && e.state != DownloadTracker::State::Running &&
+         e.state != DownloadTracker::State::Paused;
+}
+
+bool DownloadTracker::AnyClearable() const {
+  return std::ranges::any_of(entries_, Clearable);
+}
+
 void DownloadTracker::ClearFinished() {
-  // A link's row leaves when LinkDownloads removes it, so the two never disagree.
-  std::erase_if(entries_, [](const Entry& e) {
-    return e.kind != Kind::Link && e.state != State::Running && e.state != State::Paused;
-  });
+  std::erase_if(entries_, Clearable);
   emit Changed(QString());
 }
 
