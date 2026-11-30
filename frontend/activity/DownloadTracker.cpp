@@ -335,7 +335,8 @@ void DownloadTracker::LoadPaused() {
       // Cancelled while the reply was on its way.
       if (cancelled_since_load_.contains(KeyFor(Kind::Title, source, ref))) continue;
       Entry& entry = Upsert(Kind::Title, source, ref);
-      if (entry.state != State::Running) {
+      // Running, or finished while the reply was on its way: the newer state stays.
+      if (entry.state != State::Running && entry.state != State::Finished) {
         entry.state = State::Paused;
         entry.update = install.update;
       }

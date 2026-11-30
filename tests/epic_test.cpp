@@ -267,6 +267,21 @@ TEST_CASE("Playtime syncs with Epic both ways, counting each played second once"
     CHECK(epic["def"] == 450);
   }
 
+  // A backlog of more than a hundred sessions goes over two sends, the oldest first, none lost.
+  for (int i = 0; i < 101; ++i) {
+    const std::int64_t at = later + 1000 + i * 10;
+    REQUIRE(fixture.games.FinishSession(
+        {.game_id = "epic-def", .started_at = at, .ended_at = at + 2, .duration_seconds = 2},
+        [](model::Game& game) { game.play_seconds += 2; }));
+  }
+  epic::SendPlaytime(fixture.config, fixture.games, "epic-def");
+  epic::SendPlaytime(fixture.config, fixture.games, "epic-def");
+  {
+    const std::lock_guard lock(mutex);
+    CHECK(epic["def"] == 450 + 202);
+  }
+  REQUIRE(importer.Import());
+
   // A title Epic leaves out once keeps its baseline, so its total isn't added again on return.
   {
     const std::lock_guard lock(mutex);
@@ -275,10 +290,10 @@ TEST_CASE("Playtime syncs with Epic both ways, counting each played second once"
   REQUIRE(importer.Import());
   {
     const std::lock_guard lock(mutex);
-    epic["def"] = 450;
+    epic["def"] = 652;
   }
   REQUIRE(importer.Import());
-  CHECK(seconds("epic-def") == 1050);
+  CHECK(seconds("epic-def") == 1252);
 
   // Off, Epic isn't asked.
   REQUIRE(fixture.config.Set("epic.sync_playtime", false));

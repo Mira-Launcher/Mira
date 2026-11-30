@@ -12,6 +12,7 @@
 #include "launchers/Launchers.h"
 #include "launchers/Office.h"
 #include "library/Detector.h"
+#include "library/ImportSummary.h"
 #include "library/WinePrefix.h"
 
 namespace mira::launchers {
@@ -206,9 +207,14 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
     const std::string slug =
         strings::Slugify(launcher.id == "ea" ? item.dir.filename().string() : item.ref);
     std::string id = std::format("{}-{}", launcher.id, slug);
+    // A scanned or hand-added row for its folder becomes this one, unless apps share the folder.
+    if (std::ranges::count(found, item.dir, &Found::dir) == 1)
+      library::AdoptGameAt(config, games, events, id, item.dir.string());
     // Its id, or one given beside a game of another source that had it (<id>-2).
     std::optional<model::Game> existing = games.Find(id);
-    if (existing && existing->source != launcher.id) {
+    const bool adopted = existing && (existing->source == "scan" || existing->source == "manual") &&
+                         fs::path(existing->install_path) == item.dir;
+    if (existing && existing->source != launcher.id && !adopted) {
       existing.reset();
       for (const model::Game& known : *games.Snapshot()) {
         if (known.source == launcher.id && known.source_ref == item.ref &&
@@ -254,7 +260,10 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
   for (const model::Game& game : games.All()) {
     std::error_code ec;
     if (game.source != launcher.id || game.status == model::GameStatus::Missing) continue;
-    if (fs::is_directory(game.install_path, ec)) continue;
+    // Its program too: apps that share one folder (Office) are uninstalled one at a time.
+    if (fs::is_directory(game.install_path, ec) &&
+        (game.exe_path.empty() || fs::exists(fs::path(game.install_path) / game.exe_path, ec)))
+      continue;
     if (config.GetBool("library.remove_missing")) {
       if (games.Remove(game.id)) events.Publish("game.removed", {{"id", game.id}});
       continue;

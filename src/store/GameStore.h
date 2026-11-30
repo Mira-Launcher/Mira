@@ -205,7 +205,7 @@ class GameStore {
   // session already recorded (same game and start) is not added again.
   Result<model::Game> FinishSession(const PlaySession& session,
                                     std::function<void(model::Game&)> mutator);
-  // A game's sessions, newest first, at most `limit`.
+  // A game's sessions, newest first, at most `limit` (-1: all).
   std::vector<PlaySession> Sessions(const std::string& id, int limit) const;
 
   // A removed game keeps what the user set on it (tags, runner, exe, launch options, overrides,

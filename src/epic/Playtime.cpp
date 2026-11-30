@@ -125,11 +125,14 @@ void SendPlaytime(const config::Config& config, store::GameStore& games, const s
   auto state = games.StorePlaytimeOf(id);
   const auto game = games.Find(id);
   if (!state || !game || game->source != "epic" || game->source_ref.empty()) return;
+  // The oldest first, a hundred at a time: what's sent through only moves past what was sent.
   std::vector<store::PlaySession> unsent;
-  for (const store::PlaySession& session : games.Sessions(id, 100))
+  for (const store::PlaySession& session : games.Sessions(id, -1))
     if (session.ended_at > state->sent_through && session.duration_seconds > 0)
       unsent.push_back(session);
   if (unsent.empty()) return;
+  std::ranges::sort(unsent, {}, &store::PlaySession::ended_at);
+  if (unsent.size() > 100) unsent.resize(100);
   const auto session = SignedIn(config);
   if (!session) return;
 

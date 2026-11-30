@@ -70,14 +70,20 @@ static Result<runner::AuthStatus> ReadStatus(const config::Config& config) {
   if (!status.tool.installed) return status;
   const Result<std::string> output = RunNile(config, {"auth", "--status"});
   if (!output) return std::unexpected(output.error());
-  status.authenticated = core::JsonBool(core::ParseJsonTail(*output), "LoggedIn");
+  const json parsed = core::ParseJsonTail(*output);
+  if (!parsed.is_object())
+    return Err("nile_status_unreadable", "nile's sign-in status wasn't readable");
+  status.authenticated = core::JsonBool(parsed, "LoggedIn");
   return status;
 }
 
 runner::AuthStatus Status(const config::Config& config) {
   if (auto status = ReadStatus(config)) return *status;
+  // nile couldn't say: its session file still there is read as signed in, not as signed out.
   runner::AuthStatus status;
   status.tool = DetectNile(config);
+  std::error_code ec;
+  status.authenticated = status.tool.installed && fs::exists(NileConfigDir() / "user.json", ec);
   return status;
 }
 

@@ -128,6 +128,11 @@ TEST_CASE(
   CHECK(excel->exe_path == "EXCEL.EXE");
   CHECK(std::ranges::find(excel->tags, "app") != excel->tags.end());
   CHECK_FALSE(env.games.Find("office-powerpoint"));
+  // One app uninstalled from the shared folder goes missing; the other stays.
+  fs::remove(office16 / "WINWORD.EXE");
+  REQUIRE(launchers::Import(env.config, env.games, env.events, *launchers::Find("office")));
+  CHECK(env.games.Find("office-word")->status == model::GameStatus::Missing);
+  CHECK(env.games.Find("office-excel")->status == model::GameStatus::Ready);
 
   // Creative Cloud: the newest year's folder, and Lightroom Classic isn't Lightroom.
   const fs::path adobe =
@@ -146,13 +151,22 @@ TEST_CASE(
   mine.source = "manual";
   mine.install_path = (env.dir / "mine").string();
   REQUIRE(env.games.Upsert(mine));
+  // Scanned before: the import takes that row over, keeping its name.
+  model::Game scanned;
+  scanned.id = "adobe-photoshop-2026";
+  scanned.name = "My Photoshop";
+  scanned.source = "scan";
+  scanned.install_path = (adobe / "Adobe Photoshop 2026").string();
+  REQUIRE(env.games.Upsert(scanned));
   const auto from_adobe =
       launchers::Import(env.config, env.games, env.events, *launchers::Find("adobe"));
   REQUIRE(from_adobe);
-  CHECK(from_adobe->added == 2);
+  CHECK(from_adobe->added == 1);  // Lightroom; Photoshop took over its scanned row
   const auto photoshop = env.games.Find("adobe-photoshop");
   REQUIRE(photoshop);
   CHECK(fs::path(photoshop->install_path).filename() == "Adobe Photoshop 2026");
+  CHECK(photoshop->name == "My Photoshop");
+  CHECK_FALSE(env.games.Find("adobe-photoshop-2026"));
   CHECK(photoshop->exe_path == "Photoshop.exe");
   CHECK(std::ranges::find(photoshop->tags, "app") != photoshop->tags.end());
   CHECK(env.games.Find("adobe-lightroom-classic")->source == "manual");

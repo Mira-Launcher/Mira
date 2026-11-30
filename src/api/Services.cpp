@@ -318,6 +318,8 @@ void Services::SettingsChanged(const std::vector<std::string>& keys) {
     log::SetLevel(config.GetString("log.level"));
   if (std::ranges::contains(keys, std::string("launch.stop_timeout_s")))
     supervisor.SetStopTimeout(config.GetInt("launch.stop_timeout_s"));
+  if (std::ranges::contains(keys, std::string("epic.eos_overlay")))
+    operations.Post([this] { EnsureEosOverlay(); });
   SyncDesktopEntries();
   // Sorting folders are watched like the roots, and games move to match the new folders.
   if (std::ranges::any_of(keys, [](const std::string& key) {

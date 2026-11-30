@@ -112,9 +112,11 @@ std::string WhatGetsDeleted(const model::Game& game, std::string_view source) {
 Result<void> UninstallItch(const config::Config& config, const std::string& game_ref) {
   const Result<std::int64_t> profile_id = itch::CurrentProfileId(config);
   if (!profile_id) return std::unexpected(profile_id.error());
-  const Result<json> caves = itch::Call(config, "Fetch.Caves", {{"profileId", *profile_id}});
+  // Every page: a game past the first was left on disk.
+  const Result<std::vector<json>> caves =
+      itch::FetchAllPages(config, "Fetch.Caves", {{"profileId", *profile_id}});
   if (!caves) return std::unexpected(caves.error());
-  for (const json& cave : caves->value("items", json::array())) {
+  for (const json& cave : *caves) {
     if (std::to_string(cave.value("game", json::object()).value("id", std::int64_t{0})) != game_ref)
       continue;
     if (auto done = itch::CallLong(config, "Uninstall.Perform",

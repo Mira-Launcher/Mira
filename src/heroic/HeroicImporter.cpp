@@ -292,8 +292,8 @@ Result<HeroicImportSummary> HeroicImporter::Import() {
     game.source_ref = ref;
     // A rename stays; a game found by its folder before takes Heroic's title.
     if (!existing || existing->source != "heroic" || game.name.empty()) game.name = found.title;
-    const bool own_program =
-        existing && fs::exists(fs::path(existing->install_path) / existing->exe_path, ec);
+    const bool own_program = existing && !existing->exe_path.empty() &&
+                             fs::exists(fs::path(existing->install_path) / existing->exe_path, ec);
     if (!own_program) {
       game.install_path = install_path;
       game.exe_path = exe_path;
@@ -319,7 +319,8 @@ Result<HeroicImportSummary> HeroicImporter::Import() {
              .is_installer = false});
       }
     }
-    game.platform = found.native ? model::Platform::Native : model::Platform::Windows;
+    if (!existing || existing->platform == model::Platform::Unknown)  // one set by hand stays
+      game.platform = found.native ? model::Platform::Native : model::Platform::Windows;
     // Heroic's runner names ("Proton - GE-Proton9-1") aren't Mira's references, so the game uses
     // default_runner.windows unless one is picked in Mira.
     game.status = model::GameStatus::Ready;

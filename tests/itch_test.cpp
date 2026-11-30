@@ -214,12 +214,17 @@ TEST_CASE(
   CHECK(windows->exe_path == "Ripples.exe");
   CHECK_FALSE(windows->data_dir.empty());
 
+  test::Touch(ripples / "bin" / "Launcher.exe");
   REQUIRE(fixture.games.Update("itch-202",
                                [](model::Game& game) { game.exe_path = "bin/Launcher.exe"; }));
   const auto second = importer.Import();
   REQUIRE(second);
   CHECK(second->updated == 2);
   CHECK(fixture.games.Find("itch-202")->exe_path == "bin/Launcher.exe");
+  // One gone from disk is looked for again.
+  fs::remove(ripples / "bin" / "Launcher.exe");
+  REQUIRE(importer.Import());
+  CHECK(fixture.games.Find("itch-202")->exe_path == "Ripples.exe");
 
   // A second install of a game lands on a row of its own, and the first keeps its row; a list of
   // more than a page is read whole.

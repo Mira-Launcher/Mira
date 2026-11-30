@@ -100,12 +100,14 @@ class Queue {
   void PollService(const std::string& id);
   void StartFiles(Download& download);
   void Finish(const std::string& id);
+  // Extracts and places the game, then keeps the archives when asked to.
   Result<void> Extract(const Download& download, const std::filesystem::path& dir);
   // Extracts each of `archives` into `into` with the first password that opens it.
   Result<void> ExtractInto(const Download& download,
                            const std::vector<std::filesystem::path>& archives,
                            const std::filesystem::path& into);
   void NoteOrigin(const Download& download, const std::filesystem::path& placed);
+  Result<void> ExtractAndPlace(const Download& download, const std::filesystem::path& dir);
   Result<void> Place(const Download& download, const std::filesystem::path& dir,
                      const std::filesystem::path& content);
   void SetState(Download& download, std::string state, Error error = {});

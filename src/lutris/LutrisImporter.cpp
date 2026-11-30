@@ -355,8 +355,8 @@ Result<LutrisImportSummary> LutrisImporter::Import() {
     // Lutris sets where the game is when it arrives; after that the
     // executable and folders are Mira's to change (a pick in the game's
     // settings), and Lutris's only come back if Mira's are gone.
-    const bool own_program =
-        existing && fs::exists(fs::path(existing->install_path) / existing->exe_path, ec);
+    const bool own_program = existing && !existing->exe_path.empty() &&
+                             fs::exists(fs::path(existing->install_path) / existing->exe_path, ec);
     if (!own_program) {
       game.install_path = install_path;
       game.exe_path = exe_path;
@@ -389,7 +389,8 @@ Result<LutrisImportSummary> LutrisImporter::Import() {
              .is_installer = false});
       }
     }
-    game.platform = is_native ? model::Platform::Native : model::Platform::Windows;
+    if (!existing || existing->platform == model::Platform::Unknown)  // one set by hand stays
+      game.platform = is_native ? model::Platform::Native : model::Platform::Windows;
     // Lutris's record, until Mira has a session of its own: then neither can
     // say which is right, so Mira's own stays.
     if (game.last_session_at == 0) {
