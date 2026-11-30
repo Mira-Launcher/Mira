@@ -64,6 +64,7 @@ Result<library::ImportSummary> AmazonImporter::Import() {
     const std::string command = ForwardSlashes(core::JsonString(main, "Command"));
 
     const std::string id = "amazon-" + product_id;
+    library::AdoptGameAt(config_, games_, events_, id, path.string());
     const auto existing = games_.Find(id);
     model::Game game = existing.value_or(model::Game{});
     game.id = id;

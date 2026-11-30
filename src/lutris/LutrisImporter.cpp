@@ -409,7 +409,7 @@ Result<LutrisImportSummary> LutrisImporter::Import() {
     // As Merge saved it.
     if (library::SaveImported(summary, events_, games_, existing, game, "lutris")) keep(game);
   }
-
+  library::MarkGoneMissing(events_, games_, "lutris");
   return summary;
 }
 

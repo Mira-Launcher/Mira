@@ -11,26 +11,7 @@
 #include "itch/ItchInstaller.h"
 
 namespace mira::itch {
-namespace {
 using nlohmann::json;
-
-// Loops a paginated Fetch.* call (cursor -> nextCursor) until it stops
-// returning one, accumulating every "items" array along the way -- some
-// bundles run into the hundreds of games, so a single page isn't enough.
-Result<std::vector<json>> FetchAllPages(const config::Config& config, const std::string& method,
-                                        json params) {
-  std::vector<json> items;
-  while (true) {
-    const Result<json> page = Call(config, method, params);
-    if (!page) return std::unexpected(page.error());
-    for (const json& item : page->value("items", json::array())) items.push_back(item);
-    if (!page->contains("nextCursor") || (*page)["nextCursor"].is_null()) break;
-    params["cursor"] = (*page)["nextCursor"];
-  }
-  return items;
-}
-
-}  // namespace
 
 Result<std::vector<library::CatalogEntry>> ItchSource::Catalog(
     const config::Config& config, const store::GameStore& games) const {

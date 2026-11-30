@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <json.hpp>
+#include <map>
+#include <set>
 
 #include "core/Json.h"
 #include "core/Log.h"
@@ -65,17 +67,39 @@ Result<library::ImportSummary> ItchImporter::Import() {
   const Result<std::int64_t> profile_id = CurrentProfileId(config_);
   if (!profile_id) return std::unexpected(profile_id.error());
 
-  const Result<json> caves_json = Call(config_, "Fetch.Caves", {{"profileId", *profile_id}});
-  if (!caves_json) return std::unexpected(caves_json.error());
+  const Result<std::vector<json>> pages =
+      FetchAllPages(config_, "Fetch.Caves", {{"profileId", *profile_id}});
+  if (!pages) return std::unexpected(pages.error());
 
-  const json items = caves_json->is_object() && caves_json->contains("items")
-                         ? (*caves_json)["items"]
-                         : json::array();
+  const std::vector<Cave> caves = ParseCaves(json(*pages));
   const runner::RunnerRegistry provisioner(config_);
 
-  for (const Cave& cave : ParseCaves(items)) {
+  // Each install's row id: the game's row already at its folder keeps its id; the rest take the
+  // plain itch-<game> id if it's free, else one named by the cave.
+  std::map<std::string, std::string> id_of;  // cave id -> row id
+  std::set<std::string> taken;
+  for (const Cave& cave : caves) {
+    const auto at = games_.FindByInstallPath(cave.install_folder);
+    if (at && at->source == "itch" && at->source_ref == cave.game_id && !taken.contains(at->id)) {
+      id_of[cave.cave_id] = at->id;
+      taken.insert(at->id);
+    }
+  }
+  for (const Cave& cave : caves) {
+    if (id_of.contains(cave.cave_id)) continue;
+    const std::string plain = "itch-" + cave.game_id;
+    // A plain row at another install's folder was taken above.
+    const bool free = !taken.contains(plain);
+    const std::string id = free ? plain : plain + "-" + cave.cave_id;
+    id_of[cave.cave_id] = id;
+    taken.insert(id);
+  }
+
+  for (const Cave& cave : caves) {
     if (cave.game_id.empty() || cave.game_id == "0") continue;
-    const std::string id = "itch-" + cave.game_id;
+    // A game installed twice has a row per install.
+    const std::string id = id_of[cave.cave_id];
+    library::AdoptGameAt(config_, games_, events_, id, cave.install_folder);
     const auto existing = games_.Find(id);
 
     model::Game game = existing.value_or(model::Game{});

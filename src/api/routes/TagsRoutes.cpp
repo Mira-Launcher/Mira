@@ -198,7 +198,10 @@ void RegisterTagsRoutes(Router& http, Services& s) {
     }
     std::vector<std::string> touched;
     for (const model::Game& game : s.games.All()) {
-      if (s.Conceals(game)) continue;  // the client couldn't list it, so its tags stay
+      if (s.Conceals(game))
+        continue;  // the Tags page does not list it, so a set of the ids it shows leaves it be
+                   // (rename and remove
+      // do touch it)
       const bool has = std::ranges::any_of(
           game.tags, [&](const std::string& t) { return library::SameTag(t, name); });
       if (has != std::ranges::contains(*ids, game.id)) touched.push_back(game.id);

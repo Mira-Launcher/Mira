@@ -475,11 +475,10 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
         !body["exe"].is_string() || body["exe"].get<std::string>().empty())
       return SendError(res, 400, "invalid_body", "expected {\"exe\", \"launch_options\"}");
     if (!s.config.GetBool("steam.mira_shortcut")) return SendJson(res, {{"status", "disabled"}});
-    const auto root = steam::FindSteamRoot(s.config);
-    if (!root) return SendError(res, 404, "steam_not_found", "Steam isn't installed");
-    const auto change =
-        steam::EnsureShortcut(*root, steam::kMiraShortcut, body.value("exe", std::string()),
-                              body.value("launch_options", std::string()));
+    if (!steam::FindSteamRoot(s.config))
+      return SendError(res, 404, "steam_not_found", "Steam isn't installed");
+    const auto change = s.SetMiraShortcut(
+        std::pair{body["exe"].get<std::string>(), body.value("launch_options", std::string())});
     if (!change) return SendError(res, 500, change.error());
     SendJson(res, {{"status", "ok"},
                    {"added", change->added},

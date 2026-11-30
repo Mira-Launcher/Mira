@@ -117,8 +117,8 @@ TEST_CASE(
   const auto gog = fx.FindRef("gog:1207");
   REQUIRE(gog.has_value());
   CHECK(gog->name == "Tunic");
-  CHECK(gog->install_path == (fx.games / "Tunic" / "bin").string());
-  CHECK(gog->exe_path == "Tunic.exe");
+  CHECK(gog->install_path == (fx.games / "Tunic").string());
+  CHECK(gog->exe_path == "bin/Tunic.exe");
   CHECK(gog->args == "-w");
   CHECK(gog->data_dir == (fx.env.dir / "Prefixes" / "Tunic").string());
 
@@ -183,6 +183,14 @@ TEST_CASE(
   REQUIRE(mine.has_value());
   CHECK(mine->id == id);
   CHECK(mine->install_path == (fx.games / "Hollow2").string());
+
+  // Uninstalled in Heroic: the game goes missing once its folder is gone, not before.
+  test::Touch(fx.heroic / "legendaryConfig" / "legendary" / "installed.json", "{}");
+  REQUIRE(fx.Import().has_value());
+  CHECK(fx.FindRef("epic:Hollow")->status == model::GameStatus::Ready);
+  fs::remove_all(fx.games / "Hollow2");
+  REQUIRE(fx.Import().has_value());
+  CHECK(fx.FindRef("epic:Hollow")->status == model::GameStatus::Missing);
 }
 
 TEST_CASE("HeroicImporter leaves a folder another store source installed to that source") {
@@ -190,9 +198,9 @@ TEST_CASE("HeroicImporter leaves a folder another store source installed to that
   model::Game owned;
   owned.id = "tunic";
   owned.name = "Tunic";
-  owned.install_path = (fx.games / "Tunic" / "bin").string();
+  owned.install_path = (fx.games / "Tunic").string();
   owned.source = "gog";
-  owned.exe_path = "Tunic.exe";
+  owned.exe_path = "bin/Tunic.exe";
   REQUIRE(fx.env.games.Upsert(owned).has_value());
 
   REQUIRE(fx.Import().has_value());

@@ -1128,6 +1128,36 @@ Result<void> GameStore::Merge(const std::optional<model::Game>& base, model::Gam
   return {};
 }
 
+Result<void> GameStore::Rekey(const std::string& from, const std::string& to) {
+  if (auto valid = CheckId(to); !valid) return valid;
+  std::lock_guard lock(mutex_);
+  const auto it = std::ranges::find(games_, from, &model::Game::id);
+  if (it == games_.end() || std::ranges::contains(games_, to, &model::Game::id)) return {};
+  // A game that's playing writes its session under the old id when it ends.
+  auto open = db_.Prepare("SELECT 1 FROM sessions WHERE game_id = ? AND finished = 0 LIMIT 1");
+  if (!open) return std::unexpected(open.error());
+  open->Bind(1, from);
+  if (auto row = open->Step(); row && *row) return Err("game_running", "the game is running");
+  model::Game moved = *it;
+  moved.id = to;
+  const auto written = Transact([&]() -> Result<void> {
+    if (auto done = Write(moved); !done) return done;
+    for (const char* sql : {"UPDATE OR IGNORE sessions SET game_id = ? WHERE game_id = ?",
+                            "UPDATE OR IGNORE cloud_sync SET game_id = ? WHERE game_id = ?",
+                            "UPDATE OR IGNORE remote_sync SET game_id = ? WHERE game_id = ?",
+                            "UPDATE OR IGNORE store_playtime SET game_id = ? WHERE game_id = ?"}) {
+      if (auto done = db_.Run(sql, to, from); !done) return done;
+    }
+    // Settings kept from an earlier removal of `to` give way to the game's own now, rather than
+    // coming back over it later.
+    if (auto done = db_.Run("DELETE FROM removed_games WHERE id = ?", to); !done) return done;
+    return Delete(from);
+  });
+  if (!written) return written;
+  *it = std::move(moved);
+  return {};
+}
+
 Result<model::Game> GameStore::Update(const std::string& id,
                                       std::function<void(model::Game&)> mutator) {
   std::lock_guard lock(mutex_);

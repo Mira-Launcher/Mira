@@ -226,6 +226,7 @@ TEST_CASE("Editing a game by PATCH keeps what it should and refuses what it can'
     CHECK(patch("../Applications/Eden.AppImage") == "/home/u/Applications/Eden.AppImage");
     CHECK(patch("bin/Game.exe") == "bin/Game.exe");
     CHECK(patch("/opt/game/run.sh") == "/opt/game/run.sh");
+    CHECK(patch("/home/u/Games/bin/Other.exe") == "bin/Other.exe");  // inside: stored relative
   }
   {  // PATCH /v1/games/{id} sets a game's platform and refuses one Mira can't run
     model::Game game;
@@ -343,6 +344,16 @@ TEST_CASE("Editing a game by PATCH keeps what it should and refuses what it can'
     REQUIRE(res != nullptr);
     REQUIRE(res->status == 200);
     CHECK(nlohmann::json::parse(res->body)["platform"] == "native");
+
+    // A program picked by hand that Detect doesn't list stays while it's on disk.
+    test::Touch(folder / "Picked.exe", "x");
+    REQUIRE(server.games()
+                .Update("hades", [](model::Game& g) { g.exe_path = "Picked.exe"; })
+                .has_value());
+    res = client.Post("/v1/games/hades/detect");
+    REQUIRE(res != nullptr);
+    REQUIRE(res->status == 200);
+    CHECK(nlohmann::json::parse(res->body)["exe_path"] == "Picked.exe");
   }
   {  // PATCH /v1/games adds and removes tags on many games, keeping their other tags
     for (const char* id : {"a", "b", "c"}) {
@@ -683,9 +694,11 @@ TEST_CASE("Removing games keeps and deletes what each option says") {
     REQUIRE(job["state"] == "finished");
     const auto& body = job["result"];
     CHECK(body["removed"] == nlohmann::json::array({"inside", "linked"}));
-    REQUIRE(body["failed"].size() == 1);
-    CHECK(body["failed"][0]["id"] == "outside");
-    CHECK_FALSE(body["failed"][0]["error"]["code"].get<std::string>().empty());
+    REQUIRE(body["failed"].size() == 2);
+    CHECK(body["failed"][0]["id"] == "nope");  // unknown ids are claimed first
+    CHECK(body["failed"][0]["error"]["code"] == "game_not_found");
+    CHECK(body["failed"][1]["id"] == "outside");
+    CHECK_FALSE(body["failed"][1]["error"]["code"].get<std::string>().empty());
 
     CHECK_FALSE(fs::exists(library_root / "Inside"));
     CHECK(fs::exists(library_root / "Linked"));
@@ -1350,7 +1363,8 @@ TEST_CASE("Moving games plans, moves and refuses while a game is claimed") {
     REQUIRE(res->status == 200);
     std::map<std::string, nlohmann::json> plan;
     for (const auto& entry : nlohmann::json::parse(res->body)) plan[entry["id"]] = entry;
-    CHECK(plan.size() == 4);
+    CHECK(plan.size() == 5);
+    CHECK(plan["nope"]["error"]["code"] == "game_not_found");
 
     CHECK(plan["loose"]["files"]["action"] == "move");
     CHECK(plan["loose"]["files"]["from"] == (elsewhere / "Loose").string());
@@ -1541,6 +1555,26 @@ TEST_CASE("Adding games by hand classifies and sets them up") {
     REQUIRE(res != nullptr);
     CHECK(res->status == 400);
     CHECK(server.games().All().size() == known);
+  }
+  {  // POST /v1/games/manual re-adding a Windows game as native keeps its prefix link
+    const fs::path folder = TempDir("server-manual-readd-native");
+    test::Touch(folder / "game", "x", /*executable=*/true);
+    httplib::Client client = server.Client();
+    const auto add = [&](const char* platform) {
+      const nlohmann::json body = {
+          {"install_path", folder.string()}, {"exe_path", "game"}, {"platform", platform}};
+      auto res = client.Post("/v1/games/manual", body.dump(), "application/json");
+      REQUIRE(res != nullptr);
+      REQUIRE(res->status == 200);
+      return nlohmann::json::parse(res->body)["id"].get<std::string>();
+    };
+    const std::string id = add("windows");
+    CHECK(test::WaitUntil(
+        [&] { return server.games().Find(id)->status != model::GameStatus::SettingUp; }));
+    const std::string prefix = server.games().Find(id)->data_dir;
+    REQUIRE_FALSE(prefix.empty());
+    CHECK(add("native") == id);
+    CHECK(server.games().Find(id)->data_dir == prefix);
   }
   {  // POST /v1/games/manual adds each AppImage in a shared folder as its own game, named after it
     const fs::path applications = TempDir("server-manual-applications");

@@ -267,6 +267,19 @@ TEST_CASE("Playtime syncs with Epic both ways, counting each played second once"
     CHECK(epic["def"] == 450);
   }
 
+  // A title Epic leaves out once keeps its baseline, so its total isn't added again on return.
+  {
+    const std::lock_guard lock(mutex);
+    epic.erase("def");
+  }
+  REQUIRE(importer.Import());
+  {
+    const std::lock_guard lock(mutex);
+    epic["def"] = 450;
+  }
+  REQUIRE(importer.Import());
+  CHECK(seconds("epic-def") == 1050);
+
   // Off, Epic isn't asked.
   REQUIRE(fixture.config.Set("epic.sync_playtime", false));
   const int asked = gets;

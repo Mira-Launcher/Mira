@@ -48,6 +48,7 @@
 #include "saves/Match.h"
 #include "saves/remote/Apply.h"
 #include "saves/remote/RemoteConfig.h"
+#include "steam/FriendsStatus.h"
 #include "steam/GridArt.h"
 #include "steam/Shortcuts.h"
 #include "steam/SteamDetector.h"
@@ -340,11 +341,9 @@ void Services::SettingsChanged(const std::vector<std::string>& keys) {
     }
   }
   if (std::ranges::contains(keys, std::string("steam.mira_shortcut")) &&
-      !config.GetBool("steam.mira_shortcut")) {
-    if (const auto root = steam::FindSteamRoot(config)) {
-      if (auto removed = steam::RemoveShortcut(*root, steam::kMiraShortcut); !removed)
-        log::Warn("could not take Mira's shortcut out of Steam: {}", removed.error().message);
-    }
+      !config.GetBool("steam.mira_shortcut") && steam::FindSteamRoot(config)) {
+    if (auto removed = SetMiraShortcut(std::nullopt); !removed)
+      log::Warn("could not take Mira's shortcut out of Steam: {}", removed.error().message);
   }
   events.Publish("config.changed", {{"keys", keys}, {"frontend", config.FrontendSettings()}});
 }
@@ -526,6 +525,7 @@ void Services::WatchExternalGames() {
     }
     LockHiddenWhenIdle();
     RetryRemoteSyncs();
+    const bool shortcut_waiting = RedoMiraShortcut();
     const bool steam_uninstalling = CheckSteamUninstalls();
 
     const std::pair revisions{games.Revision(), config.Revision()};
@@ -542,7 +542,8 @@ void Services::WatchExternalGames() {
         }
       }
     }
-    wait = candidates.empty() && !steam_uninstalling ? kIdleScanEvery : kScanEvery;
+    wait = candidates.empty() && !steam_uninstalling && !shortcut_waiting ? kIdleScanEvery
+                                                                          : kScanEvery;
     if (candidates.empty()) continue;  // nothing to watch: don't touch /proc
 
     index.Refresh();
@@ -1000,6 +1001,35 @@ Result<void> Services::UninstallThroughSteam(const model::Game& game, bool backu
   steam_uninstalls_[game.id] = {std::chrono::steady_clock::now() + std::chrono::minutes(30),
                                 backups, metadata};
   return {};
+}
+
+Result<steam::ShortcutChange> Services::SetMiraShortcut(
+    std::optional<std::pair<std::string, std::string>> wanted) {
+  const std::lock_guard lock(mira_shortcut_mutex_);
+  mira_shortcut_ = std::move(wanted);
+  return WriteMiraShortcutLocked();
+}
+
+Result<steam::ShortcutChange> Services::WriteMiraShortcutLocked() {
+  const auto root = steam::FindSteamRoot(config);
+  if (!root) return Err("steam_not_found", "Steam isn't installed");
+  auto change = mira_shortcut_
+                    ? steam::EnsureShortcut(*root, steam::kMiraShortcut, mira_shortcut_->first,
+                                            mira_shortcut_->second)
+                    : steam::RemoveShortcut(*root, steam::kMiraShortcut);
+  mira_shortcut_redo_ = change && steam::SteamRunning(steam::SteamPidFile(config));
+  return change;
+}
+
+bool Services::RedoMiraShortcut() {
+  const std::lock_guard lock(mira_shortcut_mutex_);
+  if (!mira_shortcut_redo_ || steam::SteamRunning(steam::SteamPidFile(config)))
+    return mira_shortcut_redo_;
+  if (auto change = WriteMiraShortcutLocked(); !change) {
+    mira_shortcut_redo_ = false;
+    log::Warn("could not write Mira's shortcut to Steam again: {}", change.error().message);
+  }
+  return mira_shortcut_redo_;
 }
 
 bool Services::CheckSteamUninstalls() {

@@ -44,6 +44,16 @@ bool SaveImported(ImportSummary& summary, api::EventBus& events, store::GameStor
                   const std::optional<model::Game>& existing, model::Game& game,
                   std::string_view what);
 
+// After a launcher's import (Lutris, Heroic): its games whose folder is gone are marked missing.
+// One the launcher dropped while its files stay is left as it is.
+void MarkGoneMissing(api::EventBus& events, store::GameStore& games, std::string_view source);
+
+// A store game found at a folder a scan or a manual add already made a game of takes that game
+// over: it gets the store's id, keeping its name, tags, play history and settings, so the folder
+// isn't listed twice. Call before looking the store id up.
+void AdoptGameAt(const config::Config& config, store::GameStore& games, api::EventBus& events,
+                 const std::string& id, const std::string& install_path);
+
 // Counts a game as added or updated and publishes its event.
 void RecordImported(ImportSummary& summary, api::EventBus& events, const model::Game& game,
                     bool existed);

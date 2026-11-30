@@ -14,14 +14,14 @@ namespace mira::library {
 using nlohmann::json;
 
 std::string StoredExePath(const std::string& install_path, const std::string& exe_path) {
-  if (install_path.empty() || exe_path.empty() || std::filesystem::path(exe_path).is_absolute())
-    return exe_path;
+  if (install_path.empty() || exe_path.empty()) return exe_path;
   const std::filesystem::path full =
       (std::filesystem::path(install_path) / exe_path).lexically_normal();
   const std::filesystem::path inside =
       full.lexically_relative(std::filesystem::path(install_path).lexically_normal());
-  if (inside.empty() || *inside.begin() == "..") return full.string();
-  return exe_path;
+  if (inside.empty() || inside == "." || *inside.begin() == "..") return full.string();
+  // Inside the install folder, an absolute pick is stored relative like a detected one.
+  return std::filesystem::path(exe_path).is_absolute() ? inside.string() : exe_path;
 }
 
 bool IsSettablePlatform(const json& value) {

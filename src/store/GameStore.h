@@ -173,6 +173,10 @@ class GameStore {
   // success `game` holds the stored result.
   Result<void> Merge(const std::optional<model::Game>& base, model::Game& game);
 
+  // Gives the game `from` the id `to`, with its tags, settings, sessions and sync state, unless
+  // `to` is taken or `from` is gone.
+  Result<void> Rekey(const std::string& from, const std::string& to);
+
   // Applies `mutator` to the stored game under lock, saves, and returns the
   // updated copy. The common path for partial updates (PATCH, status
   // transitions) so read-modify-write is never split across two lock

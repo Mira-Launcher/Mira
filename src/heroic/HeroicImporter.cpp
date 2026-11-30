@@ -25,7 +25,8 @@ struct Installed {
   std::string store;  // "epic", "gog", "amazon" or "sideload"
   std::string app;    // Heroic's appName
   std::string title;
-  fs::path exe = {};  // absolute
+  fs::path exe = {};     // absolute
+  fs::path folder = {};  // the game's folder, holding exe; its own folder when Heroic has none
   std::string args = {};
   bool native = false;
 };
@@ -59,6 +60,7 @@ void ReadEpic(const fs::path& dir, std::vector<Installed>& out, HeroicImportSumm
                    .app = app,
                    .title = core::JsonString(entry, "title", app),
                    .exe = fs::path(install_path) / executable,
+                   .folder = install_path,
                    .args = core::JsonString(entry, "launch_parameters"),
                    .native = platform == "Linux"});
   }
@@ -91,6 +93,7 @@ void ReadGog(const fs::path& dir, std::vector<Installed>& out, HeroicImportSumma
     Installed game{.store = "gog",
                    .app = app,
                    .title = titles[app].empty() ? install_path.filename().string() : titles[app],
+                   .folder = install_path,
                    .native = platform == "linux"};
     if (game.native) {
       game.exe = install_path / "start.sh";
@@ -149,6 +152,7 @@ void ReadAmazon(const fs::path& dir, std::vector<Installed>& out, HeroicImportSu
                    .app = app,
                    .title = titles[app].empty() ? install_path.filename().string() : titles[app],
                    .exe = install_path / command,
+                   .folder = install_path,
                    .args = strings::JoinArgs(args),
                    .native = false});
   }
@@ -179,6 +183,7 @@ void ReadSideloaded(const fs::path& dir, std::vector<Installed>& out,
                    .app = core::JsonString(entry, "app_name"),
                    .title = core::JsonString(entry, "title", exe.stem().string()),
                    .exe = exe,
+                   .folder = exe.parent_path(),
                    .args = {},
                    .native = platform != "windows"});
   }
@@ -251,8 +256,17 @@ Result<HeroicImportSummary> HeroicImporter::Import() {
       prefix = prefix_dir->string();
     }
     const std::string ref = found.store + ":" + found.app;
-    const std::string install_path = found.exe.parent_path().string();
-    const std::string exe_path = found.exe.filename().string();
+    // Heroic's folder for the game, the program relative to it (Binaries/Win64/Game.exe), so a
+    // scan of that folder finds the same game.
+    fs::path folder = found.folder.lexically_normal();
+    if (!folder.has_filename()) folder = folder.parent_path();  // a trailing slash
+    fs::path program = found.exe.lexically_normal().lexically_relative(folder);
+    if (program.empty() || *program.begin() == "..") {
+      folder = found.exe.parent_path();
+      program = found.exe.filename();
+    }
+    const std::string install_path = folder.string();
+    const std::string exe_path = program.string();
 
     // By Heroic's id first; by folder for a game Mira found on its own. A game Mira installed from
     // its own store source at that folder is that store's, not Heroic's.
@@ -315,6 +329,7 @@ Result<HeroicImportSummary> HeroicImporter::Import() {
 
     if (library::SaveImported(summary, events_, games_, existing, game, "heroic")) keep(game);
   }
+  library::MarkGoneMissing(events_, games_, "heroic");
   return summary;
 }
 

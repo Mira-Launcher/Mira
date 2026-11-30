@@ -107,3 +107,96 @@ TEST_CASE("Flathub's Steam is found, with its own pid file") {
   CHECK(*root == flatpak / ".local/share/Steam");
   CHECK(pid_file == flatpak / ".steam/steam.pid");
 }
+
+namespace {
+
+std::string Key(char type, const std::string& name) {
+  return std::string(1, type) + name + std::string(1, '\0');
+}
+
+std::string Text(const std::string& name, const std::string& text) {
+  return Key('\x01', name) + text + std::string(1, '\0');
+}
+
+// appinfo.vdf (v28) holding Steam Play's config: app 730 maps to the tool "proton-stable", app
+// 1245040.
+void WriteSteamPlayConfig(const fs::path& steam) {
+  const auto le = [](std::uint64_t value) {
+    std::string bytes;
+    for (int i = 0; i < 4; ++i) bytes += char((value >> (8 * i)) & 0xff);
+    return bytes;
+  };
+  const std::string end(1, '\x08');
+  const std::string inner = Key('\0', "extended") + Key('\0', "compat_tools") +
+                            Key('\0', "proton-stable") + Key('\x02', "appid") + le(1245040) + end +
+                            end + Key('\0', "app_mappings") + Key('\0', "730") +
+                            Text("tool", "proton-stable") + end + end + end;
+  const std::string body = Key('\0', "appinfo") + inner + end + end;
+  Touch(steam / "appcache" / "appinfo.vdf", le(0x07564428) + le(1) + le(891390) +
+                                                le(60 + body.size()) + std::string(60, '\0') +
+                                                body + le(0));
+}
+
+}  // namespace
+
+TEST_CASE("A Steam game Valve maps to Proton is Windows before its first launch") {
+  test::TestEnv env("steam-unlaunched-proton");
+  const fs::path steam = env.config.GetPath("steam.root");
+  InstallApp(steam, "730", "Mapped");
+  InstallApp(steam, "400", "Plain");
+  Touch(steam / "steamapps" / "appmanifest_1245040.acf",
+        R"("AppState" { "appid" "1245040" "name" "Proton" "installdir" "Proton" })");
+  Touch(steam / "steamapps" / "common" / "Proton" / "proton", "", /*executable=*/true);
+  WriteSteamPlayConfig(steam);
+
+  steam::SteamScanner scanner(env.config, env.games, env.events);
+  REQUIRE(scanner.Scan().has_value());
+  CHECK(env.games.Find("steam-730")->platform == model::Platform::Windows);
+  CHECK(env.games.Find("steam-400")->platform == model::Platform::Native);
+}
+
+TEST_CASE("Snap Steam's folder is found") {
+  test::TestEnv env("steam-snap");
+  const fs::path home = env.dir / "home";
+  fs::create_directories(home / "snap/steam/common/.local/share/Steam/steamapps");
+  REQUIRE(env.config.Set("steam.root", "").has_value());
+  std::optional<fs::path> root;
+  {
+    const test::EnvVar home_var("HOME", home.c_str());
+    root = steam::FindSteamRoot(env.config);
+  }
+  REQUIRE(root.has_value());
+  CHECK(*root == home / "snap/steam/common/.local/share/Steam");
+}
+
+TEST_CASE("A Steam game at a folder a scan already listed takes that game over") {
+  test::TestEnv env("steam-adopts-scan-row");
+  const fs::path steam = env.config.GetPath("steam.root");
+  InstallApp(steam, "400", "Portal");
+  model::Game scanned;
+  scanned.id = "portal";
+  scanned.name = "My Portal";
+  scanned.source = "scan";
+  scanned.install_path = (steam / "steamapps" / "common" / "Portal").string();
+  scanned.tags = {"Puzzle"};
+  REQUIRE(env.games.Upsert(scanned).has_value());
+  REQUIRE(
+      env.games
+          .FinishSession(
+              {.game_id = "portal", .started_at = 1000, .ended_at = 1600, .duration_seconds = 600},
+              [](model::Game& game) { game.play_seconds = 600; })
+          .has_value());
+
+  steam::SteamScanner scanner(env.config, env.games, env.events);
+  REQUIRE(scanner.Scan().has_value());
+
+  CHECK_FALSE(env.games.Find("portal").has_value());
+  const auto adopted = env.games.Find("steam-400");
+  REQUIRE(adopted.has_value());
+  CHECK(adopted->name == "My Portal");
+  CHECK(adopted->tags == std::vector<std::string>{"Puzzle"});
+  CHECK(adopted->play_seconds == 600);
+  CHECK(env.games.Sessions("steam-400", 10).size() == 1);
+  CHECK(env.games.Sessions("portal", 10).empty());
+  CHECK(env.games.All().size() == 1);
+}
