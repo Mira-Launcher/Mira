@@ -85,6 +85,13 @@ std::vector<std::string> UserSessionEnv() {
         now - read_at < std::chrono::minutes(1))
       return cached;
   }
+  // Running systemctl asks for the session's display again: this read is the answer there.
+  static thread_local bool reading = false;
+  if (reading) return {};
+  reading = true;
+  struct Done {
+    ~Done() { reading = false; }
+  } done;
   // Outside the lock: a hung user bus holds up this launch, not every other one.
   std::vector<std::string> found;
   Command command;
