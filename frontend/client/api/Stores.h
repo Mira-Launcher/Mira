@@ -90,8 +90,9 @@ void GetRemovalPlanAsync(QObject* context, const std::string& source,
 
 // `delete_data` also deletes the plan's `data` (an emulator's settings and saves). An emulator's
 // games in Mira's folders are deleted with `delete_roms`, or move to `move_roms_to` and stay.
+// `delete_rom_folder` deletes the plan's whole `rom_folder`.
 void RemoveSourceAsync(QObject* context, const std::string& source, bool delete_data,
-                       bool delete_roms, const std::string& move_roms_to,
+                       bool delete_roms, const std::string& move_roms_to, bool delete_rom_folder,
                        std::function<void(RemoveSourceResult)> callback);
 
 // GET/POST /v1/sources/{id}/runner: a store's default runner, or a launcher's prefix runner.

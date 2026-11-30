@@ -30,6 +30,8 @@ class SavesPage : public QWidget {
   // What mirad is doing with the game's saves now (game.saves_activity), which holds off the
   // page's own actions until it's done.
   void SetDoing(const std::string& doing);
+  // Whether the game runs: it may overwrite saves restored meanwhile, which the page says.
+  void SetRunning(bool running);
   // Back up now and the cloud's state, for the host to show beside the page.
   QWidget* Controls() const { return controls_; }
 
@@ -68,6 +70,7 @@ class SavesPage : public QWidget {
   std::string id_;
   SavesResult saves_;
   bool busy_ = false;
+  bool running_ = false;
   // The newest LoadSettings: an older answer arriving after it is dropped.
   int settings_request_ = 0;
   std::string doing_;

@@ -79,6 +79,19 @@ TEST_CASE(
   CHECK(mgba_plan->rom_folder == roms.string());
   REQUIRE(library::RemoveSource(env.config, env.games, env.events, "mgba").has_value());
   CHECK(fs::exists(roms / "Puzzle.gba"));
+  // While it holds a game of its own, only together with deleting it.
+  model::Game rom;
+  rom.id = "mgba-puzzle";
+  rom.name = "Puzzle";
+  rom.source = "mgba";
+  rom.runner_ref = "emulator:mgba";
+  rom.install_path = roms.string();
+  rom.exe_path = "Puzzle.gba";
+  REQUIRE(env.games.Upsert(rom).has_value());
+  REQUIRE(library::RemoveSource(env.config, env.games, env.events, "mgba", false,
+                                {.delete_rom_folder = true})
+              .has_value());
+  CHECK(fs::exists(roms / "Puzzle.gba"));
   // With no games of its own in it, it can go on its own.
   REQUIRE(library::RemoveSource(env.config, env.games, env.events, "mgba", false,
                                 {.delete_rom_folder = true})

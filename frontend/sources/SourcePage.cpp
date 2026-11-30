@@ -1749,7 +1749,7 @@ void SourcePage::HandleEvent(const std::string& type, const std::string& data) {
     return;
   }
   // An emulator installed or firmware added elsewhere (its install job, a second window).
-  if ((IsEmulator() || IsModManager() || IsStore()) && type == "sources.changed")
+  if ((IsEmulator() || IsModManager() || IsStore() || IsLauncher()) && type == "sources.changed")
     return RefreshStatus();
   if (StoreEvent art; events::ParseTitleArtworkEvent(type, data, &art)) {
     // "ready" is LibraryWindow's: it has to land while this page is closed too.

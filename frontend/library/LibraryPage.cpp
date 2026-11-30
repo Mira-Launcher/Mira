@@ -525,8 +525,11 @@ void LibraryPage::UpdateOwnedMatches() {
   }
   if (not_installed_) {
     owned_matches_ = GroupOwned(titles, query);
+    // From every owned title, hidden or not, so a store picked in one mode survives the other.
     std::vector<QString> stores;
-    for (const OwnedMatch& match : GroupOwned(titles, QString())) {
+    static const std::vector<StoreTitle> kNone;
+    const std::vector<StoreTitle>& all = owned_titles_ != nullptr ? owned_titles_->Titles() : kNone;
+    for (const OwnedMatch& match : GroupOwned(all, QString())) {
       for (const auto& [store, ref] : match.copies) {
         if (std::ranges::find(stores, store) == stores.end()) stores.push_back(store);
       }

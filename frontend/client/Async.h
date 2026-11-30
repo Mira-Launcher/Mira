@@ -55,7 +55,9 @@ void Deliver(const QPointer<QObject>& guard, Fn fn) {
 }
 
 // Runs `work` off the UI thread and delivers its return value to `callback`
-// on the main thread, subject to Deliver's liveness rule above. `Result` is
+// on the main thread, subject to Deliver's liveness rule above. The request is sent even if
+// the context is gone by then (a click on a page that closes still happens); only the callback
+// is dropped. `Result` is
 // deduced from the callback, so a caller writes only the request it
 // actually wants to make. An empty callback just runs the request.
 template <typename Result, typename Work>
@@ -64,8 +66,6 @@ void Run(QObject* context, Work work, std::function<void(Result)> callback,
   QPointer<QObject> guard(context);
   std::function<void()> job = [guard, work = std::move(work),
                                callback = std::move(callback)]() mutable {
-    // Its page closed while it waited in the queue: nobody wants the answer.
-    if (guard.isNull()) return;
     // An exception escaping this thread would abort the whole app. One from
     // parsing (nlohmann's type errors) becomes the result's error instead.
     Result result{};

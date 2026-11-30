@@ -36,6 +36,8 @@ class AddGamesCard : public QWidget {
   void DownloadStarted();
   // An installer was added as a game to set up; the card has closed.
   void SetupRequested(const QString& id);
+  // An installed game is being added as it is; its setup card isn't wanted.
+  void AddingWithoutSetup(const QString& install_path);
 
  private:
   void ShowPage(SheetCard* page);

@@ -259,6 +259,9 @@ void SourceSettingsCard::FillRunners(const RunnersResult& runners, const QString
       runner_->addItem(QString("%1 (%2)").arg(label, QString::fromStdString(info.kind)),
                        QString::fromStdString(info.reference));
     }
+  } else if (!pick.isEmpty() && pick != "auto") {
+    // The list didn't load: the pick is shown as it is, not as missing.
+    runner_->addItem(pick.section(':', 1), pick);
   }
   SelectRunner(pick);
 }
@@ -287,9 +290,11 @@ void SourceSettingsCard::ShowRunner(const SourceRunnerResult& runner) {
                               : "Could not ask mirad: " + error_help::Describe(runner.error));
     return;
   }
+  // An unsaved pick stays (the settings editors keep typed edits too).
+  const QString pick = RunnerDirty() ? runner_->currentData().toString() : QString();
   runner_ref_ = QString::fromStdString(runner.runner_ref);
-  api::ListRunnersAsync(this, [this](RunnersResult runners) {
-    FillRunners(runners, runner_ref_);
+  api::ListRunnersAsync(this, [this, pick](RunnersResult runners) {
+    FillRunners(runners, pick.isEmpty() ? runner_ref_ : pick);
     runner_->setEnabled(true);
     UpdateButtons();
   });
