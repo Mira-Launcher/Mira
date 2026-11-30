@@ -1060,7 +1060,7 @@ std::vector<std::string> Queue::Passwords() const {
 }
 
 Result<void> Queue::SetPasswords(const std::vector<std::string>& passwords) {
-  return games_.SetSecret(kPasswordsKey, json(passwords).dump());
+  return games_.SetSecret(kPasswordsKey, core::Dump(json(passwords)));
 }
 
 // Most recently working first.
@@ -1131,7 +1131,7 @@ void Queue::Save() {
     item["retries"] = download.retries;
     saved.push_back(std::move(item));
   }
-  if (auto done = games_.SetSecret(kQueueKey, saved.dump()); !done)
+  if (auto done = games_.SetSecret(kQueueKey, core::Dump(saved)); !done)
     log::Warn("couldn't save the download queue: {}", done.error().message);
 }
 

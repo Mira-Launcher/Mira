@@ -21,6 +21,12 @@ namespace mira::core {
 // result" rather than the parse failure it actually is.
 nlohmann::json ParseJsonTail(const std::string& text);
 
+// JSON text for storing: a file name that isn't UTF-8 is written with U+FFFD in its place instead
+// of throwing.
+inline std::string Dump(const nlohmann::json& value) {
+  return value.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
 // Typed reads that never throw: a missing, null or wrong-typed key gives the fallback.
 inline std::string JsonString(const nlohmann::json& j, const char* key, std::string fallback = "") {
   if (!j.is_object()) return fallback;

@@ -445,16 +445,44 @@ Result<std::vector<std::string>> Config::SyncLocked() {
   loaded_text_ = text;
   keep_file_ = false;
   ++revision_;
-  if (on_valid_text_) on_valid_text_(text);
+  pending_text_ = text;
   return changed;
 }
 
+void Config::Flush() {
+  const std::lock_guard order(flush_mutex_);
+  std::optional<std::string> text;
+  std::optional<json> ui;
+  std::function<void(const std::string&)> on_text;
+  std::function<void(const json&)> write_ui;
+  {
+    const std::lock_guard lock(mutex_);
+    text = std::exchange(pending_text_, std::nullopt);
+    ui = std::exchange(pending_ui_, std::nullopt);
+    on_text = on_valid_text_;
+    write_ui = write_ui_state_;
+  }
+  if (text && on_text) on_text(*text);
+  if (ui && write_ui) write_ui(*ui);
+}
+
 Result<std::vector<std::string>> Config::Reload() {
-  std::lock_guard lock(mutex_);
-  return SyncLocked();
+  Result<std::vector<std::string>> synced;
+  {
+    std::lock_guard lock(mutex_);
+    synced = SyncLocked();
+  }
+  Flush();
+  return synced;
 }
 
 Result<void> Config::ChangeAndSave(const std::function<void()>& change) {
+  Result<void> saved = ChangeAndSaveHeld(change);
+  Flush();
+  return saved;
+}
+
+Result<void> Config::ChangeAndSaveHeld(const std::function<void()>& change) {
   std::lock_guard lock(mutex_);
   if (auto synced = SyncLocked(); !synced) {
     // The app's change is saved over a broken hand edit, which is kept as <file>.bad.
@@ -494,7 +522,7 @@ Result<void> Config::ChangeAndSave(const std::function<void()>& change) {
     return written;
   }
   loaded_text_ = text;
-  if (on_valid_text_) on_valid_text_(text);
+  pending_text_ = text;
   return {};
 }
 
@@ -593,10 +621,11 @@ Result<void> Config::Patch(const json& patch) {
   bool settings_changed = false;
   {
     std::lock_guard lock(mutex_);
-    if (TakeUiState(frontend_patch)) write_ui_state_(ui_state_);
+    if (TakeUiState(frontend_patch)) pending_ui_ = ui_state_;
     settings_changed = !frontend_patch.empty();
     frontend_.merge_patch(frontend_patch);
   }
+  Flush();
   if (settings_changed) return SaveFrontendFile();
   return {};
 }
@@ -623,9 +652,10 @@ void Config::SetFrontendSettings(json settings) {
     std::lock_guard lock(mutex_);
     ui_state_ = json::object();
     TakeUiState(settings);
-    if (write_ui_state_) write_ui_state_(ui_state_);
+    pending_ui_ = ui_state_;
     frontend_ = std::move(settings);
   }
+  Flush();
   if (auto result = SaveFrontendFile(); !result) {
     log::Error("failed to save frontend settings: {}", result.error().message);
   }

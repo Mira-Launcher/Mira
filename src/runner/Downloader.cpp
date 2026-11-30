@@ -478,7 +478,8 @@ std::map<std::string, std::pair<Clock::time_point, ReleaseAsset>> latest_cache; 
 }  // namespace
 
 Result<std::vector<ReleaseAsset>> ListFamilyReleases(const RunnerFamily& family, bool every) {
-  const std::string key = family.repo + "|" + family.asset_pattern + (every ? "|every" : "");
+  std::string key = family.repo + "|" + family.asset_pattern + (every ? "|every" : "");
+  for (const std::string& out : family.exclude) key += "|-" + out;
   {
     std::lock_guard lock(release_cache_mutex);
     if (auto it = release_cache.find(key);
@@ -562,7 +563,8 @@ static Result<ReleaseAsset> FetchLatest(const std::string& url, const std::strin
 // Cached ten minutes like the release lists: GitHub allows 60 unsigned requests an hour.
 Result<ReleaseAsset> LatestRelease(const std::string& url, const std::string& pattern,
                                    const std::vector<std::string>& exclude) {
-  const std::string key = url + "|" + pattern;
+  std::string key = url + "|" + pattern;
+  for (const std::string& out : exclude) key += "|-" + out;
   {
     std::lock_guard lock(release_cache_mutex);
     if (auto it = latest_cache.find(key);

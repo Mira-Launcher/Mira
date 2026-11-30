@@ -8,6 +8,7 @@
 
 #include "core/Files.h"
 #include "core/Json.h"
+#include "core/Log.h"
 #include "runner/Curl.h"
 #include "runner/Exec.h"
 #include "steam/BinaryVdf.h"
@@ -241,6 +242,11 @@ Result<GameAchievements> FetchAchievements(const config::Config& config, const s
     set = FromLocalFiles(*schema, progress, appid, language);
   } else if (web_api) {
     set = FromWebApi(config, appid, language);
+    // Offline or refused: the list on this computer, all locked, rather than nothing.
+    if (!set && schema) {
+      log::Warn("Steam's Web API couldn't list {}'s achievements: {}", appid, set.error().message);
+      set = FromLocalFiles(*schema, progress, appid, language);
+    }
   } else {
     return Err("no_local_achievements",
                "Steam hasn't stored this game's achievements on this computer",

@@ -883,7 +883,7 @@ void TagsPage::ShowMenu(const std::string& name, QWidget* anchor) {
     bar_apply_ = [this, name] {
       api::RemoveTagAsync(this, name, [this, write = ++writes_](PatchGamesResult result) {
         if (!result.ok) return Failed("Could not remove that tag", result.error);
-        if (write == writes_) emit GamesChanged(result.games);
+        Apply(write, result.games);
         Refresh();
       });
     };
@@ -976,7 +976,7 @@ void TagsPage::Rename(const std::string& from, const std::string& to) {
       [this, from, to] {
         api::RenameTagAsync(this, from, to, [this, write = ++writes_](PatchGamesResult result) {
           if (!result.ok) return Failed("Could not rename that tag", result.error);
-          if (write == writes_) emit GamesChanged(result.games);
+          Apply(write, result.games);
           Refresh();
         });
       },
@@ -1053,7 +1053,7 @@ void TagsPage::SetFolder(const std::string& name, bool folder) {
                              Sync();
                              return Failed("Could not change that folder tag", result.error);
                            }
-                           if (write == writes_) emit GamesChanged(result.games);
+                           Apply(write, result.games);
                            Refresh();
                          });
       });
@@ -1079,6 +1079,12 @@ void TagsPage::SetSorted(const std::string& root, bool sorted) {
         if (sorted) now.push_back(root);
         PatchSetting("tags.sorted_roots", "an array of strings", mapping::ListText(now));
       });
+}
+
+void TagsPage::Apply(int write, const std::vector<GameSummary>& games) {
+  if (write < applied_) return;
+  applied_ = write;
+  emit GamesChanged(games);
 }
 
 void TagsPage::PatchSetting(const std::string& key, const std::string& type,

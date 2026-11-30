@@ -315,21 +315,39 @@ std::string Joined(const std::vector<std::string_view>& parts, std::string_view 
   return out;
 }
 
-// Moves a damaged database and its WAL aside together.
-void SetDatabaseAside(const fs::path& file) {
+// Moves a damaged database and its WAL aside together. Not all of it moved: an error, and the
+// caller restores nothing over it.
+Result<void> SetDatabaseAside(const fs::path& file) {
   const auto kept = SetAside(file);
-  if (!kept) {
-    log::Error("could not set {} aside: {}", file.string(), kept.error().message);
-    return;
-  }
+  if (!kept)
+    return Err("database_damaged",
+               std::format("the library database {} is damaged and couldn't be set aside: {}",
+                           file.string(), kept.error().message),
+               "Make room on the disk or fix the folder's permissions, then start Mira again.");
   std::error_code ec;
   for (const char* suffix : {"-wal", "-shm"}) {
     fs::path from = file, to = *kept;
     from += suffix;
     to += suffix;
-    if (fs::exists(from, ec)) fs::rename(from, to, ec);
+    if (!fs::exists(from, ec)) continue;
+    // Left beside the file, SQLite would replay it onto the backup restored there.
+    if (fs::rename(from, to, ec); ec) {
+      // All back as it was, so no new database is made beside this log.
+      std::error_code ignored;
+      fs::rename(*kept, file, ignored);
+      for (const char* moved : {"-wal", "-shm"}) {
+        fs::path back = file, there = *kept;
+        back += moved;
+        there += moved;
+        if (fs::exists(there, ignored)) fs::rename(there, back, ignored);
+      }
+      return Err("database_damaged",
+                 std::format("couldn't set {} aside: {}", from.string(), ec.message()),
+                 "Make room on the disk or fix the folder's permissions, then start Mira again.");
+    }
   }
   log::Error("the library database {} is damaged; kept it as {}", file.string(), kept->string());
+  return {};
 }
 }  // namespace
 
@@ -349,21 +367,45 @@ Result<void> GameStore::Open() {
   backup += ".bak";
   std::error_code ec;
   const bool existed = fs::exists(file_, ec);
+  bool restored = false;
   auto opened = db_.Open(file_);
   if (opened && existed) opened = db_.CheckSound();
   if (!opened && existed && opened.error().code == "database_damaged") {
     log::Error("could not open {}: {}", file_.string(), opened.error().message);
     db_.Close();
-    SetDatabaseAside(file_);
+    if (auto aside = SetDatabaseAside(file_); !aside) return aside;
     if (fs::exists(backup, ec)) {
-      fs::copy_file(backup, file_, ec);
-      if (ec) {
-        log::Error("could not restore the library from {}: {}", backup.string(), ec.message());
-      } else {
+      fs::path temp = file_;
+      temp += ".restoring";
+      fs::copy_file(backup, temp, fs::copy_options::overwrite_existing, ec);
+      if (!ec) fs::rename(temp, file_, ec);
+      const bool copied = !ec;
+      if (!copied) fs::remove(temp, ec);
+      if (copied) {
+        opened = db_.Open(file_);
+        if (opened) opened = db_.CheckSound();
+      }
+      if (copied && opened) {
         log::Warn("restored the library from {}", backup.string());
+        restored = true;
+      } else {
+        // Started empty; the backup is set aside, so later backups of the empty library can't
+        // replace it.
+        db_.Close();
+        if (fs::exists(file_, ec))
+          if (auto aside = SetDatabaseAside(file_); !aside) return aside;
+        // Left in place, the next backup of the empty library would replace it.
+        const auto kept = SetAside(backup);
+        if (!kept)
+          return Err("database_damaged",
+                     std::format("couldn't restore the library from {}, or set it aside: {}",
+                                 backup.string(), kept.error().message),
+                     "Make room on the disk or fix the folder's permissions, then start Mira "
+                     "again.");
+        log::Error("could not restore the library; its backup is kept as {}", kept->string());
       }
     }
-    opened = db_.Open(file_);
+    if (!restored) opened = db_.Open(file_);
   }
   if (!opened) return opened;
   if (auto migrated = db_.Migrate(kMigrations); !migrated) return migrated;
@@ -677,7 +719,8 @@ Result<void> GameStore::Write(model::Game& game) {
     insert->Bind(index++, document[name].get<std::string>());
   for (const std::string_view name : kIntColumns)
     insert->Bind(index++, document[name].get<std::int64_t>());
-  for (const std::string_view name : kJsonColumns) insert->Bind(index++, document[name].dump());
+  for (const std::string_view name : kJsonColumns)
+    insert->Bind(index++, core::Dump(document[name]));
   insert->Bind(index++, std::int64_t{game.reviewed});
   if (game.last_played_at) {
     insert->Bind(index, *game.last_played_at);
@@ -752,7 +795,7 @@ Result<void> GameStore::KeepUiState(const json& state) {
   if (!db_.IsOpen()) return Err("database_error", "the library isn't open");
   auto keep = db_.Prepare("INSERT OR REPLACE INTO ui_state(id, state) VALUES(1, ?)");
   if (!keep) return std::unexpected(keep.error());
-  auto done = keep->Bind(1, state.dump()).Run();
+  auto done = keep->Bind(1, core::Dump(state)).Run();
   if (!done) log::Warn("could not save the window state: {}", done.error().message);
   return done;
 }
@@ -1100,7 +1143,7 @@ Result<void> GameStore::NoteDownload(const std::string& path, const std::vector<
   }
   if (found.empty()) {
     return db_.Run("INSERT OR REPLACE INTO download_origins(path, links, game_id) VALUES(?, ?, ?)",
-                   path, json(links).dump(), id);
+                   path, core::Dump(json(links)), id);
   }
   for (model::Game& game : found) game.download_links = links;
   const auto written = Transact([&]() -> Result<void> {
@@ -1175,7 +1218,7 @@ Result<void> GameStore::KeepRecord(const model::Game& game) {
   if (!insert) return std::unexpected(insert.error());
   return insert->Bind(1, game.id)
       .Bind(2, title ? std::string() : game.install_path)
-      .Bind(3, record.dump())
+      .Bind(3, core::Dump(record))
       .Bind(4, model::NowSeconds())
       .Run();
 }

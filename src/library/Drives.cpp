@@ -10,6 +10,7 @@
 #include <sstream>
 
 #include "config/Config.h"
+#include "core/Json.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "library/FolderTags.h"
@@ -162,7 +163,7 @@ void SetUpDrives(config::Config& config, store::GameStore& games) {
     folders.push_back(folder);
     changed = true;
   }
-  if (auto saved = games.SetSecret(kSetUpKey, seen.dump()); !saved)
+  if (auto saved = games.SetSecret(kSetUpKey, core::Dump(seen)); !saved)
     log::Warn("couldn't remember the drives set up: {}", saved.error().message);
   if (!changed) return;
   const auto strings = [](const std::vector<fs::path>& list) {

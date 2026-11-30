@@ -103,6 +103,10 @@ class Config {
   Result<std::vector<std::string>> SyncLocked();
   // Every app change: picks up hand edits first, so only the keys the app set change.
   Result<void> ChangeAndSave(const std::function<void()>& change);
+  Result<void> ChangeAndSaveHeld(const std::function<void()>& change);
+  // Hands the latest settings text and window state to their stores, outside mutex_: they take
+  // the library's lock, which a library writer holds while reading settings.
+  void Flush();
   Result<void> SaveFrontendFile();
   // Moves the window-state keys of `table` into ui_state_; whether any were there.
   bool TakeUiState(nlohmann::json& table);
@@ -120,6 +124,9 @@ class Config {
   std::string loaded_text_;  // as last read or written, to tell a hand edit apart
   nlohmann::json file_as_loaded_ = nlohmann::json::object();
   std::function<void(const std::string&)> on_valid_text_;
+  std::optional<std::string> pending_text_;   // for on_valid_text_, under mutex_
+  std::optional<nlohmann::json> pending_ui_;  // for write_ui_state_, under mutex_
+  std::mutex flush_mutex_;                    // keeps the stores' writes in order
   bool keep_file_ = false;
   bool keep_frontend_file_ = false;
   std::filesystem::path unbacked_copy_;  // a backup the load couldn't make yet
