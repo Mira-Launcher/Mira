@@ -84,7 +84,8 @@ class DownloadTracker : public QObject {
 
   // Returns whether the event was one of ours.
   bool HandleEvent(const std::string& type, const std::string& data);
-  // After a reconnect: ends running jobs whose finish event was missed.
+  // After missed events: ends running jobs whose finish event was missed, and drops running
+  // installs it can't ask about.
   void RecheckJobs();
   // Rows for the installs mirad has paused, e.g. after reconnecting.
   void LoadPaused();

@@ -331,6 +331,14 @@ void DownloadTracker::LoadPaused() {
 }
 
 void DownloadTracker::RecheckJobs() {
+  // A store, launcher, tool or runner install has nothing to ask about: its row goes, and comes
+  // back with its next progress event or as paused (LoadPaused) if it's still under way.
+  const auto stale = std::erase_if(entries_, [](const Entry& entry) {
+    return entry.state == State::Running &&
+           (entry.kind == Kind::Title || entry.kind == Kind::Launcher || entry.kind == Kind::Tool ||
+            entry.kind == Kind::Runner);
+  });
+  if (stale > 0) emit Changed(QString());
   for (const Entry& entry : entries_) {
     if (entry.kind != Kind::Job || entry.state != State::Running) continue;
     const QString key = entry.key;

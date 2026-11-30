@@ -41,6 +41,13 @@ TEST_CASE("DownloadTracker follows a store install from start to finish") {
   CHECK(error.fix.kind == "source");
   CHECK(error.fix.target == "gog");
   CHECK(tracker.RunningCount() == 0);
+
+  // One whose end was missed (events lost to a mirad restart) doesn't stay running after a recheck.
+  tracker.HandleEvent("library.install.started",
+                      R"({"source": "gog", "ref": "1207658924", "update": false})");
+  REQUIRE(tracker.RunningCount() == 1);
+  tracker.RecheckJobs();
+  CHECK(tracker.RunningCount() == 0);
 }
 
 TEST_CASE("DownloadTracker shows a store download's progress and follows a game's own installer") {
