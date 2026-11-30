@@ -21,6 +21,7 @@ void RegisterUpdateRoutes(Router& http, Services& s) {
                               {"latest", update.latest}, {"url", update.url}};
       if (!update.install.empty()) entry["install"] = update.install;
       if (!update.release.empty()) entry["release"] = update.release;
+      if (!update.error.empty()) entry["error"] = update.error;
       list.push_back(std::move(entry));
     }
     SendJson(res, list);

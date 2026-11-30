@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 
 #include "api/Services.h"
@@ -28,8 +29,9 @@ class Server {
   // Binds the UDS socket (removing a stale one first) and blocks serving
   // until Stop() is called from another thread. The bind happens inside this
   // call so a failure is reported through the return value rather than a
-  // separate two-step API.
-  Result<void> Serve(const std::filesystem::path& socket_path);
+  // separate two-step API. `on_listening` runs once the socket is bound.
+  Result<void> Serve(const std::filesystem::path& socket_path,
+                     const std::function<void()>& on_listening = {});
   void Stop();
 
  private:

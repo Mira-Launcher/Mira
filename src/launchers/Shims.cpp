@@ -72,10 +72,35 @@ Result<fs::path> Dir(const config::Config& config, const fs::path& downloads,
                "couldn't download the Windows app shims: " + fetched.error().message,
                kConnectionHint);
   }
-  fs::remove_all(dir, ec);
-  fs::create_directories(dir, ec);
-  if (auto extracted = runner::Extract(archive, dir); !extracted)
+  // Extract beside it and swap, so a bad archive leaves the old copy in place.
+  fs::path fresh = dir;
+  fresh += ".new";
+  fs::remove_all(fresh, ec);
+  fs::create_directories(fresh, ec);
+  if (auto extracted = runner::Extract(archive, fresh); !extracted) {
+    fs::remove_all(fresh, ec);
     return std::unexpected(extracted.error());
+  }
+  bool has_dll = false;
+  for (fs::recursive_directory_iterator it(fresh, ec), end; !ec && it != end; it.increment(ec))
+    if (it->path().filename() == "sppc.dll") has_dll = true;
+  if (!has_dll) {
+    fs::remove_all(fresh, ec);
+    return Err("shims_missing", "the shims download has no DLLs in it");
+  }
+  fs::path old = dir;
+  old += ".old";
+  fs::remove_all(old, ec);
+  fs::rename(dir, old, ec);  // fails harmlessly when there's no copy yet
+  fs::rename(fresh, dir, ec);
+  if (ec) {
+    std::error_code ignored;
+    fs::rename(old, dir, ignored);
+    fs::remove_all(fresh, ignored);
+    return Err("shims_failed",
+               std::format("couldn't install the Windows app shims: {}", ec.message()));
+  }
+  fs::remove_all(old, ec);
   const auto found = find();
   if (!found) return Err("shims_missing", "the shims download has no DLLs in it");
   std::ofstream(marker) << latest << "\n";

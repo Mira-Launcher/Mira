@@ -123,7 +123,7 @@ std::optional<Update> MiraUpdate(bool refresh) {
   const auto latest = LatestTag(LatestUrl(), "*.AppImage", {}, refresh);
   if (!latest) {
     log::Warn("couldn't check for a Mira update: {}", latest.error().message);
-    return std::nullopt;
+    return Update{.kind = "mira", .id = "mira", .name = "Mira", .error = latest.error().message};
   }
   if (!IsNewer(*latest)) return std::nullopt;
   return Update{.kind = "mira",
@@ -141,7 +141,10 @@ std::optional<Update> ModManagerUpdate(const modmanagers::ModManager& manager, b
   const auto latest = LatestTag(manager.release_url, manager.asset, manager.exclude, refresh);
   if (!latest) {
     log::Warn("couldn't check for a {} update: {}", manager.name, latest.error().message);
-    return std::nullopt;
+    return Update{.kind = "mod_manager",
+                  .id = manager.id,
+                  .name = manager.name,
+                  .error = latest.error().message};
   }
   if (*latest == installed) return std::nullopt;
   return Update{.kind = "mod_manager",
@@ -163,7 +166,10 @@ std::optional<Update> EmulatorUpdate(const config::Config& config,
   const auto latest = emulators::Latest(config, emulator);
   if (!latest) {
     log::Warn("couldn't check for a {} update: {}", emulator.name, latest.error().message);
-    return std::nullopt;
+    return Update{.kind = "emulator",
+                  .id = emulator.id,
+                  .name = emulator.name,
+                  .error = latest.error().message};
   }
   if (!Behind(*installed, *latest)) return std::nullopt;
   return Update{.kind = "emulator",
@@ -190,10 +196,11 @@ std::optional<Update> ToolUpdate(const config::Config& config, const std::string
   const fs::path relative =
       fs::path(path).lexically_relative(config.File().parent_path() / "tools");
   const auto releases = runner::ListReleases(config, release_kind);
-  if (!releases || releases->empty()) {
-    if (!releases) log::Warn("couldn't check for a {} update: {}", name, releases.error().message);
-    return std::nullopt;
+  if (!releases) {
+    log::Warn("couldn't check for a {} update: {}", name, releases.error().message);
+    return Update{.kind = "tool", .id = id, .name = name, .error = releases.error().message};
   }
+  if (releases->empty()) return std::nullopt;
   const runner::ReleaseAsset& latest = releases->front();
   std::string installed;
   if (const auto record = runner::InstalledToolOf(config, relative.begin()->string())) {
@@ -287,7 +294,17 @@ Result<nlohmann::json> DownloadMira(
                     fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
                         fs::perms::others_read | fs::perms::others_exec,
                     ec);
-    if (!ec) fs::rename(download, appimage, ec);
+    // The old build stays as .old until the new mirad is serving, so a copy that won't start can
+    // be put back by hand.
+    fs::path previous = appimage;
+    previous += ".old";
+    // A second name for the old file, then one rename over it: the path never goes missing.
+    if (!ec) {
+      std::error_code ignored;
+      fs::remove(previous, ignored);
+      fs::create_hard_link(appimage, previous, ignored);
+      fs::rename(download, appimage, ec);
+    }
     if (ec) {
       std::error_code ignored;
       fs::remove(download, ignored);
@@ -317,6 +334,13 @@ Result<nlohmann::json> DownloadMira(
 void RemoveDownloadedMira() {
   std::error_code ec;
   fs::remove_all(PackageDir(), ec);
+  if (const char* appimage = std::getenv("APPIMAGE"); appimage != nullptr && *appimage != '\0') {
+    for (const char* suffix : {".update", ".old"}) {
+      fs::path leftover = appimage;
+      leftover += suffix;
+      fs::remove(leftover, ec);
+    }
+  }
 }
 
 std::vector<Update> FindUpdates(config::Config& config, bool refresh) {

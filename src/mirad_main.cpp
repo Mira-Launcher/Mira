@@ -32,7 +32,6 @@
 #include "migrate/GameEnv.h"
 #include "migrate/Metadata.h"
 #include "runner/AntiCheat.h"
-#include "runner/RefMigration.h"
 #include "runner/UmuDatabase.h"
 #include "store/GameStore.h"
 #include "updates/Updates.h"
@@ -132,7 +131,6 @@ int main(int argc, char** argv) {
   // before Serve() so a re-adopted still-running game is already tracked by
   // the time the very first client request arrives.
   services.ReconcileSessions();
-  mira::runner::RepointRemovedBuilds(config, games);
   // Left over if the last GUI never got to clear them (killed, or crashed).
   mira::metadata::ClearCandidateThumbs(config);
   services.artwork_selects.Post([&config, &games, &services, &events] {
@@ -208,7 +206,8 @@ int main(int argc, char** argv) {
 
   std::atomic<bool> serve_failed{false};
   std::thread server_thread([&] {
-    if (auto result = server.Serve(socket_path); !result) {
+    // The package a finished or abandoned update left, kept until this build serves.
+    if (auto result = server.Serve(socket_path, mira::updates::RemoveDownloadedMira); !result) {
       mira::log::Error("server exited: {}", result.error().message);
       serve_failed = true;
       kill(getpid(),
@@ -216,7 +215,6 @@ int main(int argc, char** argv) {
     }
   });
 
-  mira::updates::RemoveDownloadedMira();  // the package a finished or abandoned update left
   WaitForShutdownSignal();
   mira::log::Info("shutting down");
   server.Stop();

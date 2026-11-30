@@ -76,7 +76,8 @@ Server::Server(Services& services) : s_(services), http_(std::make_unique<httpli
 
 Server::~Server() = default;
 
-Result<void> Server::Serve(const std::filesystem::path& socket_path) {
+Result<void> Server::Serve(const std::filesystem::path& socket_path,
+                           const std::function<void()>& on_listening) {
   std::error_code ec;
   const std::filesystem::path dir = socket_path.parent_path();
   std::filesystem::create_directories(dir, ec);
@@ -102,6 +103,7 @@ Result<void> Server::Serve(const std::filesystem::path& socket_path) {
   if (!bound) return Err("socket_bind_failed", std::format("cannot bind {}", socket_path.string()));
 
   log::Info("listening on {}", socket_path.string());
+  if (on_listening) on_listening();
   if (s_.stopping) return {};  // Stop() came before listening, where it would have done nothing
   s_.StartExternalWatch();
   if (!http_->listen_after_bind()) {

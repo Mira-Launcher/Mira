@@ -17,6 +17,8 @@ class UpdateChecker : public QObject {
   explicit UpdateChecker(QObject* parent = nullptr);
 
   const std::vector<UpdateInfo>& Updates() const { return updates_; }
+  // Names of those whose check failed, so "up to date" isn't claimed for them.
+  const QStringList& Unchecked() const { return unchecked_; }
   // Why the last check failed; empty once one works.
   const QString& Error() const { return error_; }
 
@@ -32,6 +34,7 @@ class UpdateChecker : public QObject {
   void Answered();
 
   std::vector<UpdateInfo> updates_;
+  QStringList unchecked_;
   QString error_;
   int request_ = 0;  // only the newest answer is kept
   std::vector<std::function<void()>> waiting_;

@@ -17,11 +17,12 @@ struct Update {
   std::string kind;  // "mira", "emulator", "tool" or "runner"
   std::string id;    // the emulator's id, the store's ("gog"), "umu", or the runner's reference
   std::string name;  // "DuckStation"
-  std::string installed;  // the tag or version there now
-  std::string latest;
-  std::string url;           // Mira's release page
+  std::string installed = {};  // the tag or version there now
+  std::string latest = {};
+  std::string url = {};      // Mira's release page
   std::string install = {};  // Mira's: see ClassifyInstall
   std::string release = {};  // a runner's new release, as its download is named
+  std::string error = {};    // set when its check failed: then nothing else is known
 };
 
 // Asks each source at once; one that can't be reached is left out. `refresh` skips what's cached.

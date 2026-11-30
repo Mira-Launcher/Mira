@@ -693,7 +693,7 @@ Undoes what it did for the game, then takes it off. A [job](#jobs) (kind `mod_ma
 ## Updates
 
 ### `GET /v1/updates`
-What has a newer release: Mira itself, and the emulators, mod managers, store tools, umu, winetricks, rclone and runner builds Mira downloaded. Copies the system or the user installed aren't checked. Sources that can't be reached are left out.
+What has a newer release: Mira itself, and the emulators, mod managers, store tools, umu, winetricks, rclone and runner builds Mira downloaded. Copies the system or the user installed aren't checked. One whose check failed (its source can't be reached) is listed with only `kind`, `id`, `name` and an `error`.
 
 ```json
 [{ "kind": "mira", "id": "mira", "name": "Mira", "installed": "0.14.1", "latest": "v0.15.0",
