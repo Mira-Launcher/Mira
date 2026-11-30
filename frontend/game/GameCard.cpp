@@ -539,6 +539,7 @@ void GameCard::LoadSaves() {
     if (!result.ok) {
       saves_.reset();
       panel_->SetSavesShown(false);
+      open_saves_when_loaded_ = false;
       CloseSaves();
       return;
     }

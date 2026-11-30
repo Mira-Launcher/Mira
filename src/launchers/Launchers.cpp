@@ -17,6 +17,7 @@
 #include <thread>
 #include <utility>
 
+#include "core/AtomicFile.h"
 #include "core/Lane.h"
 #include "core/Log.h"
 #include "core/LogHub.h"
@@ -99,8 +100,8 @@ void ReapOrphans(pid_t pid = -1) {
 void WriteIfMissing(const fs::path& file, std::string_view content) {
   std::error_code ec;
   if (fs::exists(file, ec)) return;
-  fs::create_directories(file.parent_path(), ec);
-  std::ofstream(file) << content;
+  if (auto written = WriteFileAtomic(file, content, "write_failed"); !written)
+    log::Warn("{}", written.error().message);
 }
 
 // Lutris's defaults: both launchers misbehave under Wine with these on.
@@ -251,6 +252,15 @@ Result<void> RunInstaller(config::Config& config, const Launcher& launcher, cons
     }
   }
 
+  // Downloaded again on every run, so keeping it only takes space (WebView2's is 200 MB).
+  struct RemoveSetup {
+    const fs::path* path;
+    ~RemoveSetup() {
+      std::error_code remove_ec;
+      if (path != nullptr) fs::remove(*path, remove_ec);
+    }
+  } remove_setup{local ? nullptr : &setup};
+
   const runner::RunnerRegistry runners(config);
   const auto resolved = runners.Resolve(runners.ResolveRef(game), &game);
   if (!resolved) return std::unexpected(resolved.error());
@@ -275,7 +285,8 @@ Result<void> RunInstaller(config::Config& config, const Launcher& launcher, cons
   const fs::path output_file = downloads / (file + ".log");
   std::error_code remove_ec;
   fs::remove(output_file, remove_ec);
-  const int output_fd = ::open(output_file.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+  const int output_fd = ::open(output_file.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  const bool logged = output_fd >= 0;
   const auto pid = runner::SpawnDetached(*command, output_fd);
   if (output_fd >= 0) ::close(output_fd);
   if (!pid) return std::unexpected(pid.error());
@@ -286,8 +297,9 @@ Result<void> RunInstaller(config::Config& config, const Launcher& launcher, cons
   int percent = -1;  // the last figure `step.progress` gave
   std::uint64_t last_bytes = step.bytes ? step.bytes(game.data_dir) : 0;
   auto last_sample = started;
-  double speed = 0;           // bytes a second on disk, smoothed
-  double download_speed = 0;  // bytes a second over the network, smoothed
+  auto last_bytes_at = started;  // sizing the install folders is slow, so only now and then
+  double speed = 0;              // bytes a second on disk, smoothed
+  double download_speed = 0;     // bytes a second over the network, smoothed
   std::uint64_t last_downloaded = 0;
   double shown = 0;  // this phase's percentage; never goes backwards within it
   bool downloading = false;
@@ -312,12 +324,15 @@ Result<void> RunInstaller(config::Config& config, const Launcher& launcher, cons
       if (office_percent || fetched) {
         const auto sampled = std::chrono::steady_clock::now();
         const double seconds = std::chrono::duration<double>(sampled - last_sample).count();
-        if (step.bytes) {
+        if (step.bytes && sampled - last_bytes_at >= std::chrono::seconds(10)) {
+          const double bytes_seconds =
+              std::chrono::duration<double>(sampled - last_bytes_at).count();
           const std::uint64_t bytes = step.bytes(game.data_dir);
-          if (seconds > 0 && bytes >= last_bytes)
-            speed = speed == 0 ? (bytes - last_bytes) / seconds
-                               : 0.6 * speed + 0.4 * ((bytes - last_bytes) / seconds);
+          if (bytes >= last_bytes)
+            speed = speed == 0 ? (bytes - last_bytes) / bytes_seconds
+                               : 0.6 * speed + 0.4 * ((bytes - last_bytes) / bytes_seconds);
           last_bytes = bytes;
+          last_bytes_at = sampled;
         }
         std::optional<Download> download;
         if (fetched) {
@@ -381,9 +396,6 @@ Result<void> RunInstaller(config::Config& config, const Launcher& launcher, cons
       Say(launcher, std::format("{} finished", file));
       if (step.end_session || step.stops_when_done) EndSession(launcher, game.data_dir);
       ReapOrphans(*pid);
-      // Downloaded again on every run, so keeping it only takes space (WebView2's is 200 MB).
-      std::error_code remove_setup_ec;
-      if (!local) fs::remove(setup, remove_setup_ec);
       return {};
     }
     if (ThisTaskStop().stop_requested()) {
@@ -413,7 +425,9 @@ Result<void> RunInstaller(config::Config& config, const Launcher& launcher, cons
                               : "finished";
     return Err("launcher_not_installed",
                std::format("{} {} but {} wasn't installed", file, how, launcher.name),
-               std::format("Its output, with Wine's errors, is in {}", output_file.string()));
+               logged
+                   ? std::format("Its output, with Wine's errors, is in {}", output_file.string())
+                   : std::string("Its output couldn't be saved."));
   }
   return {};
 }
@@ -454,6 +468,18 @@ Result<void> InstallAutodesk(config::Config& config, const Launcher& launcher,
   const auto built = [&] { return autodesk::ImageBuilt(game.data_dir) && image().has_value(); };
   if (auto ran = RunInstaller(config, launcher, create, game, {}, built); !ran) return ran;
   const auto setup = image();
+  if (!setup)
+    return Err("install_failed",
+               "Autodesk's installer finished without building the install image");
+  // The image is several GB and only needed to install, so it goes whether that works or not; a
+  // retry builds a new one.
+  struct RemoveImage {
+    fs::path dir;
+    ~RemoveImage() {
+      std::error_code ec;
+      fs::remove_all(dir, ec);
+    }
+  } remove_image{setup->parent_path()};
   // wintrust: its packages' certificates have expired and each loads a registry hive, which Wine
   // can't check or load. bcryptprimitives: its crash reporter is a Go service, which needs that
   // shim to start under Wine. ncrypt: Revit signs and checks its data with an EC key, which Wine's
@@ -490,12 +516,7 @@ Result<void> InstallAutodesk(config::Config& config, const Launcher& launcher,
   install.failed = [watch = std::make_shared<autodesk::FailureWatch>(game.data_dir)] {
     return watch->Failed();
   };
-  if (auto installed = RunInstaller(config, launcher, install, game, on_progress); !installed)
-    return installed;
-  // The image is several GB and only needed to install.
-  std::error_code ec;
-  fs::remove_all(setup->parent_path(), ec);
-  return {};
+  return RunInstaller(config, launcher, install, game, on_progress);
 }
 
 // launchers.app_runner, downloaded when it isn't installed. Empty when that setting is, so the app
@@ -613,6 +634,8 @@ Result<model::Game> InstallInto(config::Config& config, store::GameStore& games,
   WriteDefaults(config, launcher, game.data_dir);
   auto exe = FindExe(launcher, game.data_dir);  // already there: just register it
   if (!exe) {
+    // An install mirad stopped part way may still be running its installer in this prefix.
+    EndSession(launcher, game.data_dir);
     int trick = 0;
     for (const std::string& verb : launcher.tricks) {
       Say(launcher, std::format("winetricks {} ({}/{})", verb, ++trick, launcher.tricks.size()));
@@ -665,6 +688,16 @@ Result<model::Game> InstallInto(config::Config& config, store::GameStore& games,
   game.exe_path = exe->filename().string();
   game.status = model::GameStatus::Ready;
   return game;
+}
+
+// Why a launcher can't run: still installing, a failed install's error, or not installed.
+std::unexpected<Error> NotReady(const Launcher& launcher, const std::optional<model::Game>& host) {
+  if (host && host->status == model::GameStatus::SettingUp)
+    return Err("install_running", std::format("{} is still installing", launcher.name));
+  if (host && host->status == model::GameStatus::NotSetUp && !host->last_error.empty())
+    return Err("install_failed", host->last_error, std::format("Install {} again.", launcher.name),
+               Fix::Source(launcher.id, "install"));
+  return LauncherNotInstalled(launcher.id, launcher.name);
 }
 
 }  // namespace
@@ -908,15 +941,18 @@ Result<void> SetOfficeApps(config::Config& config, store::GameStore& games, api:
                            std::vector<std::string> apps) {
   const Launcher& launcher = *Find("office");
   const auto host = games.Find(GameId(launcher));
-  if (!host || host->status != model::GameStatus::Ready)
-    return LauncherNotInstalled(launcher.id, launcher.name);
+  if (!host || host->status != model::GameStatus::Ready) return NotReady(launcher, host);
   if (!BeginInstall(launcher))
     return Err("install_running", "Microsoft 365's installer is already running");
   loghub::Begin(LogChannel(launcher));
   const fs::path downloads = paths::UserDir() / "downloads";
-  std::error_code ec;
-  fs::create_directories(downloads, ec);
-  std::ofstream(downloads / "office-configuration.xml") << office::Configuration(config, apps);
+  if (auto written = WriteFileAtomic(downloads / "office-configuration.xml",
+                                     office::Configuration(config, apps), "write_failed");
+      !written) {
+    loghub::End(LogChannel(launcher));
+    SetState(launcher, "failed");
+    return written;
+  }
   const Setup step{"https://officecdn.microsoft.com/pr/wsus/setup.exe",
                    std::string(office::kSetupFile),
                    {"/configure", "{downloads}\\office-configuration.xml"},
@@ -1000,7 +1036,13 @@ Result<model::Game> Install(config::Config& config, store::GameStore& games,
   SetState(launcher, done ? "finished" : "failed");
   auto saved = games.Update(GameId(launcher), [&](model::Game& stored) {
     if (done) {
-      stored = *done;
+      // Only what the install sets; a rename or setting changed meanwhile stays.
+      stored.status = done->status;
+      stored.install_path = done->install_path;
+      stored.exe_path = done->exe_path;
+      stored.runner_ref = done->runner_ref;
+      stored.data_dir = done->data_dir;
+      stored.last_error = done->last_error;
     } else {
       stored.status = model::GameStatus::NotSetUp;
       stored.last_error = done.error().message;
@@ -1022,9 +1064,7 @@ Result<Command> BuildCommand(config::Config& config, const store::GameStore& gam
   // The open route passes a bare launcher target with no id; look the host up then.
   const auto host = game.source == "launcher" && !game.id.empty() ? std::optional(game)
                                                                   : games.Find(GameId(*launcher));
-  if (!host || host->status != model::GameStatus::Ready) {
-    return LauncherNotInstalled(launcher->id, launcher->name);
-  }
+  if (!host || host->status != model::GameStatus::Ready) return NotReady(*launcher, host);
 
   const runner::RunnerRegistry runners(config);
   const auto resolved = runners.Resolve(runners.ResolveRef(*host));

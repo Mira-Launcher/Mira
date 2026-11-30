@@ -97,171 +97,162 @@ struct Fixture {
   }
 };
 
+// <lutris>/games/<config>.yml, as Lutris writes it for a game.
+void WriteYaml(const Fixture& fx, const std::string& config, const std::string& exe,
+               const std::string& prefix = "", const std::string& args = "") {
+  std::string yaml = "game:\n  exe: " + exe + "\n";
+  if (!prefix.empty()) yaml += "  prefix: " + prefix + "\n";
+  if (!args.empty()) yaml += "  args: " + args + "\n";
+  test::Touch(fx.lutris_dir / "games" / (config + ".yml"), yaml);
+}
+
 }  // namespace
 
-TEST_CASE(
-    "LutrisImporter derives install_path from the exe's own directory, data_dir verbatim from "
-    "prefix") {
+TEST_CASE("LutrisImporter reads wine and native rows, refuses incomplete ones, and re-imports") {
   if (!HaveSqlite3()) return;
 
-  Fixture fx("lutris-combined");
-  const fs::path game_dir = fx.lutris_dir.parent_path() / "batman";
-  fs::create_directories(game_dir / "Binaries");
+  Fixture fx("lutris-import");
+  const fs::path base = fx.lutris_dir.parent_path();
+  const std::string batman = (base / "batman").string();
+  const std::string celeste = (base / "celeste").string();
+  const std::string epic = (base / "epic-games-store").string();
+  const std::string hades = (base / "hades").string();
+  const std::string battlenet = (base / "battlenet").string();
+  const std::string native = (base / "MyAppImageGame").string();
+  const fs::path shared = base / "shared";
+  const fs::path epic_install =
+      fs::path(epic) / "drive_c" / "Program Files" / "Epic Games" / "Launcher";
+  for (const fs::path& dir :
+       {fs::path(batman) / "Binaries", fs::path(celeste), epic_install,
+        fs::path(battlenet) / "drive_c", fs::path(native), shared / "drive_c" / "Games"})
+    fs::create_directories(dir);
+  test::Touch(shared / "drive_c" / "Games" / "one.exe");
+  test::Touch(shared / "drive_c" / "Games" / "two.exe");
+  test::Touch(fs::path(hades) / "Launcher.exe", std::string(4096, 'x'));
+  test::Touch(fs::path(hades) / "bin" / "Game.exe", std::string(8192, 'x'));
 
-  REQUIRE(
-      BuildFixtureDb(fx.lutris_dir / "pga.db",
-                     {{"Batman: Arkham Asylum", "batman-arkham-asylum", "wine", "batman-123", {}}})
-          .has_value());
-  test::Touch(fx.lutris_dir / "games" / "batman-123.yml",
-              std::format(R"(game:
-  exe: {}/Binaries/BmLauncher.exe
-  prefix: {}
-)",
-                          game_dir.string(), game_dir.string()));
+  REQUIRE(BuildFixtureDb(
+              fx.lutris_dir / "pga.db",
+              {{"Batman: Arkham Asylum", "batman-arkham-asylum", "wine", "batman-123", {}},
+               {"Celeste", "celeste", "wine", "celeste-1", {"open world", "favorites", ".hidden"}},
+               {"Epic Games Store", "epic-games-store", "wine", "egs-1", {}},
+               {"Celeste No Prefix", "celeste-no-prefix", "wine", "celeste-456", {}},
+               // A steam-runner row has no yaml, as in a real pga.db.
+               {"Half-Life", "half-life", "steam", "half-life-1", {}},
+               // A launcher with no subdirectory would make install_path the whole shared C:.
+               {"Hearthstone", "hearthstone", "wine", "hs-1", {}},
+               {"My AppImage Game", "my-appimage-game", "linux", "native-1", {}},
+               {"Broken", "broken", "linux", "native-2", {}},
+               {"One", "one", "wine", "one-1", {}},
+               {"Two", "two", "wine", "two-2", {}},
+               {"Hades", "hades", "wine", "hades-1", {}}})
+              .has_value());
+  WriteYaml(fx, "batman-123", batman + "/Binaries/BmLauncher.exe", batman);
+  WriteYaml(fx, "celeste-1", celeste + "/Celeste.exe", celeste);
+  WriteYaml(fx, "egs-1", "drive_c/Program Files/Epic Games/Launcher/EpicGamesLauncher.exe", epic);
+  WriteYaml(fx, "celeste-456", "/home/exo/Games/Celeste/Celeste.exe");
+  WriteYaml(fx, "hs-1", "drive_c/launch-hdt.bat", battlenet);
+  WriteYaml(fx, "native-1", native + "/MyGame.AppImage", "", "--fullscreen");
+  WriteYaml(fx, "native-2", "MyGame.AppImage");
+  WriteYaml(fx, "one-1", (shared / "drive_c/Games/one.exe").string(), shared.string());
+  WriteYaml(fx, "two-2", (shared / "drive_c/Games/two.exe").string(), shared.string());
+  WriteYaml(fx, "hades-1", hades + "/Launcher.exe", hades);
 
   lutris::LutrisImporter importer(fx.config, fx.games, fx.events);
   const auto summary = importer.Import();
   REQUIRE(summary.has_value());
-  CHECK(summary->added == 1);
-  CHECK(summary->other_runner == 0);
-  CHECK(summary->incomplete == 0);
+  CHECK(summary->added == 7);
+  CHECK(summary->other_runner == 1);
+  CHECK(summary->incomplete == 3);
+  CHECK(fx.games.All().size() == 7);  // the refused rows left nothing
 
-  const auto game = fx.games.Find("batman-arkham-asylum");
+  // install_path is the exe's own directory, data_dir the prefix verbatim.
+  auto game = fx.games.Find("batman-arkham-asylum");
   REQUIRE(game.has_value());
-  CHECK(game->install_path == (game_dir / "Binaries").string());
-  CHECK(game->data_dir == game_dir.string());
+  CHECK(game->install_path == batman + "/Binaries");
+  CHECK(game->data_dir == batman);
   CHECK(game->exe_path == "BmLauncher.exe");
   CHECK(game->status == model::GameStatus::Ready);
-}
 
-TEST_CASE(
-    "LutrisImporter cases categories as Steam's tags, maps .hidden and favorites to Mira's, and "
-    "keeps a tag's own casing") {
-  if (!HaveSqlite3()) return;
+  // A relative exe stays relative to the prefix.
+  game = fx.games.Find("epic-games-store");
+  REQUIRE(game.has_value());
+  CHECK(game->install_path == epic_install.string());
+  CHECK(game->data_dir == epic);
+  CHECK(game->exe_path == "EpicGamesLauncher.exe");
 
-  Fixture fx("lutris-categories");
-  const fs::path game_dir = fx.lutris_dir.parent_path() / "celeste";
-  fs::create_directories(game_dir);
-  REQUIRE(BuildFixtureDb(
-              fx.lutris_dir / "pga.db",
-              {{"Celeste", "celeste", "wine", "celeste-1", {"open world", "favorites", ".hidden"}}})
-              .has_value());
-  test::Touch(fx.lutris_dir / "games" / "celeste-1.yml",
-              std::format("game:\n  exe: {}/Celeste.exe\n  prefix: {}\n", game_dir.string(),
-                          game_dir.string()));
-  lutris::LutrisImporter importer(fx.config, fx.games, fx.events);
-  REQUIRE(importer.Import().has_value());
+  // A native ("linux") game has no prefix at all.
+  game = fx.games.Find("my-appimage-game");
+  REQUIRE(game.has_value());
+  CHECK(game->platform == model::Platform::Native);
+  CHECK(game->install_path == native);
+  CHECK(game->exe_path == "MyGame.AppImage");
+  CHECK(game->args == "--fullscreen");
+  CHECK(game->data_dir.empty());
+  CHECK(game->status == model::GameStatus::Ready);
+
+  // Categories become tags, cased as Steam's, with .hidden and favorites mapped to Mira's.
   const auto tags = [&] {
     const std::vector<std::string> list = fx.games.Find("celeste")->tags;
     return std::set<std::string>(list.begin(), list.end());
   };
   CHECK(tags() == std::set<std::string>{"Open World", "favorite", "hidden"});
 
-  // Renamed by hand in Mira: a re-import doesn't add Lutris's back beside it.
-  REQUIRE(
-      fx.games
-          .Update("celeste", [](model::Game& g) { g.tags = {"open world", "favorite", "hidden"}; })
-          .has_value());
-  REQUIRE(importer.Import().has_value());
-  CHECK(tags() == std::set<std::string>{"open world", "favorite", "hidden"});
-}
-
-TEST_CASE("LutrisImporter keeps a relative exe relative to prefix, per the yaml itself") {
-  if (!HaveSqlite3()) return;
-
-  Fixture fx("lutris-relative-exe");
-  const fs::path prefix_dir = fx.lutris_dir.parent_path() / "epic-games-store";
-  const fs::path install_dir = prefix_dir / "drive_c" / "Program Files" / "Epic Games" / "Launcher";
-  fs::create_directories(install_dir);
-
-  REQUIRE(BuildFixtureDb(fx.lutris_dir / "pga.db",
-                         {{"Epic Games Store", "epic-games-store", "wine", "egs-1", {}}})
-              .has_value());
-  test::Touch(fx.lutris_dir / "games" / "egs-1.yml", std::format(R"(game:
-  exe: drive_c/Program Files/Epic Games/Launcher/EpicGamesLauncher.exe
-  prefix: {}
-)",
-                                                                 prefix_dir.string()));
-
-  lutris::LutrisImporter importer(fx.config, fx.games, fx.events);
-  const auto summary = importer.Import();
-  REQUIRE(summary.has_value());
-  CHECK(summary->added == 1);
-
-  const auto game = fx.games.Find("epic-games-store");
+  // The folder's executables are offered.
+  game = fx.games.Find("hades");
   REQUIRE(game.has_value());
-  CHECK(game->install_path == install_dir.string());
-  CHECK(game->data_dir == prefix_dir.string());
-  CHECK(game->exe_path == "EpicGamesLauncher.exe");
-}
+  CHECK(std::ranges::any_of(
+      game->candidates, [](const model::Candidate& c) { return c.rel_path == "bin/Game.exe"; }));
+  CHECK(std::ranges::any_of(game->candidates, [](const model::Candidate& c) {
+    return c.rel_path == "Launcher.exe" && c.chosen;
+  }));
 
-TEST_CASE("LutrisImporter skips a row with no prefix recorded in its yaml") {
-  if (!HaveSqlite3()) return;
-
-  Fixture fx("lutris-no-prefix");
-  REQUIRE(
-      BuildFixtureDb(fx.lutris_dir / "pga.db", {{"Celeste", "celeste", "wine", "celeste-456", {}}})
-          .has_value());
-  test::Touch(fx.lutris_dir / "games" / "celeste-456.yml",
-              "game:\n  exe: /home/exo/Games/Celeste/Celeste.exe\n");
-
-  lutris::LutrisImporter importer(fx.config, fx.games, fx.events);
-  const auto summary = importer.Import();
-  REQUIRE(summary.has_value());
-  CHECK(summary->added == 0);
-  CHECK(summary->incomplete == 1);
-}
-
-TEST_CASE("LutrisImporter skips non-wine runners and updates known games in place") {
-  if (!HaveSqlite3()) return;
-
-  Fixture fx("lutris-skip-and-update");
-  const fs::path game_dir = fx.lutris_dir.parent_path() / "Celeste";
-  fs::create_directories(game_dir);
-
-  REQUIRE(BuildFixtureDb(fx.lutris_dir / "pga.db",
-                         {{"Celeste", "celeste", "wine", "celeste-1", {}},
-                          {"Half-Life", "half-life", "steam", "half-life-1", {}}})
+  // Changed by hand in Mira, none of it is undone by a re-import: a renamed tag isn't added back
+  // beside it, a tag of its own stays, and the executable picked stays.
+  REQUIRE(fx.games
+              .Update("celeste",
+                      [](model::Game& g) {
+                        g.tags = {"open world", "favorite", "hidden", "my-own-tag"};
+                      })
               .has_value());
-  test::Touch(fx.lutris_dir / "games" / "celeste-1.yml",
-              std::format(R"(game:
-  exe: {}/Celeste.exe
-  prefix: {}
-)",
-                          game_dir.string(), game_dir.string()));
-  // The steam-runner row has no yaml fixture at all, so ReadGameConfig fails
-  // to open it, which is exactly what "not a wine game we handle" looks
-  // like in a real pga.db too (Steam rows aren't given a Lutris yaml).
-
-  lutris::LutrisImporter importer(fx.config, fx.games, fx.events);
-  const auto first = importer.Import();
-  REQUIRE(first.has_value());
-  CHECK(first->added == 1);
-  CHECK(first->other_runner == 1);
-
+  REQUIRE(
+      fx.games.Update("hades", [](model::Game& g) { g.exe_path = "bin/Game.exe"; }).has_value());
   const auto second = importer.Import();
   REQUIRE(second.has_value());
   CHECK(second->added == 0);
-  CHECK(second->updated == 1);
-  CHECK(fx.games.All().size() == 1);
+  CHECK(second->updated == 7);
+  CHECK(fx.games.All().size() == 7);
+  CHECK(tags() == std::set<std::string>{"open world", "favorite", "hidden", "my-own-tag"});
+  CHECK(fx.games.Find("hades")->exe_path == "bin/Game.exe");
+  CHECK(fx.games.Find("hades")->source == "lutris");
+  // Two games whose programs share a folder aren't swapped.
+  CHECK(fx.games.Find("one")->name == "One");
+  CHECK(fx.games.Find("one")->exe_path == "one.exe");
+  CHECK(fx.games.Find("two")->name == "Two");
+  CHECK(fx.games.Find("two")->exe_path == "two.exe");
 }
 
-TEST_CASE("LutrisImporter keeps a game Mira moved into its own folders on re-import") {
+TEST_CASE("LutrisImporter keeps a game Mira moved, even one an older Mira left as a Lutris game") {
   if (!HaveSqlite3()) return;
 
   Fixture fx("lutris-moved");
   const fs::path library = fx.state_dir / "library";
   REQUIRE(fx.config.Set("other_folders", nlohmann::json::array({library.string()})).has_value());
-  const fs::path game_dir = fx.lutris_dir.parent_path() / "lutris-moved-game" / "Blue Prince";
-  const fs::path prefix_dir = fx.lutris_dir.parent_path() / "lutris-moved-prefix";
+  const fs::path base = fx.lutris_dir.parent_path();
+  const fs::path game_dir = base / "lutris-moved-game" / "Blue Prince";
+  const fs::path prefix_dir = base / "lutris-moved-prefix";
+  const fs::path old_game_dir = base / "lutris-old-move-game";
+  const fs::path old_prefix_dir = base / "lutris-old-move-prefix";
   test::Touch(game_dir / "BLUE PRINCE.exe", "exe");
+  test::Touch(old_game_dir / "Game.exe", "exe");
   fs::create_directories(prefix_dir / "drive_c");
+  fs::create_directories(old_prefix_dir / "drive_c");
   REQUIRE(BuildFixtureDb(fx.lutris_dir / "pga.db",
-                         {{"Blue Prince", "blue-prince", "wine", "blue-prince-1", {}}})
+                         {{"Blue Prince", "blue-prince", "wine", "blue-prince-1", {}},
+                          {"Jump King", "jump-king", "wine", "jump-king-1", {}}})
               .has_value());
-  test::Touch(fx.lutris_dir / "games" / "blue-prince-1.yml",
-              std::format("game:\n  exe: {}/BLUE PRINCE.exe\n  prefix: {}\n", game_dir.string(),
-                          prefix_dir.string()));
+  WriteYaml(fx, "blue-prince-1", (game_dir / "BLUE PRINCE.exe").string(), prefix_dir.string());
+  WriteYaml(fx, "jump-king-1", (old_game_dir / "Game.exe").string(), old_prefix_dir.string());
 
   lutris::LutrisImporter importer(fx.config, fx.games, fx.events);
   REQUIRE(importer.Import().has_value());
@@ -271,16 +262,29 @@ TEST_CASE("LutrisImporter keeps a game Mira moved into its own folders on re-imp
   REQUIRE(moved.has_value());
   REQUIRE(fx.games.Upsert(*moved).has_value());
 
-  const auto again = importer.Import();
-  REQUIRE(again.has_value());
-  CHECK(again->added == 0);
-  CHECK(fx.games.All().size() == 1);
+  // Only the prefix moved, the way the old move left Lutris games.
+  const fs::path moved_prefix = fx.state_dir / "prefixes" / "jump-king";
+  fs::create_directories(moved_prefix.parent_path());
+  fs::rename(old_prefix_dir, moved_prefix);
+  REQUIRE(fx.games.Update("jump-king", [&](model::Game& g) { g.data_dir = moved_prefix.string(); })
+              .has_value());
+
+  for (int round = 0; round < 2; ++round) {  // a second re-import changes nothing more
+    const auto again = importer.Import();
+    REQUIRE(again.has_value());
+    CHECK(again->added == 0);
+    CHECK(fx.games.All().size() == 2);
+  }
   const auto kept = fx.games.Find("blue-prince");
   REQUIRE(kept.has_value());
   CHECK(kept->install_path == moved->install_path);
   CHECK(kept->data_dir == moved->data_dir);
   CHECK(fs::exists(fs::path(kept->install_path) / kept->exe_path));
   CHECK(kept->source == "manual");  // Lutris can't run it from there, so it's Mira's own
+  const auto taken = fx.games.Find("jump-king");
+  REQUIRE(taken.has_value());
+  CHECK(taken->source == "manual");
+  CHECK(taken->data_dir == moved_prefix.string());
 }
 
 TEST_CASE(
@@ -297,9 +301,7 @@ TEST_CASE(
                            {{"Celeste", "celeste", "wine", "celeste-1", {}, lastplayed, hours}})
                 .has_value());
   };
-  test::Touch(fx.lutris_dir / "games" / "celeste-1.yml",
-              std::format("game:\n  exe: {}/Celeste.exe\n  prefix: {}\n", game_dir.string(),
-                          game_dir.string()));
+  WriteYaml(fx, "celeste-1", game_dir.string() + "/Celeste.exe", game_dir.string());
   lutris::LutrisImporter importer(fx.config, fx.games, fx.events);
 
   build(1780112448, 118.5);
@@ -324,211 +326,4 @@ TEST_CASE(
   REQUIRE(importer.Import().has_value());
   CHECK(fx.games.Find("celeste")->last_played_at == 1791000000);
   CHECK(fx.games.Find("celeste")->play_seconds == 5);
-}
-
-TEST_CASE("LutrisImporter offers the folder's executables and keeps the one picked in Mira") {
-  if (!HaveSqlite3()) return;
-
-  Fixture fx("lutris-pick");
-  const fs::path game_dir = fx.lutris_dir.parent_path() / "lutris-pick-game";
-  test::Touch(game_dir / "Launcher.exe", std::string(4096, 'x'));
-  test::Touch(game_dir / "bin" / "Game.exe", std::string(8192, 'x'));
-  REQUIRE(BuildFixtureDb(fx.lutris_dir / "pga.db", {{"Hades", "hades", "wine", "hades-1", {}}})
-              .has_value());
-  test::Touch(fx.lutris_dir / "games" / "hades-1.yml",
-              std::format("game:\n  exe: {}/Launcher.exe\n  prefix: {}\n", game_dir.string(),
-                          game_dir.string()));
-  lutris::LutrisImporter importer(fx.config, fx.games, fx.events);
-  REQUIRE(importer.Import().has_value());
-
-  const auto imported = fx.games.Find("hades");
-  REQUIRE(imported.has_value());
-  CHECK(std::ranges::any_of(imported->candidates, [](const model::Candidate& c) {
-    return c.rel_path == "bin/Game.exe";
-  }));
-  CHECK(std::ranges::any_of(imported->candidates, [](const model::Candidate& c) {
-    return c.rel_path == "Launcher.exe" && c.chosen;
-  }));
-
-  REQUIRE(
-      fx.games.Update("hades", [](model::Game& g) { g.exe_path = "bin/Game.exe"; }).has_value());
-  REQUIRE(importer.Import().has_value());
-  CHECK(fx.games.Find("hades")->exe_path == "bin/Game.exe");
-  CHECK(fx.games.Find("hades")->source == "lutris");
-}
-
-TEST_CASE("LutrisImporter takes over a game an older Mira moved but left as a Lutris game") {
-  if (!HaveSqlite3()) return;
-
-  Fixture fx("lutris-old-move");
-  const fs::path game_dir = fx.lutris_dir.parent_path() / "lutris-old-move-game";
-  const fs::path prefix_dir = fx.lutris_dir.parent_path() / "lutris-old-move-prefix";
-  test::Touch(game_dir / "Game.exe", "exe");
-  fs::create_directories(prefix_dir / "drive_c");
-  REQUIRE(BuildFixtureDb(fx.lutris_dir / "pga.db",
-                         {{"Jump King", "jump-king", "wine", "jump-king-1", {}}})
-              .has_value());
-  test::Touch(fx.lutris_dir / "games" / "jump-king-1.yml",
-              std::format("game:\n  exe: {}/Game.exe\n  prefix: {}\n", game_dir.string(),
-                          prefix_dir.string()));
-  lutris::LutrisImporter importer(fx.config, fx.games, fx.events);
-  REQUIRE(importer.Import().has_value());
-
-  // Only the prefix moved, the way the old move left Lutris games.
-  const fs::path moved_prefix = fx.state_dir / "prefixes" / "jump-king";
-  fs::create_directories(moved_prefix.parent_path());
-  fs::rename(prefix_dir, moved_prefix);
-  REQUIRE(fx.games.Update("jump-king", [&](model::Game& g) { g.data_dir = moved_prefix.string(); })
-              .has_value());
-
-  REQUIRE(importer.Import().has_value());
-  const auto taken = fx.games.Find("jump-king");
-  REQUIRE(taken.has_value());
-  CHECK(taken->source == "manual");
-  CHECK(taken->data_dir == moved_prefix.string());
-  REQUIRE(importer.Import().has_value());
-  CHECK(fx.games.All().size() == 1);
-}
-
-TEST_CASE("LutrisImporter refuses an install_path that's really the whole shared prefix") {
-  if (!HaveSqlite3()) return;
-
-  Fixture fx("lutris-broad-install-path");
-  const fs::path prefix_dir = fx.lutris_dir.parent_path() / "battlenet";
-  fs::create_directories(prefix_dir / "drive_c");
-
-  REQUIRE(
-      BuildFixtureDb(fx.lutris_dir / "pga.db", {{"Hearthstone", "hearthstone", "wine", "hs-1", {}}})
-          .has_value());
-  // A launcher script referenced with no subdirectory at all: install_path
-  // would resolve to prefix/drive_c, the whole C: drive shared by every
-  // other game in this prefix (Battle.net, HDT, ...). Must be refused, not
-  // handed out as a deletion scope.
-  test::Touch(fx.lutris_dir / "games" / "hs-1.yml", std::format(R"(game:
-  exe: drive_c/launch-hdt.bat
-  prefix: {}
-)",
-                                                                prefix_dir.string()));
-
-  lutris::LutrisImporter importer(fx.config, fx.games, fx.events);
-  const auto summary = importer.Import();
-  REQUIRE(summary.has_value());
-  CHECK(summary->added == 0);
-  CHECK(summary->incomplete == 1);
-  CHECK(fx.games.All().empty());
-}
-
-TEST_CASE(
-    "LutrisImporter merges Lutris categories with tags the user already added, on re-import") {
-  if (!HaveSqlite3()) return;
-
-  Fixture fx("lutris-tag-merge");
-  const fs::path game_dir = fx.lutris_dir.parent_path() / "Celeste";
-  fs::create_directories(game_dir);
-
-  REQUIRE(BuildFixtureDb(fx.lutris_dir / "pga.db",
-                         {{"Celeste", "celeste", "wine", "celeste-1", {".hidden"}}})
-              .has_value());
-  test::Touch(fx.lutris_dir / "games" / "celeste-1.yml",
-              std::format(R"(game:
-  exe: {}/Celeste.exe
-  prefix: {}
-)",
-                          game_dir.string(), game_dir.string()));
-
-  lutris::LutrisImporter importer(fx.config, fx.games, fx.events);
-  REQUIRE(importer.Import().has_value());
-
-  auto stored = fx.games.Find("celeste");
-  REQUIRE(stored.has_value());
-  stored->tags.push_back("my-own-tag");
-  REQUIRE(fx.games.Upsert(*stored).has_value());
-
-  REQUIRE(importer.Import().has_value());
-
-  const auto game = fx.games.Find("celeste");
-  REQUIRE(game.has_value());
-  CHECK(std::ranges::find(game->tags, "hidden") != game->tags.end());
-  CHECK(std::ranges::find(game->tags, "my-own-tag") != game->tags.end());
-}
-
-TEST_CASE("LutrisImporter imports a native (\"linux\" runner) game with no prefix at all") {
-  if (!HaveSqlite3()) return;
-
-  Fixture fx("lutris-native");
-  const fs::path game_dir = fx.lutris_dir.parent_path() / "MyAppImageGame";
-  fs::create_directories(game_dir);
-
-  REQUIRE(BuildFixtureDb(fx.lutris_dir / "pga.db",
-                         {{"My AppImage Game", "my-appimage-game", "linux", "native-1", {}}})
-              .has_value());
-  test::Touch(fx.lutris_dir / "games" / "native-1.yml", std::format(R"(game:
-  exe: {}/MyGame.AppImage
-  args: --fullscreen
-)",
-                                                                    game_dir.string()));
-
-  lutris::LutrisImporter importer(fx.config, fx.games, fx.events);
-  const auto summary = importer.Import();
-  REQUIRE(summary.has_value());
-  CHECK(summary->added == 1);
-  CHECK(summary->other_runner == 0);
-  CHECK(summary->incomplete == 0);
-
-  const auto game = fx.games.Find("my-appimage-game");
-  REQUIRE(game.has_value());
-  CHECK(game->platform == model::Platform::Native);
-  CHECK(game->install_path == game_dir.string());
-  CHECK(game->exe_path == "MyGame.AppImage");
-  CHECK(game->args == "--fullscreen");
-  CHECK(game->data_dir.empty());
-  CHECK(game->status == model::GameStatus::Ready);
-}
-
-TEST_CASE(
-    "LutrisImporter skips a \"linux\" row whose exe is relative -- nothing to resolve it against") {
-  if (!HaveSqlite3()) return;
-
-  Fixture fx("lutris-native-relative-exe");
-  REQUIRE(BuildFixtureDb(fx.lutris_dir / "pga.db", {{"Broken", "broken", "linux", "native-2", {}}})
-              .has_value());
-  test::Touch(fx.lutris_dir / "games" / "native-2.yml", "game:\n  exe: MyGame.AppImage\n");
-
-  lutris::LutrisImporter importer(fx.config, fx.games, fx.events);
-  const auto summary = importer.Import();
-  REQUIRE(summary.has_value());
-  CHECK(summary->added == 0);
-  CHECK(summary->incomplete == 1);
-}
-
-TEST_CASE("LutrisImporter keeps two games whose programs share a folder apart") {
-  if (!HaveSqlite3()) return;
-
-  Fixture fx("lutris-shared-folder");
-  const fs::path prefix = fx.lutris_dir.parent_path() / "shared";
-  const fs::path bin = prefix / "drive_c" / "Games";
-  fs::create_directories(bin);
-  test::Touch(bin / "one.exe");
-  test::Touch(bin / "two.exe");
-  REQUIRE(BuildFixtureDb(fx.lutris_dir / "pga.db",
-                         {{"One", "one", "wine", "one-1", {}}, {"Two", "two", "wine", "two-2", {}}})
-              .has_value());
-  for (const auto* name : {"one", "two"}) {
-    test::Touch(fx.lutris_dir / "games" /
-                    std::format("{}-{}.yml", name, name == std::string("one") ? 1 : 2),
-                std::format("game:\n  exe: {}/{}.exe\n  prefix: {}\n", bin.string(), name,
-                            prefix.string()));
-  }
-
-  lutris::LutrisImporter importer(fx.config, fx.games, fx.events);
-  REQUIRE(importer.Import().has_value());
-  REQUIRE(importer.Import().has_value());  // a re-import mustn't swap them either
-  const auto one = fx.games.Find("one");
-  const auto two = fx.games.Find("two");
-  REQUIRE(one);
-  REQUIRE(two);
-  CHECK(one->name == "One");
-  CHECK(one->exe_path == "one.exe");
-  CHECK(two->name == "Two");
-  CHECK(two->exe_path == "two.exe");
 }

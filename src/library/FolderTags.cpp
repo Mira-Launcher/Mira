@@ -114,17 +114,18 @@ Result<model::Game> PlaceLink(const config::Config& config, model::Game game,
     game.library_link = target->string();
     return game;
   }
+  // Checked first, so a refused change keeps the game's old link.
+  if (*target != current && fs::exists(fs::symlink_status(*target, ec))) {
+    return Err(
+        "target_exists",
+        std::format("\"{}\" already exists, so {} has no link there", target->string(), game.name),
+        "Rename or move that folder, or change the game's tags.");
+  }
   // The game's own link still pointing where its folder used to be: replaced, not kept. Only ever
   // a link is removed, never a folder.
   if (!current.empty() && fs::is_symlink(fs::symlink_status(current, ec)) &&
       !IsLinkTo(current, game.install_path)) {
     fs::remove(current, ec);
-  }
-  if (fs::exists(fs::symlink_status(*target, ec))) {
-    return Err(
-        "target_exists",
-        std::format("\"{}\" already exists, so {} has no link there", target->string(), game.name),
-        "Rename or move that folder, or change the game's tags.");
   }
   fs::create_directories(target->parent_path(), ec);
   if (!current.empty() && IsLinkTo(current, game.install_path)) {

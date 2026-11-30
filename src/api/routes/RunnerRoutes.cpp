@@ -213,11 +213,13 @@ void RegisterRunnerRoutes(Router& http, Services& s) {
                        std::format("\"{}\" has no separate installed builds", kind));
     }
 
-    // Not from under a running game. Its runner is resolved again here, as the launch did.
+    // Not from under a running game, or one still preparing its launch. Its runner is resolved
+    // again here, as the launch did.
     const std::filesystem::path build_dir = runner::BuildDir(*resolved->build);
     std::string users;
     for (const model::Game& game : s.games.All()) {
-      if (!s.supervisor.IsRunning(game.id)) continue;
+      if (!s.supervisor.IsRunning(game.id) && s.supervisor.ReservedFor(game.id) != "launched")
+        continue;
       const auto used = registry.Resolve(registry.ResolveRef(game));
       if (!used || !used->build || runner::BuildDir(*used->build) != build_dir) continue;
       users += (users.empty() ? "" : ", ") + game.name;

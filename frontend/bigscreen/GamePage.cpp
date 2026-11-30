@@ -164,7 +164,11 @@ void GamePage::Shown() {
 
 void GamePage::Refresh() {
   // A title installed becomes the game "<source>-<ref>", the key it already has.
-  if (Item fresh = window_->Find(item_.key); !fresh.key.isEmpty()) item_ = std::move(fresh);
+  if (Item fresh = window_->Find(item_.key); !fresh.key.isEmpty()) {
+    item_ = std::move(fresh);
+  } else if (item_.game) {
+    return window_->CloseGamePage();  // removed
+  }
   focus_ = std::clamp(focus_, 0, int(Buttons().size()) - 1);
   update();
   emit HintsChanged();

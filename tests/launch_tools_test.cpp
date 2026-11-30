@@ -19,16 +19,9 @@ json Record(httplib::Client& client, const std::string& id) {
 
 }  // namespace
 
-TEST_CASE(
-    "A tool a game opens is listed as open until it closes, and stopping the game closes it") {
-  if (!test::Has(test::SystemdUserSession(), "systemd user session")) return;
+TEST_CASE("A tool a game opens is an error without a systemd scope, else open until it closes") {
   test::LiveServer server(test::TempDir("launch-tools"));
   const fs::path dir = server.config().File().parent_path();
-  // A launcher that starts the real program and exits at once, as many mod managers' do.
-  test::Touch(dir / "manager" / "launch.sh", "#!/bin/sh\nsleep 300 &\ntouch \"$0.done\"\n",
-              /*executable=*/true);
-  // One whose launcher leaves nothing running, so it closes as soon as mirad sees the launcher end.
-  test::Touch(dir / "check" / "launch.sh", "#!/bin/sh\n", /*executable=*/true);
   test::Touch(dir / "game" / "run.sh", "#!/bin/sh\n", /*executable=*/true);
   model::Game game;
   game.id = "fir";
@@ -46,11 +39,38 @@ TEST_CASE(
                 {"exe", (dir / id / "launch.sh").string()},
                 {"native", true}};
   };
-  const json options = json::array({tool("manager", "Manager"), tool("check", "Check")});
-  REQUIRE(client
-              .Patch("/v1/games/fir", json{{"launch", {{"options", options}}}}.dump(),
-                     "application/json")
-              ->status == 200);
+  const auto set_options = [&](const json& options) {
+    REQUIRE(client
+                .Patch("/v1/games/fir", json{{"launch", {{"options", options}}}}.dump(),
+                       "application/json")
+                ->status == 200);
+  };
+
+  // Without a systemd scope, opening a tool is an error and it isn't run. systemd-run without a
+  // user session fails before it runs anything.
+  {
+    test::Touch(dir / "bin" / "systemd-run",
+                "#!/bin/sh\necho 'Failed to connect to user scope bus' >&2\nexit 1\n",
+                /*executable=*/true);
+    test::PathPrepend path(dir / "bin");
+    test::Touch(dir / "stub" / "launch.sh", "#!/bin/sh\ntouch \"$0.ran\"\n", /*executable=*/true);
+    set_options(json::array({tool("stub", "Stub")}));
+    const auto opened =
+        client.Post("/v1/games/fir/launch", R"({"option": "stub"})", "application/json");
+    REQUIRE(opened != nullptr);
+    CHECK(opened->status == 500);
+    CHECK(json::parse(opened->body)["error"]["code"] == "cgroup_unavailable");
+    CHECK(Record(client, "fir")["tools"].empty());
+    CHECK_FALSE(fs::exists(dir / "stub" / "launch.sh.ran"));
+  }
+
+  if (!test::Has(test::SystemdUserSession(), "systemd user session")) return;
+  // A launcher that starts the real program and exits at once, as many mod managers' do.
+  test::Touch(dir / "manager" / "launch.sh", "#!/bin/sh\nsleep 300 &\ntouch \"$0.done\"\n",
+              /*executable=*/true);
+  // One whose launcher leaves nothing running, so it closes as soon as mirad sees the launcher end.
+  test::Touch(dir / "check" / "launch.sh", "#!/bin/sh\n", /*executable=*/true);
+  set_options(json::array({tool("manager", "Manager"), tool("check", "Check")}));
   CHECK(Record(client, "fir")["tools"].empty());
   // The tools a game.updated since event `after` last announced.
   const auto announced = [&](std::int64_t after) {
@@ -93,42 +113,4 @@ TEST_CASE(
 
   // Nothing left open: stopping again is the usual not_running.
   CHECK(json::parse(client.Post("/v1/games/fir/stop")->body)["status"] == "not_running");
-}
-
-TEST_CASE("A tool that can't get a systemd scope is an error, not opened") {
-  test::LiveServer server(test::TempDir("launch-tools-no-scope"));
-  const fs::path dir = server.config().File().parent_path();
-  // systemd-run without a user session fails before it runs anything.
-  test::Touch(dir / "bin" / "systemd-run",
-              "#!/bin/sh\necho 'Failed to connect to user scope bus' >&2\nexit 1\n",
-              /*executable=*/true);
-  test::PathPrepend path(dir / "bin");
-  test::Touch(dir / "manager" / "launch.sh", "#!/bin/sh\ntouch \"$0.ran\"\n", /*executable=*/true);
-  test::Touch(dir / "game" / "run.sh", "#!/bin/sh\n", /*executable=*/true);
-  model::Game game;
-  game.id = "fir";
-  game.name = "Fir";
-  game.platform = model::Platform::Native;
-  game.status = model::GameStatus::Ready;
-  game.install_path = (dir / "game").string();
-  game.exe_path = "run.sh";
-  REQUIRE(server.games().Upsert(game).has_value());
-  auto client = server.Client();
-  const json option = {{"id", "manager"},
-                       {"name", "Manager"},
-                       {"mode", "tool"},
-                       {"exe", (dir / "manager" / "launch.sh").string()},
-                       {"native", true}};
-  REQUIRE(client
-              .Patch("/v1/games/fir", json{{"launch", {{"options", json::array({option})}}}}.dump(),
-                     "application/json")
-              ->status == 200);
-
-  const auto opened =
-      client.Post("/v1/games/fir/launch", R"({"option": "manager"})", "application/json");
-  REQUIRE(opened != nullptr);
-  CHECK(opened->status == 500);
-  CHECK(json::parse(opened->body)["error"]["code"] == "cgroup_unavailable");
-  CHECK(Record(client, "fir")["tools"].empty());
-  CHECK_FALSE(fs::exists(dir / "manager" / "launch.sh.ran"));
 }

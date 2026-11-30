@@ -114,7 +114,9 @@ TEST_CASE("A controller's buttons do what the window's keys do") {
   }
 }
 
-TEST_CASE("Guide opens big screen") {
+TEST_CASE(
+    "Guide taps open big screen, holds as to turn a controller off don't, and it's ignored while "
+    "open") {
   Library library;
   int opened = 0;
   QObject::connect(&library.controller, &mira_gui::DesktopController::OpenBigScreen,
@@ -123,18 +125,12 @@ TEST_CASE("Guide opens big screen") {
   emit library.Input()->Released(Nav::Guide);
   QApplication::processEvents();
   CHECK(opened == 1);
-}
 
-TEST_CASE("Holding Guide, as to turn a controller off, doesn't open big screen") {
-  Library library;
-  int opened = 0;
-  QObject::connect(&library.controller, &mira_gui::DesktopController::OpenBigScreen,
-                   &library.window, [&] { ++opened; });
   library.Press(Nav::Guide);
-  QTest::qWait(1700);
+  QTest::qWait(200);
   emit library.Input()->Released(Nav::Guide);
   QApplication::processEvents();
-  CHECK(opened == 0);
+  CHECK(opened == 1);
 }
 
 TEST_CASE("A controller leaves the desktop window alone while big screen is open") {

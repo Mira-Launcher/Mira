@@ -110,8 +110,10 @@ std::string VersionBlock(const Resources& resources) {
   if (!next || (*next & 0x80000000u)) return {};
   const std::uint32_t rva = Read32(data, *next);
   const std::uint32_t size = Read32(data, *next + 4);
-  if (rva < resources.rva || rva - resources.rva + size > data.size()) return {};
-  return std::string(data.substr(rva - resources.rva, size));
+  if (rva < resources.rva) return {};
+  const std::size_t offset = rva - resources.rva;
+  if (offset > data.size() || size > data.size() - offset) return {};
+  return std::string(data.substr(offset, size));
 }
 
 }  // namespace

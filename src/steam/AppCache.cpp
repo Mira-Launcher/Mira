@@ -183,7 +183,8 @@ std::optional<AppSize> AppSizeFromAppCache(const fs::path& steam_root, const std
               depot.Child("optionaldlc"))
             continue;
           if (Node* dlc = depot.Child("dlcappid");
-              dlc != nullptr && !owned.contains(static_cast<std::uint32_t>(dlc->Int32())))
+              dlc != nullptr && !owned.empty() &&
+              !owned.contains(static_cast<std::uint32_t>(dlc->Int32())))
             continue;
           Node* config = depot.Child("config");
           const std::string language = Text(config, "language");

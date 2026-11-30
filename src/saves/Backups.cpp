@@ -99,7 +99,8 @@ void ClearPartials(const fs::path& dir) {
 
 // The newest saves.keep counted snapshots, plus the safety copies newer than the oldest of them.
 // Pinned ones stay and aren't counted.
-void Prune(const fs::path& dir, const std::vector<Snapshot>& newest_first, std::int64_t keep) {
+void Prune(const fs::path& dir, const std::vector<Snapshot>& newest_first, std::int64_t keep,
+           std::string_view keep_id) {
   std::int64_t counted = 0;
   std::size_t oldest_kept = 0;
   std::vector<const Snapshot*> doomed;
@@ -116,6 +117,7 @@ void Prune(const fs::path& dir, const std::vector<Snapshot>& newest_first, std::
       doomed.push_back(&newest_first[i]);
   }
   for (const Snapshot* snapshot : doomed) {
+    if (snapshot->id == keep_id) continue;
     std::error_code ec;
     fs::remove_all(dir / snapshot->id, ec);
     if (ec) log::Warn("couldn't remove the old save snapshot {}: {}", snapshot->id, ec.message());
@@ -158,7 +160,7 @@ json SnapshotJson(const Snapshot& snapshot) {
 }
 
 Result<json> TakeSnapshot(const config::Config& config, const model::Game& game,
-                          const Survey& survey, std::string_view reason) {
+                          const Survey& survey, std::string_view reason, std::string_view keep_id) {
   const fs::path dir = GameBackups(config, game.id);
   if (dir.empty()) return Err("saves_failed", "This game's id can't name a folder.");
 
@@ -298,7 +300,7 @@ Result<json> TakeSnapshot(const config::Config& config, const model::Game& game,
                     kDiskHint));
 
   snapshots.insert(snapshots.begin(), snapshot);
-  Prune(dir, snapshots, config::Resolver(config, game.overrides).GetInt("saves.keep"));
+  Prune(dir, snapshots, config::Resolver(config, game.overrides).GetInt("saves.keep"), keep_id);
   return json{{"snapshot", SnapshotJson(snapshot)}, {"taken", true}};
 }
 
@@ -323,19 +325,35 @@ Result<void> RestoreSnapshot(const config::Config& config, const model::Game& ga
                              file.path),
                  "A backup from a Windows prefix can only go back into a prefix.");
   }
+  // Every copy is staged beside its target first, so a failed copy leaves the saves untouched.
+  std::vector<std::pair<fs::path, fs::path>> staged;  // temp, target
+  const auto discard = [&] {
+    for (const auto& [temp, target] : staged) {
+      std::error_code ignored;
+      fs::remove(temp, ignored);
+    }
+  };
   for (const SnapshotFile& file : snapshot.files) {
     const fs::path target = RootPath(roots, file.root) / file.path;
     const fs::path temp =
         target.parent_path() / ("." + target.filename().string() + ".mira-restore");
+    staged.emplace_back(temp, target);
     std::error_code ec;
     fs::create_directories(target.parent_path(), ec);
     if (!ec)
       fs::copy_file(source / file.root / file.path, temp, fs::copy_options::overwrite_existing, ec);
     if (!ec) fs::last_write_time(temp, FromUnixNs(file.mtime_ns), ec);
-    if (!ec) fs::rename(temp, target, ec);
     if (ec) {
-      std::error_code ignored;
-      fs::remove(temp, ignored);
+      discard();
+      return Err("saves_failed",
+                 std::format("Couldn't put back {}: {}", target.string(), ec.message()), kDiskHint);
+    }
+  }
+  for (const auto& [temp, target] : staged) {
+    std::error_code ec;
+    fs::rename(temp, target, ec);
+    if (ec) {
+      discard();
       return Err("saves_failed",
                  std::format("Couldn't put back {}: {}", target.string(), ec.message()), kDiskHint);
     }

@@ -87,6 +87,9 @@ Result<model::Game> Relocate(const config::Config& config, model::Game game,
                              const RelocateRequest& request = {},
                              std::span<const model::Game> library = {});
 
+// Moves a relocated game's folders back where `before` has them, when its record couldn't be saved.
+void UndoRelocate(const model::Game& before, const model::Game& after);
+
 // Renames `from` to `to`; across filesystems, with allow_copy, copies then removes the original.
 // Absolute links inside that pointed into `from` point at the same place in `to` afterwards.
 Result<void> MovePath(const std::filesystem::path& from, const std::filesystem::path& to,

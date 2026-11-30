@@ -27,6 +27,7 @@ class HoverCard : public QWidget {
   // fetch result is dropped if a newer ShowGame has since moved on.
   // `hint` is a muted last line, e.g. what a click does.
   void ShowGame(const GameSummary& game, bool running, const QString& hint = QString());
+  const std::string& GameId() const { return game_id_; }
   // A store title that isn't in the library yet, with its cached details
   // (GET /v1/library/metadata) once they arrive. Having no genres, it lists those of its Steam
   // tags that are among `library_tags`. `size` is a muted line under the status, when known.

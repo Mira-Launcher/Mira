@@ -4,12 +4,11 @@
 #include <chrono>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <json.hpp>
 #include <map>
-#include <sstream>
 #include <string>
 
+#include "core/Files.h"
 #include "emulators/Emulators.h"
 #include "store/GameStore.h"
 #include "support/LiveServer.h"
@@ -26,10 +25,7 @@ namespace fs = std::filesystem;
 namespace {
 
 std::string ReadText(const fs::path& file) {
-  std::ifstream in(file);
-  std::stringstream text;
-  text << in.rdbuf();
-  return text.str();
+  return files::ReadFile(file).value_or("");
 }
 
 void InstallSteamApp(const fs::path& steam, const std::string& appid, const std::string& name) {
@@ -53,153 +49,183 @@ model::Game StoreGame(const std::string& source, const std::string& ref, const f
 
 }  // namespace
 
-TEST_CASE("Uninstalling a Steam game hands it to Steam, and it leaves the library once Steam has") {
+TEST_CASE(
+    "A store import moves a game uninstalled outside Mira out of the library, and Steam's "
+    "uninstall "
+    "takes a Steam game out once Steam has done it") {
   const fs::path state = TempDir("removal-steam");
   const fs::path bin = state / "bin";
   Touch(bin / "steam", "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$0.args\"\n", /*executable=*/true);
   const test::PathPrepend path(bin);
   LiveServer server(state);
-  const fs::path steam = server.config().GetPath("steam.root");
-  InstallSteamApp(steam, "400", "Portal");
   httplib::Client client = server.Client();
-  REQUIRE(AwaitJob(client, client.Post("/v1/steam/scan"))["state"] == "finished");
-  REQUIRE(server.games()
-              .Update("steam-400", [](model::Game& game) { game.tags.push_back("favorite"); })
-              .has_value());
+  {
+    const fs::path legendary = state / "legendary";
+    Touch(legendary, "#!/bin/sh\n[ \"$1\" = list-installed ] && cat \"$0.installed\"\nexit 0\n",
+          /*executable=*/true);
+    Touch(state / "legendary.installed", "[]");
+    REQUIRE(server.MutableConfig().Set("epic.legendary_bin", legendary.string()).has_value());
+    const fs::path games_dir = state / "Games";
+    fs::create_directories(games_dir);
 
-  const json handed = AwaitJob(client, client.Delete("/v1/games/steam-400?delete_files=true"));
-  REQUIRE(handed["state"] == "finished");
-  CHECK(handed["result"]["handed_to"] == "steam");
-  CHECK(test::WaitUntil(
-      [&] { return ReadText(bin / "steam.args").contains("steam://uninstall/400"); }));
-  // Steam asks first, so nothing has gone yet.
-  CHECK(server.games().Find("steam-400").has_value());
-  CHECK(fs::exists(steam / "steamapps" / "common" / "Portal" / "game"));
+    model::Game uninstalled = StoreGame("epic", "aaa", games_dir / "A");
+    uninstalled.tags = {"favorite"};
+    uninstalled.overrides = {{"launch.gamemode", true}};
+    REQUIRE(server.games().Upsert(uninstalled).has_value());
+    // Its folder's disk isn't mounted: the store can't list it either.
+    REQUIRE(server.games().Upsert(StoreGame("epic", "bbb", state / "unmounted" / "B")).has_value());
 
-  // Steam uninstalls it.
-  fs::remove(steam / "steamapps" / "appmanifest_400.acf");
-  fs::remove_all(steam / "steamapps" / "common" / "Portal");
-  CHECK(
-      test::WaitUntil([&] { return !server.games().Find("steam-400"); }, std::chrono::seconds(20)));
+    REQUIRE(AwaitJob(client, client.Post("/v1/stores/epic/import"))["state"] == "finished");
+    CHECK_FALSE(server.games().Find("epic-aaa").has_value());
+    const auto removed = test::WaitForEvent(server.events(), "games.removed");
+    REQUIRE(removed.has_value());
+    CHECK(removed->payload["ids"] == json::array({"epic-aaa"}));
+    REQUIRE(server.games().Find("epic-bbb").has_value());
+    CHECK(server.games().Find("epic-bbb")->status == model::GameStatus::Missing);
 
-  // Installed again, it's what it was.
-  InstallSteamApp(steam, "400", "Portal");
-  REQUIRE(AwaitJob(client, client.Post("/v1/steam/scan"))["state"] == "finished");
-  const auto back = server.games().Find("steam-400");
-  REQUIRE(back.has_value());
-  CHECK(std::ranges::contains(back->tags, std::string("favorite")));
+    // Installed again through the store's own client.
+    Touch(games_dir / "A" / "game.exe");
+    Touch(state / "legendary.installed", json::array({{{"app_name", "aaa"},
+                                                       {"title", "aaa"},
+                                                       {"install_path", (games_dir / "A").string()},
+                                                       {"executable", "game.exe"}}})
+                                             .dump());
+    REQUIRE(AwaitJob(client, client.Post("/v1/stores/epic/import"))["state"] == "finished");
+    const auto back = server.games().Find("epic-aaa");
+    REQUIRE(back.has_value());
+    CHECK(std::ranges::contains(back->tags, std::string("favorite")));
+    CHECK(back->overrides == uninstalled.overrides);
+  }
+  {
+    const fs::path steam = server.config().GetPath("steam.root");
+    InstallSteamApp(steam, "400", "Portal");
+    REQUIRE(AwaitJob(client, client.Post("/v1/steam/scan"))["state"] == "finished");
+    REQUIRE(server.games()
+                .Update("steam-400", [](model::Game& game) { game.tags.push_back("favorite"); })
+                .has_value());
+
+    const json handed = AwaitJob(client, client.Delete("/v1/games/steam-400?delete_files=true"));
+    REQUIRE(handed["state"] == "finished");
+    CHECK(handed["result"]["handed_to"] == "steam");
+    CHECK(test::WaitUntil(
+        [&] { return ReadText(bin / "steam.args").contains("steam://uninstall/400"); }));
+    // Steam asks first, so nothing has gone yet.
+    CHECK(server.games().Find("steam-400").has_value());
+    CHECK(fs::exists(steam / "steamapps" / "common" / "Portal" / "game"));
+
+    // Steam uninstalls it.
+    fs::remove(steam / "steamapps" / "appmanifest_400.acf");
+    fs::remove_all(steam / "steamapps" / "common" / "Portal");
+    CHECK(test::WaitUntil([&] { return !server.games().Find("steam-400"); },
+                          std::chrono::seconds(20)));
+
+    // Installed again, it's what it was.
+    InstallSteamApp(steam, "400", "Portal");
+    REQUIRE(AwaitJob(client, client.Post("/v1/steam/scan"))["state"] == "finished");
+    const auto back = server.games().Find("steam-400");
+    REQUIRE(back.has_value());
+    CHECK(std::ranges::contains(back->tags, std::string("favorite")));
+  }
 }
 
-TEST_CASE(
-    "A store import moves a game uninstalled outside Mira out of the library, keeping its "
-    "record, while one on a disk that's gone stays Missing") {
-  const fs::path state = TempDir("removal-epic-sync");
-  const fs::path legendary = state / "legendary";
-  Touch(legendary, "#!/bin/sh\n[ \"$1\" = list-installed ] && cat \"$0.installed\"\nexit 0\n",
-        /*executable=*/true);
-  Touch(state / "legendary.installed", "[]");
-  LiveServer server(state);
-  REQUIRE(server.MutableConfig().Set("epic.legendary_bin", legendary.string()).has_value());
-  const fs::path games_dir = state / "Games";
-  fs::create_directories(games_dir);
-
-  model::Game uninstalled = StoreGame("epic", "aaa", games_dir / "A");
-  uninstalled.tags = {"favorite"};
-  uninstalled.overrides = {{"launch.gamemode", true}};
-  REQUIRE(server.games().Upsert(uninstalled).has_value());
-  // Its folder's disk isn't mounted: the store can't list it either.
-  REQUIRE(server.games().Upsert(StoreGame("epic", "bbb", state / "unmounted" / "B")).has_value());
-
-  httplib::Client client = server.Client();
-  REQUIRE(AwaitJob(client, client.Post("/v1/stores/epic/import"))["state"] == "finished");
-  CHECK_FALSE(server.games().Find("epic-aaa").has_value());
-  const auto removed = test::WaitForEvent(server.events(), "games.removed");
-  REQUIRE(removed.has_value());
-  CHECK(removed->payload["ids"] == json::array({"epic-aaa"}));
-  REQUIRE(server.games().Find("epic-bbb").has_value());
-  CHECK(server.games().Find("epic-bbb")->status == model::GameStatus::Missing);
-
-  // Installed again through the store's own client.
-  Touch(games_dir / "A" / "game.exe");
-  Touch(state / "legendary.installed", json::array({{{"app_name", "aaa"},
-                                                     {"title", "aaa"},
-                                                     {"install_path", (games_dir / "A").string()},
-                                                     {"executable", "game.exe"}}})
-                                           .dump());
-  REQUIRE(AwaitJob(client, client.Post("/v1/stores/epic/import"))["state"] == "finished");
-  const auto back = server.games().Find("epic-aaa");
-  REQUIRE(back.has_value());
-  CHECK(std::ranges::contains(back->tags, std::string("favorite")));
-  CHECK(back->overrides == uninstalled.overrides);
-}
-
-TEST_CASE(
-    "Removing a game keeps only the art the user picked, a store game's info stays for its "
-    "store list, and forgetting it drops everything") {
-  LiveServer server(TempDir("removal-art"));
-  store::MetadataStore& metadata = server.games().Metadata();
-  const auto write_art = [&](const std::string& id) {
-    Touch(metadata.ArtworkDir(id) / "cover.chosen.png", "picked");
-    Touch(metadata.ArtworkDir(id) / "hero.jpg", "fetched");
-    const json info = {
-        {"description", "fetched"},
-        {"artwork",
-         {{"file", "cover.chosen.png"}, {"content_type", "image/png"}, {"chosen", true}}},
-        {"hero", {{"file", "hero.jpg"}}}};
-    REQUIRE(metadata.Write(id, info).has_value());
-  };
-  model::Game celeste;
-  celeste.id = "celeste";
-  celeste.name = "Celeste";
-  celeste.install_path = "/games/celeste";
-  REQUIRE(server.games().Upsert(celeste).has_value());
-  REQUIRE(server.games().Upsert(StoreGame("gog", "12", "/games/gog")).has_value());
-  write_art("celeste");
-  write_art("gog-12");
-
-  httplib::Client client = server.Client();
-  REQUIRE(client.Delete("/v1/games/celeste")->status == 200);
-  CHECK(metadata.ArtFor("celeste", "cover").has_value());
-  CHECK_FALSE(metadata.ArtFor("celeste", "hero").has_value());
-  CHECK_FALSE(fs::exists(metadata.ArtworkDir("celeste") / "hero.jpg"));
-  CHECK_FALSE(metadata.Read("celeste").contains("description"));
-
-  REQUIRE(client.Delete("/v1/games/gog-12")->status == 200);
-  CHECK(metadata.ArtFor("gog-12", "hero").has_value());
-  CHECK(metadata.Read("gog-12").contains("description"));
-
-  REQUIRE(server.games().Upsert(celeste).has_value());
-  REQUIRE(client.Delete("/v1/games/celeste?delete_metadata=true")->status == 200);
-  CHECK_FALSE(metadata.ArtFor("celeste", "cover").has_value());
-  REQUIRE(server.games().Upsert(celeste).has_value());
-  CHECK(server.games().Find("celeste")->tags.empty());
-}
-
-TEST_CASE("A desktop entry's prefix Mira made can be deleted, but never the app's own files") {
-  LiveServer server(TempDir("removal-desktop-entry"));
-  const fs::path prefix = server.config().GetPath("prefix_root") / "notepad";
-  const fs::path app = TempDir("removal-desktop-entry-app");
-  Touch(prefix / "system.reg", "reg");
-  Touch(app / "notepad.exe");
-  model::Game entry;
-  entry.id = "notepad";
-  entry.name = "Notepad";
-  entry.source = "desktop-entry";
-  entry.install_path = app.string();
-  entry.exe_path = "notepad.exe";
-  entry.data_dir = prefix.string();
-  REQUIRE(server.games().Upsert(entry).has_value());
-
-  httplib::Client client = server.Client();
-  const json done =
-      AwaitJob(client, client.Delete("/v1/games/notepad?delete_files=true&delete_prefix=true"));
-  CHECK(done["state"] == "finished");
-  CHECK_FALSE(fs::exists(prefix));
-  CHECK(fs::exists(app / "notepad.exe"));
-}
-
-TEST_CASE("The removal plan says what each kind of game loses, and how much") {
+TEST_CASE("Removing a game keeps what the user picked, and the plan says what each kind loses") {
   LiveServer server(TempDir("removal-plan"));
+  httplib::Client client = server.Client();
+  // Only the art the user picked stays, a store game's info stays for its store list, and
+  // forgetting it drops everything.
+  {
+    store::MetadataStore& metadata = server.games().Metadata();
+    const auto write_art = [&](const std::string& id) {
+      Touch(metadata.ArtworkDir(id) / "cover.chosen.png", "picked");
+      Touch(metadata.ArtworkDir(id) / "hero.jpg", "fetched");
+      const json info = {
+          {"description", "fetched"},
+          {"artwork",
+           {{"file", "cover.chosen.png"}, {"content_type", "image/png"}, {"chosen", true}}},
+          {"hero", {{"file", "hero.jpg"}}}};
+      REQUIRE(metadata.Write(id, info).has_value());
+    };
+    model::Game celeste;
+    celeste.id = "celeste";
+    celeste.name = "Celeste";
+    celeste.install_path = "/games/celeste";
+    REQUIRE(server.games().Upsert(celeste).has_value());
+    REQUIRE(server.games().Upsert(StoreGame("gog", "12", "/games/gog")).has_value());
+    write_art("celeste");
+    write_art("gog-12");
+
+    REQUIRE(client.Delete("/v1/games/celeste")->status == 200);
+    CHECK(metadata.ArtFor("celeste", "cover").has_value());
+    CHECK_FALSE(metadata.ArtFor("celeste", "hero").has_value());
+    CHECK_FALSE(fs::exists(metadata.ArtworkDir("celeste") / "hero.jpg"));
+    CHECK_FALSE(metadata.Read("celeste").contains("description"));
+
+    REQUIRE(client.Delete("/v1/games/gog-12")->status == 200);
+    CHECK(metadata.ArtFor("gog-12", "hero").has_value());
+    CHECK(metadata.Read("gog-12").contains("description"));
+
+    REQUIRE(server.games().Upsert(celeste).has_value());
+    REQUIRE(client.Delete("/v1/games/celeste?delete_metadata=true")->status == 200);
+    CHECK_FALSE(metadata.ArtFor("celeste", "cover").has_value());
+    REQUIRE(server.games().Upsert(celeste).has_value());
+    CHECK(server.games().Find("celeste")->tags.empty());
+  }
+  // A desktop entry's prefix Mira made can be deleted, but never the app's own files.
+  {
+    const fs::path prefix = server.config().GetPath("prefix_root") / "notepad";
+    const fs::path app = TempDir("removal-desktop-entry-app");
+    Touch(prefix / "system.reg", "reg");
+    Touch(app / "notepad.exe");
+    model::Game entry;
+    entry.id = "notepad";
+    entry.name = "Notepad";
+    entry.source = "desktop-entry";
+    entry.install_path = app.string();
+    entry.exe_path = "notepad.exe";
+    entry.data_dir = prefix.string();
+    REQUIRE(server.games().Upsert(entry).has_value());
+
+    const json done =
+        AwaitJob(client, client.Delete("/v1/games/notepad?delete_files=true&delete_prefix=true"));
+    CHECK(done["state"] == "finished");
+    CHECK_FALSE(fs::exists(prefix));
+    CHECK(fs::exists(app / "notepad.exe"));
+  }
+  // Deleting files leaves a Heroic game's, and takes a GOG game's outside Mira's folders.
+  {
+    const fs::path home = TempDir("removal-heroic-home");
+    const test::EnvVar home_var("HOME", home.c_str());
+    const fs::path folder = home / "Games" / "Heroic" / "Hades";
+    Touch(folder / "Hades.exe");
+    model::Game game;
+    game.id = "heroic-hades";
+    game.name = "Hades";
+    game.source = "heroic";
+    game.install_path = folder.string();
+    game.exe_path = "Hades.exe";
+    REQUIRE(server.games().Upsert(game).has_value());
+
+    auto res = client.Post("/v1/games/removal", R"({"ids": ["heroic-hades"]})", "application/json");
+    REQUIRE(res != nullptr);
+    CHECK(json::parse(res->body)[0]["kind"] == "external");
+    AwaitJob(client, client.Delete("/v1/games/heroic-hades?delete_files=true"));
+    CHECK(fs::exists(folder / "Hades.exe"));
+
+    // A GOG game imported from outside gog.install_root is Mira's to delete.
+    const fs::path imported = home / "Old games" / "Gwent";
+    Touch(imported / "Gwent.exe");
+    game.id = "gog-1";
+    game.source = "gog";
+    game.source_ref = "1";
+    game.install_path = imported.string();
+    game.exe_path = "Gwent.exe";
+    REQUIRE(server.games().Upsert(game).has_value());
+    res = client.Post("/v1/games/removal", R"({"ids": ["gog-1"]})", "application/json");
+    REQUIRE(res != nullptr);
+    CHECK(json::parse(res->body)[0]["kind"] == "store");
+    AwaitJob(client, client.Delete("/v1/games/gog-1?delete_files=true"));
+    CHECK_FALSE(fs::exists(imported));
+  }
   const fs::path library_root = TempDir("removal-plan-library");
   REQUIRE(server.MutableConfig()
               .Set("other_folders", nlohmann::json::array({library_root.string()}))
@@ -282,7 +308,6 @@ TEST_CASE("The removal plan says what each kind of game loses, and how much") {
   sharer.name = "Sharer";
   sharer.install_path = (library_root / "Sharer").string();
 
-  httplib::Client client = server.Client();
   const json ids = {"steam-400", "epic-aaa", "animal-well", "dispatch",    "cuphead",
                     "olympus",   "outside",  "own",         "mgba-puzzle", "nope"};
   const auto plans = [&] {
@@ -330,41 +355,4 @@ TEST_CASE("The removal plan says what each kind of game loses, and how much") {
   const json deleted = AwaitJob(client, client.Delete("/v1/games/cuphead?delete_files=true"));
   CHECK(deleted["state"] == "finished");
   CHECK_FALSE(fs::exists(prefixes / "cuphead"));
-}
-
-TEST_CASE("Deleting files leaves a Heroic game's, and takes a GOG game's outside Mira's folders") {
-  LiveServer server(TempDir("removal-heroic"));
-  const fs::path home = TempDir("removal-heroic-home");
-  const test::EnvVar home_var("HOME", home.c_str());
-  const fs::path folder = home / "Games" / "Heroic" / "Hades";
-  Touch(folder / "Hades.exe");
-  model::Game game;
-  game.id = "heroic-hades";
-  game.name = "Hades";
-  game.source = "heroic";
-  game.install_path = folder.string();
-  game.exe_path = "Hades.exe";
-  REQUIRE(server.games().Upsert(game).has_value());
-
-  httplib::Client client = server.Client();
-  auto res = client.Post("/v1/games/removal", R"({"ids": ["heroic-hades"]})", "application/json");
-  REQUIRE(res != nullptr);
-  CHECK(json::parse(res->body)[0]["kind"] == "external");
-  AwaitJob(client, client.Delete("/v1/games/heroic-hades?delete_files=true"));
-  CHECK(fs::exists(folder / "Hades.exe"));
-
-  // A GOG game imported from outside gog.install_root is Mira's to delete.
-  const fs::path imported = home / "Old games" / "Gwent";
-  Touch(imported / "Gwent.exe");
-  game.id = "gog-1";
-  game.source = "gog";
-  game.source_ref = "1";
-  game.install_path = imported.string();
-  game.exe_path = "Gwent.exe";
-  REQUIRE(server.games().Upsert(game).has_value());
-  res = client.Post("/v1/games/removal", R"({"ids": ["gog-1"]})", "application/json");
-  REQUIRE(res != nullptr);
-  CHECK(json::parse(res->body)[0]["kind"] == "store");
-  AwaitJob(client, client.Delete("/v1/games/gog-1?delete_files=true"));
-  CHECK_FALSE(fs::exists(imported));
 }

@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
+#include <sstream>
 #include <unordered_set>
 
 #include "core/Strings.h"
@@ -33,6 +34,21 @@ std::string SteamLaunchAppId(const std::string& argv0, std::istream& rest) {
 }
 
 namespace {
+
+// Field 22 of /proc/<pid>/stat; differs when a pid is reused. 0 if unreadable.
+std::uint64_t StartTime(const std::string& pid) {
+  std::ifstream stat_file("/proc/" + pid + "/stat");
+  std::string line;
+  std::getline(stat_file, line);
+  const auto close = line.rfind(')');  // comm may contain spaces and parens
+  if (close == std::string::npos) return 0;
+  std::istringstream rest(line.substr(close + 1));
+  std::string field;
+  for (int i = 3; i <= 22; ++i) {
+    if (!(rest >> field)) return 0;
+  }
+  return std::strtoull(field.c_str(), nullptr, 10);
+}
 
 ProcessInfo Read(const std::string& pid) {
   ProcessInfo info;
@@ -77,9 +93,12 @@ void ProcessIndex::Refresh() {
     const pid_t pid = std::atoi(name.c_str());
     alive.insert(pid);
     const auto known = processes_.find(pid);
-    if (known != processes_.end() && now - known->second.first_seen > kRereadSeconds) continue;
+    const std::uint64_t start_time = StartTime(name);
+    const bool same_process = known != processes_.end() && known->second.start_time == start_time;
+    if (same_process && now - known->second.first_seen > kRereadSeconds) continue;
     ProcessInfo info = Read(name);
-    info.first_seen = known == processes_.end() ? now : known->second.first_seen;
+    info.start_time = start_time;
+    info.first_seen = same_process ? known->second.first_seen : now;
     processes_[pid] = std::move(info);
   }
   ::closedir(proc_dir);

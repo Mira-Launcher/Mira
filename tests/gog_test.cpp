@@ -77,125 +77,104 @@ struct Fixture : test::TestEnv {
 
 }  // namespace
 
-TEST_CASE("DetectGog honours the gog.gogdl_bin override") {
-  Fixture fixture("gog-detect");
+TEST_CASE(
+    "gogdl sign-in is detected, rejects a bad code, takes a pasted URL and refreshes an expired "
+    "token") {
+  Fixture fixture("gog-sign-in");
   fixture.UseFakeGogdl();
+  {  // DetectGog honours the gog.gogdl_bin override
+    const runner::ToolStatus status = gog::DetectGog(fixture.config);
+    CHECK(status.installed);
+    CHECK(status.source == "override");
+    CHECK(status.path == (fixture.dir / "gogdl").string());
+  }
+  {  // Login fails when gogdl reports {"error": true} despite exiting 0
+    // `gogdl auth --code <bogus>` prints {"error": true} but
+    // still exits 0 -- same exit-code lie Legendary has, and the same fix
+    // (verify via a real status read-back, not the exit code).
+    const Result<void> result = gog::Login(fixture.config, "bad-code");
+    REQUIRE_FALSE(result);
+    CHECK(result.error().code == "login_failed");
+    CHECK_FALSE(gog::Status(fixture.config).authenticated);
+  }
+  {  // Login pulls the code out of a pasted redirect URL
+    // The fake rejects exactly "bad-code", so a failure proves the bare code
+    // (and not the whole URL) reached gogdl.
+    const Result<void> result =
+        gog::Login(fixture.config,
+                   "  https://embed.gog.com/on_login_success?origin=client&code=bad-code&x=1\n");
+    REQUIRE_FALSE(result);
+    CHECK(result.error().code == "login_failed");
+    CHECK(gog::Login(fixture.config,
+                     "https://embed.gog.com/on_login_success?origin=client&code=good-code"));
+  }
+  {  // AccessToken refreshes an expired token by re-invoking gogdl auth
+    // Write an already-expired token file directly, bypassing gogdl -- this
+    // is the state Mira finds on a real second run after the token's
+    // expires_in has elapsed.
+    std::ofstream expired(gog::AuthConfigPath(fixture.config));
+    expired << R"({"46899977096215655": {"access_token": "stale", "refresh_token": "ref", )"
+               R"("expires_in": 60, "loginTime": 0}})";
+    expired.close();
 
-  const runner::ToolStatus status = gog::DetectGog(fixture.config);
-  CHECK(status.installed);
-  CHECK(status.source == "override");
-  CHECK(status.path == (fixture.dir / "gogdl").string());
+    const Result<std::string> token = gog::AccessToken(fixture.config);
+    REQUIRE(token);
+    CHECK(*token == "tok");  // the fake's refresh path writes this, not "stale"
+  }
 }
 
-TEST_CASE("Login fails when gogdl reports {\"error\": true} despite exiting 0") {
-  // `gogdl auth --code <bogus>` prints {"error": true} but
-  // still exits 0 -- same exit-code lie Legendary has, and the same fix
-  // (verify via a real status read-back, not the exit code).
-  Fixture fixture("gog-login-bad-code");
-  fixture.UseFakeGogdl();
-
-  const Result<void> result = gog::Login(fixture.config, "bad-code");
-  REQUIRE_FALSE(result);
-  CHECK(result.error().code == "login_failed");
-  CHECK_FALSE(gog::Status(fixture.config).authenticated);
-}
-
-TEST_CASE("Login pulls the code out of a pasted redirect URL") {
-  Fixture fixture("gog-login-url");
-  fixture.UseFakeGogdl();
-
-  // The fake rejects exactly "bad-code", so a failure proves the bare code
-  // (and not the whole URL) reached gogdl.
-  const Result<void> result = gog::Login(
-      fixture.config, "  https://embed.gog.com/on_login_success?origin=client&code=bad-code&x=1\n");
-  REQUIRE_FALSE(result);
-  CHECK(result.error().code == "login_failed");
-  CHECK(gog::Login(fixture.config,
-                   "https://embed.gog.com/on_login_success?origin=client&code=good-code"));
-}
-
-TEST_CASE("AccessToken refreshes an expired token by re-invoking gogdl auth") {
-  Fixture fixture("gog-token-refresh");
-  fixture.UseFakeGogdl();
-
-  // Write an already-expired token file directly, bypassing gogdl -- this
-  // is the state Mira finds on a real second run after the token's
-  // expires_in has elapsed.
-  std::ofstream expired(gog::AuthConfigPath(fixture.config));
-  expired << R"({"46899977096215655": {"access_token": "stale", "refresh_token": "ref", )"
-             R"("expires_in": 60, "loginTime": 0}})";
-  expired.close();
-
-  const Result<std::string> token = gog::AccessToken(fixture.config);
-  REQUIRE(token);
-  CHECK(*token == "tok");  // the fake's refresh path writes this, not "stale"
-}
-
-TEST_CASE("GogImporter::ImportPath tags and provisions a title") {
+TEST_CASE(
+    "GogImporter provisions a title, and scans install_root by folder name, id or the info file") {
   Fixture fixture("gog-import");
   fixture.UseFakeGogdl();
-
   gog::GogImporter importer(fixture.config, fixture.games, fixture.events);
-  const Result<model::Game> imported =
-      importer.ImportPath("123", fixture.dir / "installed" / "123");
-  REQUIRE(imported);
-  CHECK(imported->name == "A GOG Game");
-  CHECK(imported->source == "gog");
-  CHECK(imported->source_ref == "123");
-  CHECK_FALSE(imported->data_dir.empty());
+  {  // ImportPath tags and provisions a title
+    const Result<model::Game> imported =
+        importer.ImportPath("555", fixture.dir / "installed" / "555");
+    REQUIRE(imported);
+    CHECK(imported->name == "A GOG Game");
+    CHECK(imported->source == "gog");
+    CHECK(imported->source_ref == "555");
+    CHECK_FALSE(imported->data_dir.empty());
 
-  const auto game = fixture.games.Find("gog-123");
-  REQUIRE(game);
-  CHECK(game->name == "A GOG Game");
+    const auto game = fixture.games.Find("gog-555");
+    REQUIRE(game);
+    CHECK(game->name == "A GOG Game");
 
-  // Importing it again keeps a rename and a game set native by hand.
-  REQUIRE(fixture.games.Update("gog-123", [](model::Game& g) {
-    g.name = "Mine";
-    g.platform = model::Platform::Native;
-  }));
-  REQUIRE(importer.ImportPath("123", fixture.dir / "installed" / "123"));
-  CHECK(fixture.games.Find("gog-123")->name == "Mine");
-  CHECK(fixture.games.Find("gog-123")->platform == model::Platform::Native);
-}
+    // Importing it again keeps a rename and a game set native by hand.
+    REQUIRE(fixture.games.Update("gog-555", [](model::Game& g) {
+      g.name = "Mine";
+      g.platform = model::Platform::Native;
+    }));
+    REQUIRE(importer.ImportPath("555", fixture.dir / "installed" / "555"));
+    CHECK(fixture.games.Find("gog-555")->name == "Mine");
+    CHECK(fixture.games.Find("gog-555")->platform == model::Platform::Native);
+  }
+  {  // Import scans install_root's subdirectories, and reads the id from goggame-<id>.info
+    const fs::path root = fixture.dir / "install_root";
+    fs::create_directories(root / "Alpha");
+    std::ofstream(root / "Alpha" / "goggame-123.info") << "{}";
+    fs::create_directories(root / "Beta");
+    std::ofstream(root / "Beta" / "goggame-456.info") << "{}";
+    fs::create_directories(root / "789" / "Gamma");  // install.folder_naming "id"
+    std::ofstream(root / "789" / "Gamma" / "goggame-789.info") << "{}";
+    fs::create_directories(root / "Hollow Knight" / "Hollow Knight_Data");  // named by its title
+    std::ofstream(root / "Hollow Knight" / "goggame-1328670078.info") << "{}";
+    fs::create_directories(root / "Downloading");  // no goggame-*.info yet: skipped
+    REQUIRE(fixture.config.Set("gog.install_root", root.string()));
 
-TEST_CASE("GogImporter::Import scans install_root's subdirectories") {
-  Fixture fixture("gog-import-scan");
-  fixture.UseFakeGogdl();
+    const Result<library::ImportSummary> summary = importer.Import();
+    REQUIRE(summary);
+    CHECK(summary->added == 4);
+    CHECK(fixture.games.All().size() == 5);
+    CHECK(gog::FindGameDir(fixture.config, "789") == root / "789" / "Gamma");
 
-  const fs::path root = fixture.dir / "install_root";
-  fs::create_directories(root / "Alpha");
-  std::ofstream(root / "Alpha" / "goggame-123.info") << "{}";
-  fs::create_directories(root / "Beta");
-  std::ofstream(root / "Beta" / "goggame-456.info") << "{}";
-  fs::create_directories(root / "789" / "Gamma");  // install.folder_naming "id"
-  std::ofstream(root / "789" / "Gamma" / "goggame-789.info") << "{}";
-  fs::create_directories(root / "Downloading");  // no goggame-*.info yet: skipped
-  REQUIRE(fixture.config.Set("gog.install_root", root.string()));
+    CHECK(gog::FindGameDir(fixture.config, "1328670078") == root / "Hollow Knight");
 
-  gog::GogImporter importer(fixture.config, fixture.games, fixture.events);
-  const Result<library::ImportSummary> summary = importer.Import();
-  REQUIRE(summary);
-  CHECK(summary->added == 3);
-  CHECK(fixture.games.All().size() == 3);
-  CHECK(gog::FindGameDir(fixture.config, "789") == root / "789" / "Gamma");
-}
-
-TEST_CASE("GogImporter::Import reads the id from goggame-<id>.info in a title-named folder") {
-  Fixture fixture("gog-import-title-dir");
-  fixture.UseFakeGogdl();
-
-  const fs::path root = fixture.dir / "install_root";
-  fs::create_directories(root / "Hollow Knight" / "Hollow Knight_Data");
-  std::ofstream(root / "Hollow Knight" / "goggame-1328670078.info") << "{}";
-  REQUIRE(fixture.config.Set("gog.install_root", root.string()));
-
-  CHECK(gog::FindGameDir(fixture.config, "1328670078") == root / "Hollow Knight");
-
-  gog::GogImporter importer(fixture.config, fixture.games, fixture.events);
-  REQUIRE(importer.Import());
-  const auto game = fixture.games.Find("gog-1328670078");
-  REQUIRE(game);
-  CHECK(game->install_path == (root / "Hollow Knight").string());
+    const auto game = fixture.games.Find("gog-1328670078");
+    REQUIRE(game);
+    CHECK(game->install_path == (root / "Hollow Knight").string());
+  }
 }
 
 TEST_CASE("GOG sign-in through mirad refuses a bad code and keeps a good one until sign-out") {

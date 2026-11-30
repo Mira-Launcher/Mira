@@ -1,5 +1,7 @@
 #include "gog/Gog.h"
 
+#include <sys/stat.h>
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -103,9 +105,11 @@ Result<void> Login(const config::Config& config, const std::string& pasted) {
   // Same posture as epic::Login: verify by re-reading what gogdl actually
   // wrote, not by trusting a nonzero/zero exit code: gogdl's own `auth`
   // handler prints {"error": true} on a rejected code but still exits 0.
-  if (auto output = RunGogdl(config, {"auth", "--code", code}); !output) {
-    return std::unexpected(output.error());
-  }
+  // Owner-only from the first write, not after.
+  const mode_t old_umask = umask(0077);
+  const auto output = RunGogdl(config, {"auth", "--code", code});
+  umask(old_umask);
+  if (!output) return std::unexpected(output.error());
   if (const runner::AuthStatus status = Status(config); !status.authenticated) {
     return Err("login_failed",
                "gogdl didn't accept that code. It may be wrong, expired, or already used");
@@ -154,8 +158,7 @@ Result<std::string> AccessToken(const config::Config& config) {
     stored = ReadAuthConfig(config);
     // gogdl exits 0 even when the refresh fails: a token still dated expired means signing in
     // again.
-    if (stored && stored->contains("loginTime") && expired(stored))
-      return StoreNotSignedIn("gog", "GOG");
+    if (stored && expired(stored)) return StoreNotSignedIn("gog", "GOG");
   }
 
   if (!stored) {

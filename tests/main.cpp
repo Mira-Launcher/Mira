@@ -31,6 +31,8 @@ int main(int argc, char** argv) {
   const fs::path home = mira::test::TestsRoot() / "home";
   fs::create_directories(home);
   setenv("HOME", home.c_str(), 1);
+  // Mira's polls and pauses a tenth as long (core::Waited), here and in the mira-run it starts.
+  setenv("MIRA_FAST_WAITS", "1", 1);
   setenv("XDG_CONFIG_HOME", (home / ".config").c_str(), 1);
   setenv("XDG_DATA_HOME", (home / ".local/share").c_str(), 1);
   setenv("XDG_STATE_HOME", (home / ".local/state").c_str(), 1);

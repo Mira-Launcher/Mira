@@ -125,9 +125,13 @@ Result<fs::path> ImportInto(const config::Config& config, const fs::path& droppe
   const std::vector<fs::path> roots = config::LibraryRoots(config);
   const bool apps = kind == ImportKind::kApp;
   const auto fits = [&](const fs::path& r) { return IsApplicationsRoot(r) == apps; };
-  // Dropped into a Mira folder: that folder's own Games or Applications.
+  // Inside a Mira folder (dropped in it, or staged under its .mira-downloads): that folder's own
+  // Games or Applications.
   auto root = std::ranges::find_if(roots, [&](const fs::path& r) {
-    return fits(r) && (r.has_filename() ? r : r.parent_path()).parent_path() == path.parent_path();
+    const fs::path mira_folder = (r.has_filename() ? r : r.parent_path()).parent_path();
+    return fits(r) &&
+           (mira_folder == path.parent_path() ||
+            (config::IsMiraFolder(config, mira_folder) && paths::IsWithin(path, {mira_folder})));
   });
   if (root == roots.end()) root = std::ranges::find_if(roots, fits);
   if (root == roots.end()) {

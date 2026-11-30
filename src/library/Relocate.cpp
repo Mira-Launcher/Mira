@@ -36,10 +36,16 @@ void RepointLinks(const fs::path& from, const fs::path& to) {
     if (link_ec || !target.is_absolute()) continue;
     const fs::path inside = target.lexically_normal().lexically_relative(old_root);
     if (inside.empty() || *inside.begin() == "..") continue;
-    fs::remove(it->path(), link_ec);
-    fs::create_symlink(inside == "." ? to : to / inside, it->path(), link_ec);
-    if (link_ec)
+    // Made beside it then renamed over it, so a link that can't be made keeps the old one.
+    fs::path fresh = it->path();
+    fresh += ".mira-link";
+    fs::create_symlink(inside == "." ? to : to / inside, fresh, link_ec);
+    if (!link_ec) fs::rename(fresh, it->path(), link_ec);
+    if (link_ec) {
       log::Warn("couldn't point {} at its new place: {}", it->path().string(), link_ec.message());
+      std::error_code ignored;
+      fs::remove(fresh, ignored);
+    }
   }
 }
 
@@ -62,6 +68,9 @@ Result<void> MoveTree(const fs::path& from, const fs::path& to, bool allow_copy)
     return Err("source_missing", std::format("{} doesn't exist", from.string()));
   }
 
+  // rename() would replace a file already there.
+  if (fs::is_regular_file(from, ec) && fs::exists(to, ec))
+    return Err("move_failed", std::format("{} already exists", to.string()));
   fs::create_directories(to.parent_path(), ec);
   fs::rename(from, to, ec);
   if (!ec) return {};
@@ -176,6 +185,13 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
   // Lutris only launches what it found, so its games are Mira's to move.
   // A store launcher's prefix holds the launcher and every game installed in it.
   const bool shared_prefix = launchers::ForGame(game) != nullptr;
+  // Another game using the same prefix would lose it if it moved.
+  const auto sharer = game.data_dir.empty()
+                          ? library.end()
+                          : std::ranges::find_if(library, [&](const model::Game& other) {
+                              return other.id != game.id && other.data_dir == game.data_dir;
+                            });
+  const bool prefix_shared = sharer != library.end();
   // TrackedByStore covers launcher games too.
   const bool store_managed = !TrackedByStore(game).empty() || emulators::ForGame(game) != nullptr;
   // Steam makes its own prefix (compatdata) again where it expects it, so a moved one is just left
@@ -193,6 +209,10 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
                "Move the launcher's prefix folder yourself, then point each of its games at the "
                "new folder.");
   }
+  if (prefix_shared && request.data_dir) {
+    return Err("shared_prefix",
+               std::format("{}'s prefix is also used by {}", game.name, sharer->name));
+  }
 
   RelocatePlan plan;
   const bool both = !game.install_path.empty() && !game.data_dir.empty();
@@ -204,7 +224,8 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
 
   // The prefix's target is checked before anything moves, so a bad one never needs an undo.
   const bool move_prefix = !game.data_dir.empty() && !plan.prefix_in_install && !shared_prefix &&
-                           !steam_prefix && (request.data_dir || !request.only_given);
+                           !prefix_shared && !steam_prefix &&
+                           (request.data_dir || !request.only_given);
   if (move_prefix && request.data_dir && !paths::IsWithin(*request.data_dir, PrefixRoots(config))) {
     return Err("path_outside_root",
                std::format("\"{}\" is not inside a prefix folder", request.data_dir->string()),
@@ -274,6 +295,9 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
     plan.prefix = Part("stay", game.data_dir, "Steam keeps it in its compatdata folder");
   } else if (shared_prefix) {
     plan.prefix = Part("stay", game.data_dir, "Shared with its launcher and its other games");
+  } else if (prefix_shared) {
+    plan.prefix =
+        Part("stay", game.data_dir, std::format("Also used by {}, so it stays", sharer->name));
   } else if (!move_prefix) {
     plan.prefix = Part("in_place", game.data_dir);
   } else {
@@ -331,6 +355,18 @@ Result<model::Game> Relocate(const config::Config& config, model::Game game,
     game.source_ref = std::string(kClaimedLutrisPrefix) + game.source_ref;
   }
   return game;
+}
+
+void UndoRelocate(const model::Game& before, const model::Game& after) {
+  std::error_code ec;
+  for (const auto& [from, to] :
+       {std::pair<fs::path, fs::path>{after.install_path, before.install_path},
+        std::pair<fs::path, fs::path>{after.data_dir, before.data_dir}}) {
+    if (from == to || from.empty() || !fs::exists(from, ec)) continue;
+    if (auto back = MovePath(from, to, /*allow_copy=*/true); !back)
+      log::Warn("couldn't move {} back to {}: {}", from.string(), to.string(),
+                back.error().message);
+  }
 }
 
 }  // namespace mira::library

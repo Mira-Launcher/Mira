@@ -252,6 +252,11 @@ void Config::Load(const std::string& fallback) {
                                  "." + Stamp();
       std::filesystem::copy_file(file_, std::filesystem::path(file_) += suffix,
                                  std::filesystem::copy_options::skip_existing, ec);
+      // Without the copy, the file stays as the user wrote it; the cleaned values apply in memory.
+      const bool backed_up = !ec;
+      if (!backed_up)
+        log::Warn("settings: couldn't copy {} to {}{}, so it isn't rewritten: {}", file_.string(),
+                  file_.string(), suffix, ec.message());
       if (reset) {
         log::Warn(
             "settings: values of the wrong kind went back to their defaults (the file as "
@@ -278,6 +283,7 @@ void Config::Load(const std::string& fallback) {
       }
       // Written back too, so the next start doesn't back the same values up again.
       SetLocked(std::move(whole));
+      if (!backed_up) return;
       loaded_text_ = TextLocked();
       write_text(loaded_text_);
       return;
@@ -449,14 +455,20 @@ Result<void> Config::ChangeAndSave(const std::function<void()>& change) {
       keep_file_ = true;
     }
   }
+  json before = set_;  // put back if the change can't be saved
   change();
   SetLocked(std::move(set_));
   ++revision_;  // every change to the settings saves
-  if (keep_file_) return KeptFileError(file_);
+  if (keep_file_) {
+    SetLocked(std::move(before));
+    return KeptFileError(file_);
+  }
   const std::string text = TextLocked();
   if (auto written = WriteFileAtomic(file_, text, "config_write_failed", true, kSettingsMode);
-      !written)
+      !written) {
+    SetLocked(std::move(before));
     return written;
+  }
   loaded_text_ = text;
   if (on_valid_text_) on_valid_text_(text);
   return {};
@@ -548,24 +560,21 @@ Result<void> Config::Patch(const json& patch) {
       !backend_patch["frontend"].is_null()) {
     return Err("invalid_setting", "frontend: expected an object");
   }
-  if (backend_patch.contains("frontend")) {
-    if (backend_patch["frontend"].is_object()) {
-      json frontend_patch = backend_patch["frontend"];
-      bool settings_changed = false;
-      {
-        std::lock_guard lock(mutex_);
-        if (TakeUiState(frontend_patch)) write_ui_state_(ui_state_);
-        settings_changed = !frontend_patch.empty();
-        frontend_.merge_patch(frontend_patch);
-      }
-      if (settings_changed) {
-        if (auto result = SaveFrontendFile(); !result) return result;
-      }
-    }
-    backend_patch.erase("frontend");
+  json frontend_patch = backend_patch.contains("frontend") ? backend_patch["frontend"] : json();
+  backend_patch.erase("frontend");
+  // The settings file first, so a failed write there saves neither. A null removes the value, back
+  // to the default.
+  if (auto saved = ChangeAndSave([&] { set_.merge_patch(backend_patch); }); !saved) return saved;
+  if (!frontend_patch.is_object()) return {};
+  bool settings_changed = false;
+  {
+    std::lock_guard lock(mutex_);
+    if (TakeUiState(frontend_patch)) write_ui_state_(ui_state_);
+    settings_changed = !frontend_patch.empty();
+    frontend_.merge_patch(frontend_patch);
   }
-  // A null removes the value, back to the default.
-  return ChangeAndSave([&] { set_.merge_patch(backend_patch); });
+  if (settings_changed) return SaveFrontendFile();
+  return {};
 }
 
 Result<void> Config::Reset(std::string_view key) {
@@ -714,7 +723,15 @@ std::vector<std::string> LibraryRootTexts(const Config& config) {
 
 std::vector<std::filesystem::path> LibraryRoots(const Config& config) {
   std::vector<std::filesystem::path> roots;
-  for (const std::string& root : LibraryRootTexts(config)) roots.push_back(paths::Expand(root));
+  for (const std::string& text : LibraryRootTexts(config)) {
+    std::filesystem::path root = paths::Expand(text);
+    // One folder reached two ways (a link to it, a trailing slash) would scan its games twice.
+    const bool seen = std::ranges::any_of(roots, [&](const std::filesystem::path& earlier) {
+      std::error_code ec;
+      return std::filesystem::equivalent(earlier, root, ec);
+    });
+    if (!seen) roots.push_back(std::move(root));
+  }
   return roots;
 }
 

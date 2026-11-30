@@ -117,7 +117,8 @@ class TorBox : public Service {
       log::Warn("TorBox cache check: {}", data.error().message);
       return {};
     }
-    if (!data->is_object() || !data->contains(hash)) return {};
+    // An uncached hash can come back as null or false.
+    if (!data->is_object() || !data->contains(hash) || !(*data)[hash].is_object()) return {};
     std::vector<LinkFile> out;
     for (const ServiceFile& file : ParseFiles((*data)[hash].value("files", json::array()))) {
       out.push_back({.url = "", .name = file.path, .size = file.size, .source = "TorBox (cached)"});

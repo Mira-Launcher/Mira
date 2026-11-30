@@ -177,10 +177,12 @@ void TagEdit::ShowMenu(const std::string& tag, const QPoint& global) {
 }
 
 void TagEdit::StartAdding() {
-  add_->hide();
   input_->clear();
   input_->show();
   input_->setFocus();
+  // Hidden only once unfocused: a focused widget that hides passes focus down the form, which
+  // scrolls there. FinishAdding does the same the other way.
+  add_->hide();
   // A click on something that takes no focus (the card itself) never ends the edit on its own.
   qApp->installEventFilter(this);
 }
@@ -221,9 +223,10 @@ void TagEdit::FinishAdding() {
     tags_.push_back(tag);
     added = true;
   }
+  add_->show();
+  if (input_->hasFocus()) add_->setFocus(Qt::OtherFocusReason);
   input_->hide();
   input_->clear();
-  add_->show();
   if (!added) return;
   Rebuild();
   emit Changed();

@@ -68,6 +68,7 @@ void EventBus::Refilter() {
   }
   if (!filter) return;
   std::lock_guard lock(mutex_);
+  ++refilters_;
   for (model::Event& event : events_) {
     if (!filter(event.type, event.payload, /*live=*/false)) {
       event.type = "concealed";
@@ -78,6 +79,8 @@ void EventBus::Refilter() {
 
 model::Event EventBus::Publish(std::string type, nlohmann::json payload) {
   DecorateGames(type, payload);
+  // Read before the filter, so a SetFilter and Refilter landing after it are seen below.
+  const std::uint64_t generation = refilters_.load();
   Filter filter;
   {
     std::lock_guard lock(hook_mutex_);
@@ -87,6 +90,14 @@ model::Event EventBus::Publish(std::string type, nlohmann::json payload) {
   model::Event event;
   {
     std::lock_guard lock(mutex_);
+    // A Refilter that ran since may have missed this event, so the current filter checks it again.
+    if (refilters_.load() != generation) {
+      std::lock_guard hooks(hook_mutex_);
+      if (filter_ && !filter_(type, payload, /*live=*/false)) {
+        type = "concealed";
+        payload = nlohmann::json::object();
+      }
+    }
     event = {next_id_++, model::NowSeconds(), std::move(type), std::move(payload)};
     events_.push_back(event);
     while (events_.size() > capacity_) events_.pop_front();

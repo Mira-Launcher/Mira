@@ -58,9 +58,11 @@ nlohmann::json SnapshotJson(const Snapshot& snapshot);
 // are hard links to its copies. Written to <id>.partial and renamed when complete; stops early,
 // leaving nothing, when ThisTaskStop() does. Then prunes old snapshots (saves.keep). Errs
 // saves_not_found, saves_too_large (saves.max_mb), saves_disk_full, saves_failed or cancelled.
-// The caller holds the game's claim, so nothing else writes its folder meanwhile.
+// The caller holds the game's claim, so nothing else writes its folder meanwhile. `keep_id`, when
+// set, is a snapshot the pruning leaves alone.
 Result<nlohmann::json> TakeSnapshot(const config::Config& config, const model::Game& game,
-                                    const Survey& survey, std::string_view reason);
+                                    const Survey& survey, std::string_view reason,
+                                    std::string_view keep_id = {});
 
 // One of a game's snapshots by id, or nullopt when there's none by that name.
 std::optional<Snapshot> FindSnapshot(const std::filesystem::path& dir, std::string_view id);

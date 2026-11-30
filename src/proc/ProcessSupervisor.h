@@ -91,6 +91,7 @@ class ProcessSupervisor {
   Result<void> Stop(const std::string& game_id, std::int64_t timeout_s = 0);
 
   bool IsRunning(const std::string& game_id) const;
+  void SetStopTimeout(std::int64_t seconds) { stop_timeout_s_ = seconds; }
   bool AnyRunning() const;
   std::vector<std::string> RunningIds() const;
 
@@ -184,7 +185,7 @@ class ProcessSupervisor {
 
   store::GameStore& games_;
   api::EventBus& events_;
-  std::int64_t stop_timeout_s_;
+  std::atomic<std::int64_t> stop_timeout_s_;
   std::function<void(const std::string&)> exit_hook_;
 
   mutable std::mutex mutex_;

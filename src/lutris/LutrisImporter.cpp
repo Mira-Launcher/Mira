@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fkYAML.hpp>
+#include <format>
 #include <fstream>
 #include <json.hpp>
 #include <map>
@@ -133,7 +134,7 @@ std::string NodeToString(const fkyaml::node& node) {
   if (node.is_string()) return node.get_value<std::string>();
   if (node.is_boolean()) return node.get_value<bool>() ? "true" : "false";
   if (node.is_integer()) return std::to_string(node.get_value<std::int64_t>());
-  if (node.is_float_number()) return std::to_string(node.get_value<double>());
+  if (node.is_float_number()) return std::format("{}", node.get_value<double>());
   return "";
 }
 

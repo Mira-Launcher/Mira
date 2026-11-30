@@ -23,7 +23,7 @@ struct ImportGuess {
 ImportGuess ClassifyImport(const std::filesystem::path& path);
 
 // Moves `path` into the Applications root (kApp) or the first other library root (kGame), the one
-// beside it when it's in a Mira folder. Returns the new path.
+// in the Mira folder it's inside, if any. Returns the new path.
 Result<std::filesystem::path> ImportInto(const config::Config& config,
                                          const std::filesystem::path& path, ImportKind kind);
 

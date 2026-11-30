@@ -274,10 +274,15 @@ bool FetchArtworkInto(const config::Config& config, const std::string& url,
   return true;
 }
 
+// A file name in the art folder itself: no path, and not "." or "..".
+bool PlainFileName(const std::string& name) {
+  return !name.empty() && name != "." && name != ".." && name.find('/') == std::string::npos;
+}
+
 // Fits a slot's saved file into `box`, renaming it when its type changes.
 void RefitSlot(const fs::path& dir, json& slot, Box box) {
   const std::string name = Value(slot, "file", std::string());
-  if (name.empty() || name.find('/') != std::string::npos) return;
+  if (!PlainFileName(name)) return;
   const fs::path file = dir / name;
   const auto fitted = FitImage(file, box);
   if (!fitted) return;
@@ -1093,6 +1098,8 @@ void FetchEpicOwned(const config::Config& config, const std::string& app_name,
             json::array({{{"id", kEpicCandidateId}, {"url", hero_url}, {"source", "epic"}}});
       }
     }
+  } else {
+    info.erase("details_fetched");  // asked again next time, not after refresh_days
   }
 
   // Epic's own art above is already the default; SteamGridDB only adds
@@ -1318,7 +1325,7 @@ constexpr std::array<std::pair<const char*, const char*>, 4> kArtSlots = {
 bool SlotFileMissing(const fs::path& dir, const json& slot) {
   const std::string name = Value(slot, "file", std::string());
   std::error_code ec;
-  return !name.empty() && name.find('/') == std::string::npos && !fs::exists(dir / name, ec);
+  return PlainFileName(name) && !fs::exists(dir / name, ec);
 }
 
 // Slots the user picked by hand carry over; FetchArtworkInto then leaves them be. One whose file
@@ -1589,7 +1596,7 @@ void FitCachedArt(const config::Config& config, store::MetadataStore& cache,
     std::vector<Fit> fits;
     for (const auto& [slot, key] : kFitted) {
       const std::string name = Value(Value(before, key, json::object()), "file", std::string());
-      if (name.empty() || name.find('/') != std::string::npos) continue;
+      if (!PlainFileName(name)) continue;
       const auto fitted = FitImage(dir / name, ArtBox(config, slot, title));
       if (!fitted) continue;
       fs::path dest = dir / name;
@@ -1622,7 +1629,7 @@ void FitCachedArt(const config::Config& config, store::MetadataStore& cache,
       }
       for (const char* key : {"capsule", "header"}) {
         if (const std::string name = Value(Value(info, key, json::object()), "file", std::string());
-            !name.empty() && name.find('/') == std::string::npos) {
+            PlainFileName(name)) {
           stale.push_back(dir / name);
         }
         info.erase(key);
@@ -2065,8 +2072,11 @@ int FetchSteamTags(const config::Config& config, store::MetadataStore& cache,
       items[std::to_string(Value(item, "appid", std::int64_t{0}))] = item;
     }
   }
-  for (const auto& [id, appid] : appid_of)
+  for (const auto& [id, appid] : appid_of) {
+    // No match now doesn't replace the tags and appid an earlier fetch found.
+    if (appid.empty() && cache.Read(id).contains("steam_tags")) continue;
     AddStoreItemTags(cache, appid, items[appid], matched[id]);
+  }
   int fetched = 0;
   const std::lock_guard lock(MetadataFileMutex());
   for (auto& [id, update] : matched) {

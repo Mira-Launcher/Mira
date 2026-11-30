@@ -90,7 +90,8 @@ bool Alive(const fs::path& pid_file) {
 
 }  // namespace
 
-TEST_CASE("An Epic game starts signed in to Epic, and its exchange code is never shown") {
+TEST_CASE(
+    "An Epic game starts signed in, its exchange code is never shown, and it starts without") {
   test::LiveServer server(test::TempDir("store-launch-epic"));
   const fs::path dir = server.config().File().parent_path();
   const fs::path ovt = dir / "legendary-tmp" / "ns.ovt";
@@ -106,6 +107,12 @@ TEST_CASE("An Epic game starts signed in to Epic, and its exchange code is never
                        "'");
   REQUIRE(server.games().Upsert(ScriptGame("epic", "Fir", dir / "fir")).has_value());
   auto client = server.Client();
+  const auto set_options = [&](const json& options) {
+    REQUIRE(client
+                .Patch("/v1/games/epic-Fir", json{{"launch", {{"options", options}}}}.dump(),
+                       "application/json")
+                ->status == 200);
+  };
 
   Play(server, client, "epic-Fir");
   const std::string args = ReadText(dir / "fir" / "run.sh.args");
@@ -122,28 +129,21 @@ TEST_CASE("An Epic game starts signed in to Epic, and its exchange code is never
     CHECK(event.payload.dump().find(kExchangeCode) == std::string::npos);
 
   // A launch refused after legendary wrote the token doesn't leave it behind either.
-  const json option = {{"id", "gone"}, {"name", "Gone"}, {"mode", "play"}, {"exe", "missing.sh"}};
-  REQUIRE(client
-              .Patch("/v1/games/epic-Fir",
-                     json{{"launch", {{"options", json::array({option})}}}}.dump(),
-                     "application/json")
-              ->status == 200);
+  set_options(
+      json::array({{{"id", "gone"}, {"name", "Gone"}, {"mode", "play"}, {"exe", "missing.sh"}}}));
   const auto refused =
       client.Post("/v1/games/epic-Fir/launch", R"({"option": "gone"})", "application/json");
   REQUIRE(refused);
   CHECK(refused->status == 409);
   CHECK(json::parse(refused->body)["error"]["code"] == "program_missing");
   CHECK_FALSE(fs::exists(ovt));
-}
 
-TEST_CASE("A play option gets Epic's sign-in when it's part of the game, unless set otherwise") {
-  test::LiveServer server(test::TempDir("store-launch-option"));
-  const fs::path dir = server.config().File().parent_path();
-  const json params = {
+  // A play option gets the sign-in when it's part of the game, unless set otherwise.
+  const json code_only = {
       {"game_parameters", json::array()},
       {"egl_parameters", {std::string("-AUTH_PASSWORD=") + kExchangeCode, "-epicapp=Fir"}}};
-  UseFakeLegendary(server, dir, "    echo '" + params.dump() + "'");
-  REQUIRE(server.games().Upsert(ScriptGame("epic", "Fir", dir / "fir")).has_value());
+  UseFakeLegendary(server, dir, "    echo '" + code_only.dump() + "'");
+  fs::remove(dir / "legendary.calls");
   const std::string recorder = "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\n";
   test::Touch(dir / "fir" / "bin" / "dx12.sh", recorder, /*executable=*/true);
   test::Touch(dir / "manager" / "manager.sh", recorder, /*executable=*/true);
@@ -155,11 +155,7 @@ TEST_CASE("A play option gets Epic's sign-in when it's part of the game, unless 
                   option("signed", manager), option("unsigned", "{game_dir}/bin/dx12.sh")};
   options[2]["sign_in"] = true;
   options[3]["sign_in"] = false;
-  auto client = server.Client();
-  REQUIRE(client
-              .Patch("/v1/games/epic-Fir", json{{"launch", {{"options", options}}}}.dump(),
-                     "application/json")
-              ->status == 200);
+  set_options(options);
 
   // Starts option `id` and returns the arguments its program got.
   const auto play = [&](const std::string& id, const fs::path& program) {
@@ -186,28 +182,23 @@ TEST_CASE("A play option gets Epic's sign-in when it's part of the game, unless 
        at = calls.find("launch Fir", at + 1))
     ++asked;
   CHECK(asked == 2);
-}
 
-TEST_CASE("An Epic game still starts when legendary can't give its sign-in") {
-  test::LiveServer server(test::TempDir("store-launch-epic-offline"));
-  const fs::path dir = server.config().File().parent_path();
-  // Online fails; offline gives the ids without a code.
+  // When legendary can't give its sign-in online, the offline ids are used.
+  set_options(json::array());
   const json offline = {
       {"egl_parameters",
        {"-AUTH_LOGIN=unused", "-AUTH_PASSWORD=", "-epicapp=Fir", "-epicuserid=abc"}}};
   UseFakeLegendary(
       server, dir,
       "    case \"$*\" in *--offline*) echo '" + offline.dump() + "' ;; *) exit 1 ;; esac");
-  REQUIRE(server.games().Upsert(ScriptGame("epic", "Fir", dir / "fir")).has_value());
-  auto client = server.Client();
-
+  fs::remove(dir / "fir" / "run.sh.args");
   Play(server, client, "epic-Fir");
   CHECK(ReadText(dir / "fir" / "run.sh.args").find("-epicuserid=abc") != std::string::npos);
 
   // Hanging both ways: the game starts without them once legendary's time is up, not after the
   // hang.
   REQUIRE(server.MutableConfig().Set("epic.signin_timeout_s", 1).has_value());
-  UseFakeLegendary(server, dir, "    sleep 60");
+  UseFakeLegendary(server, dir, "    exec sleep 60");
   fs::remove(dir / "fir" / "run.sh.args");
   const auto started = std::chrono::steady_clock::now();
   Play(server, client, "epic-Fir");

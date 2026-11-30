@@ -17,6 +17,7 @@
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Strings.h"
+#include "core/Timing.h"
 #include "emulators/Emulators.h"
 #include "library/ArchiveExtractor.h"
 #include "library/FolderTags.h"
@@ -251,7 +252,7 @@ void Watcher::RearmTimer() {
   // wakeup (see the class comment): it only runs while a directory is
   // actively being watched for size stability, and disarms the instant
   // pending_ empties.
-  constexpr long kPollMs = 500;
+  const long kPollMs = core::Waited(std::chrono::milliseconds(500)).count();
   spec.it_value.tv_sec = kPollMs / 1000;
   spec.it_value.tv_nsec = (kPollMs % 1000) * 1000000L;
   timerfd_settime(timer_fd_, 0, &spec, nullptr);
@@ -378,6 +379,12 @@ void Watcher::HandleInotify() {
 
       if (event->mask & IN_Q_OVERFLOW) {  // events were dropped: rescan every root
         for (const fs::path& root : config::LibraryRoots(config_)) deleted_from.insert(root);
+        for (const auto& [wd, watch] : watches_) {
+          if (!watch.emulator.empty()) roms_deleted.insert(watch.emulator);
+          if (watch.mira_folder) {
+            for (const fs::path& entry : paths::ListDir(watch.dir)) ScheduleDrop(watch.dir, entry);
+          }
+        }
         continue;
       }
       const auto watched = watches_.find(event->wd);
@@ -508,7 +515,8 @@ void Watcher::HandleDebounceTick() {
   const std::int64_t now = NowMs();
   const auto debounce_ms = std::llround(config_.GetDouble("scan.delay_s") * 1000);
   std::vector<std::string> settled;
-  if (steam_changed_ms_ != 0 && now - steam_changed_ms_ >= kSteamSettleMs) {
+  if (steam_changed_ms_ != 0 &&
+      now - steam_changed_ms_ >= core::Waited(std::chrono::milliseconds(kSteamSettleMs)).count()) {
     steam_changed_ms_ = 0;
     log::Info("Steam's installed games changed, importing");
     on_steam_changed_();

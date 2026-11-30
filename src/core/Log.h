@@ -9,6 +9,8 @@ namespace mira::log {
 enum class Level { Debug, Info, Warn, Error };
 
 void SetLevel(Level level);
+// "debug", "warn" or "error"; anything else is info.
+void SetLevel(std::string_view name);
 // Also writes each line to `file`, keeping the previous run's as <file>.1.
 void SetFile(const std::filesystem::path& file);
 void Write(Level level, std::string_view message);

@@ -134,6 +134,7 @@ void SourceSettingsCard::SaveRunner() {
     FinishSave(true);
     return;
   }
+  ++runner_serial_;  // an older load would show the runner from before this save
   api::SetSourceRunnerAsync(
       this, id_, runner_->currentData().toString().toStdString(),
       /*apply_to_games=*/false, [this](SourceRunnerResult result) {

@@ -272,7 +272,9 @@ class LibraryPreview : public QWidget {
       QColor color = QColor(255, 255, 255, 215);
       const QString dot = QString::fromUtf8(" \xc2\xb7 ");
       if (shown_.apps) {
-        if (shown_.status) line = context_.work->OfficeStarted() ? "Installing" : "Not installed";
+        if (shown_.status)
+          line = context_.work->OfficeStarted() && !context_.work->OfficeFailed() ? "Installing"
+                                                                                  : "Not installed";
       } else if (shown_.status && i == 1) {
         // A game playing shows how the status line looks.
         line = shown_.source && !picture.source.isEmpty() ? "Playing" + dot + picture.source

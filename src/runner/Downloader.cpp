@@ -686,6 +686,8 @@ Result<fs::path> InstallToolBinary(const config::Config& config, const std::stri
     for (const fs::path& entry : paths::ListDir(staging)) {
       const fs::path old = tool_dir / entry.filename();
       if (!fs::exists(fs::symlink_status(old, ec))) continue;
+      // One left by a crash would make the rename fail.
+      fs::remove_all(old.string() + ".mira-old", ec);
       fs::rename(old, old.string() + ".mira-old", ec);
       if (!ec) set_aside.push_back(old);
     }

@@ -15,6 +15,7 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include "../app/Notify.h"
 #include "../client/EventHub.h"
 #include "../client/Events.h"
 #include "../client/api/Config.h"
@@ -284,7 +285,11 @@ void SignInPanel::ShowSteps() {
       } else if (i == 1 && done_) {
         auto* open = Accent("Open " + FindSourceInfo(id_)->name, body_);
         connect(open, &QPushButton::clicked, this, [this] {
-          api::OpenLauncherAsync(this, id_.toStdString(), [](StoreActionResult) {});
+          api::OpenLauncherAsync(this, id_.toStdString(),
+                                 [this, name = FindSourceInfo(id_)->name](StoreActionResult r) {
+                                   if (!r.ok)
+                                     notify::FailedRequest(this, "Could not open " + name, r.error);
+                                 });
         });
         action = open;
       }

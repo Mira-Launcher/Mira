@@ -1864,8 +1864,9 @@ Schema::Schema() {
          .label = "Non-game name patterns",
          .type = Type::StringArray,
          .default_value = json(known_exe_patterns::kDeny),
-         .doc = "Executables matching these glob patterns are heavily penalized, because they are "
-                "usually helpers or uninstallers, not the game.",
+         .doc = "Executables matching these glob patterns are left out of a game's programs, "
+                "because they are helpers or uninstallers, not the game. One is offered only "
+                "when a folder has no other program.",
          .old_defaults = {
              json::array({"unins*", "setup*", "vcredist*", "dxsetup*", "*crashreport*", "dotnet*",
                           "directx*", "*redist*", "touchup*", "*launcher_installer*"}),

@@ -181,6 +181,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                      g.updated_at = model::NowSeconds();
                    });
                    if (!saved) {
+                     library::UndoRelocate(game, *relocated);
                      errors.push_back(BatchFailure(game.id, saved.error()));
                      continue;
                    }
@@ -470,7 +471,8 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
 
   http.Post("/v1/steam/shortcut", [&s](const Request& req, Response& res) {
     const json body = json::parse(req.body.empty() ? "{}" : req.body, nullptr, false);
-    if (body.is_discarded() || !body.is_object() || !body.contains("exe"))
+    if (body.is_discarded() || !body.is_object() || !body.contains("exe") ||
+        !body["exe"].is_string() || body["exe"].get<std::string>().empty())
       return SendError(res, 400, "invalid_body", "expected {\"exe\", \"launch_options\"}");
     if (!s.config.GetBool("steam.mira_shortcut")) return SendJson(res, {{"status", "disabled"}});
     const auto root = steam::FindSteamRoot(s.config);
@@ -964,10 +966,11 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
       s.SyncDesktopEntry(game.id);
       s.events.Publish("game.updated", s.Record(game));
     }
-    if (auto kept = s.games.SetTitlesHidden(titles, hide); !kept)
-      return SendError(res, 500, kept.error());
+    const auto kept = s.games.SetTitlesHidden(titles, hide);
     const json payload = {{"source", source}, {"refs", refs}, {"hidden", hide}};
+    // The games above changed either way, so the change is announced even when titles failed.
     s.events.Publish("library.hidden_changed", payload);
+    if (!kept) return SendError(res, 500, kept.error());
     SendJson(res, payload);
   });
 

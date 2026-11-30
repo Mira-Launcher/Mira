@@ -40,7 +40,9 @@ int Lines(const fs::path& file) {
 }  // namespace
 
 TEST_CASE(
-    "A store title's size is asked of its store tool once, and an install's progress has it") {
+    "A store title's size is asked of its store tool once, an install's progress has it, and none "
+    "is "
+    "size_unknown") {
   test::LiveServer server(test::TempDir("install-size"));
   const fs::path dir = server.config().File().parent_path();
   FakeTool(
@@ -79,15 +81,11 @@ TEST_CASE(
   const auto event = test::WaitForEvent(server.events(), "library.install.progress");
   REQUIRE(event.has_value());
   CHECK(event->payload["total"] == 2000);
-}
 
-TEST_CASE("A store tool's info without sizes is size_unknown") {
-  test::LiveServer server(test::TempDir("install-size-unknown"));
-  const fs::path dir = server.config().File().parent_path();
+  // A store tool's info without sizes is size_unknown.
   FakeTool(server, "epic.legendary_bin", dir / "legendary", R"({"game": {"app_name": "Spruce"}})");
-  auto client = server.Client();
-  const auto answer = client.Get("/v1/library/size?source=epic&ref=Spruce");
-  REQUIRE(answer != nullptr);
-  CHECK(answer->status == 404);
-  CHECK(json::parse(answer->body)["error"]["code"] == "size_unknown");
+  const auto unknown = size("epic", "Spruce");
+  REQUIRE(unknown != nullptr);
+  CHECK(unknown->status == 404);
+  CHECK(json::parse(unknown->body)["error"]["code"] == "size_unknown");
 }

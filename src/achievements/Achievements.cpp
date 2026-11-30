@@ -250,10 +250,10 @@ Result<GameAchievements> Fetch(const config::Config& config, const model::Game& 
 }
 
 std::optional<fs::path> CachedIcon(const fs::path& dir, std::string_view url) {
-  // DownloadIcon's only two names, looked up rather than listing a folder of hundreds per icon.
+  // DownloadIcon's only names, looked up rather than listing a folder of hundreds per icon.
   const std::string stem = StableHash(url);
   std::error_code ec;
-  for (const char* ext : {".jpg", ".png"}) {
+  for (const char* ext : {".jpg", ".png", ".webp", ".ico"}) {
     fs::path file = dir / (stem + ext);
     if (fs::is_regular_file(file, ec)) return file;
   }
@@ -298,8 +298,12 @@ Result<fs::path> DownloadIcon(const fs::path& dir, const std::string& url) {
       return std::unexpected(written.error());
     }
     dest.replace_extension(fitted->ext);
-  } else if (metadata::FileContentType(part) == "image/png") {
-    dest.replace_extension(".png");
+  } else {
+    // Kept as it came, named for what it is: stb can't read WEBP or ICO.
+    const std::string type = metadata::FileContentType(part);
+    if (type == "image/png") dest.replace_extension(".png");
+    if (type == "image/webp") dest.replace_extension(".webp");
+    if (type == "image/vnd.microsoft.icon") dest.replace_extension(".ico");
   }
   fs::rename(part, dest, ec);
   if (ec) {

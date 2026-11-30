@@ -130,7 +130,9 @@ TEST_CASE("The same file from two hosts is one file with mirrors") {
   CHECK(merged[2].name == "other.bin");
 }
 
-TEST_CASE("folder settings left empty live in the default Mira folder, and every one is kept") {
+TEST_CASE(
+    "Folder settings left empty live in the default Mira folder, and downloads guess names and "
+    "read mounts") {
   test::TestEnv env("mira-folder-parts");
   const fs::path home = paths::Home() / "Mira";
   const fs::path drive = env.dir / "drive" / "Mira";
@@ -150,14 +152,9 @@ TEST_CASE("folder settings left empty live in the default Mira folder, and every
   REQUIRE(env.config.Set("gog.install_root", mine.string()));
   CHECK(env.config.GetPath("gog.install_root") == mine);
   CHECK(config::PathsOf(env.config, "gog.install_root") == std::vector{mine});
-}
 
-TEST_CASE(
-    "Downloads guess a name, go to the default Mira folder, and drives are read from mounts") {
-  test::TestEnv env("download-add");
-  const fs::path home = paths::Home() / "Mira";
-  const fs::path drive = env.dir / "drive" / "Mira";
   REQUIRE(env.config.Set("mira_folders", nlohmann::json::array({drive.string() + "/", "~/Mira"})));
+  REQUIRE(env.config.Reset("default_mira_folder"));
   CHECK(config::DefaultMiraFolder(env.config) == home);
   REQUIRE(env.config.Set("default_mira_folder", drive.string()));
   CHECK(config::IsMiraFolder(env.config, drive));

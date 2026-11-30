@@ -16,6 +16,7 @@
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Strings.h"
+#include "core/Timing.h"
 #include "desktop/DesktopEntries.h"
 #include "gog/GameInfo.h"
 #include "library/Detector.h"
@@ -245,7 +246,7 @@ void WaitForInstallerChildren(const fs::path& prefix, std::chrono::seconds limit
   };
   const auto until = std::chrono::steady_clock::now() + limit;
   while (installer_running() && std::chrono::steady_clock::now() < until)
-    std::this_thread::sleep_for(std::chrono::seconds(1));
+    std::this_thread::sleep_for(core::Waited(std::chrono::seconds(1)));
 }
 
 // The game's log, where its log window reads: a launch's is written by mira-run, an install's here.

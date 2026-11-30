@@ -151,6 +151,8 @@ void SetupWork::StartOffice() {
       office_started_ = false;
       office_failed_ = true;
       office_apps_.clear();
+      notify::FailedRequest(qobject_cast<QWidget*>(parent()),
+                            "Could not start installing Microsoft 365", started.error);
       emit Changed();
     });
   });
@@ -167,6 +169,8 @@ void SetupWork::AddOfficeApps(const std::vector<std::string>& refs) {
   emit Changed();
   api::AddOfficeAppsAsync(this, refs, [this](StoreActionResult result) {
     if (result.ok) return;
+    notify::FailedRequest(qobject_cast<QWidget*>(parent()), "Could not add the Microsoft 365 apps",
+                          result.error);
     office_running_ = false;
     office_failed_ = true;
     emit Changed();
@@ -233,7 +237,7 @@ QStringList SetupWork::Running() const {
   if (proton_running_) {
     QString line = "Downloading Proton";
     for (const DownloadTracker::Entry& entry : downloads_->Entries()) {
-      if (entry.kind == DownloadTracker::Kind::Runner &&
+      if (entry.kind == DownloadTracker::Kind::Runner && entry.source == "proton" &&
           entry.state == DownloadTracker::State::Running && entry.progress >= 0)
         line = QString("Proton · %1%").arg(qRound(entry.progress * 100));
     }

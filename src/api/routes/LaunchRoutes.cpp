@@ -53,11 +53,17 @@ using httplib::Request;
 using httplib::Response;
 using nlohmann::json;
 
-// The first wrapper ends up outermost. Entries are split on spaces, with no quoting.
+// Split on spaces, with no quoting; a doubled or trailing space adds no empty argument.
+std::vector<std::string> WrapperTokens(const std::string& entry) {
+  std::vector<std::string> tokens = strings::Split(entry, ' ');
+  std::erase(tokens, std::string());
+  return tokens;
+}
+
+// The first wrapper ends up outermost.
 void ApplyCommandWrappers(Command& command, const std::vector<std::string>& wrappers) {
   for (auto it = wrappers.rbegin(); it != wrappers.rend(); ++it) {
-    if (it->empty()) continue;
-    const std::vector<std::string> tokens = strings::Split(*it, ' ');
+    const std::vector<std::string> tokens = WrapperTokens(*it);
     command.argv.insert(command.argv.begin(), tokens.begin(), tokens.end());
   }
 }
@@ -65,8 +71,7 @@ void ApplyCommandWrappers(Command& command, const std::vector<std::string>& wrap
 // Fails with the missing wrapper's name instead of an exit code 127 from inside it.
 Result<void> CheckCommandWrappers(const std::vector<std::string>& wrappers) {
   for (const std::string& entry : wrappers) {
-    if (entry.empty()) continue;
-    const std::vector<std::string> tokens = strings::Split(entry, ' ');
+    const std::vector<std::string> tokens = WrapperTokens(entry);
     if (tokens.empty()) continue;
     if (!runner::FindOnPath(tokens[0])) {
       return Err(
@@ -767,10 +772,13 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
       auto command = launchers::BuildCommand(s.config, s.games, *game);
       if (!command) return SendError(res, 409, command.error());
       for (const std::string& file : *files) command->argv.push_back(paths::ZDrivePath(file));
-      if (auto ran = RunPreScriptInline(pre_script,
-                                        static_cast<int>(resolver.GetInt("launch.pre_timeout_s")));
-          !ran) {
-        return SendError(res, 409, ran.error());
+      // A file opened in the already running app is no new launch.
+      if (reservation) {
+        if (auto ran = RunPreScriptInline(
+                pre_script, static_cast<int>(resolver.GetInt("launch.pre_timeout_s")));
+            !ran) {
+          return SendError(res, 409, ran.error());
+        }
       }
       const bool game_mangohud = command->env.contains("MANGOHUD");
       ApplyLaunchEnv(*command, resolver.GetStringArray("launch.env"));
@@ -1231,6 +1239,8 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
                  if (saved)
                    library::PruneEmptyContainers(
                        s.config, library::SortingFolderOf(s.config, *game), s.games.All());
+                 else
+                   library::UndoRelocate(*game, *relocated);
                  folders_lock.unlock();
                  if (!saved) return std::unexpected(saved.error());
                  s.SyncDesktopEntry(saved->id);
@@ -1252,7 +1262,8 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
 
     const auto body = BodyObject(req, res, R"({"verb": "..."})");
     if (!body) return;
-    if (!body->contains("verb") || !(*body)["verb"].is_string()) {
+    if (!body->contains("verb") || !(*body)["verb"].is_string() ||
+        (*body)["verb"].get<std::string>().empty()) {
       return SendError(res, 400, "invalid_body", R"(expected {"verb": "..."})");
     }
     const std::string verb = (*body)["verb"];

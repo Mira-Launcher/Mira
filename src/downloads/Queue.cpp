@@ -4,6 +4,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <iterator>
 #include <memory>
@@ -25,7 +26,21 @@
 
 namespace mira::downloads {
 namespace {
+
 namespace fs = std::filesystem;
+
+// The extension an archive with no name to go by ("get?id=1") has, from its first bytes.
+const char* SniffedArchive(const fs::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  char head[6] = {};
+  in.read(head, sizeof head);
+  const std::string_view bytes(head, static_cast<size_t>(in.gcount()));
+  if (bytes.starts_with("PK\x03\x04")) return ".zip";
+  if (bytes.starts_with("Rar!\x1A\x07")) return ".rar";
+  if (bytes.starts_with("7z\xBC\xAF\x27\x1C")) return ".7z";
+  return nullptr;
+}
+
 using nlohmann::json;
 
 constexpr const char* kQueueKey = "downloads.queue";
@@ -416,7 +431,8 @@ void Queue::PollService(const std::string& id) {
     Download* download = FindLocked(id);
     if (download == nullptr) return;
     download->polling = false;
-    if (download->state == "service") apply(*download);
+    // Paused and resumed meanwhile: these answers are for the jobs from before.
+    if (download->state == "service" && download->jobs == jobs) apply(*download);
   };
   const auto fail = [&](Error error) {
     finish([&](Download& download) { Fail(download, std::move(error)); });
@@ -498,6 +514,8 @@ void Queue::PollFiles(Download& download, const std::vector<Result<FileStatus>>&
                   ""};
       if (IsNetworkError(status->error_code))
         return Fail(download, {kNetworkDown, error.message, ""});
+      if (status->error_code == 9)  // aria2's "not enough disk space"
+        return Fail(download, {"disk_full", error.message, kDiskHint});
       // The rest would keep downloading with nothing watching them. Retry continues what's on disk.
       if (!download.use_service && ActiveService(config_) != nullptr) {
         log::Info("download {}: {} failed, trying the download service", download.name, file.name);
@@ -523,6 +541,15 @@ Result<void> Queue::Extract(const Download& download, const fs::path& dir) {
   for (const auto& entry : fs::directory_iterator(dir, ec)) {
     const std::string name = entry.path().filename().string();
     if (name != "extracted" && name != "staged") entries.push_back(entry.path());
+  }
+  for (fs::path& path : entries) {
+    if (path.has_extension() || !fs::is_regular_file(path, ec)) continue;
+    const char* ext = SniffedArchive(path);
+    if (ext == nullptr) continue;
+    fs::path named = path;
+    named += ext;
+    if (fs::exists(named, ec)) continue;  // not over another file
+    if (fs::rename(path, named, ec); !ec) path = std::move(named);
   }
   std::vector<fs::path> archives;
   for (const fs::path& path : entries) {
@@ -553,13 +580,14 @@ Result<void> Queue::Extract(const Download& download, const fs::path& dir) {
       return Err("password_needed",
                  std::format("{} needs a password", archive.filename().string()));
     chosen.push_back(**found);
+    // Kept now, so it isn't lost when a later archive still needs its own.
+    if (!chosen.back().empty()) RememberPassword(chosen.back());
   }
   fs::remove_all(extracted, ec);
   fs::create_directories(extracted, ec);
   if (ec) return Err("dest_dir_failed", ec.message(), kDiskHint);
   for (std::size_t i = 0; i < archives.size(); ++i) {
     if (auto done = runner::Extract(archives[i], extracted, chosen[i]); !done) return done;
-    if (!chosen[i].empty()) RememberPassword(chosen[i]);
   }
   library::RemoveEscapingLinks(extracted);
   // What came alongside the archives belongs to the game too.
@@ -735,24 +763,37 @@ Result<nlohmann::json> Queue::Add(const std::string& name, const std::vector<std
 }
 
 Result<void> Queue::Pause(const std::string& id) {
+  // aria2 is asked outside the lock, so a slow answer doesn't hold up the routes.
+  std::vector<std::string> gids;
+  {
+    std::lock_guard lock(mutex_);
+    Download* download = FindLocked(id);
+    if (download == nullptr) return Err("unknown_download", "no such download");
+    if (download->state == "queued" || download->state == "retrying") {
+      SetState(*download, "paused");
+      return {};
+    }
+    // The service keeps fetching; resuming asks it again.
+    if (download->state == "service") {
+      download->jobs.clear();
+      SetState(*download, "paused");
+      return {};
+    }
+    if (download->state != "downloading")
+      return Err("not_running", "that download can't be paused now");
+    for (const QueuedFile& file : download->files) {
+      if (file.status.state != "complete") gids.push_back(file.gid);
+    }
+  }
+  for (const std::string& gid : gids) {
+    if (auto paused = aria2_.Pause(gid); !paused) return paused;
+  }
   std::lock_guard lock(mutex_);
   Download* download = FindLocked(id);
-  if (download == nullptr) return Err("unknown_download", "no such download");
-  if (download->state == "queued" || download->state == "retrying") {
-    SetState(*download, "paused");
-    return {};
-  }
-  // The service keeps fetching; resuming asks it again.
-  if (download->state == "service") {
-    download->jobs.clear();
-    SetState(*download, "paused");
-    return {};
-  }
-  if (download->state != "downloading")
-    return Err("not_running", "that download can't be paused now");
+  if (download == nullptr || download->state != "downloading") return {};
   for (QueuedFile& file : download->files) {
     if (file.status.state == "complete") continue;
-    if (auto paused = aria2_.Pause(file.gid); !paused) log::Warn("{}", paused.error().message);
+    // Still downloading, so not called paused.
     file.status.speed = 0;
     file.status.state = "paused";
   }
@@ -761,37 +802,57 @@ Result<void> Queue::Pause(const std::string& id) {
 }
 
 Result<void> Queue::Resume(const std::string& id) {
+  std::vector<std::string> gids;
+  {
+    std::lock_guard lock(mutex_);
+    Download* download = FindLocked(id);
+    if (download == nullptr) return Err("unknown_download", "no such download");
+    if (download->state != "paused") return Err("not_paused", "that download isn't paused");
+    const bool live = std::ranges::any_of(download->files,
+                                          [](const QueuedFile& file) { return !file.gid.empty(); });
+    // Over the "at once" limit it waits its turn; aria2 continues what's on disk when it's added
+    // again.
+    if (!live || !HasRoom()) {
+      DropFiles(*download);
+      SetState(*download, "queued");
+      StartNext();
+      return {};
+    }
+    for (const QueuedFile& file : download->files) {
+      if (file.status.state != "complete") gids.push_back(file.gid);
+    }
+  }
+  for (const std::string& gid : gids) {
+    // One aria2 lost is added again by PollFiles.
+    if (auto resumed = aria2_.Resume(gid); !resumed) log::Warn("{}", resumed.error().message);
+  }
   std::lock_guard lock(mutex_);
   Download* download = FindLocked(id);
-  if (download == nullptr) return Err("unknown_download", "no such download");
-  if (download->state != "paused") return Err("not_paused", "that download isn't paused");
-  const bool live = std::ranges::any_of(download->files,
-                                        [](const QueuedFile& file) { return !file.gid.empty(); });
-  // Over the "at once" limit it waits its turn; aria2 continues what's on disk when it's added
-  // again.
-  if (!live || !HasRoom()) {
-    DropFiles(*download);
-    SetState(*download, "queued");
-    StartNext();
-    return {};
-  }
-  for (const QueuedFile& file : download->files) {
-    if (file.status.state == "complete") continue;
-    // One aria2 lost is added again by PollFiles.
-    if (auto resumed = aria2_.Resume(file.gid); !resumed) log::Warn("{}", resumed.error().message);
-  }
-  SetState(*download, "downloading");
+  if (download != nullptr && download->state == "paused") SetState(*download, "downloading");
   return {};
 }
 
 Result<void> Queue::Remove(const std::string& id) {
+  std::vector<std::string> gids;
+  {
+    std::lock_guard lock(mutex_);
+    const auto found = std::ranges::find(downloads_, id, &Download::id);
+    if (found == downloads_.end()) return Err("unknown_download", "no such download");
+    if (found->state == "extracting")
+      return Err("download_busy", "wait for it to finish extracting");
+    for (const QueuedFile& file : found->files) {
+      if (!file.gid.empty()) gids.push_back(file.gid);
+    }
+  }
+  // Kept listed if aria2 can't stop it, so it isn't left fetching into a deleted folder.
+  for (const std::string& gid : gids) {
+    if (const auto removed = aria2_.Remove(gid); !removed)
+      return Err("download_busy", "couldn't stop the download: " + removed.error().message);
+  }
   std::lock_guard lock(mutex_);
   const auto found = std::ranges::find(downloads_, id, &Download::id);
-  if (found == downloads_.end()) return Err("unknown_download", "no such download");
+  if (found == downloads_.end()) return {};
   if (found->state == "extracting") return Err("download_busy", "wait for it to finish extracting");
-  for (const QueuedFile& file : found->files) {
-    if (!file.gid.empty()) aria2_.Remove(file.gid);
-  }
   std::error_code ec;
   fs::remove_all(WorkDir(*found), ec);
   downloads_.erase(found);
@@ -898,7 +959,10 @@ void Queue::Fail(Download& download, Error error) {
 
 void Queue::DropFiles(Download& download) {
   for (QueuedFile& file : download.files) {
-    if (!file.gid.empty()) aria2_.Remove(file.gid);
+    if (!file.gid.empty()) {
+      if (const auto removed = aria2_.Remove(file.gid); !removed)
+        log::Warn("{}", removed.error().message);
+    }
     file.gid.clear();
     file.status.speed = 0;
   }
@@ -929,7 +993,10 @@ fs::path Queue::HomeOf(const Download& download) const {
 }
 
 fs::path Queue::WorkDir(const Download& download) const {
-  return HomeOf(download) / ".mira-downloads" / download.id;
+  // The files stay where they were started, even if that folder left the list since.
+  const fs::path home =
+      download.folder.empty() ? config::DefaultMiraFolder(config_) : fs::path(download.folder);
+  return home / ".mira-downloads" / download.id;
 }
 
 }  // namespace mira::downloads

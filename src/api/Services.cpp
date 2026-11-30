@@ -20,6 +20,7 @@
 #include "core/Log.h"
 #include "core/LogHub.h"
 #include "core/Paths.h"
+#include "core/Timing.h"
 #include "desktop/DesktopEntries.h"
 #include "epic/EosOverlay.h"
 #include "epic/Legendary.h"
@@ -308,6 +309,10 @@ void Services::SettingsChanged(const std::vector<std::string>& keys) {
         return key == "other_folders" || key == "mira_folders";
       }))
     MarkLeftRootsMissing();
+  if (std::ranges::contains(keys, std::string("log.level")))
+    log::SetLevel(config.GetString("log.level"));
+  if (std::ranges::contains(keys, std::string("launch.stop_timeout_s")))
+    supervisor.SetStopTimeout(config.GetInt("launch.stop_timeout_s"));
   SyncDesktopEntries();
   // Sorting folders are watched like the roots, and games move to match the new folders.
   if (std::ranges::any_of(keys, [](const std::string& key) {
@@ -517,7 +522,7 @@ void Services::WatchExternalGames() {
     {
       std::unique_lock lock(stop_mutex_);
       const auto stopped = [this] { return stopping.load(std::memory_order_relaxed); };
-      if (stop_wake_.wait_for(lock, wait, stopped)) return;
+      if (stop_wake_.wait_for(lock, core::Waited(wait), stopped)) return;
     }
     LockHiddenWhenIdle();
     RetryRemoteSyncs();
@@ -554,7 +559,10 @@ void Services::WatchExternalGames() {
       return config::Resolver(config, game.overrides).GetInt("launch.post_timeout_s");
     };
     for (const Candidate& candidate : candidates) {
-      if (supervisor.IsRunning(candidate.game.id)) continue;
+      // A reserved game is mid-launch (or move/delete); the next pass sees it.
+      if (supervisor.IsRunning(candidate.game.id) ||
+          !supervisor.ReservedFor(candidate.game.id).empty())
+        continue;
       if (!candidate.appid.empty()) {
         if (!steam_running.contains(candidate.appid)) continue;
         if (supervisor.TrackSteamLaunch(candidate.game, candidate.appid,
@@ -896,7 +904,13 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
   std::erase_if(others, [&](const model::Game& other) { return other.id == game.id; });
   // Refused before anything is deleted, so a refusal leaves the game whole.
   if (prefix && !game.data_dir.empty()) {
-    const auto sharer = std::ranges::find(others, game.data_dir, &model::Game::data_dir);
+    // Compared as canonical paths, since a typed one can be spelled differently.
+    std::error_code ec;
+    const auto prefix_path = std::filesystem::weakly_canonical(game.data_dir, ec);
+    const auto sharer = std::ranges::find_if(others, [&](const model::Game& other) {
+      return !other.data_dir.empty() &&
+             std::filesystem::weakly_canonical(other.data_dir, ec) == prefix_path;
+    });
     if (sharer != others.end()) {
       return Err(
           "shared_prefix",
@@ -928,6 +942,9 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
       std::erase(apps, game.source_ref);
       if (auto removed = launchers::SetOfficeApps(config, games, events, std::move(apps)); !removed)
         return removed;
+    } else {
+      // Its files went with Office; only the entry is left to remove.
+      log::Warn("no Microsoft 365 install for {}, so only its entry is removed", game.name);
     }
   } else if (files) {
     // Asked for this game, so its own folder outside Mira's folders goes too.
@@ -969,7 +986,7 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
   return {};
 }
 
-Result<void> Services::UninstallThroughSteam(const model::Game& game) {
+Result<void> Services::UninstallThroughSteam(const model::Game& game, bool backups, bool metadata) {
   if (game.source != "steam" || !game.runner_ref.starts_with("steam:"))
     return Err("not_steam", std::format("\"{}\" isn't a Steam game", game.name));
   Command command;
@@ -979,16 +996,17 @@ Result<void> Services::UninstallThroughSteam(const model::Game& game) {
     return std::unexpected(spawned.error());
   // Long enough to answer Steam's dialog; a cancelled uninstall leaves the game as it was.
   const std::lock_guard lock(steam_uninstalls_mutex_);
-  steam_uninstalls_[game.id] = std::chrono::steady_clock::now() + std::chrono::minutes(30);
+  steam_uninstalls_[game.id] = {std::chrono::steady_clock::now() + std::chrono::minutes(30),
+                                backups, metadata};
   return {};
 }
 
 bool Services::CheckSteamUninstalls() {
-  std::map<std::string, std::chrono::steady_clock::time_point> waiting;
+  std::map<std::string, SteamUninstall> waiting;
   {
     const std::lock_guard lock(steam_uninstalls_mutex_);
     std::erase_if(steam_uninstalls_, [now = std::chrono::steady_clock::now()](const auto& entry) {
-      return entry.second < now;
+      return entry.second.until < now;
     });
     waiting = steam_uninstalls_;
   }
@@ -998,7 +1016,7 @@ bool Services::CheckSteamUninstalls() {
   std::set<std::string> installed;
   for (const steam::SteamApp& app : steam::ListApps(*root)) installed.insert("steam-" + app.appid);
   std::vector<std::string> gone;
-  for (const auto& [id, until] : waiting) {
+  for (const auto& [id, uninstall] : waiting) {
     if (!installed.contains(id)) gone.push_back(id);
   }
   if (gone.empty()) return true;
@@ -1006,8 +1024,21 @@ bool Services::CheckSteamUninstalls() {
     const std::lock_guard lock(steam_uninstalls_mutex_);
     for (const std::string& id : gone) steam_uninstalls_.erase(id);
   }
-  if (auto removed = games.RemoveMany(gone); removed && !removed->empty()) {
-    for (const std::string& id : *removed) SyncDesktopEntry(id);
+  for (const bool forget : {false, true}) {
+    std::vector<std::string> ids;
+    for (const std::string& id : gone) {
+      if (waiting.at(id).metadata == forget) ids.push_back(id);
+    }
+    auto removed = games.RemoveMany(ids, forget);
+    if (!removed || removed->empty()) continue;
+    for (const std::string& id : *removed) {
+      SyncDesktopEntry(id);
+      if (waiting.at(id).backups) {
+        if (auto deleted = saves::DeleteBackups(config, id); !deleted)
+          log::Warn("kept {}'s save backups: {}", id, deleted.error().message);
+      }
+      if (forget) games.Metadata().Remove(id);
+    }
     events.Publish("games.removed", {{"ids", *removed}});
   }
   return waiting.size() > gone.size();
@@ -1240,12 +1271,17 @@ Result<json> Services::RestoreSaves(const std::string& id, const std::string& sn
   if (!snapshot) return Err("snapshot_not_found", "no such backup");
 
   const SavesWork work(*this, id, "restoring");
-  auto before = saves::TakeSnapshot(
-      config, *game, saves::SurveyFor(config, games.Metadata(), *game), saves::kBeforeRestore);
+  auto before =
+      saves::TakeSnapshot(config, *game, saves::SurveyFor(config, games.Metadata(), *game),
+                          saves::kBeforeRestore, snapshot->id);
   if (!before && before.error().code != "saves_not_found") return std::unexpected(before.error());
   auto restored = saves::RestoreSnapshot(config, *game, *snapshot);
   events.Publish("game.saves_changed", {{"id", id}});
-  if (!restored) return std::unexpected(restored.error());
+  if (!restored) {
+    Error error = restored.error();
+    if (before) error.hint = "The saves from before are kept as a backup, so they can be put back.";
+    return std::unexpected(std::move(error));
+  }
   return json{{"restored", snapshot->id},
               {"files", snapshot->files.size()},
               {"undo", before ? (*before)["snapshot"]["id"] : json(nullptr)}};

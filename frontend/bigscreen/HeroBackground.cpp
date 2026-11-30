@@ -76,7 +76,7 @@ HeroBackground::HeroBackground(BigScreenWindow* window) : QWidget(window), windo
     if (audio_ != nullptr) audio_->setVolume(float(value.toDouble()));
   });
   connect(&volume_fade_, &QVariantAnimation::finished, this, [this] {
-    if (player_ != nullptr && playing_key_ != key_) player_->stop();
+    if (player_ != nullptr && (playing_key_ != key_ || key_.isEmpty())) player_->stop();
   });
 
   // Loaded soon after focus lands, then held unseen until the start delay has passed.
@@ -85,7 +85,9 @@ HeroBackground::HeroBackground(BigScreenWindow* window) : QWidget(window), windo
     if (trailer_key_.isEmpty() || !window_->isActiveWindow()) return;
     const QString key = trailer_key_;
     api::GetMetadataAsync(this, key.toStdString(), [this, key](GameMetadataResult result) {
-      if (key != trailer_key_ || !result.ok || result.metadata.trailers.empty()) return;
+      if (key != trailer_key_ || !result.ok || result.metadata.trailers.empty() || held_ ||
+          !window_->isActiveWindow())
+        return;
       CreatePlayer();
       const FrontendPrefs& prefs = window_->prefs();
       skip_us_ = std::max(0, prefs.big_screen_trailer_skip_ms.value_or(3000)) * qint64{1000};

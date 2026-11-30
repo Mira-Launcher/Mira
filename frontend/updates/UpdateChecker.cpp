@@ -36,7 +36,11 @@ void UpdateChecker::Check(bool refresh, std::function<void()> done) {
   const int request = ++request_;
   api::GetConfigAsync(this, [this, request](ConfigResult config) {
     if (request != request_) return;
-    if (!config.ok) return Answered();
+    if (!config.ok) {
+      error_ = error_help::Describe(config.error);
+      emit Changed();
+      return Answered();
+    }
     const auto check = config.values.find("updates.check");
     if (check != config.values.end() && check->second == "false") {
       updates_.clear();

@@ -63,7 +63,12 @@ Result<void> Aria2::Ensure() {
     if (::waitpid(pid_, &status, WNOHANG) == 0) return {};
     log::Warn("aria2 stopped unexpectedly");
     pid_ = -1;
+    const auto now = std::chrono::steady_clock::now();
+    crashes_ = now - last_crash_ < std::chrono::minutes(1) ? crashes_ + 1 : 1;
+    last_crash_ = now;
   }
+  if (crashes_ >= 3 && std::chrono::steady_clock::now() - last_crash_ < std::chrono::minutes(1))
+    return Err("aria2_failed", "aria2 keeps stopping", "Try the download again in a minute.");
   const auto binary = runner::FindOnPath("aria2c");
   if (!binary) {
     // Its fix installs the package, as for any other tool Mira needs.
@@ -76,25 +81,16 @@ Result<void> Aria2::Ensure() {
   if (port_ == 0) return Err("aria2_failed", "couldn't find a free local port for aria2");
   secret_ = RandomHex();
   Command command;
-  command.argv = {*binary,
-                  "--enable-rpc",
-                  "--rpc-listen-all=false",
-                  std::format("--rpc-listen-port={}", port_),
-                  "--rpc-secret=" + secret_,
-                  std::format("--stop-with-process={}", ::getpid()),
-                  "--continue=true",
-                  "--always-resume=false",  // a server that can't resume starts the file over
-                  "--max-concurrent-downloads=100",
-                  "--split=8",
-                  "--max-connection-per-server=8",
-                  "--min-split-size=20M",
-                  "--max-tries=5",
-                  "--retry-wait=10",
-                  "--file-allocation=none",
-                  "--auto-file-renaming=false",
-                  "--content-disposition-default-utf8=true",
-                  "--console-log-level=warn",
-                  std::format("--max-overall-download-limit={}", limit_)};
+  command.argv = {
+      *binary, "--enable-rpc", "--rpc-listen-all=false", std::format("--rpc-listen-port={}", port_),
+      "--rpc-secret=" + secret_, std::format("--stop-with-process={}", ::getpid()),
+      "--continue=true",
+      "--always-resume=false",  // a server that can't resume starts the file over
+      "--max-concurrent-downloads=100", "--split=8", "--max-connection-per-server=8",
+      "--min-split-size=20M", "--max-tries=5", "--retry-wait=10", "--file-allocation=none",
+      // Its write cache aborts aria2 when a server ignores the range of a resume.
+      "--disk-cache=0", "--auto-file-renaming=false", "--content-disposition-default-utf8=true",
+      "--console-log-level=warn", std::format("--max-overall-download-limit={}", limit_)};
   const auto started = runner::SpawnDetached(command);
   if (!started) return std::unexpected(started.error());
   pid_ = *started;
@@ -155,8 +151,11 @@ Result<void> Aria2::Resume(const std::string& gid) {
   return {};
 }
 
-void Aria2::Remove(const std::string& gid) {
-  (void)Call("aria2.forceRemove", json::array({gid}));
+Result<void> Aria2::Remove(const std::string& gid) {
+  const auto done = Call("aria2.forceRemove", json::array({gid}));
+  // Already gone there is what was wanted.
+  if (!done && done.error().code != kUnknownGid) return std::unexpected(done.error());
+  return {};
 }
 
 Result<FileStatus> Aria2::Status(const std::string& gid) {

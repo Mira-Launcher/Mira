@@ -52,6 +52,7 @@ class MiraUpdater : public QObject {
   int percent_ = 0;
   QString message_;
   QString error_;
+  bool cancel_requested_ = false;
   std::string job_;  // the running download's job
 };
 

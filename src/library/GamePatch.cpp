@@ -118,6 +118,8 @@ std::optional<std::string> GamePatchProblem(const json& patch) {
     if (patch.contains(key) && !patch[key].is_string())
       return std::format("\"{}\" must be a string", key);
   }
+  if (patch.contains("name") && patch["name"].get<std::string>().empty())
+    return "\"name\" can't be empty";
   if (patch.contains("platform") && !IsSettablePlatform(patch["platform"])) {
     return "\"platform\" must be \"windows\", \"native\" or \"web\"";
   }

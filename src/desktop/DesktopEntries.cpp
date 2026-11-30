@@ -32,12 +32,15 @@ constexpr std::string_view kSuffix = ".desktop";
 constexpr std::string_view kUrlHandler = "mira.open-url.desktop";
 
 // Freedesktop values are newline-delimited, so a name containing one would
-// inject arbitrary keys into the entry.
+// inject arbitrary keys into the entry. A backslash starts an escape there.
 std::string Sanitize(std::string_view value) {
   std::string out;
   out.reserve(value.size());
   for (const char c : value) {
-    if (c != '\n' && c != '\r') out += c;
+    if (c == '\\')
+      out += "\\\\";
+    else if (c != '\n' && c != '\r')
+      out += c;
   }
   return out;
 }

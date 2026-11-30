@@ -118,13 +118,7 @@ int main(int argc, char** argv) {
   mira::migrate::MoveGameEnv(config, games);  // temporary; see migrate/GameEnv.h
   mira::migrate::TurnMetadataOff(config);     // temporary; see migrate/Metadata.h
   config.OnValidText([&games](const std::string& text) { games.KeepSettingsSnapshot(text); });
-  if (const std::string level = config.GetString("log.level"); level == "debug") {
-    mira::log::SetLevel(mira::log::Level::Debug);
-  } else if (level == "warn") {
-    mira::log::SetLevel(mira::log::Level::Warn);
-  } else if (level == "error") {
-    mira::log::SetLevel(mira::log::Level::Error);
-  }
+  mira::log::SetLevel(config.GetString("log.level"));
 
   mira::api::EventBus events;
   mira::loghub::SetJournalDirectory(mira::paths::UserDir() / "logs");

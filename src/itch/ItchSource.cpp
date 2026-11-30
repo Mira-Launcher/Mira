@@ -1,9 +1,11 @@
 #include "itch/ItchSource.h"
 
 #include <json.hpp>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 
+#include "core/Log.h"
 #include "itch/Butlerd.h"
 #include "itch/Itch.h"
 #include "itch/ItchInstaller.h"
@@ -54,17 +56,26 @@ Result<std::vector<library::CatalogEntry>> ItchSource::Catalog(
     library::MarkTracked(games, entry);
     entries.push_back(std::move(entry));
   };
+  // One entry butlerd sent with a null or mistyped field is skipped, not the whole list. `owned`
+  // unset: free games are.
+  const auto add_item = [&](const json& item, std::optional<bool> owned) {
+    try {
+      const json game =
+          item.contains("game") && item["game"].is_object() ? item["game"] : json::object();
+      add_entry(item.value("gameId", game.value("id", std::int64_t{0})), game,
+                owned ? *owned : game.value("minPrice", std::int64_t{0}) == 0);
+    } catch (const json::exception& e) {
+      log::Warn("skipped an itch entry butler sent: {}", e.what());
+    }
+  };
 
   // Individually purchased/redeemed titles.
   const Result<std::vector<json>> keys = FetchAllPages(
       config, "Fetch.ProfileOwnedKeys", {{"profileId", *profile_id}, {"fresh", true}});
   if (!keys) return std::unexpected(keys.error());
-  for (const json& key : *keys) {
-    // DownloadKey.game is optional per butlerd's own spec -- gameId is the
-    // one field that's always there.
-    const json& game = key.value("game", json::object());
-    add_entry(key.value("gameId", game.value("id", std::int64_t{0})), game, true);
-  }
+  // DownloadKey.game is optional per butlerd's own spec -- gameId is the one field that's always
+  // there.
+  for (const json& key : *keys) add_item(key, true);
 
   // Bundle ownership is a separate model entirely (confirmed against
   // butlerd's own spec) -- a game bought only as part of a bundle never
@@ -75,16 +86,16 @@ Result<std::vector<library::CatalogEntry>> ItchSource::Catalog(
   if (!bundle_keys) return std::unexpected(bundle_keys.error());
 
   for (const json& bundle_key : *bundle_keys) {
-    const std::int64_t bundle_id = bundle_key.value("bundleId", std::int64_t{0});
+    const std::int64_t bundle_id = bundle_key.is_object() && bundle_key.contains("bundleId") &&
+                                           bundle_key["bundleId"].is_number_integer()
+                                       ? bundle_key["bundleId"].get<std::int64_t>()
+                                       : 0;
     if (bundle_id == 0) continue;
     const Result<std::vector<json>> bundle_games =
         FetchAllPages(config, "Fetch.BundleGames",
                       {{"profileId", *profile_id}, {"bundleId", bundle_id}, {"fresh", true}});
     if (!bundle_games) continue;  // one broken bundle shouldn't hide the rest
-    for (const json& bundle_game : *bundle_games) {
-      const json& game = bundle_game.value("game", json::object());
-      add_entry(bundle_game.value("gameId", game.value("id", std::int64_t{0})), game, true);
-    }
+    for (const json& bundle_game : *bundle_games) add_item(bundle_game, true);
   }
 
   // Your own collections and the ones added by link. A free game (butlerd
@@ -96,11 +107,7 @@ Result<std::vector<library::CatalogEntry>> ItchSource::Catalog(
           config, "Fetch.Collection.Games",
           {{"profileId", *profile_id}, {"collectionId", collection.id}, {"fresh", true}});
       if (!collection_games) continue;
-      for (const json& collection_game : *collection_games) {
-        const json& game = collection_game.value("game", json::object());
-        add_entry(collection_game.value("gameId", game.value("id", std::int64_t{0})), game,
-                  game.value("minPrice", std::int64_t{0}) == 0);
-      }
+      for (const json& collection_game : *collection_games) add_item(collection_game, std::nullopt);
     }
   }
 

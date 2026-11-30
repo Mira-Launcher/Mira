@@ -342,9 +342,9 @@ ArtPickerPanel::ArtPickerPanel(std::string game_id, QWidget* parent, bool title)
   url_field_->hide();
   bar_layout->addWidget(url_field_, 1);
   connect(url_button_, &QPushButton::clicked, this, [this] {
-    url_button_->hide();
     url_field_->show();
     url_field_->setFocus();
+    url_button_->hide();  // after, so its focus doesn't move on down the panel
   });
   connect(url_field_, &QLineEdit::returnPressed, this, [this] {
     const QUrl url = QUrl::fromUserInput(url_field_->text().trimmed());
@@ -449,7 +449,8 @@ ArtPickerPanel::ArtPickerPanel(std::string game_id, QWidget* parent, bool title)
 }
 
 void ArtPickerPanel::Open(const std::string& slot) {
-  if (!slot_.empty()) KeepPick();
+  // A pick still waiting for its slot's metadata to restore it is already kept.
+  if (!slot_.empty() && !(kept_.contains(slot_) && !pick_)) KeepPick();
   slot_ = slot;
   pick_.reset();
   candidates_.clear();
@@ -1036,13 +1037,23 @@ void ArtPickerPanel::ResetPick() {
 }
 
 void ArtPickerPanel::Apply() {
-  for (auto& [slot, kept] : std::exchange(kept_, {})) {
-    if (!applying_.contains(slot))
-      ApplySlot(slot, kept.pick, std::move(kept.upload), std::move(kept.image));
+  for (auto it = kept_.begin(); it != kept_.end();) {
+    if (applying_.contains(it->first)) {  // sent again once the running apply answers
+      retry_.insert(it->first);
+      ++it;
+      continue;
+    }
+    ApplySlot(it->first, it->second.pick, std::move(it->second.upload),
+              std::move(it->second.image));
+    it = kept_.erase(it);
   }
-  if (HasChange() && !applying_.contains(slot_)) {
-    const auto image = thumbs_.find({slot_, kUploadId});
-    ApplySlot(slot_, *pick_, upload_, image != thumbs_.end() ? image->second : QPixmap());
+  if (HasChange()) {
+    if (applying_.contains(slot_)) {
+      retry_.insert(slot_);
+    } else {
+      const auto image = thumbs_.find({slot_, kUploadId});
+      ApplySlot(slot_, *pick_, upload_, image != thumbs_.end() ? image->second : QPixmap());
+    }
   }
   EmitPickChanged();
 }
@@ -1320,8 +1331,10 @@ void ArtPickerPanel::ShowMessage(const QString& text, bool offer_fetch) {
 
 void ArtPickerPanel::LoadMatches(const QString& query) {
   match_->setEnabled(false);
+  const int request = ++match_request_;
   api::GetGriddbMatchesAsync(
-      this, id_, query.toStdString(), [this, query](GriddbMatchesResult result) {
+      this, id_, query.toStdString(), [this, query, request](GriddbMatchesResult result) {
+        if (request != match_request_) return;  // a newer search answers
         match_->setEnabled(true);
         match_search_->hide();
         match_->show();
@@ -1356,9 +1369,9 @@ void ArtPickerPanel::LoadMatches(const QString& query) {
 
 void ArtPickerPanel::ChooseMatch(int index) {
   if (index == match_->count() - 1) {
-    match_->hide();
     match_search_->show();
     match_search_->setFocus();
+    match_->hide();  // after, so its focus doesn't move on down the panel
     return;
   }
   const QVariant id = match_->itemData(index);
@@ -1439,15 +1452,18 @@ void ArtPickerPanel::HandleEvent(const std::string& type, const std::string& dat
   const std::int64_t applied = waiting->second;
   applying_.erase(waiting);
   if (type == "game.artwork_select_failed") {
+    retry_.erase(event.slot);
     emit ApplyFailed(QString::fromStdString(event.slot), error_help::Describe(event.error));
     return;
   }
-  if (event.slot != slot_) return;
-  active_id_ = applied;
-  for (int i = 0; i < grid_->count(); ++i) {
-    grid_->item(i)->setData(kCurrentRole, grid_->item(i)->data(kIdRole).toLongLong() == applied);
+  if (event.slot == slot_) {
+    active_id_ = applied;
+    for (int i = 0; i < grid_->count(); ++i) {
+      grid_->item(i)->setData(kCurrentRole, grid_->item(i)->data(kIdRole).toLongLong() == applied);
+    }
+    EmitPickChanged();
   }
-  EmitPickChanged();
+  if (retry_.erase(event.slot)) Apply();
 }
 
 }  // namespace mira_gui

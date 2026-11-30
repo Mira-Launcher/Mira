@@ -247,6 +247,10 @@ std::string ClassifyInstall(const std::string& appimage, const fs::path& exe, sy
 
 Result<nlohmann::json> DownloadMira(
     const std::function<void(int percent, const std::string& message)>& on_progress) {
+  // Two at once would write the same download.
+  static std::mutex downloading;
+  const std::unique_lock lock(downloading, std::try_to_lock);
+  if (!lock.owns_lock()) return Err("update_busy", "a Mira update is already downloading");
   const std::string& kind = InstallKind();
   if (kind != "appimage" && kind != "deb" && kind != "rpm")
     return Err("update_unsupported", "this copy of Mira can't update itself");
@@ -274,8 +278,11 @@ Result<nlohmann::json> DownloadMira(
                              folder.string()));
     fs::path download = appimage;
     download += ".update";
-    if (auto downloaded = runner::DownloadWithDigest(*latest, download, progress); !downloaded)
+    if (auto downloaded = runner::DownloadWithDigest(*latest, download, progress); !downloaded) {
+      std::error_code ignored;
+      fs::remove(download, ignored);
       return std::unexpected(downloaded.error());
+    }
     fs::permissions(download,
                     fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
                         fs::perms::others_read | fs::perms::others_exec,

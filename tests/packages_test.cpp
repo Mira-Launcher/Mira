@@ -26,15 +26,13 @@ bool Runs(const std::vector<std::string>& command, std::string_view tool, std::s
 
 }  // namespace
 
-TEST_CASE("A downloaded package installs by its path where Mira can update itself") {
+TEST_CASE("Install commands per family; none where Mira can't install") {
+  // A downloaded package installs by its path where Mira can update itself.
   CHECK(Runs(system::InstallFileCommand(system::Family::Debian, "/tmp/m.deb"), "apt-get", "-y",
              "/tmp/m.deb"));
   CHECK(system::InstallFileCommand(system::Family::Fedora, "/tmp/m.rpm").back() == "/tmp/m.rpm");
   CHECK(system::InstallFileCommand(system::Family::Arch, "/tmp/m.deb").empty());
   CHECK(system::InstallFileCommand(system::Family::Ostree, "/tmp/m.rpm").empty());
-}
-
-TEST_CASE("Install commands per family; none where Mira can't install") {
   CHECK(Runs(system::InstallCommand(system::Family::Arch, {"cabextract"}), "pacman", "--noconfirm",
              "cabextract"));
   CHECK(system::InstallCommand(system::Family::Ostree, {"cabextract"}).front() == "rpm-ostree");

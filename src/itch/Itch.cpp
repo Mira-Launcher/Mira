@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "core/AtomicFile.h"
+#include "core/Log.h"
 #include "core/StoreErrors.h"
 #include "core/Strings.h"
 #include "itch/Butlerd.h"
@@ -100,6 +101,17 @@ Result<void> Login(const config::Config& config, const std::string& pasted_key) 
 }
 
 Result<void> Logout(const config::Config& config) {
+  // butler keeps the key in its own profiles too.
+  if (const Result<nlohmann::json> profiles =
+          Call(config, "Profile.List", nlohmann::json::object())) {
+    for (const nlohmann::json& profile : profiles->value("profiles", nlohmann::json::array())) {
+      if (!profile.contains("id")) continue;
+      if (auto forgot = Call(config, "Profile.Forget", {{"profileId", profile["id"]}}); !forgot)
+        log::Warn("butler couldn't forget an itch profile: {}", forgot.error().message);
+    }
+  } else {
+    log::Warn("butler couldn't list its itch profiles: {}", profiles.error().message);
+  }
   std::error_code ec;
   fs::remove(ApiKeyFile(config), ec);
   if (ec)
@@ -206,6 +218,8 @@ Result<std::vector<ItchCollection>> ListCollections(const config::Config& config
     if (!id || std::ranges::contains(collections, *id, &ItchCollection::id)) continue;
     if (const Result<ItchCollection> collection = FetchCollection(config, *profile_id, *id)) {
       collections.push_back(*collection);
+    } else {
+      log::Warn("couldn't fetch itch collection {}: {}", *id, collection.error().message);
     }
   }
   return collections;

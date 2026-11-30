@@ -400,6 +400,10 @@ int CmdRunnersDownload(int argc, char** argv) {
       tag = argv[++i];
     else if (arg == "--source" && i + 1 < argc)
       source = argv[++i];
+    else {
+      std::fprintf(stderr, "mira: unknown runners download option \"%s\"\n", argv[i]);
+      return 2;
+    }
   }
   if (kind.empty() || tag.empty()) {
     std::fprintf(stderr,
@@ -532,8 +536,12 @@ int CmdRun(int argc, char** argv) {
       exe_path = argv[++i];
     else if (arg == "--args" && i + 1 < argc)
       args = argv[++i];
-    else if (id.empty())
+    else if (id.empty() && !arg.starts_with("--"))
       id = arg;
+    else {
+      std::fprintf(stderr, "mira: unknown run option \"%s\"\n", argv[i]);
+      return 2;
+    }
   }
   if (id.empty() || exe_path.empty()) {
     std::fprintf(stderr,
@@ -1801,6 +1809,10 @@ int CmdList(int argc, char** argv) {
       status_filter = argv[++i];
     else if (arg == "--tag" && i + 1 < argc)
       tag_filter = argv[++i];
+    else {
+      std::fprintf(stderr, "mira: unknown list option \"%s\"\n", argv[i]);
+      return 2;
+    }
   }
   auto client = Connect();
   std::string path = "/v1/games";

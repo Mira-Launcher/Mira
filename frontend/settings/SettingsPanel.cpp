@@ -611,9 +611,7 @@ void SettingsPanel::Save() {
     prefs.sidebar_recent_count = style.recent_count;
     prefs.sidebar_recent_when = style.recent_when;
 
-    for (const PrefField& field : pref_fields_) field.mark_saved();
     prefs_to_save = prefs;
-    emit PrefsSaved(prefs);
   }
 
   const auto done = [this](const PatchConfigResult& result, const QString& what = {}) {
@@ -629,9 +627,14 @@ void SettingsPanel::Save() {
   if (prefs_to_save) {
     const bool start_on_login = prefs_to_save->start_on_login.value_or(kStartOnLogin);
     api::SaveFrontendPrefsAsync(
-        this, *prefs_to_save, [this, done, start_on_login](PatchConfigResult result) {
-          if (result.ok && !bigscreen::ApplyStartOnLogin(start_on_login)) {
-            notify::Warn(this, "Could not change Mira's login entry in ~/.config/autostart.");
+        this, *prefs_to_save,
+        [this, done, start_on_login, prefs = *prefs_to_save](PatchConfigResult result) {
+          // Only once saved, so a failed save is still unsaved and sent again.
+          if (result.ok) {
+            for (const PrefField& field : pref_fields_) field.mark_saved();
+            emit PrefsSaved(prefs);
+            if (!bigscreen::ApplyStartOnLogin(start_on_login))
+              notify::Warn(this, "Could not change Mira's login entry in ~/.config/autostart.");
           }
           done(result, "Display settings: ");
         });

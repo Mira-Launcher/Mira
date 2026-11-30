@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <fstream>
 #include <functional>
+#include <set>
 
 #include "core/Strings.h"
 #include "library/PeVersion.h"
@@ -111,8 +112,13 @@ Found WalkForExecutables(const fs::path& folder, const DetectorSettings& setting
   // is the real home) lead out of it and drive_c/windows is Wine's own, so neither is walked.
   const bool in_prefix = LooksLikeWinePrefix(folder);
 
+  // Each real folder once, so a link back up the tree doesn't fan out to max_depth.
+  std::set<fs::path> visited;
   const std::function<void(const fs::path&, int)> walk = [&](const fs::path& dir, int depth) {
     if (depth > settings.max_depth) return;
+    std::error_code canon_ec;
+    const fs::path real = fs::canonical(dir, canon_ec);
+    if (!canon_ec && !visited.insert(real).second) return;
     const auto installer = [&](const fs::path& path) {
       return LooksLikeInstaller(path.filename().string(), settings);
     };
@@ -173,6 +179,7 @@ Detector::Result Rank(Found found, const std::string& cleaned_name,
                           [](const RawCandidate& c) { return c.kind != model::Platform::Web; }))
     std::erase_if(raw, [](const RawCandidate& c) { return c.kind == model::Platform::Web; });
   std::vector<double> scores(raw.size(), 0.0);
+  std::vector<bool> denied(raw.size(), false);
   const auto has_rule = [&](std::string_view name) {
     return std::ranges::find(settings.rules, name) != settings.rules.end();
   };
@@ -184,6 +191,7 @@ Detector::Result Rank(Found found, const std::string& cleaned_name,
         scores[i] -= 5.0;
       } else if (MatchesAny(settings.deny_name_patterns, raw[i].rel_path.filename().string())) {
         scores[i] -= 10.0;
+        denied[i] = true;
       }
     }
   }
@@ -238,6 +246,9 @@ Detector::Result Rank(Found found, const std::string& cleaned_name,
   std::ranges::sort(order, [&](size_t a, size_t b) {
     return scores[a] != scores[b] ? scores[a] > scores[b] : raw[a].rel_path < raw[b].rel_path;
   });
+  // Helpers and uninstallers are never the game: offered only when the folder has nothing else.
+  if (std::ranges::any_of(order, [&](size_t i) { return !denied[i]; }))
+    std::erase_if(order, [&](size_t i) { return denied[i]; });
 
   Detector::Result result;
   result.candidates.reserve(raw.size());

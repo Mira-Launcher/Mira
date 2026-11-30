@@ -21,8 +21,11 @@ namespace {
 using bigscreen::Nav;
 
 // Longer than this, a Guide press is a hold, not a tap. A controller that turns off with Guide
-// still down lets go only once it's back, long after.
-constexpr qint64 kGuideTapMs = 1500;
+// still down lets go only once it's back, long after. A tenth as long under the test runner.
+qint64 GuideTapMs() {
+  static const qint64 ms = qEnvironmentVariableIsSet("MIRA_FAST_WAITS") ? 150 : 1500;
+  return ms;
+}
 
 bool Horizontal(Nav nav) {
   return nav == Nav::Left || nav == Nav::Right;
@@ -136,7 +139,7 @@ void DesktopController::Start(bigscreen::GamepadInput* input) {
   connect(
       input_, &bigscreen::GamepadInput::Released, this,
       [this](Nav nav) {
-        const bool tapped = guide_down_.isValid() && guide_down_.elapsed() < kGuideTapMs;
+        const bool tapped = guide_down_.isValid() && guide_down_.elapsed() < GuideTapMs();
         if (nav == Nav::Guide) guide_down_.invalidate();
         if (nav == Nav::Guide && tapped && !big_screen_open_ &&
             QApplication::activeWindow() != nullptr)
