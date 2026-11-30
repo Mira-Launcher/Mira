@@ -1187,6 +1187,16 @@ Result<json> Services::RefreshAchievements(const std::string& id) {
   if (!fetched) return std::unexpected(fetched.error());
   store::MetadataStore& cache = games.Metadata();
   const json before = cache.ReadAchievements(id);
+  // A percentages call that failed keeps the rarity known before.
+  if (!before.is_null()) {
+    const auto known = achievements::FromJson(before);
+    for (auto& item : fetched->items) {
+      if (item.rarity >= 0) continue;
+      const auto old =
+          std::ranges::find(known.items, item.key, &std::remove_reference_t<decltype(item)>::key);
+      if (old != known.items.end()) item.rarity = old->rarity;
+    }
+  }
   const bool changed =
       before.is_null() || !achievements::SameContent(achievements::FromJson(before), *fetched);
   if (auto written =

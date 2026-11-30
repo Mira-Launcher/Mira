@@ -1472,7 +1472,10 @@ Result<void> FetchTitleWith(const config::Config& config, store::MetadataStore& 
   if (!picked && !cache.ArtFor(game.id, "cover")) {
     if (!FetchStoreCover(config, game, info, steam_item) && !api_key.empty()) {
       const std::string auth_header = std::format("Authorization: Bearer {}", api_key);
-      if (const std::int64_t griddb_id = FindGriddbId(auth_header, game.name).value_or(0);
+      // The match the user picked, else the name's top match.
+      const std::int64_t matched = Value(cached, "steamgriddb_id", std::int64_t{0});
+      if (const std::int64_t griddb_id =
+              matched != 0 ? matched : FindGriddbId(auth_header, game.name).value_or(0);
           griddb_id != 0) {
         FetchGriddbSlot(config, auth_header, griddb_id, game.id, "grids", "cover", info);
       }
@@ -1656,9 +1659,21 @@ void PruneOrphanArt(const config::Config& config, const store::MetadataStore& ca
   for (const auto& entry : fs::directory_iterator(root, ec)) {
     const std::string id = entry.path().filename().string();
     std::error_code entry_ec;
-    if (!entry.is_directory(entry_ec) || cache.Has(id) ||
-        fs::last_write_time(entry.path(), entry_ec) > cutoff)
+    if (!entry.is_directory(entry_ec)) continue;
+    if (cache.Has(id)) {
+      // Downloads and fits a killed mirad left half done; an hour old, so none still running.
+      for (const auto& file : fs::directory_iterator(entry.path(), entry_ec)) {
+        const std::string name = file.path().filename().string();
+        std::error_code file_ec;
+        if ((name.contains(".part") || name.ends_with(".fitting")) &&
+            (fs::last_write_time(file.path(), file_ec) <
+             fs::file_time_type::clock::now() - std::chrono::hours(1)) &&
+            !file_ec)
+          fs::remove(file.path(), file_ec);
+      }
       continue;
+    }
+    if (fs::last_write_time(entry.path(), entry_ec) > cutoff) continue;
     fs::remove_all(entry.path(), entry_ec);
     ++pruned;
   }

@@ -57,7 +57,8 @@ Result<GameAchievements> FetchAchievements(const config::Config& config,
   if (!answer) return std::unexpected(answer.error());
   GameAchievements set{.source = "gog", .fetched_at = 0, .items = {}};
   const json items = answer->value("items", json());
-  if (!items.is_array()) return set;
+  if (!items.is_array())
+    return Err("gog_achievements_unreadable", "GOG's achievements reply had no list in it");
   for (const json& entry : items) {
     Achievement item;
     item.key = core::JsonString(entry, "achievement_key");

@@ -27,13 +27,24 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 4> kSuffixes
 constexpr std::array<std::string_view, 2> kExtensions = {".png", ".jpg"};
 constexpr std::string_view kBackup = ".before-mira";
 
-// Paths relative to userdata/, so a moved Steam folder still matches.
-std::set<std::string> ReadWritten(const fs::path& file) {
+// Paths relative to userdata/, so a moved Steam folder still matches. A damaged list is an
+// error: read as none, Mira's own art would be taken for the user's.
+Result<std::set<std::string>> ReadWritten(const fs::path& file) {
   std::set<std::string> written;
   const auto text = files::ReadFile(file);
-  if (!text) return written;
+  if (!text) {
+    std::error_code ec;
+    if (!fs::exists(file, ec) && !ec) return written;  // none written yet
+    return Err(
+        "steam_art_list_damaged",
+        std::format("Couldn't read {}, the list of the art Mira put in Steam", file.string()),
+        "Check its permissions; deleted, Mira's art already in Steam is kept as Steam's own.");
+  }
   const json list = json::parse(*text, nullptr, false);
-  if (!list.is_array()) return written;
+  if (!list.is_array())
+    return Err("steam_art_list_damaged",
+               std::format("{} isn't a list of the art Mira put in Steam", file.string()),
+               "Fix or delete it; deleted, Mira's art already in Steam is kept as Steam's own.");
   for (const json& entry : list) {
     if (entry.is_string()) written.insert(entry.get<std::string>());
   }
@@ -83,7 +94,9 @@ std::mutex written_mutex;
 Result<void> SyncGridArt(const fs::path& steam_root, const std::string& appid,
                          const GridPicks& picks, const fs::path& written_file) {
   const std::lock_guard lock(written_mutex);
-  std::set<std::string> written = ReadWritten(written_file);
+  auto listed = ReadWritten(written_file);
+  if (!listed) return std::unexpected(listed.error());
+  std::set<std::string> written = std::move(*listed);
   std::optional<Error> failure;
   const fs::path userdata = steam_root / "userdata";
   for (const fs::path& account : AccountFolders(steam_root)) {
@@ -119,16 +132,35 @@ Result<void> SyncGridArt(const fs::path& steam_root, const std::string& appid,
         continue;
       }
       const fs::path file = grid / (stem + extension);
+      // Copied beside it first, so a crash never leaves half a file Steam shows.
+      fs::path part = file;
+      part += ".mira-part";
       std::error_code ec;
       fs::create_directories(grid, ec);
-      fs::copy_file(pick->second, file, fs::copy_options::overwrite_existing, ec);
+      fs::copy_file(pick->second, part, fs::copy_options::overwrite_existing, ec);
+      // Listed before it lands: unlisted, a crash would leave Mira's art read as the user's.
+      const std::string key = file.lexically_relative(userdata).generic_string();
+      // Already listed: Mira's earlier art is in the slot and stays listed whatever happens.
+      bool newly = false;
+      if (!ec && (newly = written.insert(key).second)) {
+        if (auto saved = SaveWritten(written_file, written); !saved) {
+          written.erase(key);
+          ec = std::make_error_code(std::errc::io_error);
+        }
+      }
+      if (!ec) fs::rename(part, file, ec);
       if (ec) {
         failure = Err("steam_art_write_failed",
                       std::format("could not write {}: {}", file.string(), ec.message()))
                       .error();
+        std::error_code ignored;
+        fs::remove(part, ignored);
+        RestoreSlot(grid / stem);
+        // The user's own back in the slot: not Mira's to remove later.
+        if (newly && written.erase(key) > 0) [[maybe_unused]]
+          auto unlisted = SaveWritten(written_file, written);
         continue;
       }
-      written.insert(file.lexically_relative(userdata).generic_string());
     }
   }
   if (auto saved = SaveWritten(written_file, written); !saved) return saved;
@@ -138,7 +170,9 @@ Result<void> SyncGridArt(const fs::path& steam_root, const std::string& appid,
 
 Result<void> RemoveGridArt(const fs::path& steam_root, const fs::path& written_file) {
   const std::lock_guard lock(written_mutex);
-  const std::set<std::string> written = ReadWritten(written_file);
+  const auto listed = ReadWritten(written_file);
+  if (!listed) return std::unexpected(listed.error());
+  const std::set<std::string>& written = *listed;
   std::error_code ec;
   for (const std::string& key : written) fs::remove(steam_root / "userdata" / key, ec);
   for (const std::string& key : written) {
