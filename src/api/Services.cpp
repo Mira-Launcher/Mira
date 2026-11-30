@@ -53,6 +53,11 @@
 
 namespace mira::api {
 namespace {
+
+// Lets go of a claim when called, so a game can start while its saves, copied aside, upload.
+std::function<void()> Releasing(proc::ProcessSupervisor::Reservation& claim) {
+  return [&claim] { const proc::ProcessSupervisor::Reservation released = std::move(claim); };
+}
 using nlohmann::json;
 
 // The files steam.sync_art wrote into Steam's folders.
@@ -1152,6 +1157,19 @@ Services::SavesWork::SavesWork(Services& services, std::string id, std::string d
   services_.events.Publish("game.saves_activity", {{"id", id_}, {"doing", doing}});
 }
 
+void Services::SavesWork::Now(const std::string& doing) const {
+  {
+    const std::lock_guard publishing(services_.saves_activity_mutex_);
+    {
+      const std::lock_guard lock(services_.saves_doing_mutex_);
+      for (auto& work : services_.saves_doing_[id_])
+        if (work.first == this) work.second = doing;
+    }
+    services_.events.Publish("game.saves_activity", {{"id", id_}, {"doing", doing}});
+  }
+  services_.saves_done_.notify_all();
+}
+
 Services::SavesWork::~SavesWork() {
   std::string doing;
   {
@@ -1176,11 +1194,17 @@ std::string Services::SavesDoing(const std::string& id) {
   return found == saves_doing_.end() ? std::string() : found->second.back().second;
 }
 
-bool Services::WaitForSavesWork(const std::string& id) {
+Services::SavesWait Services::WaitForSavesWork(const std::string& id) {
   std::unique_lock lock(saves_doing_mutex_);
-  saves_done_.wait(
-      lock, [&] { return !saves_doing_.contains(id) || stopping.load(std::memory_order_relaxed); });
-  return !stopping.load(std::memory_order_relaxed);
+  const auto uploading = [&] {
+    const auto found = saves_doing_.find(id);
+    return found != saves_doing_.end() && found->second.back().second == "uploading";
+  };
+  saves_done_.wait(lock, [&] {
+    return !saves_doing_.contains(id) || uploading() || stopping.load(std::memory_order_relaxed);
+  });
+  if (stopping.load(std::memory_order_relaxed)) return SavesWait::kStopping;
+  return uploading() ? SavesWait::kUploading : SavesWait::kFree;
 }
 
 Result<json> Services::BackUpSaves(const std::string& id, std::string_view reason) {
@@ -1217,15 +1241,16 @@ Result<json> Services::RestoreSaves(const std::string& id, const std::string& sn
 }
 
 Result<json> Services::SyncCloudSaves(const std::string& id, saves::CloudAction action) {
-  const auto claim = Claim(id, "saves");
+  auto claim = Claim(id, "saves");
   if (!claim) return std::unexpected(claim.error());
   const auto game = games.Find(id);
   if (!game) return Err("game_not_found", "no such game");
-  return SyncCloud(*game, action, [] { return Result<void>(); });
+  return SyncCloud(*game, action, [] { return Result<void>(); }, Releasing(*claim));
 }
 
 Result<json> Services::SyncCloud(const model::Game& game, saves::CloudAction action,
-                                 const std::function<Result<void>()>& before_download) {
+                                 const std::function<Result<void>()>& before_download,
+                                 const std::function<void()>& uploading) {
   const SavesWork work(*this, game.id, "syncing");
   const auto snapshot = [&] {
     if (auto ready = before_download(); !ready) return ready;
@@ -1240,8 +1265,18 @@ Result<json> Services::SyncCloud(const model::Game& game, saves::CloudAction act
     events.Publish("game.saves_changed", {{"id", game.id}});
     return synced;
   }
+  const std::shared_ptr<std::mutex> one_at_a_time = [&] {
+    const std::lock_guard lock(remote_syncs_mutex_);
+    auto& mutex = remote_syncs_[game.id];
+    if (!mutex) mutex = std::make_shared<std::mutex>();
+    return mutex;
+  }();
+  std::unique_lock running(*one_at_a_time);
   auto synced = saves::remote::RunRemote(config, games.Metadata(), games, game, RemoteDevice(),
-                                         action, snapshot);
+                                         action, snapshot, [&] {
+                                           work.Now("uploading");
+                                           if (uploading) uploading();
+                                         });
   NoteRemote(game, synced);
   if (synced) MirrorSaves(game.id);
   events.Publish("game.saves_changed", {{"id", game.id}});
@@ -1308,8 +1343,10 @@ Result<json> Services::SyncAllRemote(JobRegistry::Progress& progress) {
     if (ThisTaskStop().stop_requested()) return Err("cancelled", "the sync was stopped");
     progress.Report(done++, static_cast<int>(all.size()), Conceals(game) ? "" : game.name);
     if (!RemoteSyncs(game)) continue;  // disconnected meanwhile
-    const auto claim = Claim(game.id, "saves");
-    auto result = claim ? SyncCloud(game, saves::CloudAction::Sync, [] { return Result<void>(); })
+    auto claim = Claim(game.id, "saves");
+    auto result = claim ? SyncCloud(
+                              game, saves::CloudAction::Sync, [] { return Result<void>(); },
+                              Releasing(*claim))
                         : Result<json>(std::unexpected(claim.error()));
     if (result) {
       ++synced;
@@ -1396,9 +1433,10 @@ void Services::RetryRemoteSyncs() {
       // A conflict waits for the user.
       if (!game || !row || !row->pending || row->state == saves::kConflict || !RemoteSyncs(*game))
         return;
-      const auto claim = Claim(id, "saves");
+      auto claim = Claim(id, "saves");
       if (!claim) return;
-      auto synced = SyncCloud(*game, saves::CloudAction::Sync, [] { return Result<void>(); });
+      auto synced = SyncCloud(
+          *game, saves::CloudAction::Sync, [] { return Result<void>(); }, Releasing(*claim));
       if (!synced && synced.error().code == "saves_conflict")
         NotifySavesConflict(*game, synced.error(), "since they were last in sync");
     });
@@ -1493,9 +1531,10 @@ void Services::SavesAfterPlay(const std::string& id, std::function<void()> then)
     if (!game) return;
     BackUpAfterPlay(*game);
     if (!CloudSyncs(*game) && !RemoteSyncs(*game)) return;
-    const auto claim = Claim(id, "saves");
+    auto claim = Claim(id, "saves");
     if (!claim) return;
-    auto synced = SyncCloud(*game, saves::CloudAction::Sync, [] { return Result<void>(); });
+    auto synced = SyncCloud(
+        *game, saves::CloudAction::Sync, [] { return Result<void>(); }, Releasing(*claim));
     if (synced) return;
     log::Warn("couldn't sync {}'s cloud saves after playing: {}", id, synced.error().message);
     // Saves changed on another computer while this one played: neither side is overwritten, and

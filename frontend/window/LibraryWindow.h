@@ -356,7 +356,8 @@ class LibraryWindow : public QMainWindow,
   QWidget* game_edit_overlay_ = nullptr;
   QGridLayout* game_edit_overlay_layout_ = nullptr;
   mira_gui::GameCard* game_card_ = nullptr;
-  QPointer<QWidget> focus_before_card_;  // gets the keyboard back when the card closes
+  QPointer<QWidget> focus_before_card_;      // gets the keyboard back when the card closes
+  QPointer<QWidget> focus_before_settings_;  // and when Settings does
   // Owns chrome (top_bar_ + content_stack_) at index 0 and the overlays
   // after it. StackAll shows them all; this decides which one is raised.
   QStackedLayout* root_stack_ = nullptr;

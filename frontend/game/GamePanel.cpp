@@ -37,7 +37,7 @@ constexpr int kJumpRow = 28;
 GamePanel::GamePanel(ArtworkStore* artwork, QWidget* parent) : QWidget(parent) {
   setObjectName("game_panel");
   auto* layout = new QVBoxLayout(this);
-  layout->setContentsMargins(kPad, 56, kPad, 20);
+  layout->setContentsMargins(kPad, kPanelTop, kPad, 20);
   layout->setSpacing(12);
 
   cover_ = new CoverChip(artwork, this);

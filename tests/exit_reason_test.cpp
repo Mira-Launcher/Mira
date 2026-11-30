@@ -1,10 +1,15 @@
 #include <doctest.h>
 #include <signal.h>
+#include <sys/wait.h>
 
+#include <cstdlib>
+#include <filesystem>
+#include <format>
 #include <string>
 #include <string_view>
 
 #include "proc/ExitReason.h"
+#include "support/TestEnv.h"
 
 using namespace mira;
 using proc::ClassifyExit;
@@ -91,6 +96,33 @@ TEST_CASE("A program that couldn't start says why") {
   outcome = ClassifyExit(wine);
   CHECK(outcome.code == "start_failed");
   CHECK(Says(outcome.error, "Wine"));
+}
+
+TEST_CASE("A script that runs a program it can't names that program and how to fix it") {
+  const std::filesystem::path dir = test::TempDir("exit-shell");
+  test::Touch(dir / "start.sh", "#!/bin/sh\ncd \"$(dirname \"$0\")\"\n./game.sh\n", true);
+  test::Touch(dir / "game.sh", "#!/bin/sh\necho playing\n", false);
+  test::Touch(dir / "missing.sh", "#!/bin/sh\n./gone.x86_64\n", true);
+  // The shells' own words, from dash's sh and from bash.
+  for (const char* shell : {"sh", "bash"}) {
+    CAPTURE(shell);
+    const auto run = [&](const char* script) {
+      const std::filesystem::path log = dir / "game.log";
+      const int status = std::system(
+          std::format("{} {} > {} 2>&1", shell, (dir / script).string(), log.string()).c_str());
+      ExitInfo info = Exit(WEXITSTATUS(status), 0);
+      info.log_tail = proc::ReadLogTail(log);
+      return ClassifyExit(info);
+    };
+    const auto refused = run("start.sh");
+    CHECK(refused.code == "start_failed");
+    CHECK(Says(refused.error, "start.sh runs ./game.sh"));
+    CHECK(Says(refused.error, "can run"));
+    CHECK(Says(refused.hint, "./game.sh executable"));
+    const auto gone = run("missing.sh");
+    CHECK(gone.code == "start_failed");
+    CHECK(Says(gone.error, "missing.sh runs ./gone.x86_64, which isn't there"));
+  }
 }
 
 TEST_CASE("Wine's unhandled-exception report names what went wrong, without its addresses") {

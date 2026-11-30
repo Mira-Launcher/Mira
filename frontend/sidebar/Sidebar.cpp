@@ -30,8 +30,10 @@
 #include "../components/Dot.h"
 #include "../components/HoverDwell.h"
 #include "../components/Labels.h"
+#include "../components/MenuPlacement.h"
 #include "../components/NavRow.h"
 #include "../components/Scrolling.h"
+#include "../components/SpatialNav.h"
 #include "../components/TabRow.h"
 #include "../components/WindowCards.h"
 #include "../library/AddGamesCard.h"
@@ -78,6 +80,7 @@ Sidebar::Sidebar(GameLibraryModel* library, ArtworkStore* artwork, UpdateChecker
                  const FrontendPrefs& prefs, QWidget* parent)
     : QWidget(parent), library_(library), artwork_(artwork), updates_(updates) {
   setObjectName("left_sidebar");
+  spatial_nav::TabLast(this);  // after the page it opens
   connect(EventHub::Instance(), &EventHub::Received, this,
           [this](const std::string& type, const std::string& data, bool live) {
             if (type == "sources.changed") RefreshSources();
@@ -901,7 +904,7 @@ void Sidebar::ShowSourceMenu(const SourceInfo& source, const QPoint& global_pos)
   menu.addSeparator();
   QAction* manage = menu.addAction("Manage sources…");
   QAction* settings = menu.addAction("Sidebar settings…");
-  QAction* chosen = menu.exec(global_pos);
+  QAction* chosen = ExecInWindow(menu, global_pos);
   if (chosen == open) {
     emit SourceClicked(source);
   } else if (chosen != nullptr && chosen == update) {
@@ -958,7 +961,7 @@ void Sidebar::ShowMenu(const QPoint& global_pos) {
   QAction* manage = menu.addAction("Manage sources…");
   QAction* customize = menu.addAction("Customize pinned and recent…");
   QAction* settings = menu.addAction("Sidebar settings…");
-  QAction* chosen = menu.exec(global_pos);
+  QAction* chosen = ExecInWindow(menu, global_pos);
   if (chosen == manage) {
     emit ManageSourcesRequested();
   } else if (chosen == customize) {

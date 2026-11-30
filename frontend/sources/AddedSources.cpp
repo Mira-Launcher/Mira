@@ -14,6 +14,7 @@
 #include "../components/Format.h"
 #include "../components/IconButton.h"
 #include "../components/Labels.h"
+#include "../components/MenuPlacement.h"
 #include "../components/Switch.h"
 #include "../components/TileGridLayout.h"
 #include "../theme/Icons.h"
@@ -209,7 +210,7 @@ void AddedSources::ShowMenu(const QString& id) {
     remove->setToolTip("Undo its setup. It goes back to Add source.");
   }
   if (menu.isEmpty()) return;
-  menu.exec(tile.more->mapToGlobal(QPoint(0, tile.more->height())));
+  ExecInWindow(menu, tile.more->mapToGlobal(QPoint(0, tile.more->height())));
 }
 
 void AddedSources::Import(const QString& id) {

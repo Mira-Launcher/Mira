@@ -1,7 +1,10 @@
 #include <doctest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <format>
+#include <future>
+#include <map>
 
 #include "config/Config.h"
 #include "core/Files.h"
@@ -55,7 +58,8 @@ using saves::remote::RevisionFile;
 
 const std::string kSum(64, 'a');
 
-// An rclone whose remote "box:" is a folder; with <dir>/offline present it can't be reached.
+// An rclone whose remote "box:" is a folder; with <dir>/offline present it can't be reached, and
+// with <dir>/hold present an upload waits for it to go.
 void UseFakeRclone(config::Config& config, const fs::path& dir) {
   const fs::path script = dir / "bin" / "rclone";
   test::Touch(script,
@@ -66,19 +70,25 @@ case "$*" in *" obscure -") pw="$(cat)"; echo "obscured_${{#pw}}"; exit 0 ;; esa
 [ -e '{0}/offline' ] && exit 5
 at() {{ case "$1" in box:*|primary:*) echo "{0}/box/${{1#*:}}" ;; mirror:*) echo "{0}/mirror/${{1#*:}}" ;; *) echo "$1" ;; esac; }}
 case "$*" in *--files-from-raw*--max-size*) exit 1 ;; esac  # as rclone does
+[ "$1" = copy ] && case "$3" in box:*|primary:*) while [ -e '{0}/hold' ]; do sleep 0.05; done ;; esac
 from="$(at "$2")"
 case "$1" in
   copy)
     to="$(at "$3")"; [ -d "$from" ] || exit 3; mkdir -p "$to"
     if [ "$4" = "--include" ]; then
+      shift 3; wanted=" "
+      while [ "$1" = "--include" ]; do wanted="$wanted${{2#/}} "; shift 2; done
       for m in "$from"/*/manifest.json; do
         [ -f "$m" ] || continue
-        name="$(basename "$(dirname "$m")")"; mkdir -p "$to/$name"; cp "$m" "$to/$name/"
+        name="$(basename "$(dirname "$m")")"
+        case "$wanted" in *" */manifest.json "*|*" $name/manifest.json "*) ;; *) continue ;; esac
+        mkdir -p "$to/$name"; cp "$m" "$to/$name/"
       done
     else cp -Rp "$from/." "$to/"; fi ;;
   copyto) to="$(at "$3")"; mkdir -p "$(dirname "$to")"; cp "$from" "$to" ;;
   deletefile) rm "$from" 2>/dev/null || exit 4 ;;
   purge) [ -d "$from" ] || exit 3; rm -r "$from" ;;
+  lsf) [ -d "$from" ] || exit 3; for d in "$from"/*/; do [ -d "$d" ] && echo "$(basename "$d")/"; done ;;
 esac
 )sh",
                           dir.string()),
@@ -285,6 +295,17 @@ TEST_CASE(
   CHECK(again.find("user = you") != std::string::npos);
   CHECK(again.starts_with("[other]\nx = 1\n"));
 
+  // A folder named like the one Mira makes inside it holds that one, never mira-saves twice.
+  for (const auto& [folder, root] :
+       {std::pair{"Games/Mira-Saves", "primary:Games"}, {"mira-saves", "primary:"}}) {
+    CAPTURE(folder);
+    request.folder = folder;
+    const auto named = saves::remote::SaveRemote(config, request);
+    REQUIRE(named);
+    CHECK(saves::remote::RemoteFor(config, *named).root == root);
+  }
+  request.folder = "saves";
+
   saves::remote::RemoteRequest mirror = request;
   mirror.slot = "mirror";
   mirror.name = "Backup";
@@ -364,6 +385,16 @@ TEST_CASE("saves follow the player between computers, deletions too, and never f
   CHECK(b.snapshots == 1);
   CHECK(b.Read("one.sav") == "1");
   CHECK(b.Moved() == "synced");
+  // A revision never changes once up, so one already read isn't fetched again.
+  std::map<fs::path, std::string> manifests;
+  for (const auto& entry : fs::recursive_directory_iterator(shared / "box"))
+    if (entry.path().filename() == "manifest.json") {
+      manifests[entry.path()] = files::ReadFile(entry.path()).value_or("");
+      test::Touch(entry.path(), "unreadable");
+    }
+  REQUIRE_FALSE(manifests.empty());
+  CHECK(b.Moved() == "synced");
+  for (const auto& [path, text] : manifests) test::Touch(path, text);
 
   fs::remove(b.saves / "two.sav");
   b.Write("one.sav", "changed");
@@ -600,4 +631,72 @@ TEST_CASE("a remote connected through the API syncs a game before and after play
   REQUIRE(client.Delete("/v1/saves/remote/primary")->status == 200);
   CHECK(test::GetJson(client, "/v1/saves/remote")["mirror"].is_null());
   CHECK(kept("box").contains("two!"));
+}
+
+TEST_CASE("a game plays again at once while its last session's saves are still uploading") {
+  const fs::path dir = test::TempDir("remote-upload-play");
+  test::LiveServer server(dir);
+  auto client = server.Client();
+  UseFakeRclone(server.MutableConfig(), dir);
+  REQUIRE(test::AwaitJob(
+              client,
+              client.Put("/v1/saves/remote/primary",
+                         nlohmann::json{
+                             {"provider", "webdav"},
+                             {"name", "nas"},
+                             {"values", {{"url", "https://nas.example"}, {"password", "hunter22"}}}}
+                             .dump(),
+                         "application/json"))
+              .value("state", "") == "finished");
+
+  // Each session changes the saves, and the first one's upload is held up once it's over.
+  model::Game game;
+  game.id = "itch-1";
+  game.name = "Game";
+  game.source = "itch";
+  game.source_ref = "1";
+  game.platform = model::Platform::Native;
+  game.status = model::GameStatus::Ready;
+  game.install_path = (dir / "g").string();
+  game.exe_path = "run.sh";
+  game.overrides = {{"saves.extra_paths", {"<base>/saves"}}, {"saves.enabled", false}};
+  test::Touch(dir / "g/saves/s.sav", "one\n");
+  test::Touch(dir / "g/run.sh",
+              std::format("#!/bin/sh\necho played >> '{0}/g/saves/s.sav'\ntouch '{0}/hold'\n",
+                          dir.string()),
+              true);
+  REQUIRE(server.games().Upsert(game));
+  const auto exits = [&] {
+    return std::ranges::count_if(server.events().Since(0), [](const model::Event& event) {
+      return event.type == "game.state" && event.payload.value("state", "") == "exited";
+    });
+  };
+  REQUIRE(client.Post("/v1/games/itch-1/launch")->status < 300);
+  REQUIRE(test::WaitUntil([&] { return exits() == 1; }));
+  REQUIRE(test::WaitUntil([&] {
+    return test::GetJson(client, "/v1/games/itch-1/saves").value("doing", "") == "uploading";
+  }));
+
+  auto again = std::async(std::launch::async,
+                          [&] { return server.Client().Post("/v1/games/itch-1/launch")->status; });
+  const bool started = again.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+  fs::remove(dir / "hold");
+  CHECK(started);
+  CHECK(again.get() < 300);
+  REQUIRE(test::WaitUntil([&] { return exits() == 2; }));
+
+  // Both sessions' saves reach the remote once it lets them through.
+  fs::remove(dir / "hold");
+  server.services().saves.WaitIdle();
+  REQUIRE(test::WaitUntil(
+      [&] { return test::GetJson(client, "/v1/games/itch-1/saves").value("doing", "").empty(); }));
+  CHECK(test::AwaitJob(client, client.Post("/v1/saves/remote/sync")).value("state", "") ==
+        "finished");
+  std::string newest;
+  for (const auto& entry : fs::recursive_directory_iterator(dir / "box"))
+    if (entry.path().filename() == "s.sav") {
+      const std::string text = files::ReadFile(entry.path()).value_or("");
+      if (text.size() > newest.size()) newest = text;
+    }
+  CHECK(newest == "one\nplayed\nplayed\n");
 }

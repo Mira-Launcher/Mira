@@ -81,6 +81,7 @@ inline QString SavesDoingLabel(const std::string& doing) {
   if (doing == "backing_up") return "Backing up saves…";
   if (doing == "restoring") return "Restoring saves…";
   if (doing == "syncing") return "Syncing saves…";
+  if (doing == "uploading") return "Uploading saves…";
   return doing.empty() ? QString() : "Working on saves…";
 }
 

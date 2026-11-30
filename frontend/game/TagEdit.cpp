@@ -15,6 +15,7 @@
 #include "../components/Button.h"
 #include "../components/Chip.h"
 #include "../components/FlowLayout.h"
+#include "../components/MenuPlacement.h"
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
 
@@ -172,7 +173,7 @@ void TagEdit::ShowMenu(const std::string& tag, const QPoint& global) {
   }
   menu.addSeparator();
   menu.addAction(QString("Remove %1").arg(name), this, [this, tag] { Remove(tag); });
-  menu.exec(global);
+  ExecInWindow(menu, global);
 }
 
 void TagEdit::StartAdding() {

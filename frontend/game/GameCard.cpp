@@ -3,6 +3,8 @@
 #include <QDateTime>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLinearGradient>
+#include <QPainter>
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QStyle>
@@ -18,7 +20,7 @@
 #include "../components/Button.h"
 #include "../components/Card.h"
 #include "../components/ChangeBar.h"
-#include "../components/Labels.h"
+#include "../components/IconButton.h"
 #include "../library/GameActions.h"
 #include "../library/GameLibraryModel.h"
 #include "../library/GamePresentation.h"
@@ -86,19 +88,18 @@ void GameCard::Build(const GameSummary* title) {
   layout->setSpacing(0);
   panel_ = new GamePanel(artwork_, this);
   layout->addWidget(panel_);
-  layout->addWidget(MakeDivider(this, Qt::Vertical));
   auto* right = new QWidget(this);
   auto* right_layout = new QVBoxLayout(right);
-  right_layout->setContentsMargins(0, 0, 0, 0);
+  // A strip for Close over the pages, so nothing scrolls under it; their content starts level with
+  // the panel's cover.
+  right_layout->setContentsMargins(0, kPanelTop - kCardInset, 0, 0);
   stack_ = new QStackedWidget(right);
   right_layout->addWidget(stack_);
   layout->addWidget(right, 1);
 
-  // Close at the top right, over the cards' corner, as dark glass in every theme.
-  close_ = new Button(QString(), ButtonKind::Glass, this);
-  close_->setIcon(icons::For(icons::Glyph::Close, QColor(0xe6, 0xe8, 0xec)));
-  close_->setToolTip("Close");
-  connect(close_, &QPushButton::clicked, this, &GameCard::RequestClose);
+  // Close at the top right, as every other card has it.
+  close_ = new IconButton(icons::Glyph::Close, "Close", this);
+  connect(close_, &QToolButton::clicked, this, &GameCard::RequestClose);
 
   title_ = panel_->Title();
   status_ = panel_->Status();
@@ -279,10 +280,41 @@ void GameCard::SetLayout(int panel_width, int column_width, bool cover) {
   if (store_info_ != nullptr) store_info_->SetColumnWidth(column_width);
 }
 
+void GameCard::paintEvent(QPaintEvent* event) {
+  CardBackdrop::paintEvent(event);
+  // The cards' side of the panel in a soft shadow rather than a line, which would cut across the
+  // hero. It fades in below the hero's middle and out at the bottom.
+  constexpr int kShadow = 40;
+  const bool dark = theme::Current().window.lightnessF() < 0.5;
+  if (edge_shadow_.height() != height() || edge_shadow_dark_ != dark) {
+    QImage shadow(kShadow, std::max(1, height()), QImage::Format_ARGB32_Premultiplied);
+    shadow.fill(Qt::transparent);
+    QPainter fill(&shadow);
+    QLinearGradient across(0, 0, kShadow, 0);
+    across.setColorAt(0, QColor(0, 0, 0, dark ? 77 : 31));
+    across.setColorAt(1, Qt::transparent);
+    fill.fillRect(shadow.rect(), across);
+    fill.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+    QLinearGradient down(0, 0, 0, shadow.height());
+    down.setColorAt(0.18, Qt::transparent);
+    down.setColorAt(0.48, Qt::black);
+    down.setColorAt(0.9, Qt::black);
+    down.setColorAt(1, Qt::transparent);
+    fill.fillRect(shadow.rect(), down);
+    fill.end();
+    edge_shadow_ = std::move(shadow);
+    edge_shadow_dark_ = dark;
+  }
+  QPainter painter(this);
+  painter.setClipPath(Outline());
+  painter.drawImage(panel_->geometry().right() + 1, 0, edge_shadow_);
+}
+
 void GameCard::resizeEvent(QResizeEvent* event) {
   CardBackdrop::resizeEvent(event);
   close_->adjustSize();
-  close_->move(width() - close_->width() - 16, 14);
+  // Where SheetCard's close sits in every other card, over the strip kept for it.
+  close_->move(width() - 12 - close_->width(), 18);
   close_->raise();
 }
 

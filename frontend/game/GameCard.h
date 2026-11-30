@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QImage>
 #include <optional>
 #include <string>
 #include <vector>
@@ -15,6 +16,7 @@ class QStackedWidget;
 namespace mira_gui {
 
 class Button;
+class IconButton;
 
 class AchievementsPage;
 class ArtPickerPanel;
@@ -66,6 +68,7 @@ class GameCard : public CardBackdrop {
  private:
   // Both constructors' common part; `title` is null for a game.
   void Build(const GameSummary* title);
+  void paintEvent(QPaintEvent* event) override;
   void resizeEvent(QResizeEvent* event) override;
   // Swaps the form for the art picker, and back.
   void OpenArtPicker();
@@ -124,7 +127,10 @@ class GameCard : public CardBackdrop {
   Button* play_ = nullptr;
   QHBoxLayout* tools_ = nullptr;  // a button for each tool launch option, under Play
   GamePanel* panel_ = nullptr;
-  Button* close_ = nullptr;
+  IconButton* close_ = nullptr;
+  // The soft shadow along the panel's edge, made again when the card's height or theme changes.
+  QImage edge_shadow_;
+  bool edge_shadow_dark_ = true;
   std::vector<std::string> tool_ids_;
   // The form's unsaved changes, or the picker's pick while it's open.
   ChangeBar* bar_ = nullptr;

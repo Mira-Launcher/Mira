@@ -84,6 +84,24 @@ TEST_CASE("ExtractFound only moves a fully extracted archive into place, and nev
   CHECK(library::TakeConfirmed(dir / "Game (2)")->name == "Chosen");
   REQUIRE(extract(archive, true).has_value());
   CHECK_FALSE(fs::exists(archive));
+
+  // An archive holding one folder gives that folder, and the program picked inside it still starts.
+  test::Touch(dir / "src" / "Celeste" / "Celeste.exe", "game");
+  const fs::path wrapped = dir / "Celeste.tar.gz";
+  REQUIRE(
+      std::system(("tar -C " + (dir / "src").string() + " -czf " + wrapped.string() + " Celeste")
+                      .c_str()) == 0);
+  const auto lifted = library::ExtractFound(
+      env.config, {.path = wrapped, .root = dir, .drop = false, .taken_by = {}, .outputs = {}},
+      {.password = {},
+       .choices = {.name = "Celeste", .exe_path = "Celeste/Celeste.exe"},
+       .delete_archive = false},
+      {});
+  REQUIRE(lifted.has_value());
+  CHECK(*lifted == dir / "Celeste");
+  CHECK(fs::exists(dir / "Celeste" / "Celeste.exe"));
+  CHECK_FALSE(fs::exists(dir / "Celeste" / "Celeste"));
+  CHECK(library::TakeConfirmed(dir / "Celeste")->exe_path == "Celeste.exe");
 }
 
 TEST_CASE("An archive's listing gives its files, and what could start it") {

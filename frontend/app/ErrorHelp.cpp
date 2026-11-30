@@ -58,6 +58,11 @@ QString HintFor(const ApiError& error) {
            "\"journalctl --user "
            "-u mirad\" or start \"mirad\" in a terminal to see why.";
   }
+  if (error.code == ApiError::kNoAnswer) {
+    return "It may still be busy, such as with a slow cloud sync. If it keeps happening, "
+           "\"journalctl "
+           "--user -u mirad\" says what it was doing.";
+  }
   return QString::fromStdString(error.hint);
 }
 

@@ -26,6 +26,7 @@
 #include "../components/Format.h"
 #include "../components/IconButton.h"
 #include "../components/Labels.h"
+#include "../components/MenuPlacement.h"
 #include "../components/PageHeader.h"
 #include "../components/ProgressRail.h"
 #include "../components/Scrolling.h"
@@ -371,7 +372,7 @@ void RunnersPage::RebuildInstalled() {
         if (!is_default) menu.addSeparator();
         menu.addAction("Remove…", this, [this, runner] { Remove(runner); });
       }
-      menu.exec(more->mapToGlobal(QPoint(0, more->height())));
+      ExecInWindow(menu, more->mapToGlobal(QPoint(0, more->height())));
     });
     row->AddControl(more);
     installed_->AddRow(row);

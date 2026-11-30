@@ -17,6 +17,8 @@ class ArtworkStore;
 // The game card's content inset from its sides: the header, tabs, chips, settings cards and
 // previews of every page line up on it.
 constexpr int kCardInset = 24;
+// Where the panel's cover and the first settings cards start, under the card's Close.
+constexpr int kPanelTop = 72;
 
 // A card page's header row (Back plus title), on the inset for the back arrow's glyph rather than
 // its button, whose padding is 6, and the page's content under it.

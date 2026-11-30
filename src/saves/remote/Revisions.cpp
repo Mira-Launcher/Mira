@@ -218,27 +218,75 @@ Result<std::vector<std::string>> Sha256(const std::vector<fs::path>& paths) {
 }
 
 Result<std::vector<Revision>> ListRevisions(const config::Config& config, const Remote& remote,
-                                            std::string_view key) {
+                                            std::string_view key, const fs::path& known) {
   if (auto named = CheckNames(key); !named) return std::unexpected(named.error());
+  // On a slow remote (OneDrive) each folder listed costs a second or more: one listing of the
+  // game's folder instead of one per revision as well.
+  std::vector<std::string> ids;
+  std::vector<std::string> includes;
+  if (!known.empty()) {
+    auto listing = RunRclone(config, remote, {"lsf", GameFolder(remote, key), "--dirs-only"});
+    if (!listing) {
+      if (listing.error().code != "remote_not_found") return std::unexpected(listing.error());
+      std::error_code ec;
+      fs::remove_all(known, ec);  // the remote was emptied
+      return std::vector<Revision>{};
+    }
+    for (std::string_view line : strings::Split(*listing, '\n')) {
+      if (line.ends_with('/')) line.remove_suffix(1);
+      if (!SafeName(line)) continue;
+      ids.emplace_back(line);
+      if (!fs::exists(known / std::format("{}.json", line)))
+        includes.push_back(std::format("/{}/{}", line, kManifest));
+    }
+    std::error_code ec;
+    for (const fs::path& file : paths::ListDir(known))
+      if (!std::ranges::contains(ids, file.stem().string())) fs::remove(file, ec);
+  }
+
   const TempFolder temp;
   if (temp.Path().empty()) return Err("remote_failed", "couldn't make a temporary folder");
-  auto copied =
-      RunRclone(config, remote,
-                {"copy", GameFolder(remote, key), temp.Path().string(), "--include",
-                 std::format("/*/{}", kManifest), "--max-depth", "2", "--max-size", "16M"});
-  if (!copied) {
-    if (copied.error().code == "remote_not_found") return std::vector<Revision>{};
-    return std::unexpected(copied.error());
+  if (known.empty() || !includes.empty()) {
+    std::vector<std::string> args = {"copy", GameFolder(remote, key), temp.Path().string()};
+    if (known.empty()) includes = {std::format("/*/{}", kManifest)};
+    for (const std::string& include : includes) {
+      args.emplace_back("--include");
+      args.push_back(include);
+    }
+    for (const char* arg : {"--max-depth", "2", "--max-size", "16M"}) args.emplace_back(arg);
+    if (auto copied = RunRclone(config, remote, args); !copied) {
+      if (copied.error().code == "remote_not_found") return std::vector<Revision>{};
+      return std::unexpected(copied.error());
+    }
   }
   std::vector<Revision> revisions;
+  const auto read = [&](const fs::path& file, const std::string& id) {
+    const auto text = files::ReadFile(file);
+    auto revision = text ? ParseManifest(*text, id) : std::optional<Revision>();
+    if (revision) revisions.push_back(std::move(*revision));
+    return revision.has_value();
+  };
   for (const fs::path& folder : paths::ListDir(temp.Path())) {
-    const auto text = files::ReadFile(folder / kManifest);
-    auto revision =
-        text ? ParseManifest(*text, folder.filename().string()) : std::optional<Revision>();
-    if (revision)
-      revisions.push_back(std::move(*revision));
-    else
-      log::Warn("the remote's revision {} of {} can't be read", folder.filename().string(), key);
+    const std::string id = folder.filename().string();
+    if (!read(folder / kManifest, id)) {
+      log::Warn("the remote's revision {} of {} can't be read", id, key);
+      continue;
+    }
+    if (known.empty()) continue;
+    std::error_code ec;
+    fs::create_directories(known, ec);
+    if (auto kept =
+            WriteFileAtomic(known / std::format("{}.json", id),
+                            files::ReadFile(folder / kManifest).value_or(""), "saves_failed");
+        !kept)
+      log::Warn("couldn't keep revision {} of {}: {}", id, key, kept.error().message);
+  }
+  // An unfinished revision (no manifest yet) is left out until it has one.
+  for (const std::string& id : ids) {
+    const fs::path kept = known / std::format("{}.json", id);
+    std::error_code ec;
+    if (!fs::exists(temp.Path() / id) && !read(kept, id))
+      fs::remove(kept, ec);  // fetched anew next time
   }
   return revisions;
 }

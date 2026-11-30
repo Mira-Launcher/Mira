@@ -49,6 +49,10 @@ Result<std::optional<std::string>> FindPassword(const std::filesystem::path& arc
 // anything on the system.
 void RemoveEscapingLinks(const std::filesystem::path& dir);
 
+// The one folder an extracted archive in `dir` holds, leaving out macOS's __MACOSX; none when it
+// holds anything else. That folder is the game, not the level above it.
+std::optional<std::filesystem::path> OnlyFolderIn(const std::filesystem::path& dir);
+
 std::filesystem::path StemWithoutArchiveExtension(const std::filesystem::path& archive);
 
 // Name prefix of the hidden folders archives are extracted in.
