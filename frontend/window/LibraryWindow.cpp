@@ -1318,7 +1318,10 @@ void LibraryWindow::RefreshGames(std::function<void()> done, std::function<void(
   if (failed) refresh_failed_.push_back(std::move(failed));
   mira_gui::api::ListAllGamesAsync(
       this, [this, request, events_seen](mira_gui::GamesResult result) {
-        if (request != games_request_) return;  // a newer refresh is on its way
+        if (request != games_request_) {  // a newer refresh is on its way, and may retry
+          games_retried_ = false;
+          return;
+        }
         mirad_reachable_ = result.ok;
         // A game.updated landed while this was in flight, and the list may predate it. Asked again
         // once, so a busy scan can't keep the list from ever landing; the callbacks wait for it.

@@ -146,7 +146,18 @@ Result<fs::path> ImportInto(const config::Config& config, const fs::path& droppe
   // AppImage is a game by itself.
   const bool wrap =
       fs::is_regular_file(path, ec) && strings::ToLower(path.extension().string()) != ".appimage";
-  const fs::path entry = wrap ? path.stem() : path.filename();
+  fs::path entry = wrap ? path.stem() : path.filename();
+  // A folder named "New folder" or "Downloads" is named for its program instead.
+  if (fs::is_directory(path, ec) &&
+      strings::IsGenericName(strings::CleanGameName(entry.string()))) {
+    const Detector::Result found = Detector(SettingsFromConfig(config)).Detect(path);
+    if (!found.candidates.empty()) {
+      std::string product =
+          strings::CleanGameName(PeProductName(path / found.candidates.front().rel_path));
+      std::ranges::replace(product, '/', ' ');
+      if (!strings::IsGenericName(product)) entry = product;
+    }
+  }
   const fs::path target = *root / entry;
   if (fs::exists(target, ec))
     return Err("target_exists", std::format("{} already exists", target.string()));
@@ -167,10 +178,16 @@ Result<fs::path> ImportInto(const config::Config& config, const fs::path& droppe
 }
 
 Result<fs::path> ImportUnderFreeName(const config::Config& config, fs::path path, ImportKind kind) {
+  const fs::path original = path;
   const std::string name = path.filename().string();
   for (int copy = 2;; ++copy) {
     auto imported = ImportInto(config, path, kind);
-    if (imported || imported.error().code != "target_exists" || copy > 20) return imported;
+    if (imported || imported.error().code != "target_exists") return imported;
+    if (copy > 20) {  // given up: the drop keeps its own name
+      std::error_code undo;
+      fs::rename(path, original, undo);
+      return imported;
+    }
     const fs::path next = path.parent_path() / std::format("{} ({})", name, copy);
     std::error_code ec;
     fs::rename(path, next, ec);

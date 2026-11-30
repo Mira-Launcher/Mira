@@ -16,6 +16,7 @@
 #include <algorithm>
 
 #include "../app/Notify.h"
+#include "../client/EventHub.h"
 #include "../client/Jobs.h"
 #include "../client/api/Config.h"
 #include "../client/api/Games.h"
@@ -468,6 +469,11 @@ BigScreenWindow::BigScreenWindow(LibraryServices services, QWidget* parent)
   clock_timer_.start();
 
   LoadPrefs();
+  // Settings changed in the desktop window (or anywhere else) show here too.
+  connect(EventHub::Instance(), &EventHub::Received, this,
+          [this](const std::string& type, const std::string&, bool live) {
+            if (live && (type == "config.changed" || type == "stream.gap")) LoadPrefs();
+          });
   services_.owned_titles->RefreshIfStale();
   SelectTab(0);
   if (!input_->available()) Toast("Controllers need SDL3 (the sdl3 package). The keyboard works.");
@@ -480,8 +486,10 @@ BigScreenWindow::~BigScreenWindow() {
 }
 
 void BigScreenWindow::LoadPrefs() {
-  api::GetFrontendPrefsAsync(this, [this](FrontendPrefsResult result) {
-    if (!result.ok) return;
+  const int request = ++prefs_request_;  // an older reply never replaces a newer one
+  api::GetFrontendPrefsAsync(this, [this, request](FrontendPrefsResult result) {
+    if (!result.ok || request < prefs_applied_) return;
+    prefs_applied_ = request;
     prefs_ = result.prefs;
     prefs_loaded_ = true;
     ApplyInputOptions();
@@ -498,31 +506,40 @@ void BigScreenWindow::SetPrefs(const FrontendPrefs& prefs) {
     LoadPrefs();
     return Toast("Settings are still loading");
   }
+  // Only what changed here is saved, so a change made in the desktop window meanwhile stays.
+  const FrontendPrefs before = prefs_;
   prefs_ = prefs;
   FrontendPrefs saved;
-  saved.big_screen_buttons = prefs.big_screen_buttons;
-  saved.big_screen_large_text = prefs.big_screen_large_text;
-  saved.big_screen_at_start = prefs.big_screen_at_start;
-  saved.start_on_login = prefs.start_on_login;
-  saved.big_screen_sounds = prefs.big_screen_sounds;
-  saved.big_screen_rumble = prefs.big_screen_rumble;
-  saved.big_screen_show_apps = prefs.big_screen_show_apps;
-  saved.big_screen_swap_confirm = prefs.big_screen_swap_confirm;
-  saved.big_screen_stick = prefs.big_screen_stick;
-  saved.big_screen_repeat = prefs.big_screen_repeat;
-  saved.big_screen_trailers = prefs.big_screen_trailers;
-  saved.big_screen_fullscreen_games = prefs.big_screen_fullscreen_games;
-  saved.big_screen_trailer_delay_ms = prefs.big_screen_trailer_delay_ms;
-  saved.big_screen_trailer_skip_ms = prefs.big_screen_trailer_skip_ms;
-  saved.big_screen_trailer_hd_only = prefs.big_screen_trailer_hd_only;
-  saved.big_screen_trailer_sound = prefs.big_screen_trailer_sound;
-  saved.big_screen_trailer_volume = prefs.big_screen_trailer_volume;
-  saved.big_screen_idle_suspend = prefs.big_screen_idle_suspend;
-  saved.big_screen_recent_searches = prefs.big_screen_recent_searches;
+  bool changed = false;
+  const auto take = [&](auto FrontendPrefs::* member) {
+    if (prefs.*member == before.*member) return;
+    saved.*member = prefs.*member;
+    changed = true;
+  };
+  take(&FrontendPrefs::big_screen_buttons);
+  take(&FrontendPrefs::big_screen_large_text);
+  take(&FrontendPrefs::big_screen_at_start);
+  take(&FrontendPrefs::start_on_login);
+  take(&FrontendPrefs::big_screen_sounds);
+  take(&FrontendPrefs::big_screen_rumble);
+  take(&FrontendPrefs::big_screen_show_apps);
+  take(&FrontendPrefs::big_screen_swap_confirm);
+  take(&FrontendPrefs::big_screen_stick);
+  take(&FrontendPrefs::big_screen_repeat);
+  take(&FrontendPrefs::big_screen_trailers);
+  take(&FrontendPrefs::big_screen_fullscreen_games);
+  take(&FrontendPrefs::big_screen_trailer_delay_ms);
+  take(&FrontendPrefs::big_screen_trailer_skip_ms);
+  take(&FrontendPrefs::big_screen_trailer_hd_only);
+  take(&FrontendPrefs::big_screen_trailer_sound);
+  take(&FrontendPrefs::big_screen_trailer_volume);
+  take(&FrontendPrefs::big_screen_idle_suspend);
+  take(&FrontendPrefs::big_screen_recent_searches);
   ApplyInputOptions();
-  if (!ApplyStartOnLogin(prefs.start_on_login.value_or(kStartOnLogin)))
+  if (prefs.start_on_login != before.start_on_login &&
+      !ApplyStartOnLogin(prefs.start_on_login.value_or(kStartOnLogin)))
     Toast("Couldn't change start on login");
-  api::SaveFrontendPrefsAsync(this, saved, [](PatchConfigResult) {});
+  if (changed) api::SaveFrontendPrefsAsync(this, saved, [](PatchConfigResult) {});
   RefreshPages();
   update();
   stack_->currentWidget()->update();
@@ -642,6 +659,13 @@ void BigScreenWindow::Confirm(const QString& title, const QString& body,
 
 void BigScreenWindow::Play(const Item& item, const std::string& option) {
   if (!item.game) return;
+  // One game at a time: big screen follows only one, and comes back when it ends.
+  if (!playing_.isEmpty() && playing_ != item.key) {
+    const GameSummary* running = services_.library->Find(playing_.toStdString());
+    if (running != nullptr && running->running)
+      return Toast(QString("%1 is still running. Quit it first.")
+                       .arg(QString::fromStdString(running->name)));
+  }
   launching_ = item;
   const int serial = ++launch_serial_;
   cancelled_.clear();
@@ -684,12 +708,14 @@ void BigScreenWindow::FollowLaunch() {
       window_poll_.start();
     } else if (!running && playing_ == launching_.key) {
       playing_.clear();  // quit before its window showed
+      if (update_ == nullptr) keyboard_->hide();
       EndLaunch();
     }
   } else if (!playing_.isEmpty()) {
     const GameSummary* game = services_.library->Find(playing_.toStdString());
     if (game == nullptr || !game->running) {
       playing_.clear();
+      if (update_ == nullptr) keyboard_->hide();  // it typed into that game, not a password
       hero_->Hold(false);
       RaiseFromGame();
     }
@@ -1458,7 +1484,7 @@ void BigScreenWindow::keyPressEvent(QKeyEvent* event) {
   }
   // Letters go to a page that takes typing (Search) before they count as buttons.
   if (auto* page = qobject_cast<Page*>(stack_->currentWidget());
-      page != nullptr && plain && !dialog_ && !menu_) {
+      page != nullptr && plain && !dialog_ && !menu_ && launching_.key.isEmpty()) {
     const QString text = event->text();
     const bool typed = event->key() == Qt::Key_Backspace      ? page->Typed({})
                        : !text.isEmpty() && text[0].isPrint() ? page->Typed(text)

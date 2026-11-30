@@ -291,6 +291,14 @@ TEST_CASE("Removing a game keeps what the user picked, and the plan says what ea
   own.install_path = (home / "Stuff" / "Own").string();
   Touch(fs::path(own.install_path) / "own.exe");
   add(own);
+  // A user folder named in user-dirs.dirs is never deleted whole.
+  Touch(home / ".config" / "user-dirs.dirs", "XDG_DOWNLOAD_DIR=\"$HOME/Dl\"\n");
+  model::Game downloads;
+  downloads.id = "downloads";
+  downloads.name = "Downloads";
+  downloads.install_path = (home / "Dl").string();
+  Touch(home / "Dl" / "dl.exe");
+  add(downloads);
   // A ROM in its emulator's folder goes with it, or a scan adds it back.
   const fs::path roms = emulators::RomDir(server.config(), *emulators::Find("mgba"));
   Touch(roms / "Puzzle.gba");
@@ -308,8 +316,8 @@ TEST_CASE("Removing a game keeps what the user picked, and the plan says what ea
   sharer.name = "Sharer";
   sharer.install_path = (library_root / "Sharer").string();
 
-  const json ids = {"steam-400", "epic-aaa", "animal-well", "dispatch",    "cuphead",
-                    "olympus",   "outside",  "own",         "mgba-puzzle", "nope"};
+  const json ids = {"steam-400", "epic-aaa", "animal-well", "dispatch",  "cuphead", "olympus",
+                    "outside",   "own",      "mgba-puzzle", "downloads", "nope"};
   const auto plans = [&] {
     auto res = client.Post("/v1/games/removal", json{{"ids", ids}}.dump(), "application/json");
     REQUIRE(res != nullptr);
@@ -319,7 +327,8 @@ TEST_CASE("Removing a game keeps what the user picked, and the plan says what ea
     return by_id;
   };
   std::map<std::string, json> plan = plans();
-  CHECK(plan.size() == 9);
+  CHECK(plan.size() == 11);
+  CHECK(plan["nope"]["error"]["code"] == "game_not_found");
   CHECK(plan["steam-400"]["kind"] == "steam");
   CHECK(plan["steam-400"]["prefix"] == "");
   CHECK(plan["epic-aaa"]["kind"] == "store");
@@ -335,6 +344,7 @@ TEST_CASE("Removing a game keeps what the user picked, and the plan says what ea
   CHECK(plan["olympus"]["kind"] == "external");
   CHECK(plan["outside"]["kind"] == "external");  // not under home or a mounted drive
   CHECK(plan["own"]["kind"] == "outside");
+  CHECK(plan["downloads"]["kind"] == "external");
   CHECK(plan["mgba-puzzle"]["kind"] == "folder");
   CHECK(plan["mgba-puzzle"]["files"] == (roms / "Puzzle.gba").string());
   CHECK(plan["animal-well"]["prefix_shared_with"] == "");

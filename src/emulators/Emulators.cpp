@@ -639,11 +639,13 @@ bool IsGenericName(const fs::path& file) {
   return stem == "eboot" || stem == "boot";
 }
 
-// The games in `root`: folder games, or files it takes that no .cue/.gdi/.m3u beside them names.
-void FindGames(const Emulator& emulator, const fs::path& root, int depth,
-               std::vector<Found>& found) {
-  std::set<fs::path> named;
+// The games in `root`: folder games, or files it takes that no .cue/.gdi/.m3u beside them, or in
+// a folder above (`taken`), names.
+void FindGames(const Emulator& emulator, const fs::path& root, int depth, std::vector<Found>& found,
+               const std::set<fs::path>& taken = {}) {
+  std::set<fs::path> named = taken;
   std::vector<fs::path> files;
+  std::vector<fs::path> folders;
   for (const fs::path& entry : paths::ListDir(root)) {
     if (entry.filename().string().starts_with('.')) continue;
     std::error_code ec;
@@ -654,13 +656,14 @@ void FindGames(const Emulator& emulator, const fs::path& root, int depth,
       } else if (IsFolderGame(emulator, entry))
         found.push_back({entry, emulator.folder_game});
       else if (depth < 2)
-        FindGames(emulator, entry, depth + 1, found);
+        folders.push_back(entry);  // once this folder's playlists are read
       continue;
     }
     if (!Accepts(emulator, entry)) continue;
     files.push_back(entry);
     for (const fs::path& file : Named(entry)) named.insert(file.lexically_normal());
   }
+  for (const fs::path& folder : folders) FindGames(emulator, folder, depth + 1, found, named);
   // A homebrew's folder is one game, its EBOOT.PBP: the modules beside it (.prx) aren't games.
   if (depth > 0) {
     const auto boot =
@@ -756,6 +759,37 @@ Result<runner::ReleaseAsset> NewestListed(const config::Config& config, const Em
   asset.asset_name = newest;
   asset.download_url = emulator.listing_url + newest;
   return asset;
+}
+
+// Other emulators' games, so one sharing a folder leaves them theirs: their files, and the
+// folders of those that are a folder of their own.
+struct Others {
+  std::set<fs::path> files;
+  std::set<fs::path> folders;
+  bool Has(const fs::path& dir, const std::string& file, bool own_folder) const {
+    return files.contains((dir / file).lexically_normal()) ||
+           (own_folder && folders.contains(dir.lexically_normal()));
+  }
+};
+
+Others OthersGames(const config::Config& config, const store::GameStore& games,
+                   const Emulator& emulator) {
+  Others others;
+  std::map<std::string, std::vector<fs::path>> roots;  // by emulator
+  for (const model::Game& game : *games.Snapshot()) {
+    const Emulator* other = game.source == emulator.id ? nullptr : Find(game.source);
+    if (other == nullptr) continue;
+    const fs::path folder = fs::path(game.install_path).lexically_normal();
+    others.files.insert((folder / game.exe_path).lexically_normal());
+    // A loose file's folder is the games folder it's in, which holds others too.
+    auto [at, added] = roots.try_emplace(other->id);
+    if (added) {
+      for (const fs::path& root : GameRoots(config, *other))
+        at->second.push_back(root.lexically_normal());
+    }
+    if (!std::ranges::contains(at->second, folder)) others.folders.insert(folder);
+  }
+  return others;
 }
 
 }  // namespace
@@ -1061,6 +1095,26 @@ Result<library::ImportSummary> AddFiles(config::Config& config, store::GameStore
       return Err("already_there",
                  std::format("two files are named {}", it->second.filename().string()));
   }
+  // A track another cue beside it also names (one not added now) is copied, not moved, so that cue
+  // keeps working.
+  std::vector<std::pair<fs::path, fs::path>> copies;
+  if (move) {
+    std::set<fs::path> shared;
+    std::set<fs::path> folders;
+    for (const fs::path& file : files) folders.insert(file.parent_path());
+    for (const fs::path& folder : folders) {
+      for (const fs::path& other : paths::ListDir(folder)) {
+        if (std::ranges::contains(files, other)) continue;
+        for (const fs::path& named : Named(other)) shared.insert(named.lexically_normal());
+      }
+    }
+    std::erase_if(transfers, [&](const auto& transfer) {
+      if (!shared.contains(transfer.first.lexically_normal())) return false;
+      copies.push_back(transfer);
+      return true;
+    });
+  }
+  if (auto done = TransferAll(copies, false); !done) return std::unexpected(done.error());
   if (auto done = TransferAll(transfers, move); !done) return std::unexpected(done.error());
   if (!refused.empty() && refused.size() == files.size()) {
     std::string names;
@@ -1196,10 +1250,12 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
   library::ImportSummary summary;
   std::set<fs::path> found_keys;
   for (const Found& item : found) found_keys.insert(key(item.dir, item.exe));
+  const Others others = OthersGames(config, games, emulator);
   for (const Found& item : found) {
     std::optional<model::Game> existing;
     if (const auto known = by_file.find(key(item.dir, item.exe)); known != by_file.end())
       existing = known->second;
+    if (!existing && others.Has(item.dir, item.exe, item.dir != item.root)) continue;
     model::Game game = existing.value_or(model::Game{});
     if (!existing) {
       const std::string base = std::format("{}-{}", emulator.id, Slug(emulator, item.root, item));
@@ -1378,13 +1434,16 @@ Result<library::ImportSummary> AdoptExisting(config::Config& config, store::Game
   }
 
   if (move) {
+    const Others others = OthersGames(config, games, emulator);
     std::vector<fs::path> paths;
     for (const ExistingGames::Dir& dir : existing.dirs) {
       std::vector<Found> found;
       FindGames(emulator, dir.path, 0, found);
-      for (const Found& item : found)
+      for (const Found& item : found) {
+        if (others.Has(item.dir, item.exe, item.dir != dir.path)) continue;
         paths.push_back(ByFolder(emulator) && item.dir != dir.path ? item.dir
                                                                    : item.dir / item.exe);
+      }
     }
     if (!paths.empty()) return AddFiles(config, games, events, emulator, paths, true);
   } else if (!existing.dirs.empty()) {

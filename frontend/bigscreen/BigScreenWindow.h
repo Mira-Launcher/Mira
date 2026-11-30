@@ -194,6 +194,8 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
   LibraryServices services_;
   FrontendPrefs prefs_;
   bool prefs_loaded_ = false;
+  int prefs_request_ = 0;
+  int prefs_applied_ = 0;
   GamepadInput* input_ = nullptr;
   HeroBackground* hero_ = nullptr;
   QStackedWidget* stack_ = nullptr;

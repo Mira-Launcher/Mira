@@ -159,14 +159,15 @@ void Watcher::WatchRoots() {
   // An archive another app has is still followed.
   std::erase_if(pending_, [](const auto& pending) { return !pending.second.is_archive; });
   if (roots_watched_ == 0) RemoveUnfinishedExtractions(config_);
-  RearmTimer();
   CreateMissingRoots(config_);
 
+  missing_roots_.clear();
   for (const fs::path& root : config::LibraryRoots(config_)) {
     std::error_code ec;
     if (!fs::is_directory(root, ec)) {
       log::Warn("Watcher: library root {} does not exist yet, so it is not watched until it does",
                 root.string());
+      missing_roots_.insert(root);
       continue;
     }
     WatchFolder(root, root);
@@ -209,6 +210,7 @@ void Watcher::WatchRoots() {
       watches_[wd] = {.root = steamapps, .dir = steamapps, .steam = true};
     }
   }
+  RearmTimer();
   ++roots_watched_;  // events queue in inotify from here, read once the loop runs
 }
 
@@ -244,7 +246,7 @@ void Watcher::Unwatch(const fs::path& dir) {
 
 void Watcher::RearmTimer() {
   itimerspec spec{};
-  if (pending_.empty() && steam_changed_ms_ == 0) {
+  if (pending_.empty() && steam_changed_ms_ == 0 && missing_roots_.empty()) {
     timerfd_settime(timer_fd_, 0, &spec, nullptr);  // all-zero disarms it
     return;
   }
@@ -335,7 +337,14 @@ void Watcher::Run() {
       } else if (fired[i].data.fd == reload_fd_) {
         uint64_t signals = 0;
         [[maybe_unused]] auto _ = ::read(reload_fd_, &signals, sizeof(signals));
+        // Copies still under way in a root that stays keep their wait through the re-watch.
+        auto copies = pending_;
         WatchRoots();
+        std::erase_if(copies, [this](const auto& pending) {
+          return !std::ranges::contains(watches_, pending.second.root,
+                                        [](const auto& watch) { return watch.second.root; });
+        });
+        pending_.merge(copies);
       } else if (fired[i].data.fd == inotify_fd_) {
         HandleInotify();
       } else if (fired[i].data.fd == timer_fd_) {
@@ -390,6 +399,10 @@ void Watcher::HandleInotify() {
       const auto watched = watches_.find(event->wd);
       if (watched == watches_.end()) continue;
       if (event->mask & IN_IGNORED) {  // the folder itself went away
+        // A library root that did is looked for again until it is back.
+        const Watched& gone = watched->second;
+        if (gone.dir == gone.root && gone.emulator.empty() && !gone.mira_folder && !gone.steam)
+          missing_roots_.insert(gone.root);
         watches_.erase(watched);
         continue;
       }
@@ -449,8 +462,13 @@ void Watcher::HandleInotify() {
         pending_.erase(path.string());  // no point finishing a debounce for a path that's gone
         // A watch follows its folder, not the path: one moved away is dropped, and watched again
         // by its new path if it moved to another sorting folder's place (IN_MOVED_TO above).
-        if (event->mask & IN_MOVED_FROM) Unwatch(path);
-        deleted_from.insert(root);
+        if (event->mask & IN_DELETE) {
+          deleted_from.insert(root);
+        } else {
+          Unwatch(path);
+          // Maybe renamed: scanned with its new name once both settle, so it's followed.
+          ScheduleCheck(root, path, /*is_archive=*/false);
+        }
       }
     }
   }
@@ -515,6 +533,26 @@ void Watcher::HandleDebounceTick() {
   const std::int64_t now = NowMs();
   const auto debounce_ms = std::llround(config_.GetDouble("scan.delay_s") * 1000);
   std::vector<std::string> settled;
+  if (!missing_roots_.empty()) {
+    std::set<fs::path> back;
+    for (const fs::path& root : missing_roots_) {
+      std::error_code ec;
+      if (fs::is_directory(root, ec)) back.insert(root);
+    }
+    if (!back.empty()) {
+      // Copies still under way stay pending through the re-watch.
+      auto copies = pending_;
+      WatchRoots();
+      pending_.merge(copies);
+      library::Scanner scanner(config_, games_, events_);
+      PrepareScanner(scanner);
+      for (const fs::path& root : back) {
+        const ScanSummary summary = scanner.ScanRoot(root);
+        for (const model::Game& game : summary.added_games)
+          metadata_fetches_->EnqueueNew(config_, events_, game);
+      }
+    }
+  }
   if (steam_changed_ms_ != 0 &&
       now - steam_changed_ms_ >= core::Waited(std::chrono::milliseconds(kSteamSettleMs)).count()) {
     steam_changed_ms_ = 0;

@@ -555,12 +555,14 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                    {"tools", tools},
                    {"games", games},
                    {"program_dir", plan->program_dir},
+                   {"in_program_dir", plan->in_program_dir},
                    {"packages", plan->packages},
                    {"uninstall", plan->uninstall},
                    {"data", plan->data},
                    {"kept", plan->kept},
                    {"roms", plan->roms},
                    {"move_to", plan->move_to},
+                   {"rom_folder", plan->rom_folder},
                    {"purged", purged},
                    {"signs_out", plan->signs_out}});
   });
@@ -595,6 +597,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     if (body.is_object()) {
       roms.delete_files = body.value("delete_roms", false);
       roms.move_to = body.value("move_roms_to", std::string());
+      roms.delete_rom_folder = body.value("delete_rom_folder", false);
     }
     s.StartJob(req, res, "remove_source", source, "Removing " + source,
                [&s, source, delete_data, roms, held](JobRegistry::Progress&) -> Result<json> {

@@ -425,3 +425,42 @@ TEST_CASE("A game installed right in C: is found and named by its installer, GOG
   CHECK(moved->dir == fs::weakly_canonical(outside));
   CHECK(library::InstalledName(prefix, *moved) == "Celeste");
 }
+
+TEST_CASE("An installer folder is deleted only when it holds nothing but installer files") {
+  test::TestEnv env("installer-folder-state");
+  const fs::path lib = env.dir / "lib";
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({lib.string()})).has_value());
+  test::Touch(lib / "Setup Game" / "setup.exe");
+  test::Touch(lib / "Setup Game" / "setup-1.bin");
+  test::Touch(lib / "Shared" / "setup.exe");
+  test::Touch(lib / "Shared" / "my-notes.docx");
+  model::Game game;
+  game.id = "game";
+  game.install_path = (env.dir / "prefix" / "drive_c" / "Game").string();
+  game.installer_dir = (lib / "Shared").string();
+  const auto shared = library::DeleteInstallerFolder(env.config, game, {game});
+  REQUIRE_FALSE(shared.has_value());
+  CHECK(shared.error().code == "installer_dir_in_use");
+  CHECK(fs::exists(lib / "Shared" / "my-notes.docx"));
+  game.installer_dir = (lib / "Setup Game").string();
+  CHECK(library::DeleteInstallerFolder(env.config, game, {game}).has_value());
+  CHECK_FALSE(fs::exists(lib / "Setup Game"));
+}
+
+TEST_CASE("An installer that ran but left no program to find isn't run again by the next scan") {
+  test::TestEnv env("auto-install-again");
+  REQUIRE(env.config.Set("auto_setup", true));
+  const fs::path folder = env.dir / "Downloads" / "Game";
+  test::Touch(folder / "setup.msi");
+  library::RequestAutoInstall(folder);
+  model::Game game;
+  game.install_path = folder.string();
+  game.exe_path = "setup.msi";
+  game.status = model::GameStatus::NotSetUp;
+  game.setup = model::SetupStep::Install;
+  CHECK(library::AutoInstalls(env.config, game));
+  game.last_error =
+      "The installer finished, but Mira couldn't find the game. Choose its program (it's in drive "
+      "C of its prefix).";
+  CHECK_FALSE(library::AutoInstalls(env.config, game));
+}

@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <filesystem>
 #include <format>
@@ -312,8 +313,10 @@ Result<Command> PrepareCommand(Services& s, model::Game& game,
   // or its launcher wouldn't start until they closed.
   if (program && !program->as_game && !program->native)
     command->env.try_emplace("PROTON_VERB", "run");
-  // A Windows path starts in its own folder inside the prefix.
-  if (program && windows_path && !game.data_dir.empty()) {
+  // A C: path starts in its own folder inside the prefix; other drives map elsewhere.
+  if (program && windows_path &&
+      std::tolower(static_cast<unsigned char>(program->exe_path[0])) == 'c' &&
+      !game.data_dir.empty()) {
     std::string dir = program->exe_path.substr(2);
     std::ranges::replace(dir, '\\', '/');
     command->cwd = (library::PrefixRoot(game.data_dir) / "drive_c" /

@@ -205,8 +205,18 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
   for (const Found& item : found) {
     const std::string slug =
         strings::Slugify(launcher.id == "ea" ? item.dir.filename().string() : item.ref);
-    const std::string id = std::format("{}-{}", launcher.id, slug);
-    const auto existing = games.Find(id);
+    std::string id = std::format("{}-{}", launcher.id, slug);
+    // Its id, or one given beside a game of another source that had it (<id>-2).
+    std::optional<model::Game> existing = games.Find(id);
+    if (existing && existing->source != launcher.id) {
+      existing.reset();
+      for (const model::Game& known : *games.Snapshot()) {
+        if (known.source == launcher.id && known.source_ref == item.ref &&
+            known.id.starts_with(id + "-"))
+          existing = known;
+      }
+      id = existing ? existing->id : games.NextId(id);
+    }
 
     model::Game game = existing.value_or(model::Game{});
     game.id = id;

@@ -8,6 +8,7 @@
 #include "config/Resolver.h"
 #include "core/Paths.h"
 #include "core/Strings.h"
+#include "runner/Exec.h"
 #include "steam/SteamDetector.h"
 
 namespace mira::library {
@@ -65,6 +66,9 @@ std::string OwnScript(std::string_view script, const std::filesystem::path& base
   if (text.empty() || text.find('\n') != std::string::npos) return std::string(script);
   std::error_code ec;
   std::filesystem::path file = paths::Expand(text);
+  // A bare name on PATH stays a command, as the shell would read it.
+  const bool command = !file.has_parent_path() && runner::FindOnPath(text).has_value();
+  if (command) return std::string(script);
   if (file.is_relative() && !base.empty()) file = base / file;
   if (!std::filesystem::is_regular_file(file, ec)) return std::string(script);
   const std::string quoted = strings::ShellQuote(file.string());

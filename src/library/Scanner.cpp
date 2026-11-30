@@ -454,6 +454,7 @@ ScanSummary Scanner::ScanRoot(const fs::path& root) {
   // or the missing pass below would mark or remove every game in it. So no skip_permission_denied,
   // which turns an unreadable root into an empty one.
   std::error_code list_ec;
+  bool root_empty = false;
   while (!to_list.empty()) {
     const fs::path folder = to_list.back();
     to_list.pop_back();
@@ -473,6 +474,7 @@ ScanSummary Scanner::ScanRoot(const fs::path& root) {
       continue;
     }
     listed.insert(folder);
+    if (folder == root) root_empty = entries.empty();
     for (const fs::directory_entry& entry : entries) {
       if (entry.is_symlink(ec) && entry.is_directory(ec) && follow_link(entry.path(), folder))
         continue;
@@ -593,7 +595,8 @@ ScanSummary Scanner::ScanRoot(const fs::path& root) {
   // share. `library.remove_missing` trades that safety net for an
   // always-current list. It still never touches the game's files themselves,
   // same as DELETE /v1/games/{id}.
-  const bool remove_missing = config_.GetBool("library.remove_missing");
+  // An empty root may be a drive that isn't mounted, so its games are marked, never removed.
+  const bool remove_missing = config_.GetBool("library.remove_missing") && !root_empty;
   if (list_ec)
     log::Warn("could not list library root {}: {}; not checking for missing games", root.string(),
               list_ec.message());

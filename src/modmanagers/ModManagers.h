@@ -25,6 +25,7 @@ struct ModManager {
   std::string binary;      // its program, inside its folder
   std::vector<std::string> tricks =
       {};  // winetricks verbs a game's prefix gets before it first runs there
+  std::vector<std::string> own_data = {};  // a portable instance's, beside its program
 };
 
 const std::vector<ModManager>& All();

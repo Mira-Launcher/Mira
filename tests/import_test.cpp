@@ -3,8 +3,11 @@
 #include <doctest.h>
 
 #include <filesystem>
+#include <format>
 #include <json.hpp>
 
+#include "core/Strings.h"
+#include "library/PeVersion.h"
 #include "support/TestEnv.h"
 
 using namespace mira;
@@ -40,4 +43,26 @@ TEST_CASE("import moves a dropped path into the right library root") {
   const auto inside = library::ImportInto(env.config, *as_game, library::ImportKind::kGame);
   REQUIRE_FALSE(inside.has_value());
   CHECK(inside.error().code == "already_in_library");
+
+  // A folder with a generic name is named for its program's product name, when it has one.
+  const fs::path wine_exe = "/usr/lib/wine/x86_64-windows/conhost.exe";
+  const std::string product = strings::CleanGameName(library::PeProductName(wine_exe));
+  if (fs::exists(wine_exe) && !strings::IsGenericName(product)) {
+    const fs::path generic = env.dir / "dropped2" / "New folder";
+    fs::create_directories(generic);
+    fs::copy_file(wine_exe, generic / "conhost.exe");
+    const auto named = library::ImportInto(env.config, generic, library::ImportKind::kGame);
+    REQUIRE(named.has_value());
+    CHECK(named->filename() == product);
+  }
+
+  // Out of free names, the drop is left under the name it came with.
+  const fs::path crowded = env.dir / "crowded" / "Taken";
+  fs::create_directories(crowded);
+  fs::create_directories(games / "Taken");
+  for (int copy = 2; copy <= 21; ++copy)
+    fs::create_directories(games / std::format("Taken ({})", copy));
+  const auto none = library::ImportUnderFreeName(env.config, crowded, library::ImportKind::kGame);
+  REQUIRE_FALSE(none.has_value());
+  CHECK(fs::exists(crowded));
 }

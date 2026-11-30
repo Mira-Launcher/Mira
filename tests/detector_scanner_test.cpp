@@ -173,6 +173,17 @@ TEST_CASE(
   library::Scanner scanner(env.config, env.games, env.events);
   REQUIRE(scanner.ScanAll().added == 1);
 
+  // A root that reads as empty (a drive not mounted) marks its games missing, not removed.
+  {
+    const fs::path hidden = lib.parent_path() / "scan-unreadable-aside";
+    fs::rename(lib / "Celeste", hidden);
+    scanner.ScanAll();
+    REQUIRE(env.games.Find("celeste").has_value());
+    CHECK(env.games.Find("celeste")->status == model::GameStatus::Missing);
+    fs::rename(hidden, lib / "Celeste");
+    scanner.ScanAll();
+  }
+
   fs::permissions(lib, fs::perms::owner_all, fs::perm_options::remove);
   // Root reads it regardless, as in an `unshare -r` run.
   const bool locked = ::access(lib.c_str(), R_OK) != 0;

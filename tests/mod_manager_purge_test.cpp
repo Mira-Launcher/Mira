@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <format>
 #include <json.hpp>
 
 #include "core/Files.h"
 #include "core/Paths.h"
+#include "modmanagers/ModManagers.h"
 #include "runner/Exec.h"
 #include "support/LiveServer.h"
 #include "support/TestEnv.h"
@@ -510,4 +512,43 @@ TEST_CASE("Mod Organizer 2 is added to a game's own instance and removed from it
     CHECK_FALSE(fs::exists(own / "ModOrganizer.ini"));
     CHECK(fs::exists(own / "ModOrganizer.exe"));
   }
+}
+
+TEST_CASE("Updating Mod Organizer 2 keeps a portable instance's data beside it") {
+  test::TestEnv env("mo2-update");
+  if (!test::Has(runner::FindOnPath("7z").has_value(), "7z")) return;
+  const test::EnvVar config_home("XDG_CONFIG_HOME", (env.dir / "xdg").c_str());
+  const fs::path own = env.dir / "xdg/mira/tools/mo2";
+  test::Touch(own / "ModOrganizer.exe", "old");
+  test::Touch(own / "ModOrganizer.ini", "[General]\n");
+  test::Touch(own / "mods/Some Mod/plugin.esp", "mine");
+  // Left beside it by an update before that couldn't move it.
+  test::Touch(env.dir / "xdg/mira/tools/mo2.old/profiles/Default/modlist.txt", "+Some Mod");
+
+  const fs::path release = env.dir / "release";
+  test::Touch(release / "ModOrganizer.exe", "new");
+  const fs::path archive = env.dir / "Mod.Organizer-2.6.0.7z";
+  Command pack;
+  pack.argv = {"7z", "a", "-bso0", archive.string(), (release / "ModOrganizer.exe").string()};
+  REQUIRE(runner::RunAndWait(pack)->exit_code == 0);
+  test::Touch(env.dir / "bin/curl",
+              std::format(R"sh(#!/bin/sh
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out=$2; shift ;; esac
+  url=$1; shift
+done
+case "$url" in
+  *api.github.com*) echo '{{"tag_name": "v2.6.0", "assets": [{{"name": "Mod.Organizer-2.6.0.7z", "browser_download_url": "https://example.invalid/mo2.7z"}}]}}' ;;
+  *) cp {} "$out" ;;
+esac
+)sh",
+                          archive.string()),
+              /*executable=*/true);
+  const test::PathPrepend path(env.dir / "bin");
+
+  REQUIRE(modmanagers::Install(*modmanagers::Find("mo2")).has_value());
+  CHECK(Read(own / "ModOrganizer.exe") == "new");
+  CHECK(Read(own / "mods/Some Mod/plugin.esp") == "mine");
+  CHECK(fs::exists(own / "ModOrganizer.ini"));
+  CHECK(Read(own / "profiles/Default/modlist.txt") == "+Some Mod");
 }

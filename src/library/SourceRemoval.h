@@ -27,7 +27,8 @@ struct RemovalPlan {
   std::vector<RemovalGame> games;
   std::string
       program_dir;  // a launcher's program folder or Mira's download of an emulator, deleted
-  std::vector<std::string> packages;  // a package emulator's installed packages
+  std::vector<std::string> in_program_dir;  // names of the games installed inside a launcher's
+  std::vector<std::string> packages;        // a package emulator's installed packages
   std::vector<std::string>
       uninstall;  // the command removing them; empty where Mira can't (an unknown distro)
   std::vector<std::string>
@@ -37,6 +38,8 @@ struct RemovalPlan {
   // one of `move_to` (installed emulators that take every one of them).
   int roms = 0;
   std::vector<std::string> move_to;
+  // Its folder in Mira's ROMs folder, which `delete_rom_folder` below deletes whole.
+  std::string rom_folder;
   // The games a mod manager was added to: what it deployed is undone and its data deleted there.
   std::vector<RemovalGame> purged;
   bool signs_out = false;
@@ -59,6 +62,8 @@ struct RemovalResult {
 struct RomChoice {
   bool delete_files = false;
   std::string move_to;  // an emulator id: its games move there and stay in the library
+  bool delete_rom_folder =
+      false;  // its whole folder in Mira's ROMs folder, with delete_files when it holds games
 };
 
 // `delete_data` also deletes the plan's `data`.

@@ -43,6 +43,10 @@ TEST_CASE("emulators: a folder imports its games, hides what a cue names, and th
   test::Touch(ps1 / "Crash" / "Crash Bandicoot (USA).bin");
   test::Touch(ps1 / "Spyro (USA).chd");
   test::Touch(ps1 / "notes.txt");
+  // A playlist beside the folder of its discs is one game.
+  test::Touch(ps1 / "Legend.m3u", "Legend/Legend (Disc 1).chd\nLegend/Legend (Disc 2).chd\n");
+  test::Touch(ps1 / "Legend" / "Legend (Disc 1).chd");
+  test::Touch(ps1 / "Legend" / "Legend (Disc 2).chd");
   test::Touch(ps1 / "Homebrew" / "EBOOT.PBP");
   test::Touch(ps1 / "Homebrew" / "module.pbp");
   test::Touch(emulators::RomDir(env.config, rpcs3) / "BLUS30001" / "PS3_GAME" / "USRDIR" /
@@ -50,7 +54,7 @@ TEST_CASE("emulators: a folder imports its games, hides what a cue names, and th
 
   const auto summary = emulators::Import(env.config, env.games, env.events, duckstation);
   REQUIRE(summary);
-  CHECK(summary->added == 3);
+  CHECK(summary->added == 4);
   const auto crash = env.games.Find("duckstation-crash-crash-bandicoot-usa");
   REQUIRE(crash);
   CHECK(crash->name == "Crash Bandicoot");
@@ -80,7 +84,7 @@ TEST_CASE("emulators: a folder imports its games, hides what a cue names, and th
   REQUIRE(env.games.Update("dosbox-doom", [](model::Game& g) { g.exe_path = "SETUP.EXE"; }));
   REQUIRE(emulators::Import(env.config, env.games, env.events, dosbox));
   CHECK(env.games.Find("dosbox-doom")->exe_path == "SETUP.EXE");
-  CHECK(env.games.All().size() == 6);
+  CHECK(env.games.All().size() == 7);
 
   fs::remove(ps1 / "Spyro (USA).chd");
   REQUIRE(emulators::Import(env.config, env.games, env.events, duckstation));
@@ -112,6 +116,16 @@ TEST_CASE("emulators: added files are copied or moved in, run, and move to anoth
                               {downloads / "Earthbound (USA).smc"}, true));
   CHECK(fs::exists(downloads / "Super Metroid (USA).sfc"));
   CHECK_FALSE(fs::exists(downloads / "Earthbound (USA).smc"));
+  // Moving one of two cues that share a track leaves the other cue its track.
+  const emulators::Emulator& duckstation = *emulators::Find("duckstation");
+  test::Touch(downloads / "Dino.bin");
+  test::Touch(downloads / "Dino (USA).cue", "FILE \"Dino.bin\" BINARY\n");
+  test::Touch(downloads / "Dino (Europe).cue", "FILE \"Dino.bin\" BINARY\n");
+  REQUIRE(emulators::AddFiles(env.config, env.games, env.events, duckstation,
+                              {downloads / "Dino (USA).cue"}, true));
+  CHECK(fs::exists(downloads / "Dino.bin"));
+  CHECK(fs::exists(emulators::RomDir(env.config, duckstation) / "Dino.bin"));
+  CHECK_FALSE(fs::exists(downloads / "Dino (USA).cue"));
 
   auto game = env.games.Find("snes9x-super-metroid-usa");
   REQUIRE(game);
@@ -129,10 +143,13 @@ TEST_CASE("emulators: added files are copied or moved in, run, and move to anoth
   REQUIRE(moved);
   CHECK(moved->source == "mesen");
   CHECK(fs::exists(emulators::RomDir(env.config, mesen) / "Super Metroid (USA).sfc"));
-  // Mesen's import finds it as the same game.
+  // Mesen's import finds it as the same game, and leaves Snes9x's games in a folder they share.
+  REQUIRE(env.config.Set("emulators.mesen.game_dirs",
+                         nlohmann::json::array({emulators::RomDir(env.config, snes9x).string()})));
   const auto summary = emulators::Import(env.config, env.games, env.events, mesen);
   REQUIRE(summary);
   CHECK(summary->added == 0);
+  CHECK(env.games.Find("snes9x-earthbound-usa")->source == "snes9x");
 }
 
 TEST_CASE("emulators: a download source reads as a repository whether given as one or a link") {

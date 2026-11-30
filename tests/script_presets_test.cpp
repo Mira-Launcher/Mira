@@ -28,6 +28,9 @@ TEST_CASE("A relative own script is looked for in the game's folder") {
   const std::string quoted = "sh '" + (dir / "game" / "before.sh").string() + "'";
   CHECK(library::OwnScript("before.sh", dir / "game") == quoted);
   CHECK(library::OwnScript("before.sh") == "before.sh");  // no folder: commands
+  // A bare name that's also a command stays the command.
+  test::Touch(dir / "game" / "true", "echo shadowed\n");
+  CHECK(library::OwnScript("true", dir / "game") == "true");
 }
 
 TEST_CASE(

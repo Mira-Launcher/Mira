@@ -191,9 +191,7 @@ void PlanMo2(PurgePlan& plan, const ModManager& manager, const model::Game& game
   // A portable instance keeps its data beside the program, in Mira's copy every game shares.
   const fs::path own = Dir(manager);
   if (Mo2Manages(own / "ModOrganizer.ini", game)) {
-    for (const char* name : {"ModOrganizer.ini", "mods", "downloads", "profiles", "overwrite",
-                             "webcache", "logs", "crashDumps"})
-      AddExisting(plan.deleted, own / name);
+    for (const std::string& name : manager.own_data) AddExisting(plan.deleted, own / name);
   }
 }
 
