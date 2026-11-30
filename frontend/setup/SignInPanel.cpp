@@ -433,6 +433,7 @@ void SignInPanel::OpenPage() {
 
 void SignInPanel::CheckClipboard() {
   if (!opened_ || done_ || mode_ != Mode::Store || !isVisible()) return;
+  if (sign_in_ != nullptr && !sign_in_->isEnabled()) return;  // a sign-in is already on its way
   const QString text = QApplication::clipboard()->text();
   if (text == last_clipboard_ || text.trimmed().isEmpty() || text.size() > 20000) return;
   last_clipboard_ = text;

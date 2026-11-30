@@ -117,7 +117,9 @@ Result<void> Login(const config::Config& config, const std::string& session_key)
       !written) {
     return written;
   }
-  if (const runner::AuthStatus status = Status(config); !status.authenticated) {
+  // Checked for real: a key that couldn't be checked (offline) isn't kept as signed in.
+  if (const Result<std::string> listed = RunHumbleCli(config, {"list", "--field", "key"});
+      !listed) {
     // A rejected key doesn't log out a working one.
     std::error_code ec;
     if (previous) {
@@ -128,7 +130,9 @@ Result<void> Login(const config::Config& config, const std::string& session_key)
     } else {
       std::filesystem::remove(key_file, ec);
     }
-    return Err("login_failed", "humble-cli didn't accept that session key");
+    return Err("login_failed",
+               "humble-cli couldn't use that session key: " + listed.error().message,
+               "Check the key was copied whole and that you're online.");
   }
   return {};
 }
