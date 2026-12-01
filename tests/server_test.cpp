@@ -1637,6 +1637,19 @@ TEST_CASE("Adding games by hand classifies and sets them up") {
     const std::string id = parsed.value("id", "");
     REQUIRE_FALSE(id.empty());
     CHECK(server.games().Find(id).has_value());
+
+    // A name in another script keeps its letters in the id, which works in a path.
+    const fs::path other_dir = TempDir("server-manual-add-named");
+    std::ofstream(other_dir / "game") << "not really an exe";
+    const nlohmann::json named = {
+        {"install_path", other_dir.string()}, {"exe_path", "game"}, {"name", "Ведьмак 3"}};
+    res = client.Post("/v1/games/manual", named.dump(), "application/json");
+    REQUIRE(res != nullptr);
+    REQUIRE(res->status == 200);
+    CHECK(nlohmann::json::parse(res->body).value("id", "") == "ведьмак-3");
+    res = client.Get("/v1/games/%D0%B2%D0%B5%D0%B4%D1%8C%D0%BC%D0%B0%D0%BA-3");
+    REQUIRE(res != nullptr);
+    CHECK(res->status == 200);
   }
   {  // Adding by hand: classify names a folder's programs and installers, and app tags it
     const fs::path folder = TempDir("server-add-by-hand-game");

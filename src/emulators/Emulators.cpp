@@ -679,7 +679,7 @@ std::string Slug(const Emulator& emulator, const fs::path& rom_dir, const Found&
   const fs::path rel = ByFolder(emulator) && item.dir != rom_dir
                            ? item.dir.lexically_relative(rom_dir)
                            : (item.dir / item.exe).lexically_relative(rom_dir).replace_extension();
-  return strings::Slugify(rel.string());
+  return strings::IdSlug(rel.string());
 }
 
 // Fails when `to` is taken by another file, so a game isn't added on a different file of that name.

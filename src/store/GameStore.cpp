@@ -1008,7 +1008,7 @@ bool GameStore::HasInstallUnder(const std::string& dir) const {
 
 std::string GameStore::NextId(const std::string& name, const std::string& install_path,
                               const std::string& exe_path) const {
-  const std::string base = strings::Slugify(name);
+  const std::string base = strings::IdSlug(name);
   std::lock_guard lock(mutex_);
   if (!install_path.empty() && db_.IsOpen()) {
     // Downloaded again from a removed game's links.

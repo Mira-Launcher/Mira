@@ -35,6 +35,10 @@ TEST_CASE("SortGames orders by name case-insensitively") {
                                     Game("blue prince", 3)};
   SortGames(games, "name", false);
   CHECK(Names(games) == std::vector<std::string>{"Animal Well", "blue prince", "wandering sword"});
+  // An accented first letter sorts with its letter, not after Z.
+  std::vector<GameSummary> accented = {Game("Zelda", 1), Game("Éclair", 2), Game("Dune", 3)};
+  SortGames(accented, "name", false);
+  CHECK(Names(accented) == std::vector<std::string>{"Dune", "Éclair", "Zelda"});
 }
 
 TEST_CASE("SortGames sorts never-played games as older than any played one") {
