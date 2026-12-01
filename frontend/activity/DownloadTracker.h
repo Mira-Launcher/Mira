@@ -53,6 +53,7 @@ class DownloadTracker : public QObject {
     QString message;               // a Job's current step, or what a Link waits on or does
     QString link_password;         // a Link's, given before it's needed
     QString link_state;            // a Link's state as mirad names it
+    QString link_game;             // the removed game a Link brings back, else empty
     ApiError error;
     QDateTime changed;
   };
@@ -110,6 +111,9 @@ class DownloadTracker : public QObject {
   // The running or paused install of a store title (`ref`, or the ref in a store game's id
   // "<source>-<ref>") or of a game's installer; null when there's none.
   const Entry* LiveInstall(const QString& source, QString ref, const QString& game_id) const;
+  // The link download bringing back the removed game `game_id`, unless it finished; null when
+  // there's none.
+  const Entry* LinkForGame(const QString& game_id) const;
   int RunningCount() const;
   void ClearFinished();
 

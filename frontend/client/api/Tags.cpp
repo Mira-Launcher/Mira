@@ -13,14 +13,6 @@ namespace {
 
 using nlohmann::json;
 
-std::vector<std::string> Strings(const json& entry, const char* key) {
-  std::vector<std::string> out;
-  for (const json& value : entry.value(key, json::array())) {
-    if (value.is_string()) out.push_back(value.get<std::string>());
-  }
-  return out;
-}
-
 // The games a tag change touched, as POST /v1/tags/* reply with them.
 PatchGamesResult GamesReply(const transport::Reply& reply, const std::string& endpoint) {
   return ReadReply<PatchGamesResult>(reply, endpoint, Shape::Object,
@@ -40,11 +32,13 @@ void GetTagsAsync(QObject* context, std::function<void(TagsResult)> callback) {
             transport::Get("/v1/tags"), "GET /v1/tags", Shape::Object,
             [](TagsResult& result, const json& body) {
               for (const json& entry : body.value("tags", json::array())) {
-                result.tags.push_back({entry.value("name", std::string()), Strings(entry, "ids"),
-                                       entry.value("folder", false), Strings(entry, "steam_ids")});
+                result.tags.push_back({entry.value("name", std::string()),
+                                       mapping::Strings(entry, "ids"), entry.value("folder", false),
+                                       mapping::Strings(entry, "steam_ids")});
               }
               for (const json& entry : body.value("steam", json::array())) {
-                result.steam.push_back({entry.value("name", std::string()), Strings(entry, "ids")});
+                result.steam.push_back(
+                    {entry.value("name", std::string()), mapping::Strings(entry, "ids")});
               }
               result.steam_missing = body.value("steam_missing", 0);
             });

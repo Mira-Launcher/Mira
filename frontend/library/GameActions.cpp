@@ -9,6 +9,7 @@
 #include <QStringList>
 #include <QUrl>
 #include <QWidget>
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <utility>
@@ -19,6 +20,8 @@
 #include "../client/api/ModManagers.h"
 #include "../components/Format.h"
 #include "../components/MenuPlacement.h"
+#include "../components/PopupDialog.h"
+#include "../components/Switch.h"
 #include "../components/WindowCards.h"
 #include "../dialogs/LogWindow.h"
 #include "../game/MoveGamesCard.h"
@@ -147,25 +150,67 @@ void AddBackRemovedGame(QWidget* parent, const RemovedGame& game, std::function<
                           });
 }
 
-void ForgetRemovedGame(QWidget* parent, const RemovedGame& game, std::function<void()> done) {
-  const QString name = QString::fromStdString(game.name);
-  const bool kept_data = game.prefix_bytes > 0 || game.saves_bytes > 0;
-  const bool confirmed =
-      kept_data ? notify::Confirm(parent, "Delete what " + name + " kept?",
-                                  "Its prefix and save backups are deleted, and can't be "
-                                  "recovered. Its play history stays.",
-                                  "Delete")
-                : notify::Confirm(parent, "Forget " + name + "?",
-                                  "Mira stops listing it and forgets its settings. Its files and "
-                                  "play history stay.",
-                                  "Forget");
-  if (!confirmed) return;
-  const QString failed =
-      kept_data ? "Could not delete what " + name + " kept" : "Could not forget " + name;
-  api::DeleteRemovedGameAsync(parent, game.id, [parent, failed, done](StoreActionResult r) {
-    if (!r.ok) notify::FailedRequest(parent, failed, r.error);
-    if (done) done();
-  });
+void DownloadRemovedGame(QWidget* parent, const RemovedGame& game,
+                         std::function<void(bool queued)> done) {
+  api::DownloadRemovedGameAsync(
+      parent, game.id, [parent, name = game.name, done](StoreActionResult queued) {
+        if (!queued.ok)
+          notify::FailedRequest(parent, "Could not download " + QString::fromStdString(name),
+                                queued.error);
+        if (done) done(queued.ok);
+      });
+}
+
+void ForgetRemovedGames(QWidget* parent, const std::vector<RemovedGame>& games,
+                        std::function<void()> done) {
+  if (games.empty()) return;
+  const bool one = games.size() == 1;
+  const QString name = QString::fromStdString(games.front().name);
+  const bool kept_data = std::ranges::any_of(games, KeptData);
+  const bool played =
+      std::ranges::any_of(games, [](const RemovedGame& g) { return g.play_seconds > 0; });
+  const bool files =
+      std::ranges::any_of(games, [](const RemovedGame& g) { return !g.install_path.empty(); });
+  QStringList lines;
+  lines << (one ? "Mira stops listing it and forgets its settings."
+                : "Mira stops listing them and forgets their settings.");
+  if (kept_data)
+    lines << (one ? "Its prefix and save backups are deleted, and can't be recovered."
+                  : "The prefixes and save backups they kept are deleted, and can't be "
+                    "recovered.");
+  if (files) lines << (one ? "Its files stay." : "Their files stay.");
+  PopupDialog dialog(parent, kept_data ? Tone::Warning : Tone::Info,
+                     one ? "Forget " + name + "?" : QString("Forget %1 games?").arg(games.size()));
+  dialog.SetMessage(lines.join(" "));
+  // Off by default: play history is the one thing a game added again would take back.
+  Switch* history = nullptr;
+  if (played)
+    history = dialog.AddSwitch(one ? "Forget its play history" : "Forget their play history");
+  // Red when it deletes anything, as removing games is.
+  Button* forget = dialog.AddButton("Forget", /*accept=*/true);
+  const auto deletes = [forget, kept_data, history] {
+    const bool red = kept_data || (history != nullptr && history->isChecked());
+    forget->SetKind(red ? ButtonKind::Danger : ButtonKind::Secondary);
+  };
+  deletes();
+  if (history != nullptr) QObject::connect(history, &Switch::toggled, forget, deletes);
+  dialog.AddButton("Cancel", /*accept=*/false, /*default_button=*/true);
+  if (dialog.exec() != QDialog::Accepted) return;
+  std::vector<std::string> ids;
+  std::map<std::string, QString> names;
+  for (const RemovedGame& game : games) {
+    ids.push_back(game.id);
+    names[game.id] = QString::fromStdString(game.name);
+  }
+  api::ForgetRemovedGamesAsync(parent, ids, history != nullptr && history->isChecked(),
+                               [parent, names, done](ForgetRemovedGamesResult result) {
+                                 if (!result.ok)
+                                   notify::FailedRequest(parent, "Could not forget the games",
+                                                         result.error);
+                                 else
+                                   NotifyFailures(parent, result.failed, names, "Could not forget");
+                                 if (done) done();
+                               });
 }
 
 void RemoveGames(QWidget* parent, const std::vector<RemovalPlan>& plans, bool delete_prefix,

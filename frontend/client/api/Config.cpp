@@ -62,9 +62,7 @@ void FillConfigSchema(ConfigSchemaResult& result, const json& body) {
     e.game_only = scope == "game_only";
     e.is_secret = entry.value("is_secret", false);
     e.is_runner_ref = entry.value("is_runner_ref", false);
-    for (const auto& kind : entry.value("runner_kinds", nlohmann::json::array())) {
-      if (kind.is_string()) e.runner_kinds.push_back(kind.get<std::string>());
-    }
+    e.runner_kinds = mapping::Strings(entry, "runner_kinds");
     e.link = entry.value("link", std::string());
     e.keywords = entry.value("keywords", std::string());
     e.shown_in = entry.value("shown_in", std::string());
@@ -77,11 +75,7 @@ void FillConfigSchema(ConfigSchemaResult& result, const json& body) {
       e.depends_on.fold = depends->value("fold", false);
     }
     if (entry.contains("default")) e.default_display = mapping::ToDisplayString(entry["default"]);
-    if (entry.contains("one_of") && entry["one_of"].is_array()) {
-      for (const json& option : entry["one_of"]) {
-        if (option.is_string()) e.one_of.push_back(option.get<std::string>());
-      }
-    }
+    e.one_of = mapping::Strings(entry, "one_of");
     for (const json& choice : entry.value("choices", json::array())) {
       if (!choice.is_object()) continue;
       e.choices.push_back({choice.value("value", std::string()),
@@ -232,12 +226,7 @@ void FillFrontendPrefs(FrontendPrefsResult& result, const json& body) {
   }
   const auto read_strings = [&table](const char* key,
                                      std::optional<std::vector<std::string>>& out) {
-    if (!table.contains(key) || !table[key].is_array()) return;
-    std::vector<std::string> values;
-    for (const json& value : table[key]) {
-      if (value.is_string()) values.push_back(value.get<std::string>());
-    }
-    out = std::move(values);
+    if (table.contains(key) && table[key].is_array()) out = mapping::Strings(table, key);
   };
   read_strings("big_screen_recent_searches", result.prefs.big_screen_recent_searches);
 }

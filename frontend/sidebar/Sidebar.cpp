@@ -25,6 +25,7 @@
 #include "../client/EventHub.h"
 #include "../client/api/Config.h"
 #include "../client/api/Emulators.h"
+#include "../client/api/Games.h"
 #include "../client/api/Library.h"
 #include "../client/api/Stores.h"
 #include "../components/Dot.h"
@@ -41,6 +42,7 @@
 #include "../library/GameLibraryModel.h"
 #include "../library/GamePresentation.h"
 #include "../library/OwnedTitles.h"
+#include "../library/RemovedGames.h"
 #include "../settings/SettingsPanel.h"
 #include "../sources/SourceRemoval.h"
 #include "../sources/SourceText.h"
@@ -573,6 +575,12 @@ void Sidebar::RefreshSources() {
   });
 }
 
+void Sidebar::SetRemovedGames(RemovedGames* removed) {
+  removed_games_ = removed;
+  connect(removed_games_, &RemovedGames::Changed, this, &Sidebar::UpdateSources);
+  UpdateSources();
+}
+
 void Sidebar::SetOwnedTitles(OwnedTitles* titles) {
   owned_titles_ = titles;
   connect(owned_titles_, &OwnedTitles::Changed, this, &Sidebar::UpdateSources);
@@ -658,6 +666,13 @@ void Sidebar::UpdateSources() {
                        : show_source_counts_
                            ? counted + " " + item + (std::max(games, of) == 1 ? "" : "s")
                            : QString();
+      if (id == "local" && show_source_counts_ && removed_games_ != nullptr) {
+        const auto removed =
+            std::ranges::count_if(removed_games_->Result().games, [this](const RemovedGame& game) {
+              return ShownOnLocal(game, library_->ShowingHidden());
+            });
+        if (removed > 0) detail += QString(" · %1 removed").arg(removed);
+      }
       if (signed_out) {
         detail = QString("<span style=\"color: %1;\">Signed out</span>")
                      .arg(theme::Current().warning.name()) +

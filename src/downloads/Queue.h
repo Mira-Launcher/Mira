@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <json.hpp>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -39,6 +40,7 @@ struct Download {
   bool name_guessed = false;  // none was given: guessed from the link, then from the files
   std::string folder;         // the Mira folder it goes into
   std::vector<std::string> links;
+  std::string game_id;  // the removed game it brings back, else empty
   // queued, resolving, service, downloading, paused, retrying, extracting, password, failed, done
   std::string state;
   Error error;
@@ -66,8 +68,13 @@ class Queue {
   // The files `links` stand for, for the confirm step: their names, sizes and sources.
   Result<nlohmann::json> Check(const std::vector<std::string>& links) const;
   // An empty name is guessed from what's downloaded, an empty folder is the default Mira folder.
+  // With `game_id`, the game found in it comes back as that removed game.
   Result<nlohmann::json> Add(const std::string& name, const std::vector<std::string>& links,
-                             const std::string& password, const std::string& folder = {});
+                             const std::string& password, const std::string& folder = {},
+                             const std::string& game_id = {});
+  // The unfinished download bringing back the removed game `game_id`, started again if it failed;
+  // nullopt when there's none.
+  std::optional<nlohmann::json> ForGame(const std::string& game_id);
   Result<void> Pause(const std::string& id);
   Result<void> Resume(const std::string& id);
   // Removes it and everything it downloaded. A finished one only leaves the list.
@@ -94,6 +101,11 @@ class Queue {
   void StartFiles(Download& download);
   void Finish(const std::string& id);
   Result<void> Extract(const Download& download, const std::filesystem::path& dir);
+  // Extracts each of `archives` into `into` with the first password that opens it.
+  Result<void> ExtractInto(const Download& download,
+                           const std::vector<std::filesystem::path>& archives,
+                           const std::filesystem::path& into);
+  void NoteOrigin(const Download& download, const std::filesystem::path& placed);
   Result<void> Place(const Download& download, const std::filesystem::path& dir,
                      const std::filesystem::path& content);
   void SetState(Download& download, std::string state, Error error = {});

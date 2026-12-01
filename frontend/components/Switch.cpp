@@ -11,6 +11,8 @@ namespace mira_gui {
 
 Switch::Switch(QWidget* parent) : QAbstractButton(parent) {
   setCheckable(true);
+  // Its own size wherever it's put: a form's field column would otherwise stretch its click area.
+  setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
   setCursor(Qt::PointingHandCursor);
   setFocusPolicy(Qt::StrongFocus);
   slide_ = new QVariantAnimation(this);

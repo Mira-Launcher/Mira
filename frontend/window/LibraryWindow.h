@@ -48,6 +48,7 @@ class GameMenus;
 class HoverCard;
 class LibraryPage;
 class OwnedTitles;
+class RemovedGames;
 struct TileRow;
 class RunnersPage;
 class SourcesPage;
@@ -370,7 +371,8 @@ class LibraryWindow : public QMainWindow,
   mira_gui::GameLibraryModel* library_ = nullptr;
   mira_gui::GameMenus* menus_ = nullptr;
   mira_gui::DownloadTracker* downloads_ = nullptr;
-  mira_gui::OwnedTitles* owned_titles_ = nullptr;  // what a library search finds in the stores
+  mira_gui::OwnedTitles* owned_titles_ = nullptr;    // what a library search finds in the stores
+  mira_gui::RemovedGames* removed_games_ = nullptr;  // Local's page and the sidebar's count
   mira_gui::DaemonSupervisor* daemon_supervisor_ = nullptr;  // "Start mirad" from a failure
   bool mirad_reachable_ = true;  // as of the last request or event connection, for the footer
   int refreshing_ = 0;           // parts of a refresh still running

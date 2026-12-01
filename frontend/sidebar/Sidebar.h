@@ -33,6 +33,7 @@ class StatusLine;
 class ArtworkStore;
 class GameLibraryModel;
 class OwnedTitles;
+class RemovedGames;
 class UpdateChecker;
 struct SourceInfo;
 
@@ -68,6 +69,8 @@ class Sidebar : public QWidget {
   void SetHiddenSidebarMirrors(bool mirrors);
   // What each store owns, so its row counts installed games out of them ("2/229 games").
   void SetOwnedTitles(OwnedTitles* titles);
+  // The removed games, for Local's row ("15 games · 9 removed").
+  void SetRemovedGames(RemovedGames* removed);
   // Shows and stores a new order.
   void SetSourceOrder(std::vector<QString> order);
   // Turns a source on or off in mirad's config.
@@ -145,6 +148,7 @@ class Sidebar : public QWidget {
   GameLibraryModel* library_ = nullptr;
   ArtworkStore* artwork_ = nullptr;
   OwnedTitles* owned_titles_ = nullptr;
+  RemovedGames* removed_games_ = nullptr;
 
   QPushButton* library_nav_ = nullptr;
   QPushButton* runners_nav_ = nullptr;

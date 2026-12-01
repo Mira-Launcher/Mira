@@ -29,6 +29,7 @@ DownloadInfo ParseDownload(const json& entry) {
   DownloadInfo info;
   info.id = entry.value("id", std::string());
   info.name = entry.value("name", std::string());
+  info.game_id = entry.value("game_id", std::string());
   info.state = entry.value("state", std::string());
   info.password = entry.value("password", std::string());
   info.total = entry.value("total", std::int64_t{0});

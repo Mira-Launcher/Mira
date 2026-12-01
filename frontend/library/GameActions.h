@@ -60,9 +60,14 @@ void Stop(QWidget* parent, const std::string& id);
 // Adds a removed game back from its files where they were, with the settings it kept; `done` runs
 // either way, after a failure is reported.
 void AddBackRemovedGame(QWidget* parent, const RemovedGame& game, std::function<void()> done);
-// After asking, deletes what a removed game kept (prefix, save backups) and its record, so it
-// leaves the removed games; with nothing kept it's only forgotten. `done` runs once it's gone.
-void ForgetRemovedGame(QWidget* parent, const RemovedGame& game, std::function<void()> done);
+// Queues the links a removed game was downloaded from; it comes back with its settings once the
+// download is found. `done` runs with whether it was queued.
+void DownloadRemovedGame(QWidget* parent, const RemovedGame& game,
+                         std::function<void(bool queued)> done);
+// After one confirm, deletes what each removed game kept (prefix, save backups) and its record, so
+// they leave the removed games, with their play history when asked. `done` runs once they're gone.
+void ForgetRemovedGames(QWidget* parent, const std::vector<RemovedGame>& games,
+                        std::function<void()> done);
 
 // Removes the games a RemoveGamesCard was confirmed for, as their plans say: files go wherever
 // they're Mira's or a store's to delete, outside Mira's folders only with `delete_outside`, never

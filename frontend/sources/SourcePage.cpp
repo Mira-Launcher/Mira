@@ -60,6 +60,7 @@
 #include "../library/GameTileDelegate.h"
 #include "../library/HoverCard.h"
 #include "../library/RatingChips.h"
+#include "../library/RemovedGames.h"
 #include "../library/TileGrid.h"
 #include "../library/ZoomSettle.h"
 #include "../theme/Icons.h"
@@ -82,13 +83,15 @@ QStringList ToQStringList(const std::vector<std::string>& values) {
 }  // namespace
 
 SourcePage::SourcePage(const SourceInfo& source, GameLibraryModel* library, ArtworkStore* artwork,
-                       DownloadTracker* downloads, int tile_width, QWidget* parent)
+                       DownloadTracker* downloads, RemovedGames* removed, int tile_width,
+                       QWidget* parent)
     : QWidget(parent),
       source_(source),
       id_(source.id.toStdString()),
       library_(library),
       artwork_(artwork),
       downloads_(downloads),
+      removed_games_(removed),
       tile_(tile_width, tile_width * 3 / 2) {
   games_ = new GameFilterProxy(library_, this);
   games_->SetSource(id_);
@@ -172,16 +175,25 @@ SourcePage::SourcePage(const SourceInfo& source, GameLibraryModel* library, Artw
             if (live) HandleEvent(type, data);
           });
   connect(downloads_, &DownloadTracker::Changed, this, [this](const QString& key) {
-    if (owned_grid_ != nullptr && (key.isEmpty() || key.startsWith(source_.id + ":")))
+    if (owned_grid_ != nullptr && (key.isEmpty() || key.startsWith(source_.id + ":") ||
+                                   (id_ == "local" && key.startsWith("link:"))))
       RebuildOwnedTiles();
   });
   connect(library_, &GameLibraryModel::Changed, this, &SourcePage::LibraryUpdated);
+  if (id_ == "local") {
+    connect(removed_games_, &RemovedGames::Changed, this, [this] {
+      ++owned_generation_;  // what a RefreshOwned was waiting on has come
+      OwnedLoaded();
+      ShowRemoved(removed_games_->Result());
+      UpdateOwnedLoading();
+    });
+  }
   connect(library_, &GameLibraryModel::ShowingHiddenChanged, this, [this] {
     LibraryUpdated();
     if (picker_ != nullptr) picker_->SetShowingHidden(library_->ShowingHidden());
     if (!owned_loaded_ || owned_section_ == nullptr) return;
     if (id_ == "local") {
-      ShowRemoved(removed_result_);
+      ShowRemoved(removed_games_->Result());
     } else if (id_ == "humble") {
       ShowBundles(bundles_result_);
     } else {
@@ -758,9 +770,11 @@ QWidget* SourcePage::BuildOwnedSection() {
     if (id_ == "local") {
       const auto removed = removed_.constFind(ref);
       if (removed == removed_.constEnd()) return;
+      if (!removed->install_path.empty())
+        return actions::AddBackRemovedGame(this, *removed, [this] { removed_games_->Refresh(); });
+      if (CanDownloadAgain(*removed)) return DownloadAgain(*removed);
       // Its files are gone: picked again, wherever they are now.
-      if (removed->install_path.empty()) return cards::Show(this, new AddGamesCard());
-      return actions::AddBackRemovedGame(this, *removed, [this] { RefreshOwned(); });
+      return cards::Show(this, new AddGamesCard());
     }
     if (id_ != "humble") {
       StartInstall(ref, /*update=*/false);
@@ -1219,6 +1233,13 @@ void SourcePage::Import() {
   }
 }
 
+void SourcePage::OwnedLoaded() {
+  owned_loading_ = false;
+  owned_waiting_ = false;
+  owned_loaded_ = true;
+  if (owned_refresh_ != nullptr) owned_refresh_->setEnabled(owned_available_);
+}
+
 void SourcePage::RefreshOwned(bool fresh) {
   owned_refresh_->setEnabled(false);
   owned_loading_ = true;
@@ -1232,18 +1253,18 @@ void SourcePage::RefreshOwned(bool fresh) {
   });
   const auto done = [this, generation] {
     if (generation != owned_generation_) return false;
-    owned_loading_ = false;
-    owned_waiting_ = false;
-    owned_loaded_ = true;
-    owned_refresh_->setEnabled(owned_available_);
+    OwnedLoaded();
     return true;
   };
   if (id_ == "local") {
-    api::GetRemovedGamesAsync(this, /*all=*/true, [this, done](RemovedGamesResult r) {
-      if (!done()) return;
-      ShowRemoved(r);
+    // The shared list follows mirad's events, so it's shown as it is unless asked for afresh.
+    if (removed_games_->Listed() && !fresh) {
+      done();
+      ShowRemoved(removed_games_->Result());
       UpdateOwnedLoading();
-    });
+    } else {
+      removed_games_->Refresh();
+    }
   } else if (id_ == "humble") {
     api::GetHumbleLibraryAsync(this, [this, done](HumbleLibraryResult r) {
       if (!done()) return;
@@ -1350,19 +1371,12 @@ void SourcePage::ShowOwned(const StoreLibraryResult& result) {
 }
 
 namespace {
-bool FromLocal(const std::string& source) {
-  GameSummary game;
-  game.source = source;
-  return SourceIdOf(game) == "local";
-}
-
 QString RemovedAgo(std::int64_t removed_at) {
   return "Removed " + FormatPlayedAgo(removed_at).toLower();
 }
 }  // namespace
 
 void SourcePage::ShowRemoved(const RemovedGamesResult& result) {
-  if (&result != &removed_result_) removed_result_ = result;
   owned_.clear();
   removed_.clear();
   tags_.clear();
@@ -1372,8 +1386,7 @@ void SourcePage::ShowRemoved(const RemovedGamesResult& result) {
     return;
   }
   for (const RemovedGame& game : result.games) {
-    const bool hidden = std::ranges::contains(game.tags, std::string("hidden"));
-    if (!FromLocal(game.source) || hidden != library_->ShowingHidden()) continue;
+    if (!ShownOnLocal(game, library_->ShowingHidden())) continue;
     const QString id = QString::fromStdString(game.id);
     owned_.emplace_back(id, QString::fromStdString(game.name));
     removed_.insert(id, game);
@@ -1439,10 +1452,17 @@ void SourcePage::RebuildOwnedTiles() {
       const RemovedGame& game = removed_[ref];
       item->setData(QString("local"), GameTileDelegate::SourceRole);
       item->setData(true, GameTileDelegate::DimmedRole);
-      item->setData(RemovedAgo(game.removed_at), GameTileDelegate::StatusTextRole);
-      item->setData(QString("Add back"), GameTileDelegate::ActionRole);
-      item->setData(static_cast<int>(icons::Glyph::Plus), GameTileDelegate::ActionGlyphRole);
-      item->setData(true, GameTileDelegate::ActionEnabledRole);
+      const bool download = CanDownloadAgain(game);
+      bool failed = false;
+      const std::optional<DownloadTracker::TileProgress> downloading =
+          RedownloadProgress(ref, &failed);
+      GameTileDelegate::SetTileProgress(*item, downloading,
+                                        download ? QString("Download again") : QString("Add back"));
+      item->setData(static_cast<int>(download ? icons::Glyph::Download : icons::Glyph::Plus),
+                    GameTileDelegate::ActionGlyphRole);
+      if (!downloading)
+        item->setData(failed ? QString("Download failed") : RemovedAgo(game.removed_at),
+                      GameTileDelegate::StatusTextRole);
       continue;
     }
     // Bundles aren't games, so there's no cover to look up.
@@ -1549,12 +1569,16 @@ void SourcePage::ShowHoverCard(TileGrid* grid, const QModelIndex& index) {
                                ? FormatPlaytime(game.play_seconds) + " played, last " +
                                      FormatPlayedAgo(game.last_played_at).toLower()
                                : QString("Never played");
+    bool failed = false;
+    const bool downloading = RedownloadProgress(id, &failed).has_value();
+    const QString files = failed        ? QString("Its download failed")
+                          : downloading ? QString("Downloading again")
+                          : !game.install_path.empty()
+                              ? QString("Its files are still where they were")
+                          : CanDownloadAgain(game) ? QString("Can be downloaded again")
+                                                   : QString("Its files are gone");
     hover_card_->ShowTitle(QString::fromStdString(id_), id, QString::fromStdString(game.name),
-                           RemovedAgo(game.removed_at), played,
-                           game.install_path.empty()
-                               ? QString("Its files are gone")
-                               : QString("Its files are still where they were"),
-                           {});
+                           RemovedAgo(game.removed_at), played, files, {});
   } else {
     // A running install's status line, else the pill's outcome; an idle one just says Install.
     const QString ref = index.data(GameTileDelegate::IdRole).toString();
@@ -1714,40 +1738,64 @@ void SourcePage::ShowRemovedMenu(const QPoint& pos) {
   if (picked.empty()) return;
   const auto with_files = std::ranges::count_if(
       picked, [](const RemovedGame& game) { return !game.install_path.empty(); });
+  const auto downloadable = std::ranges::count_if(picked, CanDownloadAgain);
   QMenu menu(this);
   QAction* add = menu.addAction(with_files > 1 ? QString("Add back (%1)").arg(with_files)
                                                : QString("Add back"));
-  add->setEnabled(with_files > 0 || picked.size() == 1);
+  add->setEnabled(with_files > 0 || (picked.size() == 1 && downloadable == 0));
+  QAction* download =
+      downloadable == 0
+          ? nullptr
+          : menu.addAction(downloadable > 1 ? QString("Download again (%1)").arg(downloadable)
+                                            : QString("Download again"));
   menu.addSeparator();
-  // One at a time: each asks first.
-  QAction* forget = picked.size() == 1 ? menu.addAction("Forget…") : nullptr;
+  QAction* forget = menu.addAction(picked.size() > 1 ? QString("Forget %1…").arg(picked.size())
+                                                     : QString("Forget…"));
   QAction* chosen = ExecInWindow(menu, owned_grid_->viewport()->mapToGlobal(pos));
   if (chosen == nullptr) return;
   if (chosen == forget) {
-    actions::ForgetRemovedGame(this, picked.front(), [this] { RefreshOwned(); });
+    actions::ForgetRemovedGames(this, picked, [this] { removed_games_->Refresh(); });
+    return;
+  }
+  if (chosen == download) {
+    for (const RemovedGame& game : picked) {
+      if (CanDownloadAgain(game)) DownloadAgain(game);
+    }
     return;
   }
   if (chosen != add) return;
   if (with_files == 0) return cards::Show(this, new AddGamesCard());
   for (const RemovedGame& game : picked) {
     if (!game.install_path.empty())
-      actions::AddBackRemovedGame(this, game, [this] { RefreshOwned(); });
+      actions::AddBackRemovedGame(this, game, [this] { removed_games_->Refresh(); });
   }
 }
 
+std::optional<DownloadTracker::TileProgress> SourcePage::RedownloadProgress(const QString& id,
+                                                                            bool* failed) {
+  // Its download once mirad reports it, "Downloading…" from the click until then.
+  const DownloadTracker::Entry* link = downloads_->LinkForGame(id);
+  if (link != nullptr) owned_state_.remove(id);
+  *failed = link != nullptr && link->state == DownloadTracker::State::Failed;
+  if (link != nullptr && !*failed) return DownloadTracker::TileProgressFor(*link);
+  if (owned_state_.contains(id))
+    return DownloadTracker::TileProgress{
+        .fraction = -1, .status = owned_state_.value(id), .detail = {}};
+  return std::nullopt;
+}
+
+void SourcePage::DownloadAgain(const RemovedGame& game) {
+  const QString id = QString::fromStdString(game.id);
+  owned_state_.insert(id, "Downloading…");
+  if (owned_grid_ != nullptr) RebuildOwnedTiles();
+  actions::DownloadRemovedGame(this, game, [this, id](bool queued) {
+    if (queued) return;  // its download's events take over
+    owned_state_.remove(id);
+    if (owned_grid_ != nullptr) RebuildOwnedTiles();
+  });
+}
+
 void SourcePage::HandleEvent(const std::string& type, const std::string& data) {
-  // A game added or removed elsewhere changes Local's removed games; a scan's burst asks once.
-  if (id_ == "local" && owned_section_ != nullptr &&
-      (type == "game.added" || type == "game.removed" || type == "games.removed")) {
-    if (!removed_refresh_queued_) {
-      removed_refresh_queued_ = true;
-      QTimer::singleShot(300, this, [this] {
-        removed_refresh_queued_ = false;
-        RefreshOwned();
-      });
-    }
-    return;
-  }
   // An emulator installed or firmware added elsewhere (its install job, a second window).
   if ((IsEmulator() || IsModManager() || IsStore() || IsLauncher()) && type == "sources.changed")
     return RefreshStatus();

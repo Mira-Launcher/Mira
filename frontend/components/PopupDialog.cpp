@@ -19,6 +19,7 @@
 #include "Metrics.h"
 #include "ModalOverlay.h"
 #include "SheetCard.h"
+#include "Switch.h"
 #include "Text.h"
 
 namespace mira_gui {
@@ -112,6 +113,22 @@ void PopupDialog::SetDetail(const QString& text) {
 
 void PopupDialog::AddWidget(QWidget* widget) {
   body_->addWidget(widget);
+}
+
+Switch* PopupDialog::AddSwitch(const QString& label) {
+  auto* row = new QWidget(this);
+  auto* layout = new QHBoxLayout(row);
+  layout->setContentsMargins(0, 0, 0, 0);
+  layout->setSpacing(12);
+  auto* text = new QLabel(label, row);
+  text->setWordWrap(true);
+  text->setMinimumHeight(kControlHeight);
+  layout->addWidget(text, 1);
+  auto* toggle = new Switch(row);
+  toggle->setAccessibleName(label);
+  layout->addWidget(toggle, 0, Qt::AlignVCenter);
+  body_->addWidget(row);
+  return toggle;
 }
 
 void PopupDialog::SetWidth(int width) {

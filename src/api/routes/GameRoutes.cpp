@@ -131,6 +131,14 @@ void PatchGame(Services& s, const std::string& id, const json& b, Response& res,
     s.SortByTags({id});
 }
 
+// The removed game `id`, unless it's hidden while hidden games are locked.
+std::optional<store::RemovedGame> FindRemoved(const Services& s, const std::string& id) {
+  for (store::RemovedGame& game : s.games.Removed()) {
+    if (game.id == id && !s.Conceals(game)) return std::move(game);
+  }
+  return std::nullopt;
+}
+
 }  // namespace
 
 void RegisterGameRoutes(Router& http, Services& s) {
@@ -462,7 +470,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
     const bool all = BoolParam(req, "all");
     json list = json::array();
     for (const store::RemovedGame& game : s.games.Removed()) {
-      if (s.hidden.Locked() && std::ranges::contains(game.tags, std::string("hidden"))) continue;
+      if (s.Conceals(game)) continue;
       const std::string prefix = s.games.KeptDataDir(game.id);
       const std::filesystem::path backups = saves::GameBackups(s.config, game.id);
       const std::uintmax_t backup_bytes = saves::BackupBytes(backups);
@@ -470,7 +478,8 @@ void RegisterGameRoutes(Router& http, Services& s) {
       const bool files =
           !game.install_path.empty() &&
           std::filesystem::exists(std::filesystem::path(game.install_path) / game.exe_path, ec);
-      if (!all && prefix.empty() && backup_bytes == 0 && !files) continue;
+      if (!all && prefix.empty() && backup_bytes == 0 && !files && game.download_links.empty())
+        continue;
       list.push_back({{"id", game.id},
                       {"name", game.name},
                       {"source", game.source},
@@ -483,31 +492,83 @@ void RegisterGameRoutes(Router& http, Services& s) {
                       {"exe_path", files ? game.exe_path : std::string()},
                       {"prefix", prefix},
                       {"prefix_bytes", prefix.empty() ? 0 : paths::TreeBytes(prefix)},
-                      {"saves_bytes", backup_bytes}});
+                      {"saves_bytes", backup_bytes},
+                      {"download_links", game.download_links}});
     }
     SendJson(res, list);
   });
 
-  // Deletes what a removed game kept (its prefix and save backups) and its record; its play
-  // history stays.
-  http.Delete(R"(/v1/removed-games/([^/]+))", [&s](const Request& req, Response& res) {
+  // Downloads a removed game again from the links it was downloaded from, into the Mira folder it
+  // was in; the game found in the download comes back with what it kept.
+  http.Post(R"(/v1/removed-games/([^/]+)/download)", [&s](const Request& req, Response& res) {
     const std::string id = req.matches[1].str();
     if (s.games.Contains(id)) return SendError(res, 409, "game_in_library", "the game is back");
-    if (!std::ranges::contains(s.games.Removed(), id, &store::RemovedGame::id))
-      return SendError(res, 404, "not_removed", "no removed game with that id");
-    if (const std::string prefix = s.games.KeptDataDir(id); !prefix.empty()) {
-      // In a prefixes folder, or kept in the game's own folder on a library disk.
-      std::vector<std::filesystem::path> roots = library::PrefixRoots(s.config);
-      std::ranges::move(config::LibraryRoots(s.config), std::back_inserter(roots));
-      if (auto deleted = library::DeleteInside(prefix, roots); !deleted)
-        return SendError(res, 409, deleted.error());
+    const std::optional<store::RemovedGame> game = FindRemoved(s, id);
+    if (!game) return SendError(res, 404, "not_removed", "no removed game with that id");
+    if (game->download_links.empty())
+      return SendError(res, 409, "no_download_links", "it wasn't downloaded from links");
+    // Asked again (a second click): the download already under way.
+    if (auto queued = s.downloads.ForGame(id)) return SendJson(res, *queued);
+    std::filesystem::path folder;
+    for (std::filesystem::path dir = game->install_path; folder.empty() && dir.has_relative_path();
+         dir = dir.parent_path()) {
+      if (config::IsMiraFolder(s.config, dir)) folder = dir;
     }
-    if (auto deleted = saves::DeleteBackups(s.config, id); !deleted)
-      return SendError(res, 500, deleted.error());
-    s.games.Metadata().Remove(id);
-    if (auto forgot = s.games.ForgetRemoved(id); !forgot)
-      return SendError(res, 500, forgot.error());
-    SendJson(res, json::object());
+    const auto added = s.downloads.Add(game->name, game->download_links, "", folder.string(), id);
+    if (!added) return SendError(res, 400, added.error());
+    SendJson(res, *added, 201);
+  });
+
+  // Forgets removed games: deletes what each kept (its prefix and save backups), its fetched info
+  // and record, and with history its play history.
+  http.Post("/v1/removed-games/forget", [&s](const Request& req, Response& res) {
+    constexpr std::string_view kShape = R"({"ids": [...], "history"?: bool})";
+    const auto body = BodyObject(req, res, kShape);
+    if (!body) return;
+    const auto ids = StringList(*body, "ids");
+    if (!ids) return SendError(res, 400, "invalid_body", std::format("expected {}", kShape));
+    const bool history = body->value("history", false);
+    s.StartJob(req, res, "delete", "", "Forgetting removed games",
+               [&s, ids = *ids, history](JobRegistry::Progress& progress) -> Result<json> {
+                 json forgotten = json::array();
+                 json failed = json::array();
+                 // In a prefixes folder, or kept in the game's own folder on a library disk.
+                 std::vector<std::filesystem::path> roots = library::PrefixRoots(s.config);
+                 std::ranges::move(config::LibraryRoots(s.config), std::back_inserter(roots));
+                 int done = 0;
+                 for (const std::string& id : ids) {
+                   progress.Report(done++, static_cast<int>(ids.size()));
+                   if (s.games.Contains(id)) {
+                     failed.push_back(
+                         BatchFailure(id, Error{"game_in_library", "the game is back", {}, {}}));
+                     continue;
+                   }
+                   if (!FindRemoved(s, id)) {
+                     failed.push_back(BatchFailure(
+                         id, Error{"not_removed", "no removed game with that id", {}, {}}));
+                     continue;
+                   }
+                   if (const std::string prefix = s.games.KeptDataDir(id); !prefix.empty()) {
+                     if (auto deleted = library::DeleteInside(prefix, roots); !deleted) {
+                       failed.push_back(BatchFailure(id, deleted.error()));
+                       continue;
+                     }
+                   }
+                   if (auto deleted = saves::DeleteBackups(s.config, id); !deleted) {
+                     failed.push_back(BatchFailure(id, deleted.error()));
+                     continue;
+                   }
+                   s.games.Metadata().Remove(id);
+                   if (auto forgot = s.games.ForgetRemoved(id, history); !forgot) {
+                     failed.push_back(BatchFailure(id, forgot.error()));
+                     continue;
+                   }
+                   forgotten.push_back(id);
+                 }
+                 if (!forgotten.empty())
+                   s.events.Publish("removed_games.forgotten", {{"ids", forgotten}});
+                 return json{{"forgotten", forgotten}, {"failed", failed}};
+               });
   });
 
   http.Post("/v1/games/removal", [&s](const Request& req, Response& res) {

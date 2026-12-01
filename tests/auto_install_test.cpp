@@ -369,6 +369,59 @@ TEST_CASE(
   }
 }
 
+TEST_CASE(
+    "A downloaded installer's game keeps its links through installs, and comes back as itself") {
+  test::LiveServer server(test::TempDir("auto-install-download"));
+  const fs::path state = test::TempDir("auto-install-download-state");
+  const fs::path root = state / "Games";
+  fs::create_directories(root);
+  REQUIRE(server.MutableConfig().Set("other_folders", nlohmann::json::array({root.string()})));
+  const fs::path installed = root / "prefix" / "drive_c" / "Program Files" / "Hades";
+  const std::string script = "mkdir -p '" + installed.string() + "'\nprintf game > '" +
+                             installed.string() + "/Hades.exe'\n";
+  const std::vector<std::string> links = {"https://example.com/setup_hades.zip"};
+  const fs::path placed = root / "setup_hades";
+  httplib::Client client = server.Client();
+  const auto install = [&](int nth) {
+    REQUIRE(client.Post("/v1/games/hades/install"));
+    REQUIRE(test::WaitUntil([&] {
+      return std::ranges::count_if(server.events().Since(0), [](const model::Event& event) {
+               return event.type == "game.install.finished" &&
+                      event.payload.value("id", "") == "hades";
+             }) == nth;
+    }));
+    const auto game = server.games().Find("hades");
+    REQUIRE(game);
+    CHECK(game->install_path == installed.string());
+    CHECK(game->download_links == links);
+  };
+
+  // As the download queue leaves it: noted, then found by a scan.
+  REQUIRE(server.games().NoteDownload(placed.string(), links, ""));
+  AddWaitingGame(server, "hades", placed, script);
+  install(1);
+  REQUIRE(test::AwaitJob(client, client.Post("/v1/library/scan"))["state"] == "finished");
+  CHECK(server.games().Find("hades")->download_links == links);
+
+  REQUIRE(client.Patch("/v1/games/hades", R"({"tags": ["favorite"]})", "application/json"));
+  REQUIRE(test::AwaitJob(client, client.Delete("/v1/games/hades?delete_files=true"))["state"] ==
+          "finished");
+  REQUIRE_FALSE(server.games().Contains("hades"));
+  CHECK_FALSE(fs::exists(installed));
+
+  // Downloaded again: the installer's folder is found by a scan as the removed game, waiting to
+  // install, with what it kept.
+  test::Touch(placed / "setup_celeste.exe", "#!/bin/sh\n" + script, /*executable=*/true);
+  REQUIRE(server.games().NoteDownload(placed.string(), links, "hades"));
+  REQUIRE(test::AwaitJob(client, client.Post("/v1/library/scan"))["state"] == "finished");
+  const auto back = server.games().Find("hades");
+  REQUIRE(back);
+  CHECK(model::WaitsFor(*back, model::SetupStep::Install));
+  CHECK(back->tags == std::vector<std::string>{"favorite"});
+  CHECK(back->download_links == links);
+  install(2);
+}
+
 TEST_CASE("A game installed right in C: is found and named by its installer, GOG or its exe") {
   const std::string block = Entry("CompanyName", "GOG.com") + Entry("ProductName", "Hollow Knight");
   CHECK(library::VersionString(block, "ProductName") == "Hollow Knight");

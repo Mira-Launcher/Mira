@@ -279,11 +279,7 @@ InstallProgressResult GetInstallProgressSync(const std::string& id) {
 }
 
 void FillDeleteGames(DeleteGamesResult& result, const json& body) {
-  if (body.is_object() && body.contains("removed") && body["removed"].is_array()) {
-    for (const json& id : body["removed"]) {
-      if (id.is_string()) result.removed.push_back(id.get<std::string>());
-    }
-  }
+  result.removed = mapping::Strings(body, "removed");
   result.failed = mapping::ToGameFailures(body, "failed");
 }
 
@@ -488,9 +484,7 @@ void GetInstalledTricksAsync(QObject* context, const std::string& id,
             transport::Get("/v1/games/" + PercentEncode(id) + "/tricks"),
             "GET /v1/games/" + id + "/tricks", Shape::Object,
             [](InstalledTricksResult& result, const json& body) {
-              for (const json& verb : body.value("installed", json::array())) {
-                if (verb.is_string()) result.installed.push_back(verb.get<std::string>());
-              }
+              result.installed = mapping::Strings(body, "installed");
             });
       },
       std::move(callback));
@@ -557,19 +551,17 @@ void GetRemovedGamesAsync(QObject* context, bool all,
                 RemovedGame game{.id = entry.at("id").get<std::string>(),
                                  .name = entry.value("name", std::string()),
                                  .source = entry.value("source", std::string()),
-                                 .tags = {},
+                                 .tags = mapping::Strings(entry, "tags"),
                                  .removed_at = entry.value("removed_at", std::int64_t{0}),
                                  .play_seconds = entry.value("play_seconds", std::int64_t{0}),
                                  .last_played_at = std::nullopt,
                                  .install_path = entry.value("install_path", std::string()),
                                  .exe_path = entry.value("exe_path", std::string()),
                                  .prefix_bytes = entry.value("prefix_bytes", std::uint64_t{0}),
-                                 .saves_bytes = entry.value("saves_bytes", std::uint64_t{0})};
+                                 .saves_bytes = entry.value("saves_bytes", std::uint64_t{0}),
+                                 .download_links = mapping::Strings(entry, "download_links")};
                 if (const auto played = entry.value("last_played_at", std::int64_t{0}); played > 0)
                   game.last_played_at = played;
-                if (const auto tags = entry.find("tags"); tags != entry.end() && tags->is_array())
-                  for (const json& tag : *tags)
-                    if (tag.is_string()) game.tags.push_back(tag.get<std::string>());
                 result.games.push_back(std::move(game));
               }
             });
@@ -577,13 +569,28 @@ void GetRemovedGamesAsync(QObject* context, bool all,
       std::move(callback));
 }
 
-void DeleteRemovedGameAsync(QObject* context, const std::string& id,
-                            std::function<void(StoreActionResult)> callback) {
+void DownloadRemovedGameAsync(QObject* context, const std::string& id,
+                              std::function<void(StoreActionResult)> callback) {
   async::Run(
       context,
       [id] {
-        const auto reply = transport::Delete("/v1/removed-games/" + PercentEncode(id));
+        const auto reply = transport::Post("/v1/removed-games/" + PercentEncode(id) + "/download");
         return StoreActionResult{reply.ok, reply.error};
+      },
+      std::move(callback));
+}
+
+void ForgetRemovedGamesAsync(QObject* context, const std::vector<std::string>& ids, bool history,
+                             std::function<void(ForgetRemovedGamesResult)> callback) {
+  const json body = {{"ids", ids}, {"history", history}};
+  RunJob<ForgetRemovedGamesResult>(
+      context, "delete",
+      [body](const std::string& query) {
+        return transport::PostJson("/v1/removed-games/forget" + query, body);
+      },
+      [](ForgetRemovedGamesResult& result, const json& reply) {
+        result.forgotten = mapping::Strings(reply, "forgotten");
+        result.failed = mapping::ToGameFailures(reply, "failed");
       },
       std::move(callback));
 }

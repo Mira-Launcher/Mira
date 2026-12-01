@@ -17,6 +17,7 @@
 #include <QStorageInfo>
 #include <QTimer>
 #include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <optional>
@@ -267,13 +268,13 @@ void SettingsPanel::BuildSchemaPages() {
       reload->setSingleShot(true);
       reload->setInterval(500);
       connect(reload, &QTimer::timeout, this, &SettingsPanel::ShowRemovedGames);
-      connect(
-          EventHub::Instance(), &EventHub::Received, reload,
-          [reload](const std::string& type, const std::string&, bool live) {
-            // A removed game that comes back (a scan, Add back) leaves the list too.
-            if (live && (type == "game.removed" || type == "games.removed" || type == "game.added"))
-              reload->start();
-          });
+      connect(EventHub::Instance(), &EventHub::Received, reload,
+              [reload](const std::string& type, const std::string&, bool live) {
+                // A removed game that comes back (a scan, Add back) leaves the list too.
+                if (live && (type == "game.removed" || type == "games.removed" ||
+                             type == "game.added" || type == "removed_games.forgotten"))
+                  reload->start();
+              });
     }
     Card* card = nullptr;
     ExpanderRow* expander = nullptr;
@@ -733,8 +734,15 @@ void SettingsPanel::ShowRemovedGames() {
         kept << "Prefix " + SizeText(static_cast<qint64>(game.prefix_bytes));
       if (game.saves_bytes > 0)
         kept << "Save backups " + SizeText(static_cast<qint64>(game.saves_bytes));
+      const bool download = CanDownloadAgain(game);
       if (!game.install_path.empty())
         kept << "Files still in " + HomeRelative(QString::fromStdString(game.install_path));
+      if (const QString host =
+              QUrl(QString::fromStdString(
+                       game.download_links.empty() ? std::string() : game.download_links.front()))
+                  .host();
+          download && !host.isEmpty())
+        kept << "Downloaded from " + host;
       auto* row =
           new SettingRow(QString::fromStdString(game.name), kept.join(" · "), removed_card_);
       if (!game.install_path.empty()) {
@@ -743,13 +751,23 @@ void SettingsPanel::ShowRemovedGames() {
           actions::AddBackRemovedGame(this, game, [this] { ShowRemovedGames(); });
         });
         row->AddControl(add);
+      } else if (download) {
+        auto* again = new QPushButton("Download again", row);
+        connect(again, &QPushButton::clicked, this, [this, game, again] {
+          again->setEnabled(false);
+          again->setText("Downloading…");
+          actions::DownloadRemovedGame(this, game, [this](bool queued) {
+            if (!queued) ShowRemovedGames();
+          });
+        });
+        row->AddControl(again);
       }
       // Every row can leave the list: Delete when something was kept, Forget when only the
       // game's own files are left, which stay where they are.
-      const bool kept_data = game.prefix_bytes > 0 || game.saves_bytes > 0;
+      const bool kept_data = KeptData(game);
       auto* remove = new QPushButton(kept_data ? "Delete" : "Forget", row);
       connect(remove, &QPushButton::clicked, this, [this, game] {
-        actions::ForgetRemovedGame(this, game, [this] { ShowRemovedGames(); });
+        actions::ForgetRemovedGames(this, {game}, [this] { ShowRemovedGames(); });
       });
       row->AddControl(remove);
       removed_card_->AddRow(row);

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <json.hpp>
 #include <string>
+#include <vector>
 
 namespace mira::core {
 
@@ -50,6 +51,15 @@ inline nlohmann::json JsonArray(const nlohmann::json& j, const char* key) {
   if (!j.is_object()) return nlohmann::json::array();
   const auto it = j.find(key);
   return (it != j.end() && it->is_array()) ? *it : nlohmann::json::array();
+}
+
+// The string items of an array; anything else gives none.
+inline std::vector<std::string> JsonStrings(const nlohmann::json& j) {
+  std::vector<std::string> out;
+  if (!j.is_array()) return out;
+  for (const nlohmann::json& item : j)
+    if (item.is_string()) out.push_back(item.get<std::string>());
+  return out;
 }
 
 inline nlohmann::json JsonObject(const nlohmann::json& j, const char* key) {

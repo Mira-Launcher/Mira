@@ -67,6 +67,7 @@ class Services {
   // While hidden games are locked: whether to answer as if this game, or the game or store title
   // with this id ("<source>-<ref>" for a title), weren't there.
   bool Conceals(const model::Game& game) const;
+  bool Conceals(const store::RemovedGame& game) const;
   // `id` may also be a path on disk.
   bool Conceals(const std::string& id) const;
   // Locks hidden games, blanks buffered events about them and publishes hidden.changed; nothing

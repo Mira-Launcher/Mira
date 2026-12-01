@@ -18,6 +18,17 @@ inline std::string Str(const nlohmann::json& object, const char* key, std::strin
   return (it != object.end() && it->is_string()) ? it->get<std::string>() : fallback;
 }
 
+// The string items of the key's array; anything else gives none.
+inline std::vector<std::string> Strings(const nlohmann::json& object, const char* key) {
+  std::vector<std::string> out;
+  if (!object.is_object()) return out;
+  const auto it = object.find(key);
+  if (it == object.end() || !it->is_array()) return out;
+  for (const nlohmann::json& item : *it)
+    if (item.is_string()) out.push_back(item.get<std::string>());
+  return out;
+}
+
 inline int Int(const nlohmann::json& object, const char* key, int fallback = 0) {
   if (!object.is_object()) return fallback;
   const auto it = object.find(key);

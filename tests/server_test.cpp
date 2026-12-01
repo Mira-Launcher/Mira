@@ -511,6 +511,109 @@ TEST_CASE("Removing games keeps and deletes what each option says") {
     REQUIRE(locked.size() == 1);
     CHECK(locked[0]["id"] == "celeste");
   }
+  {  // A removed game downloaded from links is listed and can be downloaded again, as itself
+    const fs::path mira_folder = TempDir("server-redownload-mira");
+    REQUIRE(server.MutableConfig()
+                .Set("mira_folders", nlohmann::json::array({mira_folder.string()}))
+                .has_value());
+    const std::vector<std::string> links = {"https://example.com/hollow-knight.zip"};
+    model::Game knight;
+    knight.id = "hollow-knight";
+    knight.name = "Hollow Knight";
+    knight.install_path = (mira_folder / "Games" / "Hollow Knight").string();
+    knight.download_links = links;
+    model::Game plain = knight;
+    plain.id = "satisfactory";
+    plain.name = "Satisfactory";
+    plain.install_path = (mira_folder / "Games" / "Satisfactory").string();
+    plain.download_links.clear();
+    for (const model::Game& game : {knight, plain}) {
+      REQUIRE(server.games().Upsert(game));
+      REQUIRE(server.games().FinishSession({.game_id = game.id,
+                                            .started_at = 1700000000,
+                                            .ended_at = 1700000600,
+                                            .duration_seconds = 600},
+                                           [](model::Game&) {}));
+    }
+
+    httplib::Client client = server.Client();
+    const auto post = [&](const std::string& id) {
+      return client.Post("/v1/removed-games/" + id + "/download", "", "application/json");
+    };
+    const auto in_library = post("hollow-knight");
+    REQUIRE(in_library);
+    CHECK(in_library->status == 409);
+    for (const char* id : {"hollow-knight", "satisfactory"})
+      REQUIRE(client.Delete(std::string("/v1/games/") + id)->status == 200);
+
+    // Nothing left on disk, but it can be downloaded again.
+    const auto listed = client.Get("/v1/removed-games");
+    REQUIRE(listed);
+    const nlohmann::json removed = nlohmann::json::parse(listed->body);
+    const auto listed_id = [&](const std::string& id) {
+      return std::ranges::find_if(removed, [&](const auto& e) { return e["id"] == id; });
+    };
+    REQUIRE(listed_id("hollow-knight") != removed.end());
+    CHECK((*listed_id("hollow-knight"))["download_links"] == links);
+    CHECK(listed_id("satisfactory") == removed.end());
+
+    const auto unknown = post("celeste-classic");
+    REQUIRE(unknown);
+    CHECK(unknown->status == 404);
+    const auto no_links = post("satisfactory");
+    REQUIRE(no_links);
+    CHECK(no_links->status == 409);
+    CHECK(nlohmann::json::parse(no_links->body)["error"]["code"] == "no_download_links");
+
+    const auto queued = post("hollow-knight");
+    REQUIRE(queued);
+    REQUIRE(queued->status == 201);
+    const nlohmann::json download = nlohmann::json::parse(queued->body);
+    CHECK(download["name"] == "Hollow Knight");
+    CHECK(download["links"] == links);
+    CHECK(download["game_id"] == "hollow-knight");
+    CHECK(fs::path(download["folder"].get<std::string>()) == mira_folder);
+    // Asked again, it's the same download, not a second one.
+    const auto again = post("hollow-knight");
+    REQUIRE(again);
+    CHECK(again->status == 200);
+    CHECK(nlohmann::json::parse(again->body)["id"] == download["id"]);
+    const auto queue = client.Get("/v1/downloads");
+    REQUIRE(queue);
+    const nlohmann::json downloads = nlohmann::json::parse(queue->body);
+    CHECK(std::ranges::count_if(
+              downloads, [](const auto& d) { return d["game_id"] == "hollow-knight"; }) == 1);
+    REQUIRE(client.Delete("/v1/downloads/" + download["id"].get<std::string>()));
+
+    // Forgotten together: Hollow Knight with its play history, Satisfactory keeping it.
+    const auto forget = [&](const nlohmann::json& body) {
+      return AwaitJob(client, client.Post("/v1/removed-games/forget", body.dump(),
+                                          "application/json"))["result"];
+    };
+    nlohmann::json result =
+        forget({{"ids", {"hollow-knight", "celeste-classic"}}, {"history", true}});
+    CHECK(result["forgotten"] == nlohmann::json::array({"hollow-knight"}));
+    REQUIRE(result["failed"].size() == 1);
+    CHECK(result["failed"][0]["error"]["code"] == "not_removed");
+    result = forget({{"ids", {"satisfactory"}}});
+    CHECK(result["forgotten"] == nlohmann::json::array({"satisfactory"}));
+    const auto forgotten_event = test::WaitForEvent(server.events(), "removed_games.forgotten");
+    REQUIRE(forgotten_event);
+    const auto everything = client.Get("/v1/removed-games?all=true");
+    REQUIRE(everything);
+    const nlohmann::json left = nlohmann::json::parse(everything->body);
+    for (const char* id : {"hollow-knight", "satisfactory"})
+      CHECK_FALSE(std::ranges::any_of(left, [&](const auto& e) { return e["id"] == id; }));
+    // Play history is what a game added again takes back.
+    for (const char* id : {"hollow-knight", "satisfactory"}) {
+      model::Game again;
+      again.id = id;
+      again.name = id;
+      REQUIRE(server.games().Upsert(again));
+    }
+    CHECK(server.games().Find("hollow-knight")->play_seconds == 0);
+    CHECK(server.games().Find("satisfactory")->play_seconds == 600);
+  }
   {  // DELETE /v1/games/{id}?purge=true removes files, prefix, and metadata together
     const fs::path library_root = TempDir("server-delete-purge-library");
     const fs::path prefix_root = TempDir("server-delete-purge-prefix");

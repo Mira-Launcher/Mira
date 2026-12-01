@@ -1362,14 +1362,32 @@ struct RemovedGame {
   std::optional<std::int64_t> last_played_at;
   std::string install_path;  // "" unless its files are still there to add back
   std::string exe_path;
-  std::uint64_t prefix_bytes = 0;  // its kept prefix, 0 when none
-  std::uint64_t saves_bytes = 0;   // its save backups
+  std::uint64_t prefix_bytes = 0;           // its kept prefix, 0 when none
+  std::uint64_t saves_bytes = 0;            // its save backups
+  std::vector<std::string> download_links;  // where it was downloaded from, to download again
 };
+
+// Its files are gone, but Mira can download it again from the links it came from.
+inline bool CanDownloadAgain(const RemovedGame& game) {
+  return game.install_path.empty() && !game.download_links.empty();
+}
+
+// It kept a prefix or save backups, which forgetting it deletes.
+inline bool KeptData(const RemovedGame& game) {
+  return game.prefix_bytes > 0 || game.saves_bytes > 0;
+}
 
 struct RemovedGamesResult {
   bool ok = false;
   ApiError error;
   std::vector<RemovedGame> games;
+};
+
+struct ForgetRemovedGamesResult {
+  bool ok = false;
+  ApiError error;
+  std::vector<std::string> forgotten;
+  std::vector<GameFailure> failed;
 };
 
 struct RemovalPlansResult {
@@ -1564,6 +1582,7 @@ struct DownloadFile {
 struct DownloadInfo {
   std::string id;
   std::string name;
+  std::string game_id;  // the removed game it brings back, else empty
   std::string state;
   ApiError error;
   std::vector<DownloadFile> files;

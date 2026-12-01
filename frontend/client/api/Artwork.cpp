@@ -58,23 +58,14 @@ void FillMetadata(GameMetadataResult& result, const json& body) {
   GameMetadata& out = result.metadata;
   out.source = body.value("source", std::string());
 
-  const auto strings = [](const json& array) {
-    std::vector<std::string> values;
-    if (!array.is_array()) return values;
-    for (const json& item : array) {
-      if (item.is_string()) values.push_back(item.get<std::string>());
-    }
-    return values;
-  };
-
   // Every block is optional: which ones mirad cached depends on the source,
   // and on what that source had for this game.
   if (body.contains("steam") && body["steam"].is_object()) {
     const json& steam = body["steam"];
     out.description = steam.value("short_description", std::string());
     out.release_date = steam.value("release_date", std::string());
-    out.developers = strings(steam.value("developers", json::array()));
-    out.genres = strings(steam.value("genres", json::array()));
+    out.developers = mapping::Strings(steam, "developers");
+    out.genres = mapping::Strings(steam, "genres");
     out.price = steam.value("price", std::string());
     out.metacritic_score = steam.value("metacritic_score", 0);
     out.website = steam.value("website", std::string());
@@ -88,11 +79,11 @@ void FillMetadata(GameMetadataResult& result, const json& body) {
         if (item.is_number_integer()) out.dlc_ids.push_back(item.get<std::int64_t>());
       }
     }
-    out.content_descriptors = strings(steam.value("content_descriptors", json::array()));
+    out.content_descriptors = mapping::Strings(steam, "content_descriptors");
     out.achievements_total = steam.value("achievements_total", 0);
     out.controller_support = steam.value("controller_support", std::string());
-    out.screenshots = strings(steam.value("screenshots", json::array()));
-    out.trailers = strings(steam.value("movies", json::array()));
+    out.screenshots = mapping::Strings(steam, "screenshots");
+    out.trailers = mapping::Strings(steam, "movies");
   }
   // From Legendary's catalog cache: only a description and a developer.
   if (body.contains("epic") && body["epic"].is_object()) {
@@ -118,11 +109,11 @@ void FillMetadata(GameMetadataResult& result, const json& body) {
   if (body.contains("anticheat") && body["anticheat"].is_object()) {
     const json& anticheat = body["anticheat"];
     out.anticheat_status = anticheat.value("status", std::string());
-    for (const std::string& name : strings(anticheat.value("anticheats", json::array())))
+    for (const std::string& name : mapping::Strings(anticheat, "anticheats"))
       out.anticheat_names += (out.anticheat_names.empty() ? "" : ", ") + name;
   }
   if (body.contains("steam_tags") && body["steam_tags"].is_object()) {
-    out.steam_tags = strings(body["steam_tags"].value("tags", json::array()));
+    out.steam_tags = mapping::Strings(body["steam_tags"], "tags");
   }
   // "artwork" is the cover slot under its pre-`hero` name; see docs/api.md.
   for (const char* key : {"artwork", "hero", "logo", "icon"}) {

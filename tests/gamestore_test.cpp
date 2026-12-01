@@ -231,13 +231,86 @@ TEST_CASE("a game found again where a removed one was gets the removed one's id"
   CHECK(store.NextId("Celeste Classic", "/games/celeste") == "celeste-classic");
 }
 
+TEST_CASE("a downloaded game keeps its links, and downloaded again it comes back as itself") {
+  const fs::path file = TempFile("games-download-links.db");
+  const fs::path games = test::TempDir("download-links-games");
+  const std::vector<std::string> links = {"https://example.com/celeste.part1.rar",
+                                          "https://example.com/celeste.part2.rar"};
+  {
+    store::GameStore store(file);
+    store.Load();
+    // Found by a scan in a folder inside the placed one.
+    REQUIRE(store.NoteDownload((games / "Celeste").string(), links, "").has_value());
+    model::Game celeste =
+        MakeGame(store.NextId("Celeste", (games / "Celeste/Game").string()), "Celeste");
+    celeste.install_path = (games / "Celeste/Game").string();
+    celeste.tags = {"favorite"};
+    REQUIRE(store.Upsert(celeste).has_value());
+    CHECK(store.Find(celeste.id)->download_links == links);
+
+    // A scan that got there before the download was noted.
+    model::Game balatro = MakeGame("balatro", "Balatro");
+    balatro.install_path = (games / "Balatro").string();
+    REQUIRE(store.Upsert(balatro).has_value());
+    REQUIRE(
+        store.NoteDownload(balatro.install_path, {"https://example.com/b.zip"}, "").has_value());
+    CHECK(store.Find("balatro")->download_links ==
+          std::vector<std::string>{"https://example.com/b.zip"});
+
+    REQUIRE(store.Remove(celeste.id).has_value());
+    const std::vector<store::RemovedGame> removed = store.Removed();
+    REQUIRE(removed.size() == 1);
+    CHECK(removed[0].download_links == links);
+  }
+  // Downloaded again under another folder name: the game found there is the removed one.
+  test::Touch(games / "Celeste (2)" / "Celeste.exe", "exe");
+  store::GameStore store(file);
+  store.Load();
+  REQUIRE(store.NoteDownload((games / "Celeste (2)").string(), links, "celeste").has_value());
+  const std::string again = (games / "Celeste (2)").string();
+  CHECK(store.NextId("Celeste", again) == "celeste");
+  model::Game found = MakeGame("celeste", "Celeste");
+  found.install_path = again;
+  REQUIRE(store.Upsert(found).has_value());
+  CHECK(store.Find("celeste")->tags == std::vector<std::string>{"favorite"});
+  CHECK(store.Find("celeste")->download_links == links);
+  // Each download names one game: the next found there is a new one.
+  CHECK(store.NextId("Celeste", again) == "celeste-2");
+}
+
+TEST_CASE("a download whose folder is gone before a game was found there is forgotten") {
+  const fs::path file = TempFile("games-download-gone.db");
+  const fs::path games = test::TempDir("download-gone-games");
+  test::Touch(games / "Celeste" / "Celeste.exe", "exe");
+  {
+    store::GameStore store(file);
+    store.Load();
+    for (const char* name : {"Celeste", "Hades"})
+      REQUIRE(store.NoteDownload((games / name).string(), {"https://example.com/g.zip"}, "")
+                  .has_value());
+  }
+  // Hades's folder is gone (sorted elsewhere), so a game found there later is a plain one.
+  store::GameStore store(file);
+  store.Load();
+  for (const char* id : {"celeste", "hades"}) {
+    model::Game game = MakeGame(id, id);
+    game.install_path = (games / (id == std::string("celeste") ? "Celeste" : "Hades")).string();
+    REQUIRE(store.Upsert(game).has_value());
+  }
+  CHECK_FALSE(store.Find("celeste")->download_links.empty());
+  CHECK(store.Find("hades")->download_links.empty());
+}
+
 namespace {
 
 // Back to the games table and version from before `setup`, whose step adds columns, with the
-// `confidence` a later one drops, and without the sources' `in_library` a later one adds.
+// `confidence` a later one drops, and without the sources' `in_library` and the download links
+// later ones add.
 void Rewind(const fs::path& file, int version) {
   store::Database db;
   REQUIRE(db.Open(file).has_value());
+  REQUIRE(db.Exec("ALTER TABLE games DROP COLUMN download_links").has_value());
+  REQUIRE(db.Exec("DROP TABLE download_origins").has_value());
   REQUIRE(db.Exec("ALTER TABLE games DROP COLUMN setup").has_value());
   REQUIRE(db.Exec("ALTER TABLE sources DROP COLUMN in_library").has_value());
   REQUIRE(db.Exec("ALTER TABLE games ADD COLUMN confidence REAL NOT NULL DEFAULT 0").has_value());
