@@ -96,9 +96,11 @@ struct RemovedGame {
   std::int64_t removed_at = 0;
   std::string source;  // as a game's: "scan", "manual", "epic"
   std::vector<std::string> tags;
-  std::int64_t play_seconds = 0;    // from its play history
-  std::int64_t last_played_at = 0;  // 0 if never
+  std::int64_t play_seconds = 0;            // from its play history
+  std::int64_t last_played_at = 0;          // 0 if never
+  std::vector<std::string> download_links;  // where it was downloaded from, if it was
 };
+bool IsHidden(const RemovedGame& game);
 
 class GameStore {
  public:
@@ -251,7 +253,22 @@ class GameStore {
   std::string Secret(const std::string& key) const;
   Result<void> SetSecret(const std::string& key, const std::string& value);
 
+  // A download placed at `path`: the game a scan finds there (or in a folder inside it) takes
+  // `links`, and comes back as the removed game `id` when that's not empty. A game already found
+  // there takes `links` now.
+  Result<void> NoteDownload(const std::string& path, const std::vector<std::string>& links,
+                            const std::string& id);
+
  private:
+  struct DownloadOrigin {
+    std::string path;
+    std::vector<std::string> links;
+    std::string id;
+  };
+  // The download placed at `install_path` or a folder around it, if one is waiting for its game.
+  std::optional<DownloadOrigin> OriginOf(const std::string& install_path) const;
+  // Drops the downloads whose folder is gone, moved or deleted before a scan found a game there.
+  void PruneDownloadOrigins();
   Result<void> Open();
   Result<void> Write(model::Game& game);
   Result<void> Delete(const std::string& id);

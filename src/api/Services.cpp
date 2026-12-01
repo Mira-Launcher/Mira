@@ -182,6 +182,10 @@ bool Services::Conceals(const model::Game& game) const {
   return store::IsHidden(game) && hidden.Locked();
 }
 
+bool Services::Conceals(const store::RemovedGame& game) const {
+  return store::IsHidden(game) && hidden.Locked();
+}
+
 bool Services::Conceals(const std::string& id) const {
   // Something on disk (a found archive, the job extracting it) by its path.
   if (id.starts_with('/') && hidden.Locked())

@@ -8,6 +8,7 @@
 #include <toml.hpp>
 
 #include "core/AtomicFile.h"
+#include "core/Json.h"
 #include "core/Log.h"
 #include "core/Strings.h"
 #include "core/TomlJson.h"
@@ -18,7 +19,7 @@ using nlohmann::json;
 namespace fs = std::filesystem;
 
 // Each step runs once, in order; append, never edit one that has shipped.
-constexpr std::array<std::string_view, 16> kMigrations = {
+constexpr std::array<std::string_view, 17> kMigrations = {
     R"sql(
 CREATE TABLE games(
   id TEXT PRIMARY KEY,
@@ -217,13 +218,24 @@ CREATE TABLE IF NOT EXISTS store_playtime(
 ALTER TABLE sources ADD COLUMN in_library INTEGER NOT NULL DEFAULT 1;
 UPDATE sources SET in_library = 0, enabled = 1 WHERE added = 1 AND enabled = 0;
 )sql",
+    R"sql(
+-- The links a game was downloaded from, and where a download was placed until a scan adds the game
+-- found there (GameStore::NoteDownload).
+ALTER TABLE games ADD COLUMN download_links TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(download_links));
+CREATE TABLE IF NOT EXISTS download_origins(
+  path TEXT PRIMARY KEY,
+  links TEXT NOT NULL CHECK(json_valid(links)),
+  game_id TEXT NOT NULL
+) STRICT;
+)sql",
 };
 
 // The fields a removed game keeps: what the user chose, not what a store or scan finds again.
 // `source` only lists it under its source.
-constexpr std::array<std::string_view, 13> kKeptFields = {
-    "name",       "exe_path",  "args", "working_dir", "runner_ref", "runner_config", "data_dir",
-    "folder_tag", "overrides", "env",  "launch",      "tags",       "source"};
+constexpr std::array<std::string_view, 14> kKeptFields = {
+    "name",          "exe_path", "args",       "working_dir",   "runner_ref",
+    "runner_config", "data_dir", "folder_tag", "overrides",     "env",
+    "launch",        "tags",     "source",     "download_links"};
 
 // An id names folders (its artwork's, among others), so it must be one plain path segment.
 Result<void> CheckId(const std::string& id) {
@@ -269,6 +281,7 @@ void Restore(model::Game& game, const json& kept, const std::vector<model::Game>
   if (game.overrides.empty()) game.overrides = old.overrides;
   if (game.launch.empty()) game.launch = old.launch;
   if (game.env.empty()) game.env = old.env;
+  if (game.download_links.empty()) game.download_links = old.download_links;
   for (const std::string& tag : old.tags) {
     if (!std::ranges::contains(game.tags, tag)) game.tags.push_back(tag);
   }
@@ -281,8 +294,8 @@ constexpr std::array<std::string_view, 17> kTextColumns = {
     "folder_tag", "setup"};
 constexpr std::array<std::string_view, 4> kIntColumns = {"created_at", "updated_at", "play_seconds",
                                                          "last_session_at"};
-constexpr std::array<std::string_view, 5> kJsonColumns = {"runner_config", "overrides", "env",
-                                                          "candidates", "launch"};
+constexpr std::array<std::string_view, 6> kJsonColumns = {
+    "runner_config", "overrides", "env", "candidates", "launch", "download_links"};
 
 // Every column, in the order Write binds and ReadAll reads them.
 std::vector<std::string_view> Columns() {
@@ -321,6 +334,10 @@ void SetDatabaseAside(const fs::path& file) {
 }  // namespace
 
 bool IsHidden(const model::Game& game) {
+  return std::ranges::contains(game.tags, std::string("hidden"));
+}
+
+bool IsHidden(const RemovedGame& game) {
   return std::ranges::contains(game.tags, std::string("hidden"));
 }
 
@@ -621,6 +638,7 @@ void GameStore::Load() {
                read.error().message);
     return;
   }
+  PruneDownloadOrigins();
   log::Info("loaded {} game(s) from {}", Games().size(), file_.string());
 }
 
@@ -935,6 +953,15 @@ std::string GameStore::NextId(const std::string& name, const std::string& instal
   const std::string base = strings::Slugify(name);
   std::lock_guard lock(mutex_);
   if (!install_path.empty() && db_.IsOpen()) {
+    // Downloaded again from a removed game's links.
+    if (const auto origin = OriginOf(install_path);
+        origin && !origin->id.empty() &&
+        !std::ranges::contains(Games(), origin->id, &model::Game::id)) {
+      if (auto kept = db_.Prepare("SELECT 1 FROM removed_games WHERE id = ? LIMIT 1")) {
+        const auto row = kept->Bind(1, origin->id).Step();
+        if (row && *row) return origin->id;
+      }
+    }
     auto kept = db_.Prepare(
         "SELECT id FROM removed_games WHERE install_path = ?1 AND (?2 = '' OR "
         "json_extract(record, '$.exe_path') = ?2) ORDER BY removed_at DESC");
@@ -1012,7 +1039,8 @@ std::vector<RemovedGame> GameStore::Removed() const {
       "COALESCE(json_extract(record, '$.exe_path'), ''), "
       "COALESCE(json_extract(record, '$.data_dir'), ''), removed_at, "
       "COALESCE(json_extract(record, '$.source'), ''), COALESCE(json_extract(record, '$.tags'), "
-      "'[]'), (SELECT COALESCE(SUM(duration_seconds), 0) FROM sessions s WHERE s.game_id = r.id "
+      "'[]'), COALESCE(json_extract(record, '$.download_links'), '[]'), (SELECT "
+      "COALESCE(SUM(duration_seconds), 0) FROM sessions s WHERE s.game_id = r.id "
       "AND finished = 1), (SELECT COALESCE(MAX(ended_at), 0) FROM sessions s WHERE s.game_id = "
       "r.id AND finished = 1) FROM removed_games r ORDER BY removed_at DESC");
   if (!select) return removed;
@@ -1025,21 +1053,72 @@ std::vector<RemovedGame> GameStore::Removed() const {
                      .removed_at = select->Int(5),
                      .source = select->Text(6),
                      .tags = {},
-                     .play_seconds = select->Int(8),
-                     .last_played_at = select->Int(9)};
+                     .play_seconds = select->Int(9),
+                     .last_played_at = select->Int(10),
+                     .download_links = {}};
     // Records kept before sources were: a store title's id names its store.
     if (game.source.empty()) {
       const std::string prefix = game.id.substr(0, game.id.find('-'));
       game.source = game.install_path.empty() && prefix != game.id ? prefix : "local";
     }
-    const json tags = json::parse(select->Text(7), nullptr, /*allow_exceptions=*/false);
-    if (tags.is_array())
-      for (const json& tag : tags)
-        if (tag.is_string()) game.tags.push_back(tag.get<std::string>());
+    game.tags = core::JsonStrings(json::parse(select->Text(7), nullptr, false));
+    game.download_links = core::JsonStrings(json::parse(select->Text(8), nullptr, false));
     if (!std::ranges::contains(Games(), game.id, &model::Game::id))
       removed.push_back(std::move(game));
   }
   return removed;
+}
+
+Result<void> GameStore::NoteDownload(const std::string& path, const std::vector<std::string>& links,
+                                     const std::string& id) {
+  std::lock_guard lock(mutex_);
+  std::vector<model::Game> found;
+  for (const model::Game& game : Games()) {
+    if (game.install_path == path || game.install_path.starts_with(path + "/"))
+      found.push_back(game);
+  }
+  if (found.empty()) {
+    return db_.Run("INSERT OR REPLACE INTO download_origins(path, links, game_id) VALUES(?, ?, ?)",
+                   path, json(links).dump(), id);
+  }
+  for (model::Game& game : found) game.download_links = links;
+  const auto written = Transact([&]() -> Result<void> {
+    for (model::Game& game : found)
+      if (auto done = Write(game); !done) return done;
+    return {};
+  });
+  if (!written) return written;
+  auto& games = Mutable();
+  for (model::Game& game : found)
+    *std::ranges::find(games, game.id, &model::Game::id) = std::move(game);
+  return {};
+}
+
+std::optional<GameStore::DownloadOrigin> GameStore::OriginOf(
+    const std::string& install_path) const {
+  if (install_path.empty() || !db_.IsOpen()) return std::nullopt;
+  auto select = db_.Prepare(
+      "SELECT path, links, game_id FROM download_origins WHERE ?1 = path OR "
+      "substr(?1, 1, length(path) + 1) = path || '/' ORDER BY length(path) DESC LIMIT 1");
+  if (!select) return std::nullopt;
+  const auto row = select->Bind(1, install_path).Step();
+  if (!row || !*row) return std::nullopt;
+  return DownloadOrigin{.path = select->Text(0),
+                        .links = core::JsonStrings(json::parse(select->Text(1), nullptr, false)),
+                        .id = select->Text(2)};
+}
+
+void GameStore::PruneDownloadOrigins() {
+  auto select = db_.Prepare("SELECT path FROM download_origins");
+  if (!select) return;
+  std::vector<std::string> gone;
+  std::error_code ec;
+  for (auto row = select->Step(); row && *row; row = select->Step())
+    if (!fs::exists(select->Text(0), ec)) gone.push_back(select->Text(0));
+  for (const std::string& path : gone) {
+    if (auto done = db_.Run("DELETE FROM download_origins WHERE path = ?", path); !done)
+      log::Warn("could not forget the download at {}: {}", path, done.error().message);
+  }
 }
 
 Result<void> GameStore::ForgetRemoved(const std::string& id) {
@@ -1081,6 +1160,11 @@ Result<void> GameStore::Reattach(model::Game& game) {
     const json record = json::parse(kept->Text(0), nullptr, /*allow_exceptions=*/false);
     if (record.is_object()) Restore(game, record, Games());
     if (auto done = db_.Run("DELETE FROM removed_games WHERE id = ?", game.id); !done) return done;
+  }
+  if (const auto origin = OriginOf(game.install_path)) {
+    game.download_links = origin->links;
+    if (auto done = db_.Run("DELETE FROM download_origins WHERE path = ?", origin->path); !done)
+      return done;
   }
 
   auto select = db_.Prepare(

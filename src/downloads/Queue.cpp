@@ -12,6 +12,7 @@
 #include <regex>
 #include <stop_token>
 
+#include "core/Json.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Strings.h"
@@ -117,13 +118,7 @@ Error FirstUnmirrored(const std::vector<DeadLink>& dead, const std::vector<std::
 }
 
 std::vector<std::string> ParseStrings(const std::string& text) {
-  const json parsed = json::parse(text, nullptr, false);
-  std::vector<std::string> out;
-  if (!parsed.is_array()) return out;
-  for (const json& item : parsed) {
-    if (item.is_string()) out.push_back(item.get<std::string>());
-  }
-  return out;
+  return core::JsonStrings(json::parse(text, nullptr, false));
 }
 
 }  // namespace
@@ -178,6 +173,7 @@ json ToJson(const Download& download) {
               {"name", download.name},
               {"folder", download.folder},
               {"links", download.links},
+              {"game_id", download.game_id},
               {"state", download.state},
               {"files", files},
               {"total", total},
@@ -214,6 +210,7 @@ void Queue::Start() {
         download.name = item.value("name", std::string());
         download.name_guessed = item.value("name_guessed", false);
         download.folder = item.value("folder", std::string());
+        download.game_id = item.value("game_id", std::string());
         download.state = item.value("state", std::string("queued"));
         download.password = item.value("password", std::string());
         download.use_service = item.value("use_service", false);
@@ -651,6 +648,14 @@ static Result<void> MoveToLibrary(const fs::path& from, const fs::path& to) {
   return {};
 }
 
+// The game found at `placed` keeps the links, so it can be downloaded again once removed.
+void Queue::NoteOrigin(const Download& download, const fs::path& placed) {
+  if (auto noted =
+          games_.NoteDownload(placed.lexically_normal().string(), download.links, download.game_id);
+      !noted)
+    log::Warn("couldn't note where {} came from: {}", download.name, noted.error().message);
+}
+
 // A program goes straight to the library under the name the user confirmed, since they asked for it
 // to be added. A ROM or anything else goes to the Mira folder, for the usual sorting.
 Result<void> Queue::Place(const Download& download, const fs::path& dir, const fs::path& content) {
@@ -658,9 +663,14 @@ Result<void> Queue::Place(const Download& download, const fs::path& dir, const f
   std::error_code ec;
   const bool program = library::IsProgram(config_, content);
   const bool is_file = fs::is_regular_file(content, ec);
-  if (!program && is_file) {
-    return MoveToLibrary(content, library::FreeName(home / content.filename()));
-  }
+  // Left for the usual sorting.
+  const auto move_to_home = [&](const fs::path& from, const fs::path& name) -> Result<void> {
+    const fs::path target = library::FreeName(home / name);
+    if (auto moved = MoveToLibrary(from, target); !moved) return moved;
+    NoteOrigin(download, target);
+    return {};
+  };
+  if (!program && is_file) return move_to_home(content, content.filename());
   const std::string name = FolderName(download.name);
   const fs::path staged_dir = dir / "staged";
   fs::remove_all(staged_dir, ec);
@@ -673,9 +683,7 @@ Result<void> Queue::Place(const Download& download, const fs::path& dir, const f
     fs::rename(content, staged, ec);
   }
   if (ec) return Err("move_failed", ec.message(), kDiskHint);
-  if (!program) {
-    return MoveToLibrary(staged, library::FreeName(home / name));
-  }
+  if (!program) return move_to_home(staged, name);
   const library::ImportKind kind = library::ClassifyImport(staged).kind == library::ImportKind::kApp
                                        ? library::ImportKind::kApp
                                        : library::ImportKind::kGame;
@@ -686,6 +694,7 @@ Result<void> Queue::Place(const Download& download, const fs::path& dir, const f
       imported.error().hint = kDiskHint;
     return std::unexpected(imported.error());
   }
+  NoteOrigin(download, *imported);
   if (config_.GetBool("downloads.auto_install")) library::RequestAutoInstall(*imported);
   return {};
 }
@@ -777,8 +786,30 @@ Result<nlohmann::json> Queue::Check(const std::vector<std::string>& links) const
   return json{{"files", files}};
 }
 
+std::optional<nlohmann::json> Queue::ForGame(const std::string& game_id) {
+  std::string id;
+  bool failed = false;
+  {
+    std::lock_guard lock(mutex_);
+    const auto found = std::ranges::find_if(downloads_, [&](const Download& download) {
+      return download.game_id == game_id && download.state != "done";
+    });
+    if (found == downloads_.end()) return std::nullopt;
+    id = found->id;
+    failed = found->state == "failed";
+  }
+  if (failed) {
+    if (auto retried = Retry(id); !retried)
+      log::Warn("couldn't start the download of {} again: {}", game_id, retried.error().message);
+  }
+  std::lock_guard lock(mutex_);
+  const Download* download = FindLocked(id);
+  return download != nullptr ? std::optional(ToJson(*download)) : std::nullopt;
+}
+
 Result<nlohmann::json> Queue::Add(const std::string& name, const std::vector<std::string>& links,
-                                  const std::string& password, const std::string& folder) {
+                                  const std::string& password, const std::string& folder,
+                                  const std::string& game_id) {
   if (links.empty()) return Err("invalid_links", "there are no links to download");
   if (auto valid = OnlyWebLinks(links); !valid) return std::unexpected(valid.error());
   if (!folder.empty() && !config::IsMiraFolder(config_, folder))
@@ -795,6 +826,7 @@ Result<nlohmann::json> Queue::Add(const std::string& name, const std::vector<std
   }
   if (FolderName(download.name).empty()) download.name = "Download";
   download.links = links;
+  download.game_id = game_id;
   download.state = "queued";
   download.password = password;
   std::lock_guard lock(mutex_);

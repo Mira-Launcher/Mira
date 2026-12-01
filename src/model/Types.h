@@ -101,6 +101,10 @@ struct Game {
   // Empty to follow that order; ignored while the game doesn't have the tag.
   std::string folder_tag;
 
+  // The links it was downloaded from (downloads::Queue), so a removed game can be downloaded again.
+  // Empty for one that wasn't.
+  std::vector<std::string> download_links;
+
   nlohmann::json runner_config = nlohmann::json::object();  // opaque, owned by the runner
   nlohmann::json overrides = nlohmann::json::object();      // dotted config keys
   nlohmann::json launch =

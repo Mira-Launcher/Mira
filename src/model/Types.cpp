@@ -2,6 +2,8 @@
 
 #include <chrono>
 
+#include "core/Json.h"
+
 namespace mira::model {
 namespace {
 using nlohmann::json;
@@ -119,6 +121,7 @@ json ToJson(const Game& game) {
       {"installer_dir", game.installer_dir},
       {"library_link", game.library_link},
       {"folder_tag", game.folder_tag},
+      {"download_links", game.download_links},
       {"runner_config", game.runner_config},
       {"overrides", game.overrides},
       {"launch", game.launch},
@@ -196,11 +199,8 @@ Game GameFromJson(const json& document) {
     }
   }
 
-  if (document.contains("tags") && document["tags"].is_array()) {
-    for (const json& tag : document["tags"]) {
-      if (tag.is_string()) game.tags.push_back(tag.get<std::string>());
-    }
-  }
+  game.tags = core::JsonStrings(core::JsonArray(document, "tags"));
+  game.download_links = core::JsonStrings(core::JsonArray(document, "download_links"));
 
   if (document.contains("candidates") && document["candidates"].is_array()) {
     for (const json& entry : document["candidates"]) {
