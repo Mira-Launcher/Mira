@@ -218,8 +218,8 @@ class GameStore {
 
   // Kept records of removed games no game has taken back, newest first.
   std::vector<RemovedGame> Removed() const;
-  // Drops a removed game's kept record; its play history stays.
-  Result<void> ForgetRemoved(const std::string& id);
+  // Drops a removed game's kept record and save sync state, and with `history` its play history.
+  Result<void> ForgetRemoved(const std::string& id, bool history = false);
 
   // Store titles hidden while not installed, as "<source>-<ref>". A game added under one of
   // these ids gets the "hidden" tag and the title leaves the set, so its tag says it once

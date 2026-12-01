@@ -1121,9 +1121,17 @@ void GameStore::PruneDownloadOrigins() {
   }
 }
 
-Result<void> GameStore::ForgetRemoved(const std::string& id) {
+Result<void> GameStore::ForgetRemoved(const std::string& id, bool history) {
   std::lock_guard lock(mutex_);
-  return db_.Run("DELETE FROM removed_games WHERE id = ?", id);
+  return Transact([&]() -> Result<void> {
+    for (const char* sql :
+         {"DELETE FROM removed_games WHERE id = ?", "DELETE FROM cloud_sync WHERE game_id = ?",
+          "DELETE FROM remote_sync WHERE game_id = ?",
+          "DELETE FROM store_playtime WHERE game_id = ?"}) {
+      if (auto done = db_.Run(sql, id); !done) return done;
+    }
+    return history ? db_.Run("DELETE FROM sessions WHERE game_id = ?", id) : Result<void>{};
+  });
 }
 
 Result<void> GameStore::KeepRecord(const model::Game& game) {

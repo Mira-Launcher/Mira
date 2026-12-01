@@ -519,26 +519,56 @@ void RegisterGameRoutes(Router& http, Services& s) {
     SendJson(res, *added, 201);
   });
 
-  // Deletes what a removed game kept (its prefix and save backups) and its record; its play
-  // history stays.
-  http.Delete(R"(/v1/removed-games/([^/]+))", [&s](const Request& req, Response& res) {
-    const std::string id = req.matches[1].str();
-    if (s.games.Contains(id)) return SendError(res, 409, "game_in_library", "the game is back");
-    if (!std::ranges::contains(s.games.Removed(), id, &store::RemovedGame::id))
-      return SendError(res, 404, "not_removed", "no removed game with that id");
-    if (const std::string prefix = s.games.KeptDataDir(id); !prefix.empty()) {
-      // In a prefixes folder, or kept in the game's own folder on a library disk.
-      std::vector<std::filesystem::path> roots = library::PrefixRoots(s.config);
-      std::ranges::move(config::LibraryRoots(s.config), std::back_inserter(roots));
-      if (auto deleted = library::DeleteInside(prefix, roots); !deleted)
-        return SendError(res, 409, deleted.error());
-    }
-    if (auto deleted = saves::DeleteBackups(s.config, id); !deleted)
-      return SendError(res, 500, deleted.error());
-    s.games.Metadata().Remove(id);
-    if (auto forgot = s.games.ForgetRemoved(id); !forgot)
-      return SendError(res, 500, forgot.error());
-    SendJson(res, json::object());
+  // Forgets removed games: deletes what each kept (its prefix and save backups), its fetched info
+  // and record, and with history its play history.
+  http.Post("/v1/removed-games/forget", [&s](const Request& req, Response& res) {
+    constexpr std::string_view kShape = R"({"ids": [...], "history"?: bool})";
+    const auto body = BodyObject(req, res, kShape);
+    if (!body) return;
+    const auto ids = StringList(*body, "ids");
+    if (!ids) return SendError(res, 400, "invalid_body", std::format("expected {}", kShape));
+    const bool history = body->value("history", false);
+    s.StartJob(req, res, "delete", "", "Forgetting removed games",
+               [&s, ids = *ids, history](JobRegistry::Progress& progress) -> Result<json> {
+                 json forgotten = json::array();
+                 json failed = json::array();
+                 // In a prefixes folder, or kept in the game's own folder on a library disk.
+                 std::vector<std::filesystem::path> roots = library::PrefixRoots(s.config);
+                 std::ranges::move(config::LibraryRoots(s.config), std::back_inserter(roots));
+                 int done = 0;
+                 for (const std::string& id : ids) {
+                   progress.Report(done++, static_cast<int>(ids.size()));
+                   if (s.games.Contains(id)) {
+                     failed.push_back(
+                         BatchFailure(id, Error{"game_in_library", "the game is back", {}, {}}));
+                     continue;
+                   }
+                   if (!FindRemoved(s, id)) {
+                     failed.push_back(BatchFailure(
+                         id, Error{"not_removed", "no removed game with that id", {}, {}}));
+                     continue;
+                   }
+                   if (const std::string prefix = s.games.KeptDataDir(id); !prefix.empty()) {
+                     if (auto deleted = library::DeleteInside(prefix, roots); !deleted) {
+                       failed.push_back(BatchFailure(id, deleted.error()));
+                       continue;
+                     }
+                   }
+                   if (auto deleted = saves::DeleteBackups(s.config, id); !deleted) {
+                     failed.push_back(BatchFailure(id, deleted.error()));
+                     continue;
+                   }
+                   s.games.Metadata().Remove(id);
+                   if (auto forgot = s.games.ForgetRemoved(id, history); !forgot) {
+                     failed.push_back(BatchFailure(id, forgot.error()));
+                     continue;
+                   }
+                   forgotten.push_back(id);
+                 }
+                 if (!forgotten.empty())
+                   s.events.Publish("removed_games.forgotten", {{"ids", forgotten}});
+                 return json{{"forgotten", forgotten}, {"failed", failed}};
+               });
   });
 
   http.Post("/v1/games/removal", [&s](const Request& req, Response& res) {
