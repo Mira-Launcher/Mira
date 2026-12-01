@@ -416,6 +416,7 @@ QString GameCard::Noun() const {
 void GameCard::UpdatePlay() {
   const GameSummary* game = library_->Find(id_);
   const bool running = game != nullptr && game->running;
+  if (saves_page_ != nullptr) saves_page_->SetRunning(running);
   // A launch would only wait for mirad's saves work, so the button says what that is.
   const QString saves_doing = running ? QString() : SavesDoingLabel(library_->SavesDoing(id_));
   play_->setText(game == nullptr          ? "Play"
@@ -566,6 +567,8 @@ void GameCard::OpenSaves() {
       form_->RevealSetting(key);
     });
     saves_page_->Show(*saves_);
+    const GameSummary* game = library_->Find(id_);
+    saves_page_->SetRunning(game != nullptr && game->running);
   }
   ShowStackPage(saves_page_, "Saves", saves_page_->Controls());
 }

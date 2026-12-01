@@ -41,6 +41,11 @@ void ApplyGameLaunch(Command& command, const model::Game& game, const std::files
                     : std::filesystem::path(game.install_path) / game.working_dir;
 }
 
+std::filesystem::path GameExe(const model::Game& game) {
+  if (game.exe_path.size() > 1 && game.exe_path[1] == ':') return game.exe_path;
+  return std::filesystem::path(game.install_path) / game.exe_path;
+}
+
 std::vector<std::string> WindowsProgram(const std::filesystem::path& file) {
   const std::string ext = strings::ToLower(file.extension().string());
   if (ext == ".msi") return {"msiexec", "/i", file.string()};

@@ -99,7 +99,7 @@ mira confirm my-game --name "My Game"
 ```
 
 ### `mira install <id> [--interactive] [--installer PATH] [--into ROOT]`
-`POST /v1/games/{id}/install`. Runs the installer of a game that isn't set up; what it installed is then confirmed with `mira confirm`. Inno Setup, NSIS and MSI installers run silently, anything else (or `--interactive`) is shown. `--installer` picks the installer by hand and also works for any other game not set up. `--into` makes the game's prefix, where it installs, on that library root's disk, for an installer on a disc or mounted image (the first root when it's left out). `--info` shows the installer's path, size, format, silent arguments and the library roots it can install into; `--progress` shows install progress.
+`POST /v1/games/{id}/install`. Runs the installer of a game that isn't set up; what it installed is then confirmed with `mira confirm`. Inno Setup, NSIS and MSI installers run silently, anything else (or `--interactive`) is shown. `--installer` picks the installer by hand (a relative path is looked up in the game's folder first, then the current one) and also works for any other game not set up. `--into` makes the game's prefix, where it installs, on that library root's disk, for an installer on a disc or mounted image (the first root when it's left out). `--info` shows the installer's path, size, format, silent arguments and the library roots it can install into; `--progress` shows install progress.
 
 ### `mira confirm <id>`
 `POST /v1/games/{id}/confirm`. Sets up a game that isn't: `--name`, `--exe`, `--app` or `--game`, `--installer` or `--program` and `--steam-appid` (0: not on Steam) answer for it, and anything left out keeps what Mira picked.

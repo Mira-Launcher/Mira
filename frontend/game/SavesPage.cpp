@@ -188,17 +188,32 @@ void SavesPage::Arrange() {
   }
 }
 
+void SavesPage::SetRunning(bool running) {
+  if (std::exchange(running_, running) != running) FillBackups();
+}
+
 void SavesPage::FillBackups() {
   backups_->ClearRows();
   QHBoxLayout* line = nullptr;
   const QDateTime now = QDateTime::currentDateTime();
+
+  if (running_) {
+    QWidget* row = Row(backups_, &line);
+    line->addWidget(
+        MakeLabel(row, "The game is running and may overwrite the restored saves.", text::kDetail),
+        1);
+    backups_->AddRow(row);
+  }
 
   if (restored_) {
     QWidget* row = Row(backups_, &line);
     line->addWidget(MakeLabel(row, "Restored the backup from " +
                                        saves_text::When(restored_->taken_at, now, true) + "."),
                     1);
-    if (!restored_->undo.empty()) {
+    // Undo goes back to just before the restore; once a newer backup exists it would lose that.
+    const auto undo_at = std::ranges::find(saves_.snapshots, restored_->undo, &SaveSnapshot::id);
+    if (!restored_->undo.empty() && undo_at == saves_.snapshots.begin() &&
+        undo_at != saves_.snapshots.end()) {
       QPushButton* undo = TextButton(row, "Undo");
       undo->setEnabled(!Busy());
       connect(undo, &QPushButton::clicked, this, [this, undo_id = restored_->undo] {

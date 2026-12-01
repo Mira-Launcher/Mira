@@ -22,8 +22,10 @@ void FetchSteamTagsAsync(QObject* context, std::function<void(SteamTagsFetchResu
 
 // POST /v1/tags/set: exactly the games in `ids` have `name` afterwards; `folder` also makes it a
 // folder tag, or stops it being one.
-void SetTagAsync(QObject* context, const std::string& name, const std::vector<std::string>& ids,
-                 std::optional<bool> folder, std::function<void(PatchGamesResult)> callback);
+// No `ids`: only makes it a folder tag or stops it being one.
+void SetTagAsync(QObject* context, const std::string& name,
+                 std::optional<std::vector<std::string>> ids, std::optional<bool> folder,
+                 std::function<void(PatchGamesResult)> callback);
 
 // POST /v1/tags/rename, on every game and in the folder tags.
 void RenameTagAsync(QObject* context, const std::string& from, const std::string& to,

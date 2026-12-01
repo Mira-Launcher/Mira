@@ -728,6 +728,8 @@ void LibraryWindow::OpenAddGames(const QString& path) {
   connect(
       card, &mira_gui::AddGamesCard::SetupRequested, this,
       [this](const QString& id) { OpenGameSetup(id.toStdString()); }, Qt::QueuedConnection);
+  connect(card, &mira_gui::AddGamesCard::AddingWithoutSetup, this,
+          [this](const QString& path) { skip_setup_path_ = path.toStdString(); });
   mira_gui::cards::Show(this, card);
   if (!path.isEmpty()) card->OpenPath(path);
 }
@@ -1322,9 +1324,11 @@ void LibraryWindow::RefreshGames(std::function<void()> done, std::function<void(
         mirad_reachable_ = result.ok;
         // A game.updated landed while this was in flight, and the list may predate it. Asked again
         // once, so a busy scan can't keep the list from ever landing; the callbacks wait for it.
-        if (result.ok && events_seen != game_events_ && !std::exchange(games_retried_, true))
-          return RefreshGames();
-        games_retried_ = false;
+        if (result.ok && events_seen != game_events_ && request != games_retry_) {
+          RefreshGames();
+          games_retry_ = games_request_;
+          return;
+        }
         const auto failing = std::exchange(refresh_failed_, {});
         if (!result.ok) {
           mira_gui::notify::FailedRequest(this, "Could not list games", result.error);
@@ -1488,11 +1492,16 @@ void LibraryWindow::UpsertGames(const std::vector<mira_gui::GameSummary>& games)
   library_->Upsert(games);
 }
 
-void LibraryWindow::RemoveGame(const std::string& id) {
-  HideHoverCardOf(id);
-  library_->Remove({id});
-  owned_titles_->Refresh();  // the title is installable again
-  for (const char* kind : {"setup:", "installer-leftover:", "programs-found:"}) DropCard(kind + id);
+void LibraryWindow::RemoveGames(const std::vector<std::string>& ids) {
+  if (ids.empty()) return;
+  ++game_events_;  // a list asked for before this may still hold them
+  for (const std::string& id : ids) {
+    HideHoverCardOf(id);
+    for (const char* kind : {"setup:", "installer-leftover:", "programs-found:"})
+      DropCard(kind + id);
+  }
+  library_->Remove(ids);
+  owned_titles_->Refresh();  // the titles are installable again
 }
 
 void LibraryWindow::HideHoverCard() {
@@ -2558,6 +2567,10 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
     link_downloads_->Load();
     return;
   }
+  if (type == "library.changed") {
+    if (live) RefreshGames();
+    return;
+  }
   if (type == "config.changed") {
     if (!live) return;
     ApplyChangedPrefs(data);
@@ -2632,7 +2645,7 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
 
   if (type == "game.removed") {
     const std::string id = mira_gui::events::ParseGameId(data);
-    if (!id.empty()) RemoveGame(id);
+    if (!id.empty()) RemoveGames({id});
     return;
   }
   // A source turned on or off brings its games into the library or takes them out.
@@ -2641,11 +2654,7 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
     return;
   }
   if (type == "games.removed") {
-    const std::vector<std::string> ids = mira_gui::events::ParseRemovedIds(data);
-    if (!ids.empty()) {
-      library_->Remove(ids);
-      owned_titles_->Refresh();
-    }
+    RemoveGames(mira_gui::events::ParseRemovedIds(data));
     return;
   }
 
@@ -2808,8 +2817,12 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
   // Asked as it arrives, unless mirad already runs its installer or a store brought it; history
   // would ask again.
   const bool guessed = game.source == "scan" || game.source == "manual";
-  if (live && type == "game.added" && guessed && !mira_gui::events::ParseAutoInstall(data))
-    OfferSetup(game.id);
+  if (live && type == "game.added" && guessed && !mira_gui::events::ParseAutoInstall(data)) {
+    if (!skip_setup_path_.empty() && game.install_path == skip_setup_path_)
+      skip_setup_path_.clear();
+    else
+      OfferSetup(game.id);
+  }
 }
 
 void LibraryWindow::OpenBigScreen() {

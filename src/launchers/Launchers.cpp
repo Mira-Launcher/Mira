@@ -119,14 +119,15 @@ void WriteDefaults(const config::Config& config, const Launcher& launcher, const
   }
 }
 
-// `rel` (relative to drive_c), or the same file name anywhere under its top
-// folder (the EA app sometimes nests its exe under a version folder). Office's
+// `rel` (relative to drive_c), or the same file name anywhere under its own folder
+// (the EA app sometimes nests its exe under a version folder). Office's
 // "Updates" folder holds files it has downloaded but not installed: not a match.
 std::optional<fs::path> FindFile(const fs::path& prefix, const fs::path& rel) {
   const fs::path expected = prefix / "drive_c" / rel;
   std::error_code ec;
   if (fs::is_regular_file(expected, ec)) return expected;
-  const fs::path top = prefix / "drive_c" / *rel.begin() / *std::next(rel.begin());
+  const fs::path top = expected.parent_path();
+  if (top == prefix / "drive_c") return std::nullopt;  // no folder of its own to look in
   for (fs::recursive_directory_iterator it(top, fs::directory_options::skip_permission_denied, ec),
        end;
        !ec && it != end; it.increment(ec)) {

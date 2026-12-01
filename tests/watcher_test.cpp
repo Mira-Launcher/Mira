@@ -108,6 +108,20 @@ TEST_CASE("Watcher follows its roots, skips its prefixes and runner folders, and
   CHECK(test::WaitUntil([&] { return !archives.Find(archive); }));
   CHECK(test::WaitUntil([&] { return games.Find("hades").has_value(); }));
 
+  // A game folder renamed in place is the same game, not a missing one and a new one.
+  fs::rename(games_root / "Celeste", games_root / "Celeste GOTY");
+  CHECK(test::WaitUntil([&] {
+    const auto moved = games.Find("celeste");
+    return moved && moved->install_path == (games_root / "Celeste GOTY").string();
+  }));
+  CHECK_FALSE(games.Find("celeste-goty").has_value());
+  // Moved out of the library: missing once it settles.
+  fs::rename(games_root / "Celeste GOTY", staging / "Celeste GOTY");
+  CHECK(test::WaitUntil([&] {
+    const auto gone = games.Find("celeste");
+    return !gone || gone->status == model::GameStatus::Missing;
+  }));
+
   // Another process that has it open and gets on with it: held back.
   const fs::path busy = staging / "busy.zip";
   {
@@ -136,6 +150,20 @@ TEST_CASE("Watcher follows its roots, skips its prefixes and runner folders, and
   watcher.ReloadRoots();
   REQUIRE(test::WaitUntil([&] { return watcher.RootsWatched() > before; }));
   DropPartnerGame(new_root, "Celeste Two", "celeste-two", games);
+  // A copy still settling when the roots reload is scanned once it settles.
+  REQUIRE(env.config.Set("scan.delay_s", 1.0).has_value());
+  Touch(new_root / "Gris" / "gris", "", /*executable=*/true);
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  watcher.ReloadRoots();
+  CHECK(test::WaitUntil([&] { return games.Find("gris").has_value(); }));
+  REQUIRE(env.config.Set("scan.delay_s", 0.1).has_value());
+
+  // A root that is deleted and comes back is watched again.
+  fs::remove_all(new_root);
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  fs::create_directories(new_root);
+  Touch(new_root / "Tboi" / "tboi", "", /*executable=*/true);
+  REQUIRE(test::WaitUntil([&] { return games.Find("tboi").has_value(); }));
 
   watcher.Stop();
   watcher_thread.join();

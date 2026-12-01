@@ -59,7 +59,13 @@ void UpdateChecker::Ask(bool refresh) {
   const int request = ++request_;
   api::GetUpdatesAsync(this, refresh, [this, request](UpdatesResult result) {
     if (request != request_) return;
-    if (result.ok) updates_ = std::move(result.updates);
+    if (result.ok) {
+      unchecked_.clear();
+      for (const UpdateInfo& update : result.updates)
+        if (!update.error.empty()) unchecked_ << QString::fromStdString(update.name);
+      std::erase_if(result.updates, [](const UpdateInfo& update) { return !update.error.empty(); });
+      updates_ = std::move(result.updates);
+    }
     error_ = result.ok ? QString() : error_help::Describe(result.error);
     emit Changed();
     Answered();

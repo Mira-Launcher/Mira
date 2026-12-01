@@ -628,7 +628,9 @@ struct GamePatch {
   // Replaces the whole set (docs/api.md); there's no per-entry merge for a
   // plain list the way env's null-removes-a-key convention gives it one.
   std::optional<std::vector<std::string>> tags;
-  std::optional<GameLaunch> launch;  // replaces the whole set
+  // Only the keys that differ from `launch_from` go, when it is set: options as a whole list.
+  std::optional<GameLaunch> launch;
+  std::optional<GameLaunch> launch_from;
   // With a Windows game turned native: its saves are backed up from its prefix, then it's deleted.
   bool drop_prefix = false;
 };
@@ -934,6 +936,7 @@ struct UpdateInfo {
   std::string url = {};      // Mira's release page
   std::string install = {};  // how Mira updates: "appimage", "deb", "rpm", "manual" or "none"
   std::string release = {};  // a runner's new release, as its download is named
+  std::string error = {};    // its check failed
 };
 
 struct UpdatesResult {
@@ -1661,6 +1664,8 @@ struct RemovalPlanResult {
   };
   std::vector<Game> games;
   std::string program_dir;
+  std::vector<std::string> in_program_dir;  // names of the games installed inside it
+  std::string rom_folder;  // an emulator's folder in Mira's ROMs folder; empty when it has none
   std::vector<std::string> packages;  // a package emulator's installed packages
   std::vector<std::string>
       uninstall;                  // the command removing them as root; empty on a distro Mira can't

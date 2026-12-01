@@ -1,5 +1,6 @@
 #include "GameActions.h"
 
+#include <QCoreApplication>
 #include <QCursor>
 #include <QDesktopServices>
 #include <QGuiApplication>
@@ -66,9 +67,13 @@ void Launch(QWidget* parent, const std::string& id, const std::string& option,
             std::function<void(bool tracked)> on_launched, std::function<void()> on_failed,
             const std::string& saves) {
   ++LaunchesUnderWay()[id];
-  const auto done = [id] {
+  // Once: when mirad answers, or when `parent` goes first and the answer is dropped.
+  const auto closing = std::make_shared<QMetaObject::Connection>();
+  const auto done = [id, closing] {
+    if (!QObject::disconnect(*closing)) return;
     if (--LaunchesUnderWay()[id] == 0) LaunchesUnderWay().erase(id);
   };
+  *closing = QObject::connect(parent, &QObject::destroyed, qApp, done);
   // mirad holds the request while the game's saves are backed up or synced; the tile shows that
   // from game.saves_activity.
   api::LaunchGameAsync(

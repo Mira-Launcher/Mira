@@ -14,14 +14,14 @@ namespace mira::library {
 using nlohmann::json;
 
 std::string StoredExePath(const std::string& install_path, const std::string& exe_path) {
-  if (install_path.empty() || exe_path.empty() || std::filesystem::path(exe_path).is_absolute())
-    return exe_path;
+  if (install_path.empty() || exe_path.empty()) return exe_path;
   const std::filesystem::path full =
       (std::filesystem::path(install_path) / exe_path).lexically_normal();
   const std::filesystem::path inside =
       full.lexically_relative(std::filesystem::path(install_path).lexically_normal());
-  if (inside.empty() || *inside.begin() == "..") return full.string();
-  return exe_path;
+  if (inside.empty() || inside == "." || *inside.begin() == "..") return full.string();
+  // Inside the install folder, an absolute pick is stored relative like a detected one.
+  return std::filesystem::path(exe_path).is_absolute() ? inside.string() : exe_path;
 }
 
 bool IsSettablePlatform(const json& value) {
@@ -83,9 +83,12 @@ model::Game ParseGamePatch(const model::Game& base, const json& patch) {
   if (patch.contains("folder_tag") && patch["folder_tag"].is_string())
     game.folder_tag = patch["folder_tag"];
   DropStalePick(game);
-  // Replaced, not merged.
-  if (patch.contains("launch") && patch["launch"].is_object())
-    game.launch = WithLaunchIds(patch["launch"]);
+  // Merged by key; the options list is replaced whole.
+  if (patch.contains("launch") && patch["launch"].is_object()) {
+    json launch = game.launch.is_object() ? game.launch : json::object();
+    launch.merge_patch(patch["launch"]);
+    game.launch = WithLaunchIds(std::move(launch));
+  }
   // "env": null clears every entry; {"K": null} removes just K.
   if (patch.contains("env") && patch["env"].is_null()) {
     game.env.clear();

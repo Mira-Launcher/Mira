@@ -277,9 +277,9 @@ int CmdLibraryRelocate() {
   auto client = Connect();
   json summary;
   if (!AwaitJob(client, client.Post("/v1/library/relocate"), summary)) return 1;
-  std::printf("moved: %lld  failed: %lld\n", summary.value("moved", 0LL),
-              summary.value("failed", 0LL));
-  return 0;
+  const long long failed = summary.value("failed", 0LL);
+  std::printf("moved: %lld  failed: %lld\n", summary.value("moved", 0LL), failed);
+  return failed > 0 ? 1 : 0;
 }
 
 int CmdRunnersList() {
@@ -615,6 +615,7 @@ int CmdInstall(int argc, char** argv) {
   if (argc < 1) {
     std::fprintf(stderr,
                  "usage: mira install <id> [--interactive] [--installer PATH] [--into ROOT]\n"
+                 "       (a relative PATH is in the game's folder, else the current one)\n"
                  "       mira install <id> --info [--installer PATH]\n"
                  "       mira install <id> --progress\n");
     return 2;
@@ -636,7 +637,7 @@ int CmdInstall(int argc, char** argv) {
     } else if (arg == "--progress") {
       progress = true;
     } else if (arg == "--installer" && i + 1 < argc) {
-      installer = std::filesystem::absolute(argv[++i]).string();
+      installer = argv[++i];
     } else {
       std::fprintf(stderr, "mira: unknown install option \"%s\"\n", argv[i]);
       return 2;
@@ -644,6 +645,17 @@ int CmdInstall(int argc, char** argv) {
   }
 
   auto client = Connect();
+  // A relative installer is the game folder's, like the API's, or else this shell's.
+  if (!installer.empty() && std::filesystem::path(installer).is_relative()) {
+    const auto game = client.Get(std::format("/v1/games/{}", Seg(id)));
+    std::error_code ec;
+    const json record = Ok(game) ? json::parse(game->body, nullptr, false) : json();
+    const bool in_game =
+        record.is_object() && !record.value("install_path", "").empty() &&
+        std::filesystem::is_regular_file(
+            std::filesystem::path(record.value("install_path", "")) / installer, ec);
+    if (!in_game) installer = std::filesystem::absolute(installer).string();
+  }
   httplib::Result res;
   if (info) {
     httplib::Params params;
@@ -2167,6 +2179,10 @@ int CmdSetup(int argc, char** argv) {
   }
   if (remove) {
     const auto removed = mira::setup::Remove(paths);
+    if (!removed) {
+      std::fprintf(stderr, "%s\n", removed.error().message.c_str());
+      return 1;
+    }
     for (const auto& path : *removed) std::printf("removed %s\n", path.c_str());
     bool removed_appimage = false;
     if (uninstall) {
@@ -2182,6 +2198,9 @@ int CmdSetup(int argc, char** argv) {
       if (appimage_env && *appimage_env && std::filesystem::remove(appimage_env, ec)) {
         std::printf("removed %s\n", appimage_env);
         removed_appimage = true;
+      } else if (ec) {
+        std::fprintf(stderr, "couldn't remove %s: %s\n", appimage_env, ec.message().c_str());
+        return 1;
       }
     }
     if (removed->empty() && !removed_appimage) std::puts("nothing to remove");

@@ -65,7 +65,19 @@ PatchGameResult PatchGameSync(const std::string& id, const GamePatch& patch) {
   if (patch.data_dir) body["data_dir"] = *patch.data_dir;
   if (patch.install_path) body["install_path"] = *patch.install_path;
   if (patch.tags) body["tags"] = *patch.tags;
-  if (patch.launch) body["launch"] = mapping::ToJson(*patch.launch);
+  if (patch.launch) {
+    json launch = mapping::ToJson(*patch.launch);
+    if (patch.launch_from) {
+      const json from = mapping::ToJson(*patch.launch_from);
+      for (const auto& [key, value] : from.items()) {
+        if (!launch.contains(key))
+          launch[key] = nullptr;  // removed
+        else if (launch[key] == value)
+          launch.erase(key);
+      }
+    }
+    body["launch"] = std::move(launch);
+  }
   if (patch.drop_prefix) body["drop_prefix"] = true;
 
   const auto parse_object = [&](const std::string& text, const char* field,

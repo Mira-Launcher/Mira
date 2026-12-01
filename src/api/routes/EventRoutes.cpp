@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <format>
+#include <utility>
 
 #include "api/Http.h"
 #include "api/Routes.h"
@@ -42,6 +43,10 @@ void RegisterEventRoutes(Router& http, Services& s) {
     // history (show it) from news (announce it). A resuming one only missed news.
     // Read first: an event published in between is then replayed, not skipped.
     const std::int64_t resume_id = s.events.ResumeId();
+    // An id ahead of this mirad's (one restarted soon after many events): what it missed can't be
+    // told, so it's sent a gap and starts from now.
+    bool gap_first = resuming && after_id > resume_id;
+    if (gap_first) after_id = resume_id;
     const std::int64_t replay_end = resuming ? 0 : s.events.LatestId();
     // Nothing to replay: start from the next event, so the marker below has an id to resume from.
     if (!resuming && replay_end == 0) after_id = resume_id;
@@ -53,9 +58,13 @@ void RegisterEventRoutes(Router& http, Services& s) {
     // The 20s wait only checks whether this client went away.
     res.set_chunked_content_provider(
         "text/event-stream",
-        [&s, after_id, replay_end, live_sent, synced](size_t,
-                                                      httplib::DataSink& sink) mutable -> bool {
+        [&s, after_id, replay_end, live_sent, synced, gap_first](
+            size_t, httplib::DataSink& sink) mutable -> bool {
           if (s.stopping.load(std::memory_order_relaxed)) return false;
+          if (std::exchange(gap_first, false)) {
+            const std::string gap = "event: stream.gap\ndata: {\"missed\": 0}\n\n";
+            return sink.write(gap.data(), gap.size());
+          }
           if (!live_sent && after_id >= replay_end) {
             live_sent = true;
             // With the id it's caught up to, so a client reconnecting before any news resumes

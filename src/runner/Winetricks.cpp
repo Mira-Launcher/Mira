@@ -130,16 +130,22 @@ Result<void> InstallWinetricks() {
   std::error_code ec;
   fs::create_directories(target.parent_path(), ec);
   if (ec) return Err("install_dir_failed", ec.message());
+  // Beside the one set up, never over it: a failed download keeps that.
+  const fs::path part = target.string() + ".part";
   if (auto downloaded = CurlDownload(
           std::format("https://raw.githubusercontent.com/Winetricks/winetricks/{}/src/winetricks",
                       tag),
-          target);
+          part);
       !downloaded) {
     return downloaded;
   }
-  fs::permissions(target, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
+  fs::permissions(part, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
                   fs::perm_options::add, ec);
-  if (ec) return Err("chmod_failed", ec.message());
+  if (!ec) fs::rename(part, target, ec);
+  if (ec) {
+    fs::remove(part, ec);
+    return Err("install_failed", std::format("couldn't set up winetricks: {}", ec.message()));
+  }
   return {};
 }
 

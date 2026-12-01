@@ -167,6 +167,12 @@ Result<void> Login(const config::Config& config, const std::string& pasted) {
 }
 
 Result<void> Logout(const config::Config& config) {
+  if (!DetectLegendary(config).installed) {
+    // Without legendary, its session file is all there is to sign out of.
+    std::error_code ec;
+    fs::remove(LegendaryConfigDir() / "user.json", ec);
+    return {};
+  }
   const Result<std::string> output = RunLegendary(config, {"auth", "--delete"});
   if (!output) return std::unexpected(output.error());
   return {};

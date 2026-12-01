@@ -124,3 +124,21 @@ TEST_CASE(
   REQUIRE(std::getline(in, upgraded));
   CHECK(upgraded.ends_with("vcrun2022"));
 }
+
+TEST_CASE("A failed winetricks download keeps the copy already set up") {
+  test::TestEnv env("tricks-update");
+  const test::EnvVar config_home("XDG_CONFIG_HOME", (env.dir / "config").c_str());
+  test::Touch(env.dir / "fake-bin" / "curl", R"sh(#!/bin/sh
+for arg; do url=$arg; done
+case "$url" in
+  *api.github.com*) echo '{"tag_name": "20990101"}' ;;
+  *) exit 22 ;;
+esac
+)sh",
+              /*executable=*/true);
+  const test::PathPrepend path(env.dir / "fake-bin");
+  const fs::path script = env.dir / "config" / "mira" / "tools" / "winetricks" / "winetricks";
+  test::Touch(script, "WINETRICKS_VERSION=20240105\n", /*executable=*/true);
+  CHECK_FALSE(runner::InstallWinetricks().has_value());
+  CHECK(runner::InstalledWinetricksVersion(script) == "20240105");
+}

@@ -61,8 +61,9 @@ GogImporter::GogImporter(config::Config& config, store::GameStore& games, api::E
 Result<model::Game> GogImporter::ImportPath(const std::string& id,
                                             const std::filesystem::path& path, bool refresh) {
   const std::string game_id = "gog-" + id;
-  const auto existing = games_.Find(game_id);
   const fs::path game_dir = ResolveGameDir(path);
+  library::AdoptGameAt(config_, games_, events_, game_id, game_dir.string());
+  const auto existing = games_.Find(game_id);
 
   // gogdl's own `import <path>` output only confirms the install and
   // names/points at it -- everything Mira itself owns (id, source, tags,
@@ -105,7 +106,12 @@ Result<model::Game> GogImporter::ImportPath(const std::string& id,
     game.name = id;
   }
   game.install_path = game_dir.string();
-  if (!exe_path.empty()) game.exe_path = exe_path;
+  // A program picked by hand stays while it's there; an update that removed it takes GOG's.
+  std::error_code exe_ec;
+  const bool kept_exe = existing && existing->install_path == game_dir.string() &&
+                        !existing->exe_path.empty() && fs::path(existing->exe_path).is_relative() &&
+                        fs::is_regular_file(game_dir / existing->exe_path, exe_ec);
+  if (!exe_path.empty() && !kept_exe) game.exe_path = exe_path;
   // One set native by hand stays native.
   if (!existing || existing->platform == model::Platform::Unknown)
     game.platform = model::Platform::Windows;

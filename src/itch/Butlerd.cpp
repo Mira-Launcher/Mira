@@ -493,4 +493,18 @@ Result<json> CallLong(const config::Config& config, const std::string& method, c
   return Send(config, method, params, std::chrono::hours(24), on_notification);
 }
 
+Result<std::vector<json>> FetchAllPages(const config::Config& config, const std::string& method,
+                                        json params) {
+  std::vector<json> items;
+  while (true) {
+    const Result<json> page = Call(config, method, params);
+    if (!page) return std::unexpected(page.error());
+    for (const json& item : page->value("items", json::array())) items.push_back(item);
+    if (!page->contains("nextCursor") || (*page)["nextCursor"].is_null()) break;
+    if (params.contains("cursor") && params["cursor"] == (*page)["nextCursor"]) break;
+    params["cursor"] = (*page)["nextCursor"];
+  }
+  return items;
+}
+
 }  // namespace mira::itch

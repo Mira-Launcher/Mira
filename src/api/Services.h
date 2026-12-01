@@ -9,9 +9,11 @@
 #include <json.hpp>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "api/EventBus.h"
@@ -34,6 +36,7 @@
 #include "runner/Downloader.h"
 #include "saves/Cloud.h"
 #include "saves/remote/RemoteSync.h"
+#include "steam/Shortcuts.h"
 #include "store/GameStore.h"
 
 namespace httplib {
@@ -72,6 +75,9 @@ class Services {
   // {password, locked}: GET /v1/hidden's answer and hidden.changed's payload.
   nlohmann::json HiddenState() const;
   void PublishHiddenState();
+  // Puts Mira's shortcut in Steam, or with nullopt takes it out (steam.mira_shortcut off).
+  Result<steam::ShortcutChange> SetMiraShortcut(
+      std::optional<std::pair<std::string, std::string>> wanted);
 
  private:
   std::mutex scan_mutex_;
@@ -314,7 +320,8 @@ class Services {
   // left for later: its exit sorts it again.
   void SortByTags(std::vector<std::string> ids);
   void SortAllByTags();
-  // One games.updated with every record, after a setting that changes what records say.
+  // One library.changed, so clients refetch every record, after a setting that changes what records
+  // say.
   void PublishAllGames();
 
   // Picks up games started outside Mira (the Steam client, a running launcher) so they show as
@@ -402,6 +409,14 @@ class Services {
   std::chrono::steady_clock::time_point remote_retry_at_{};
   std::mutex exit_files_mutex_;
   std::map<std::string, std::vector<std::filesystem::path>> exit_files_;
+
+  // Mira's own Steam shortcut as last asked for (exe, launch options). Steam rewrites
+  // shortcuts.vdf from memory as it exits, so one written while it ran is written again after.
+  std::mutex mira_shortcut_mutex_;
+  std::optional<std::pair<std::string, std::string>> mira_shortcut_;
+  bool mira_shortcut_redo_ = false;
+  Result<steam::ShortcutChange> WriteMiraShortcutLocked();
+  bool RedoMiraShortcut();  // true while still waiting for Steam to exit
 
   // Steam games handed to Steam's own uninstall, by id, with when to stop waiting for it.
   std::mutex steam_uninstalls_mutex_;

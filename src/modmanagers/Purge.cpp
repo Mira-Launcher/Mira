@@ -54,17 +54,26 @@ fs::path Relative(std::string windows) {
   return !rel.empty() && *rel.begin() == ".." ? fs::path() : rel;
 }
 
+// A manifest is another app's file: a field of the wrong type reads as missing.
+std::string Text(const json& object, const char* key) {
+  const auto it = object.find(key);
+  return it != object.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
+
 std::optional<Manifest> ReadManifest(const fs::path& prefix, const fs::path& file) {
   std::ifstream in(file);
   const json body = json::parse(in, nullptr, /*allow_exceptions=*/false);
   if (!body.is_object()) return std::nullopt;
   Manifest manifest{
       .name = file.filename().string(),
-      .game_id = body.value("gameId", std::string()),
-      .target = launchers::HostPath(prefix, body.value("targetPath", std::string())),
-      .staging = launchers::HostPath(prefix, body.value("stagingPath", std::string())),
+      .game_id = Text(body, "gameId"),
+      .target = launchers::HostPath(prefix, Text(body, "targetPath")).lexically_normal(),
+      .staging = launchers::HostPath(prefix, Text(body, "stagingPath")).lexically_normal(),
       .files = body.value("files", json::array())};
-  if (manifest.game_id.empty() || manifest.target.empty() || manifest.staging.empty())
+  // The id names folders that get deleted: only a plain name, never a path.
+  const std::string& id = manifest.game_id;
+  if (id.empty() || id == "." || id == ".." || id.find_first_of("/\\") != std::string::npos ||
+      manifest.target.empty() || manifest.staging.empty())
     return std::nullopt;
   return manifest;
 }
@@ -131,11 +140,10 @@ void PlanVortex(PurgePlan& plan, const model::Game& game, const fs::path& prefix
     if (!done.emplace(manifest.target.lexically_normal().string(), manifest.name).second) continue;
     for (const json& entry : manifest.files) {
       if (!entry.is_object()) continue;
-      const fs::path rel = Relative(entry.value("relPath", std::string()));
+      const fs::path rel = Relative(Text(entry, "relPath"));
       if (rel.empty()) continue;
       const fs::path file = manifest.target / rel;
-      const fs::path staged =
-          manifest.staging / Relative(entry.value("source", std::string())) / rel;
+      const fs::path staged = manifest.staging / Relative(Text(entry, "source")) / rel;
       if (IsDeployed(file, staged, manifest.staging)) plan.deployed.push_back(file);
     }
     AddExisting(plan.manifests, manifest.target / manifest.name);
@@ -191,9 +199,7 @@ void PlanMo2(PurgePlan& plan, const ModManager& manager, const model::Game& game
   // A portable instance keeps its data beside the program, in Mira's copy every game shares.
   const fs::path own = Dir(manager);
   if (Mo2Manages(own / "ModOrganizer.ini", game)) {
-    for (const char* name : {"ModOrganizer.ini", "mods", "downloads", "profiles", "overwrite",
-                             "webcache", "logs", "crashDumps"})
-      AddExisting(plan.deleted, own / name);
+    for (const std::string& name : manager.own_data) AddExisting(plan.deleted, own / name);
   }
 }
 

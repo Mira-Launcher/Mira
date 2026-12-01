@@ -84,7 +84,8 @@ class DownloadTracker : public QObject {
 
   // Returns whether the event was one of ours.
   bool HandleEvent(const std::string& type, const std::string& data);
-  // After a reconnect: ends running jobs whose finish event was missed.
+  // After missed events: ends running jobs whose finish event was missed, and drops running
+  // installs it can't ask about.
   void RecheckJobs();
   // Rows for the installs mirad has paused, e.g. after reconnecting.
   void LoadPaused();
@@ -140,6 +141,8 @@ class DownloadTracker : public QObject {
   void ResolveNames(const QString& source);
 
   std::vector<Entry> entries_;
+  int paused_request_ = 0;
+  QSet<QString> cancelled_since_load_;
   QSet<QString> progress_pending_;            // games with a GetInstallProgress call in flight
   QHash<QString, QString> titles_;            // "<source>:<ref>" -> title
   QSet<QString> asked_sources_;               // title lists already fetched to name entries

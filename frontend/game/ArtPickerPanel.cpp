@@ -700,9 +700,11 @@ void ArtPickerPanel::RequestPage() {
   page_request_ = std::to_string(QRandomGenerator::global()->generate64());
   paged_ = {filter_style_, adult_only_};
   api::FetchArtCandidatesAsync(this, id_, slot, next_page_, page_request_, filter_style_,
-                               adult_only_, [this, slot](GameActionResult result) {
-                                 // game.artwork_candidates_ready follows
-                                 if (result.ok || slot != slot_) return;
+                               adult_only_,
+                               [this, slot, request = page_request_](GameActionResult result) {
+                                 // game.artwork_candidates_ready follows; a newer page asked
+                                 // for since isn't this one's to end.
+                                 if (result.ok || slot != slot_ || request != page_request_) return;
                                  page_loading_ = false;
                                  more_pages_ = false;
                                  SetPlaceholders(0);

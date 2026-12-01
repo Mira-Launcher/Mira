@@ -1038,8 +1038,9 @@ void TagsPage::SetFolder(const std::string& name, bool folder) {
                       : QString("Stop using %1 as a folder? %2.").arg(label, FoldersMove(moving));
       },
       folder ? "Use as folder" : "Stop using as folder",
-      [this, name, ids = tag->ids, folder] {
-        api::SetTagAsync(this, name, ids, folder, [this](PatchGamesResult result) {
+      [this, name, folder] {
+        // Only the folder flag: games tagged meanwhile keep it.
+        api::SetTagAsync(this, name, std::nullopt, folder, [this](PatchGamesResult result) {
           if (!result.ok) {
             Sync();
             return Failed("Could not change that folder tag", result.error);

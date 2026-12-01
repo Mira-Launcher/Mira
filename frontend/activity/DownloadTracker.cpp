@@ -314,11 +314,15 @@ void DownloadTracker::AddNotice(const QString& text, const QString& detail, bool
 }
 
 void DownloadTracker::LoadPaused() {
-  api::ListPausedInstallsAsync(this, [this](PausedInstallsResult result) {
-    if (!result.ok) return;
+  const int request = ++paused_request_;  // only the newest reply counts
+  cancelled_since_load_.clear();
+  api::ListPausedInstallsAsync(this, [this, request](PausedInstallsResult result) {
+    if (!result.ok || request != paused_request_) return;
     for (const PausedInstall& install : result.installs) {
       const QString source = QString::fromStdString(install.source);
       const QString ref = QString::fromStdString(install.ref);
+      // Cancelled while the reply was on its way.
+      if (cancelled_since_load_.contains(KeyFor(Kind::Title, source, ref))) continue;
       Entry& entry = Upsert(Kind::Title, source, ref);
       if (entry.state != State::Running) {
         entry.state = State::Paused;
@@ -331,6 +335,14 @@ void DownloadTracker::LoadPaused() {
 }
 
 void DownloadTracker::RecheckJobs() {
+  // A store, launcher, tool or runner install has nothing to ask about: its row goes, and comes
+  // back with its next progress event or as paused (LoadPaused) if it's still under way.
+  const auto stale = std::erase_if(entries_, [](const Entry& entry) {
+    return entry.state == State::Running &&
+           (entry.kind == Kind::Title || entry.kind == Kind::Launcher || entry.kind == Kind::Tool ||
+            entry.kind == Kind::Runner);
+  });
+  if (stale > 0) emit Changed(QString());
   for (const Entry& entry : entries_) {
     if (entry.kind != Kind::Job || entry.state != State::Running) continue;
     const QString key = entry.key;
@@ -425,6 +437,7 @@ bool DownloadTracker::HandleEvent(const std::string& type, const std::string& da
 
 bool DownloadTracker::DropIfCancelled(const Entry& entry) {
   if (entry.state != State::Failed || entry.error.code != "cancelled") return false;
+  cancelled_since_load_.insert(entry.key);
   const QString key = entry.key;
   std::erase_if(entries_, [&key](const Entry& e) { return e.key == key; });
   emit Changed(key);

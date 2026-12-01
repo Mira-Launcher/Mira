@@ -92,8 +92,13 @@ void SettingsPanel::LoadFrontendPrefs() {
   theme_saved_ = theme::CurrentName();
   SelectTheme(theme_saved_);
 
-  api::GetFrontendPrefsAsync(this, [this](FrontendPrefsResult result) {
-    if (result.ok) ShowFrontendPrefs(result.prefs);  // else the defaults are already shown
+  const int request = ++prefs_request_;
+  api::GetFrontendPrefsAsync(this, [this, request](FrontendPrefsResult result) {
+    // Else the defaults (or a newer reply) are already shown.
+    if (result.ok && request >= prefs_applied_) {
+      prefs_applied_ = request;
+      ShowFrontendPrefs(result.prefs);
+    }
     LoadDone();
   });
 }
@@ -147,9 +152,16 @@ void SettingsPanel::FollowConfigChanges() {
               return key.starts_with("frontend.");
             };
             if (keys.empty() || !std::ranges::all_of(keys, frontend)) ReloadValues();
-            if ((keys.empty() || std::ranges::any_of(keys, frontend)) && !PrefsDirty()) {
-              api::GetFrontendPrefsAsync(this, [this](FrontendPrefsResult result) {
-                if (result.ok && !PrefsDirty()) ShowFrontendPrefs(result.prefs);
+            if (keys.empty() || std::ranges::any_of(keys, frontend)) {
+              const int request = ++prefs_request_;  // an older reply never replaces a newer one
+              api::GetFrontendPrefsAsync(this, [this, request](FrontendPrefsResult result) {
+                if (!result.ok || request < prefs_applied_) return;
+                prefs_applied_ = request;
+                // While edited, only the base a save merges into is updated.
+                if (PrefsDirty())
+                  shown_prefs_ = result.prefs;
+                else
+                  ShowFrontendPrefs(result.prefs);
               });
             }
           });
@@ -542,6 +554,7 @@ void SettingsPanel::DiscardChanges() {
 }
 
 void SettingsPanel::Save() {
+  if (saves_pending_ > 0) return;  // the save under way reports for this one too
   // Qt fires neither of two actions that share a key.
   for (std::size_t i = 0; i < shortcuts_.size(); ++i) {
     const QKeySequence keys = shortcuts_[i].edit->Keys();
@@ -558,16 +571,35 @@ void SettingsPanel::Save() {
   save_error_.clear();
 
   std::optional<FrontendPrefs> prefs_to_save;
+  FrontendPrefs merged_prefs;
   if (PrefsDirty()) {
+    // Only what changed is sent and applied; the rest stays as the window last had it.
     FrontendPrefs prefs;
-    for (const PrefToggle& toggle : toggles_) prefs.*toggle.member = toggle.toggle->isChecked();
-    for (const PrefSeconds& seconds : seconds_)
-      prefs.*seconds.member = qRound(seconds.spin->value() * 1000);
-    for (const PrefChoice& choice : choices_) choice.store(prefs);
-    prefs.library_continue_count = continue_count_->value();
-    prefs.big_screen_trailer_volume = trailer_volume_->value();
+    FrontendPrefs merged = shown_prefs_.value_or(FrontendPrefs{});
+    const auto set = [&](auto FrontendPrefs::* member, const auto& value, bool changed) {
+      if (!changed) return;
+      merged.*member = value;
+      prefs.*member = value;
+    };
+    for (const PrefToggle& toggle : toggles_) {
+      const bool value = toggle.toggle->isChecked();
+      set(toggle.member, value, value != toggle.saved);
+    }
+    for (const PrefSeconds& seconds : seconds_) {
+      const int value = qRound(seconds.spin->value() * 1000);
+      set(seconds.member, value, value != seconds.saved);
+    }
+    for (const PrefChoice& choice : choices_) {
+      if (choice.combo->currentData() == choice.saved) continue;
+      choice.store(merged);
+      choice.store(prefs);
+    }
+    set(&FrontendPrefs::library_continue_count, continue_count_->value(),
+        continue_count_->value() != continue_count_saved_);
+    set(&FrontendPrefs::big_screen_trailer_volume, trailer_volume_->value(),
+        trailer_volume_->value() != trailer_volume_saved_);
     const QString theme_name = SelectedTheme();
-    prefs.theme = theme_name.toStdString();
+    set(&FrontendPrefs::theme, theme_name.toStdString(), theme_name != theme_saved_);
 
     bool shapes_changed = false;
     theme::Overrides overrides;
@@ -577,7 +609,10 @@ void SettingsPanel::Save() {
                                                           {&panel_radius_, "panel_radius"},
                                                           {&control_radius_, "control_radius"}};
     for (const auto& [field, key] : shapes) {
-      shapes_changed = shapes_changed || field->current != field->saved;
+      const bool changed = field->current != field->saved;
+      shapes_changed = shapes_changed || changed;
+      if (!changed) continue;
+      merged.*(field->member) = field->current;
       // Unset is "theme default": deleted from the file, not stored.
       if (field->current) {
         prefs.*(field->member) = *field->current;
@@ -603,14 +638,24 @@ void SettingsPanel::Save() {
         keybindings::SetOverride(field.id, field.edit->Keys());
       }
     }
-    if (shortcuts_changed) prefs.shortcut_overrides = keybindings::Current();
+    if (shortcuts_changed) {
+      prefs.shortcut_overrides = keybindings::Current();
+      merged.shortcut_overrides = prefs.shortcut_overrides;
+    }
 
-    const SidebarStyleChoices::Choices& style = sidebar_style_->Current();
-    prefs.sidebar_pinned_style = sidebar::StyleKey(style.pinned);
-    prefs.sidebar_recent_style = sidebar::StyleKey(style.recent);
-    prefs.sidebar_recent_count = style.recent_count;
-    prefs.sidebar_recent_when = style.recent_when;
+    using Choices = SidebarStyleChoices::Choices;
+    const Choices& style = sidebar_style_->Current();
+    const Choices& was = sidebar_style_saved_;
+    set(&FrontendPrefs::sidebar_pinned_style, sidebar::StyleKey(style.pinned),
+        style.pinned != was.pinned);
+    set(&FrontendPrefs::sidebar_recent_style, sidebar::StyleKey(style.recent),
+        style.recent != was.recent);
+    set(&FrontendPrefs::sidebar_recent_count, style.recent_count,
+        style.recent_count != was.recent_count);
+    set(&FrontendPrefs::sidebar_recent_when, style.recent_when,
+        style.recent_when != was.recent_when);
 
+    merged_prefs = merged;
     prefs_to_save = prefs;
   }
 
@@ -625,15 +670,19 @@ void SettingsPanel::Save() {
   // The display settings count too, so Save doesn't report done (and close) before they fail.
   saves_pending_ = prefs_to_save ? 1 : 0;
   if (prefs_to_save) {
-    const bool start_on_login = prefs_to_save->start_on_login.value_or(kStartOnLogin);
+    const std::optional<bool> start_on_login = prefs_to_save->start_on_login;
     api::SaveFrontendPrefsAsync(
         this, *prefs_to_save,
-        [this, done, start_on_login, prefs = *prefs_to_save](PatchConfigResult result) {
+        [this, done, start_on_login, prefs = merged_prefs](PatchConfigResult result) {
           // Only once saved, so a failed save is still unsaved and sent again.
           if (result.ok) {
             for (const PrefField& field : pref_fields_) field.mark_saved();
+            continue_count_saved_ = continue_count_->value();
+            trailer_volume_saved_ = trailer_volume_->value();
+            sidebar_style_saved_ = sidebar_style_->Current();
+            shown_prefs_ = prefs;
             emit PrefsSaved(prefs);
-            if (!bigscreen::ApplyStartOnLogin(start_on_login))
+            if (start_on_login && !bigscreen::ApplyStartOnLogin(*start_on_login))
               notify::Warn(this, "Could not change Mira's login entry in ~/.config/autostart.");
           }
           done(result, "Display settings: ");
@@ -673,8 +722,9 @@ QStringList ListValue(const ConfigResult& config, const std::string& key) {
 // What removed games left on disk: their prefixes and save backups, kept for when a game comes
 // back, and files still there to add back.
 void SettingsPanel::ShowRemovedGames() {
-  api::GetRemovedGamesAsync(this, /*all=*/false, [this](RemovedGamesResult result) {
-    if (removed_card_ == nullptr) return;
+  const int request = ++removed_request_;  // only the newest reply is shown
+  api::GetRemovedGamesAsync(this, /*all=*/false, [this, request](RemovedGamesResult result) {
+    if (removed_card_ == nullptr || request != removed_request_) return;
     removed_card_->ClearRows();
     removed_card_->setVisible(result.ok && !result.games.empty());
     for (const RemovedGame& game : result.games) {

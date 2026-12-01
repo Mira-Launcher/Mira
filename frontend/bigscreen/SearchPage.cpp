@@ -66,6 +66,10 @@ void SearchPage::Search() {
   // A source with nothing left falls back to All.
   const QString filter = filters_[filter_];
 
+  // A refresh keeps focus on the same game, not the same place in the list.
+  const QString focused = zone_ == Zone::Results && !ShowRecents() && result_ < int(results_.size())
+                              ? results_[size_t(result_)].key
+                              : QString();
   results_.clear();
   const QString query = query_.simplified();
   for (Item& item : all) {
@@ -79,6 +83,9 @@ void SearchPage::Search() {
   std::ranges::sort(results_, [](const Item& a, const Item& b) {
     return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
   });
+  if (const auto at = std::ranges::find(results_, focused, &Item::key);
+      !focused.isEmpty() && at != results_.end())
+    result_ = int(at - results_.begin());
   result_ = std::clamp(result_, 0, std::max(0, Entries() - 1));
   if (zone_ == Zone::Results && Entries() == 0) zone_ = Zone::Keys;
   if (zone_ == Zone::Results && !ShowRecents()) window_->ShowHero(results_[size_t(result_)], this);

@@ -16,6 +16,10 @@ class Config;
 
 namespace mira::runner {
 
+// The program a game starts: exe_path inside install_path, or exe_path itself when it is a Windows
+// path (C:\...) the prefix holds.
+std::filesystem::path GameExe(const model::Game& game);
+
 // What Wine runs for a Windows file: an .msi goes through msiexec and a
 // .bat/.cmd through cmd, everything else runs as is.
 std::vector<std::string> WindowsProgram(const std::filesystem::path& file);

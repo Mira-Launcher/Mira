@@ -57,6 +57,7 @@ Result<library::ImportSummary> EpicImporter::Import() {
 
   for (const InstalledTitle& title : ParseInstalled(*installed_json)) {
     const std::string id = "epic-" + title.app_name;
+    library::AdoptGameAt(config_, games_, events_, id, title.install_path);
     const auto existing = games_.Find(id);
 
     // Preserve anything the user already configured across a re-import,
@@ -92,10 +93,12 @@ Result<library::ImportSummary> EpicImporter::Import() {
       summary.listed.insert(id);  // still installed, only not saved
       continue;
     }
-    // A game Epic doesn't list was never played through it: its total is 0.
+    // A game Epic doesn't list was never played through it: its total is 0. One that was listed
+    // before keeps its baseline instead, so its total isn't counted again when it returns.
     if (epic_playtime) {
       const auto it = epic_playtime->find(title.app_name);
-      TakePlaytime(games_, id, it != epic_playtime->end() ? it->second : 0);
+      if (it != epic_playtime->end() || !games_.StorePlaytimeOf(id))
+        TakePlaytime(games_, id, it != epic_playtime->end() ? it->second : 0);
       SendPlaytime(config_, games_, id);                      // what an earlier send couldn't
       if (const auto fresh = games_.Find(id)) game = *fresh;  // announced with its playtime
     }

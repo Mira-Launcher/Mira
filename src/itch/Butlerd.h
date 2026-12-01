@@ -3,6 +3,7 @@
 #include <functional>
 #include <json.hpp>
 #include <string>
+#include <vector>
 
 #include "config/Config.h"
 #include "core/Result.h"
@@ -39,5 +40,10 @@ Result<nlohmann::json> Call(const config::Config& config, const std::string& met
 Result<nlohmann::json> CallLong(const config::Config& config, const std::string& method,
                                 const nlohmann::json& params,
                                 const NotificationHandler& on_notification = nullptr);
+
+// Calls a paginated Fetch.* method (cursor -> nextCursor) until it returns no cursor, and gathers
+// every page's "items".
+Result<std::vector<nlohmann::json>> FetchAllPages(const config::Config& config,
+                                                  const std::string& method, nlohmann::json params);
 
 }  // namespace mira::itch

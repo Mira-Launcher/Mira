@@ -348,8 +348,10 @@ Result<library::ImportSummary> DesktopEntryScanner::Import(const std::vector<std
   library::ImportSummary summary;
 
   const std::vector<model::Game> library = games_.All();
+  bool found = false;
   for (const ScannedEntry& entry : ScanAll(config_)) {
     if (!wanted.contains(entry.id)) continue;
+    found = true;
 
     const auto existing = FindImported(library, entry);  // only the picked entries
     model::Game game = existing.value_or(model::Game{});
@@ -376,6 +378,9 @@ Result<library::ImportSummary> DesktopEntryScanner::Import(const std::vector<std
 
     library::SaveImported(summary, events_, games_, existing, game, "desktop-entry");
   }
+  if (!found && !wanted.empty())
+    return Err("desktop_entry_not_found", "none of those menu entries were found",
+               "List them again with `mira desktop-entries list`.");
   return summary;
 }
 

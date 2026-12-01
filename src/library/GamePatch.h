@@ -10,7 +10,8 @@
 namespace mira::library {
 
 // `exe_path` as a game stores it: a relative path that leaves `install_path` becomes absolute,
-// since a "../" path would point somewhere else once the folder moves.
+// since a "../" path would point somewhere else once the folder moves. An absolute path inside
+// `install_path` becomes relative.
 std::string StoredExePath(const std::string& install_path, const std::string& exe_path);
 
 // "windows" or "native": the platforms a client may give a game. "unknown" is only ever detected.

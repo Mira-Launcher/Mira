@@ -185,6 +185,26 @@ TEST_CASE("Editing a game by PATCH keeps what it should and refuses what it can'
     REQUIRE(stored.has_value());
     CHECK(stored->env.empty());
   }
+  {  // launch merges by key, so a patch of one key keeps the others
+    model::Game game;
+    game.id = "celeste";
+    game.name = "Celeste";
+    game.launch = {{"options", nlohmann::json::array({{{"id", "a"}, {"name", "A"}, {"exe", "a"}}})},
+                   {"default", "a"},
+                   {"only", false}};
+    REQUIRE(server.games().Upsert(game).has_value());
+
+    httplib::Client client = server.Client();
+    auto res =
+        client.Patch("/v1/games/celeste", R"({"launch": {"only": true}})", "application/json");
+    REQUIRE(res != nullptr);
+    CHECK(res->status == 200);
+    auto stored = server.games().Find("celeste");
+    REQUIRE(stored.has_value());
+    CHECK(stored->launch["only"] == true);
+    CHECK(stored->launch["default"] == "a");
+    CHECK(stored->launch["options"].size() == 1);
+  }
   {  // PATCH /v1/games/{id} tags replaces the array wholesale
 
     model::Game game;
@@ -226,6 +246,7 @@ TEST_CASE("Editing a game by PATCH keeps what it should and refuses what it can'
     CHECK(patch("../Applications/Eden.AppImage") == "/home/u/Applications/Eden.AppImage");
     CHECK(patch("bin/Game.exe") == "bin/Game.exe");
     CHECK(patch("/opt/game/run.sh") == "/opt/game/run.sh");
+    CHECK(patch("/home/u/Games/bin/Other.exe") == "bin/Other.exe");  // inside: stored relative
   }
   {  // PATCH /v1/games/{id} sets a game's platform and refuses one Mira can't run
     model::Game game;
@@ -343,6 +364,16 @@ TEST_CASE("Editing a game by PATCH keeps what it should and refuses what it can'
     REQUIRE(res != nullptr);
     REQUIRE(res->status == 200);
     CHECK(nlohmann::json::parse(res->body)["platform"] == "native");
+
+    // A program picked by hand that Detect doesn't list stays while it's on disk.
+    test::Touch(folder / "Picked.exe", "x");
+    REQUIRE(server.games()
+                .Update("hades", [](model::Game& g) { g.exe_path = "Picked.exe"; })
+                .has_value());
+    res = client.Post("/v1/games/hades/detect");
+    REQUIRE(res != nullptr);
+    REQUIRE(res->status == 200);
+    CHECK(nlohmann::json::parse(res->body)["exe_path"] == "Picked.exe");
   }
   {  // PATCH /v1/games adds and removes tags on many games, keeping their other tags
     for (const char* id : {"a", "b", "c"}) {
@@ -683,9 +714,11 @@ TEST_CASE("Removing games keeps and deletes what each option says") {
     REQUIRE(job["state"] == "finished");
     const auto& body = job["result"];
     CHECK(body["removed"] == nlohmann::json::array({"inside", "linked"}));
-    REQUIRE(body["failed"].size() == 1);
-    CHECK(body["failed"][0]["id"] == "outside");
-    CHECK_FALSE(body["failed"][0]["error"]["code"].get<std::string>().empty());
+    REQUIRE(body["failed"].size() == 2);
+    CHECK(body["failed"][0]["id"] == "nope");  // unknown ids are claimed first
+    CHECK(body["failed"][0]["error"]["code"] == "game_not_found");
+    CHECK(body["failed"][1]["id"] == "outside");
+    CHECK_FALSE(body["failed"][1]["error"]["code"].get<std::string>().empty());
 
     CHECK_FALSE(fs::exists(library_root / "Inside"));
     CHECK(fs::exists(library_root / "Linked"));
@@ -1350,7 +1383,8 @@ TEST_CASE("Moving games plans, moves and refuses while a game is claimed") {
     REQUIRE(res->status == 200);
     std::map<std::string, nlohmann::json> plan;
     for (const auto& entry : nlohmann::json::parse(res->body)) plan[entry["id"]] = entry;
-    CHECK(plan.size() == 4);
+    CHECK(plan.size() == 5);
+    CHECK(plan["nope"]["error"]["code"] == "game_not_found");
 
     CHECK(plan["loose"]["files"]["action"] == "move");
     CHECK(plan["loose"]["files"]["from"] == (elsewhere / "Loose").string());
@@ -1403,6 +1437,43 @@ TEST_CASE("Moving games plans, moves and refuses while a game is claimed") {
     CHECK(fs::path(server.games().Find("picked")->install_path).parent_path() == library_root);
     CHECK(server.games().Find("left")->install_path == (elsewhere / "left").string());
     CHECK(fs::exists(elsewhere / "left" / "run.sh"));
+  }
+  {  // Cancelling a batch move stops it between games: the one in hand finishes, the rest stay
+    const fs::path library_root = TempDir("server-relocate-cancel-library");
+    const fs::path elsewhere = TempDir("server-relocate-cancel-elsewhere");
+    REQUIRE(server.MutableConfig()
+                .Set("other_folders", nlohmann::json::array({library_root.string()}))
+                .has_value());
+    for (const char* id : {"cancel-a", "cancel-b", "cancel-c"}) {
+      test::Touch(elsewhere / id / "run.sh", "#!/bin/sh\n", /*executable=*/true);
+      model::Game game;
+      game.id = id;
+      game.name = id;
+      game.source = "manual";
+      game.platform = model::Platform::Native;
+      game.install_path = (elsewhere / id).string();
+      game.exe_path = "run.sh";
+      REQUIRE(server.games().Upsert(game).has_value());
+    }
+    httplib::Client client = server.Client();
+    auto folders = server.games().LockFolders();  // holds the first move until the cancel is in
+    const auto started =
+        client.Post("/v1/library/relocate?job=cancel-move",
+                    R"({"ids": ["cancel-a", "cancel-b", "cancel-c"]})", "application/json");
+    REQUIRE(started != nullptr);
+    REQUIRE(test::WaitUntil([&] {
+      const auto job = client.Get("/v1/jobs/cancel-move");
+      return job != nullptr && nlohmann::json::parse(job->body).contains("progress");
+    }));
+    REQUIRE(client.Post("/v1/jobs/cancel-move/cancel") != nullptr);
+    folders.unlock();
+    const auto job = AwaitJob(client, started);
+    CHECK(job["state"] == "failed");
+    CHECK(job["error"]["code"] == "cancelled");
+    int moved = 0;
+    for (const char* id : {"cancel-a", "cancel-b", "cancel-c"})
+      moved += fs::path(server.games().Find(id)->install_path).parent_path() == library_root;
+    CHECK(moved == 1);
   }
   {  // A game can't launch while it's being moved, and can't be moved while it's launching
     const fs::path library_root = TempDir("server-claim-library");
@@ -1541,6 +1612,26 @@ TEST_CASE("Adding games by hand classifies and sets them up") {
     REQUIRE(res != nullptr);
     CHECK(res->status == 400);
     CHECK(server.games().All().size() == known);
+  }
+  {  // POST /v1/games/manual re-adding a Windows game as native keeps its prefix link
+    const fs::path folder = TempDir("server-manual-readd-native");
+    test::Touch(folder / "game", "x", /*executable=*/true);
+    httplib::Client client = server.Client();
+    const auto add = [&](const char* platform) {
+      const nlohmann::json body = {
+          {"install_path", folder.string()}, {"exe_path", "game"}, {"platform", platform}};
+      auto res = client.Post("/v1/games/manual", body.dump(), "application/json");
+      REQUIRE(res != nullptr);
+      REQUIRE(res->status == 200);
+      return nlohmann::json::parse(res->body)["id"].get<std::string>();
+    };
+    const std::string id = add("windows");
+    CHECK(test::WaitUntil(
+        [&] { return server.games().Find(id)->status != model::GameStatus::SettingUp; }));
+    const std::string prefix = server.games().Find(id)->data_dir;
+    REQUIRE_FALSE(prefix.empty());
+    CHECK(add("native") == id);
+    CHECK(server.games().Find(id)->data_dir == prefix);
   }
   {  // POST /v1/games/manual adds each AppImage in a shared folder as its own game, named after it
     const fs::path applications = TempDir("server-manual-applications");
@@ -2218,6 +2309,11 @@ TEST_CASE("The library scan and event stream report and replay what happened") {
         [](const std::vector<Frame>& frames) { return frames.back().event == "game.added"; });
     CHECK(std::ranges::none_of(resumed,
                                [](const Frame& frame) { return frame.event == "stream.gap"; }));
+    // One from a mirad whose ids ran ahead of this one's is told it missed what it can't know.
+    const std::string ahead = std::to_string(std::stoll(first.back().id) + 1'000'000);
+    const auto told = ReadEvents(client, {{"Last-Event-ID", ahead}},
+                                 [](const std::vector<Frame>& frames) { return !frames.empty(); });
+    CHECK(told.front().event == "stream.gap");
   }
   {  // A library scan job adds a new game folder, then marks it missing once it's gone
     const fs::path state = TempDir("server-library-scan");

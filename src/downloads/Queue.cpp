@@ -21,6 +21,7 @@
 #include "library/Drives.h"
 #include "library/Drops.h"
 #include "library/Import.h"
+#include "library/Relocate.h"
 #include "model/Types.h"
 #include "runner/Exec.h"
 
@@ -71,6 +72,11 @@ constexpr const char* kNetworkDown = "network_down";
 bool IsNetworkFailure(const Error& error) {
   return error.code == kNetworkDown || error.code == "link_unreachable" ||
          error.code == "aria2_unreachable" || error.code == "service_unreachable";
+}
+
+// What a service may do better: not found, already exists, HTTP error, authorization failed.
+bool IsPermanentError(int aria2_code) {
+  return aria2_code == 3 || aria2_code == 13 || aria2_code == 22 || aria2_code == 24;
 }
 
 constexpr int kMaxRetries = 20;
@@ -197,6 +203,7 @@ Queue::~Queue() {
 }
 
 void Queue::Start() {
+  std::vector<std::string> extract_again;
   const json saved = json::parse(games_.Secret(kQueueKey), nullptr, false);
   {
     std::lock_guard lock(mutex_);
@@ -235,13 +242,22 @@ void Queue::Start() {
           download.error.hint = item["error"].value("hint", std::string());
         }
         // What was running starts over and continues what's on disk. One already fetched extracts
-        // again.
-        if (IsLive(download.state)) download.state = "queued";
+        // what's there; with no work folder left, it had finished.
+        if (download.state == "extracting") {
+          std::error_code ec;
+          if (!fs::exists(WorkDir(download), ec))
+            download.state = "done";
+          else
+            extract_again.push_back(download.id);
+        } else if (IsLive(download.state)) {
+          download.state = "queued";
+        }
         if (!download.id.empty() && download.state != "done")
           downloads_.push_back(std::move(download));
       }
     }
   }
+  for (const std::string& id : extract_again) work_.Post([this, id] { Finish(id); });
   thread_ = std::jthread([this](std::stop_token stop) { Run(stop); });
 }
 
@@ -517,7 +533,8 @@ void Queue::PollFiles(Download& download, const std::vector<Result<FileStatus>>&
       if (status->error_code == 9)  // aria2's "not enough disk space"
         return Fail(download, {"disk_full", error.message, kDiskHint});
       // The rest would keep downloading with nothing watching them. Retry continues what's on disk.
-      if (!download.use_service && ActiveService(config_) != nullptr) {
+      if (!download.use_service && IsPermanentError(status->error_code) &&
+          ActiveService(config_) != nullptr) {
         log::Info("download {}: {} failed, trying the download service", download.name, file.name);
         DropFiles(download);
         download.use_service = true;
@@ -562,7 +579,10 @@ Result<void> Queue::Extract(const Download& download, const fs::path& dir) {
     if (entries.size() == 1) return Place(download, dir, entries.front());
     fs::remove_all(extracted, ec);
     fs::create_directories(extracted, ec);
-    for (const fs::path& path : entries) fs::rename(path, extracted / path.filename(), ec);
+    for (const fs::path& path : entries) {
+      fs::rename(path, extracted / path.filename(), ec);
+      if (ec) break;
+    }
     if (ec) return Err("move_failed", ec.message(), kDiskHint);
     return Place(download, dir, extracted);
   }
@@ -590,14 +610,21 @@ Result<void> Queue::Extract(const Download& download, const fs::path& dir) {
     if (auto done = runner::Extract(archives[i], extracted, chosen[i]); !done) return done;
   }
   library::RemoveEscapingLinks(extracted);
-  // What came alongside the archives belongs to the game too.
+  // Archives of the game's own folder give that folder, chosen before what came alongside them
+  // (a release's .nfo) goes in, so it isn't nested inside a second one.
+  fs::path content = library::OnlyFolderIn(extracted).value_or(extracted);
+  // Packed twice under its name (Game/Game/Game.exe): the inner one.
+  while (const auto inner = library::OnlyFolderIn(content)) {
+    if (inner->filename() != content.filename()) break;
+    content = *inner;
+  }
   for (const fs::path& path : entries) {
     if (library::LooksLikeArchive(path) || library::IsLaterVolume(path)) continue;
-    const fs::path dest = extracted / path.filename();
-    if (!fs::exists(dest, ec)) fs::rename(path, dest, ec);
+    const fs::path dest = content / path.filename();
+    // Named like an extracted file: kept beside it, not lost with the work folder.
+    fs::rename(path, fs::exists(dest, ec) ? library::FreeName(dest) : dest, ec);
     if (ec) return Err("move_failed", ec.message(), kDiskHint);
   }
-  const fs::path content = library::OnlyFolderIn(extracted).value_or(extracted);
   if (auto placed = Place(download, dir, content); !placed) return placed;
 
   if (config_.GetBool("downloads.keep_archives")) {
@@ -605,12 +632,22 @@ Result<void> Queue::Extract(const Download& download, const fs::path& dir) {
     fs::create_directories(kept, ec);
     for (const fs::path& path : entries) {
       if (!fs::exists(path, ec)) continue;
-      fs::rename(path, kept / path.filename(), ec);
+      // Beside one kept from an earlier download of the same name, not over it.
+      fs::path dest = kept / path.filename();
+      if (fs::exists(dest, ec)) dest = library::FreeName(dest);
+      fs::rename(path, dest, ec);
       // Another disk.
-      if (ec) fs::copy_file(path, kept / path.filename(), ec);
+      if (ec) fs::copy_file(path, dest, ec);
     }
     if (ec) log::Warn("couldn't keep the archives of {}: {}", download.name, ec.message());
   }
+  return {};
+}
+
+// The Mira folder can be on another disk than the work folder.
+static Result<void> MoveToLibrary(const fs::path& from, const fs::path& to) {
+  auto moved = library::MovePath(from, to, /*allow_copy=*/true);
+  if (!moved) return Err("move_failed", moved.error().message, kDiskHint);
   return {};
 }
 
@@ -622,9 +659,7 @@ Result<void> Queue::Place(const Download& download, const fs::path& dir, const f
   const bool program = library::IsProgram(config_, content);
   const bool is_file = fs::is_regular_file(content, ec);
   if (!program && is_file) {
-    fs::rename(content, library::FreeName(home / content.filename()), ec);
-    if (ec) return Err("move_failed", ec.message(), kDiskHint);
-    return {};
+    return MoveToLibrary(content, library::FreeName(home / content.filename()));
   }
   const std::string name = FolderName(download.name);
   const fs::path staged_dir = dir / "staged";
@@ -639,9 +674,7 @@ Result<void> Queue::Place(const Download& download, const fs::path& dir, const f
   }
   if (ec) return Err("move_failed", ec.message(), kDiskHint);
   if (!program) {
-    fs::rename(staged, library::FreeName(home / name), ec);
-    if (ec) return Err("move_failed", ec.message(), kDiskHint);
-    return {};
+    return MoveToLibrary(staged, library::FreeName(home / name));
   }
   const library::ImportKind kind = library::ClassifyImport(staged).kind == library::ImportKind::kApp
                                        ? library::ImportKind::kApp
@@ -667,6 +700,7 @@ void Queue::Finish(const std::string& id) {
   }
   const fs::path dir = WorkDir(copy);
   const Result<void> extracted = Extract(copy, dir);
+  std::error_code ec;
   std::lock_guard lock(mutex_);
   Download* download = FindLocked(id);
   if (download == nullptr) return;
@@ -678,10 +712,19 @@ void Queue::Finish(const std::string& id) {
       return SetState(*download, "password",
                       {"wrong_password", "That password didn't open it.", ""});
     }
-    return needs_password ? SetState(*download, "password")
-                          : SetState(*download, "failed", extracted.error());
+    if (needs_password) return SetState(*download, "password");
+    // A corrupt archive from a direct link would only be resumed as it is: Retry downloads it
+    // whole. A torrent's pieces were checked, and a full disk says nothing about the archives.
+    const std::string& why = extracted.error().message;
+    const bool verified = std::ranges::any_of(download->links, [](const std::string& link) {
+      return Classify(link) == LinkKind::Torrent;
+    });
+    if (extracted.error().code == "extract_failed" && !verified &&
+        why.find("No space left") == std::string::npos &&
+        why.find("not enough space") == std::string::npos)
+      fs::remove_all(dir, ec);
+    return SetState(*download, "failed", extracted.error());
   }
-  std::error_code ec;
   fs::remove_all(dir, ec);
   download->password.clear();
   download->files.clear();
@@ -853,6 +896,11 @@ Result<void> Queue::Remove(const std::string& id) {
   const auto found = std::ranges::find(downloads_, id, &Download::id);
   if (found == downloads_.end()) return {};
   if (found->state == "extracting") return Err("download_busy", "wait for it to finish extracting");
+  // Started while aria2 was asked to stop the rest: still fetching.
+  for (const QueuedFile& file : found->files) {
+    if (!file.gid.empty() && !std::ranges::contains(gids, file.gid))
+      return Err("download_busy", "it just started: remove it again");
+  }
   std::error_code ec;
   fs::remove_all(WorkDir(*found), ec);
   downloads_.erase(found);

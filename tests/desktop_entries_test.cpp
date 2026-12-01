@@ -92,6 +92,10 @@ TEST_CASE(
   celeste.name = "Celeste Classic";
   REQUIRE(entries.Sync({celeste}).has_value());
   CHECK(has(read("mira-celeste.desktop"), "Name=Celeste Classic\n"));
+  // Another program's file with the same prefix stays.
+  test::Touch(applications / "mira-notes.desktop", "[Desktop Entry]\nName=Notes\n");
+  REQUIRE(entries.Sync({celeste}).has_value());
+  CHECK(fs::exists(applications / "mira-notes.desktop"));
 }
 
 TEST_CASE("Hidden games get menu entries only when desktop_entries.hidden_games says so") {

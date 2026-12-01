@@ -7,6 +7,7 @@
 #include <set>
 
 #include "core/AtomicFile.h"
+#include "core/Log.h"
 #include "core/Paths.h"
 #include "launchers/Launchers.h"
 #include "library/WinePrefix.h"
@@ -137,7 +138,9 @@ const std::vector<ModManager>& All() {
        .asset = "Mod.Organizer-*.7z",
        .exclude = {"-pdbs", "-src", "-uibase"},
        .binary = "ModOrganizer.exe",
-       .tricks = {"vcrun2022"}},
+       .tricks = {"vcrun2022"},
+       .own_data = {"ModOrganizer.ini", "mods", "downloads", "profiles", "overwrite", "webcache",
+                    "logs", "crashDumps"}},
   };
   return all;
 }
@@ -226,8 +229,37 @@ Result<void> Install(const ModManager& manager) {
     cleanup();
     return written;
   }
+  // A portable instance's data, moved from `from` into the copy at dir (over what's there only
+  // with `replace`); false when any of it is left behind.
+  const auto carry = [&](const fs::path& from, bool replace) {
+    bool all = true;
+    for (const std::string& name : manager.own_data) {
+      std::error_code item_ec;
+      if (!fs::exists(from / name, item_ec)) {
+        all = all && !item_ec;
+        continue;
+      }
+      if (fs::exists(dir / name, item_ec)) {
+        if (!replace) continue;
+        fs::remove_all(dir / name, item_ec);
+      }
+      fs::rename(from / name, dir / name, item_ec);
+      if (item_ec) {
+        log::Warn("couldn't move {} into {}, left in {}: {}", name, dir.string(), from.string(),
+                  item_ec.message());
+        all = false;
+      }
+    }
+    return all;
+  };
   // Renames only, so the old copy stays whole until the new one is in place.
   const fs::path old = dir.string() + ".old";
+  // What an update before couldn't move is taken back first, never deleted with its leftovers.
+  if (fs::exists(old, ec) && fs::exists(dir, ec) && !carry(old, /*replace=*/false)) {
+    cleanup();
+    return Err("install_failed",
+               std::format("couldn't take {}'s data back from {}", manager.name, old.string()));
+  }
   fs::remove_all(old, ec);
   fs::rename(dir, old, ec);
   ec.clear();
@@ -238,7 +270,8 @@ Result<void> Install(const ModManager& manager) {
     cleanup();
     return Err("install_failed", std::format("couldn't move {} into place: {}", manager.name, why));
   }
-  fs::remove_all(old, ec);
+  // Into the new copy; the old copy stays if any of it can't move.
+  if (carry(old, /*replace=*/true)) fs::remove_all(old, ec);
   cleanup();
   return {};
 }

@@ -190,6 +190,8 @@ class ProcessSupervisor {
 
   mutable std::mutex mutex_;
   std::map<std::string, pid_t> running_;
+  std::map<std::string, std::int64_t>
+      launch_tag_;  // game id -> its launch's start, in companion names
   std::map<std::string, ExternalMatch> external_;  // game id -> match, for Stop()/WatchExternal()
   std::map<std::string, std::int64_t> kill_deadlines_;  // game id -> when to SIGKILL
   std::map<std::string, std::string> reserved_;  // games claimed by Reserve(), with the purpose

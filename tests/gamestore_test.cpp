@@ -44,6 +44,18 @@ TEST_CASE("games are added, saved with their nested fields, updated under lock a
     REQUIRE(store.Upsert(MakeGame("celeste", "Celeste")).has_value());
     CHECK(store.NextId("Celeste") == "celeste-2");
   }
+  {  // a Snapshot keeps the library as it was when taken
+    const auto before = store.Snapshot();
+    REQUIRE(before->size() == 1);
+    REQUIRE(store.Update("celeste", [](model::Game& game) { game.name = "Changed"; }).has_value());
+    REQUIRE(store.Upsert(MakeGame("extra", "Extra")).has_value());
+    CHECK(before->size() == 1);
+    CHECK(before->front().name == "Celeste");
+    CHECK(store.Snapshot()->size() == 2);
+    CHECK(store.Find("celeste")->name == "Changed");
+    REQUIRE(store.Update("celeste", [](model::Game& game) { game.name = "Celeste"; }).has_value());
+    REQUIRE(store.Remove("extra").has_value());
+  }
   {  // games round-trip through the database, including nested fields
 
     model::Game game = MakeGame("hollow", "Hollow Knight");

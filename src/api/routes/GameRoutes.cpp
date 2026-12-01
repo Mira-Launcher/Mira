@@ -35,6 +35,11 @@ using httplib::Request;
 using httplib::Response;
 using nlohmann::json;
 
+// A batch reply's entry for an id no game has.
+json UnknownGame(const std::string& id) {
+  return BatchFailure(id, Error{"game_not_found", "no such game", {}, {}});
+}
+
 // A game's save backups folder for the remove card, or null when it has none.
 json SavesFolder(const config::Config& config, const std::string& id) {
   const std::filesystem::path dir = saves::GameBackups(config, id);
@@ -134,13 +139,13 @@ void RegisterGameRoutes(Router& http, Services& s) {
   // Leaves out games tagged "hidden" unless a tag is asked for or include_hidden=true (and always
   // while hidden games are locked).
   http.Get("/v1/games", [&s](const Request& req, Response& res) {
-    std::vector<model::Game> all = s.games.All();
+    const auto all = s.games.Snapshot();
     json out = json::array();
     const auto status_filter = req.params.find("status");
     const auto tag_filter = req.params.find("tag");
     const bool include_hidden = BoolParam(req, "include_hidden");
     const Services::RecordSettings settings = s.CurrentRecordSettings();
-    for (const model::Game& game : all) {
+    for (const model::Game& game : *all) {
       if (s.Conceals(game)) continue;
       if (status_filter != req.params.end() &&
           status_filter->second != model::ToString(game.status)) {
@@ -244,7 +249,11 @@ void RegisterGameRoutes(Router& http, Services& s) {
     // Another program goes through the patch, so a game turned Windows or native by it gets its
     // prefix and setup as one picked by hand would. The same one leaves the game's platform alone.
     json patch = json::object();
-    if (!first_found && !detected.candidates.empty() &&
+    // A program picked by hand stays while it's still on disk.
+    const bool kept_pick =
+        !before->exe_path.empty() &&
+        std::filesystem::exists(before->install_path / std::filesystem::path(before->exe_path), ec);
+    if (!first_found && !kept_pick && !detected.candidates.empty() &&
         !std::ranges::contains(detected.candidates, before->exe_path,
                                &model::Candidate::rel_path)) {
       const model::Candidate& picked = detected.candidates.front();
@@ -511,7 +520,10 @@ void RegisterGameRoutes(Router& http, Services& s) {
     json plans = json::array();
     for (const std::string& id : *ids) {
       const auto game = std::ranges::find(library, id, &model::Game::id);
-      if (game == library.end()) continue;
+      if (game == library.end()) {
+        plans.push_back(UnknownGame(id));
+        continue;
+      }
       const library::GameRemoval plan = library::PlanGameRemoval(s.config, *game, library);
       plans.push_back({{"id", plan.id},
                        {"name", plan.name},
@@ -545,7 +557,10 @@ void RegisterGameRoutes(Router& http, Services& s) {
     json plans = json::array();
     for (const std::string& id : *ids) {
       const auto game = std::ranges::find(library, id, &model::Game::id);
-      if (game == library.end()) continue;
+      if (game == library.end()) {
+        plans.push_back(UnknownGame(id));
+        continue;
+      }
       json entry = {{"id", game->id}, {"name", game->name}};
       if (const auto plan = library::PlanRelocate(s.config, *game, {}, library)) {
         entry["files"] = part(plan->files);
@@ -615,7 +630,11 @@ void RegisterGameRoutes(Router& http, Services& s) {
           // (running, being moved) stays, and keeps its folder.
           std::map<std::string, proc::ProcessSupervisor::Reservation> claims;
           for (const std::string& id : ids) {
-            if (!s.games.Contains(id) || claims.contains(id)) continue;
+            if (claims.contains(id)) continue;
+            if (!s.games.Contains(id)) {
+              failed.push_back(UnknownGame(id));
+              continue;
+            }
             if (auto claim = s.Claim(id, "deleted")) {
               claims.emplace(id, std::move(*claim));
             } else {
@@ -741,9 +760,8 @@ void RegisterGameRoutes(Router& http, Services& s) {
     }
     // An installer needs the prefix too: it installs the game into it. A web game keeps its browser
     // profile there.
-    if (!model::NeedsRunnerSetup(platform)) {
-      game.data_dir.clear();
-    } else if (game.data_dir.empty()) {
+    // A native game keeps its prefix link, so switching back to Windows reuses it.
+    if (model::NeedsRunnerSetup(platform) && game.data_dir.empty()) {
       game.data_dir = library::PrefixDir(s.config, s.games, game).string();
     }
 

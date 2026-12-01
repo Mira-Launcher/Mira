@@ -992,7 +992,10 @@ bool GameEditForm::Save() {
   changed(current.working_dir, original_patch_.working_dir, patch.working_dir);
   changed(current.runner_ref, original_patch_.runner_ref, patch.runner_ref);
   changed(current.runner_config_json, original_patch_.runner_config_json, patch.runner_config_json);
-  if (current.launch != original_patch_.launch) patch.launch = current.launch;
+  if (current.launch != original_patch_.launch) {
+    patch.launch = current.launch;
+    patch.launch_from = original_patch_.launch.value_or(GameLaunch());
+  }
   // mirad merges the object, so only changed keys go, and a removed one as null.
   if (patch.runner_config_json) {
     patch.runner_config_json =
@@ -1016,6 +1019,8 @@ bool GameEditForm::Save() {
   };
   const auto succeed = [this, current] {
     setEnabled(true);
+    // A change made elsewhere while this was being edited shows now.
+    if (stale_) Load();
     UpdateModified();
     emit Loaded(QString::fromStdString(current.name.value_or(std::string())));
     emit SaveFinished(true, QString());

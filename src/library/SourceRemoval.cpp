@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <format>
+#include <fstream>
 
 #include "amazon/Nile.h"
 #include "core/Log.h"
@@ -51,6 +52,23 @@ std::vector<fs::path> DeleteRoots(const config::Config& config, const std::strin
   return roots;
 }
 
+// Home and its user folders: the usual names, and where ~/.config/user-dirs.dirs puts them.
+std::vector<fs::path> UserFolders(const fs::path& home) {
+  std::vector<fs::path> folders = {home};
+  for (const char* name : {"Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos",
+                           "Public", "Templates", "Games"})
+    folders.push_back(home / name);
+  std::ifstream file(home / ".config" / "user-dirs.dirs");
+  for (std::string line; std::getline(file, line);) {
+    const size_t open = line.find("=\"");
+    if (!line.starts_with("XDG_") || open == std::string::npos || line.back() != '"') continue;
+    std::string value = line.substr(open + 2, line.size() - open - 3);
+    if (value.starts_with("$HOME")) value.replace(0, 5, home.string());
+    if (fs::path(value).is_absolute()) folders.push_back(value);
+  }
+  return folders;
+}
+
 // A game's own files outside Mira's folders that it may delete when asked: under home or a
 // mounted drive, and neither one of Mira's folders nor holding one.
 bool DeletableOutside(const config::Config& config, const fs::path& path) {
@@ -64,17 +82,15 @@ bool DeletableOutside(const config::Config& config, const fs::path& path) {
       own.st_dev != parent.st_dev)
     return false;
   const fs::path home = fs::weakly_canonical(paths::Home(), ec);
-  static constexpr std::string_view kHomeFolders[] = {"Desktop", "Documents", "Downloads",
-                                                      "Music",   "Pictures",  "Videos",
-                                                      "Public",  "Templates", "Games"};
   const fs::path in_home = target.lexically_relative(home);
-  if (!in_home.empty() && *in_home.begin() != "..") {
-    const std::string top = in_home.begin()->string();
-    if (top.starts_with('.')) return false;
-    if (std::distance(in_home.begin(), in_home.end()) == 1 &&
-        std::ranges::contains(kHomeFolders, top))
-      return false;
-  }
+  if (!in_home.empty() && *in_home.begin() != ".." && in_home.begin()->string().starts_with('.'))
+    return false;
+  // Home, its user folders and whatever holds them stay: only a game's folder inside is deleted.
+  const std::vector<fs::path> kept = UserFolders(home);
+  if (std::ranges::any_of(kept, [&](const fs::path& folder) {
+        return paths::IsWithin(folder, {target}, /*allow_equal=*/true);
+      }))
+    return false;
   std::vector<fs::path> mira = DeleteRoots(config, {});
   std::ranges::move(PrefixRoots(config), std::back_inserter(mira));
   std::ranges::move(config::PathsOf(config, "emulators.roms_root"), std::back_inserter(mira));
@@ -345,6 +361,9 @@ Result<RemovalPlan> PlanRemoval(const config::Config& config, const store::GameS
   }
   if (const emulators::Emulator* emulator = emulators::Find(source)) {
     plan.program_dir = emulators::DownloadDir(config, *emulator).string();
+    std::error_code ec;
+    if (const fs::path folder = emulators::RomDir(config, *emulator); fs::is_directory(folder, ec))
+      plan.rom_folder = folder.string();
     if (!emulators::Downloads(*emulator)) {
       plan.packages = system::InstalledPackages(emulator->id);
       plan.uninstall = system::UninstallCommand(system::DetectDistro().family, plan.packages);
@@ -389,6 +408,14 @@ Result<RemovalPlan> PlanRemoval(const config::Config& config, const store::GameS
       first = false;
     }
     for (const emulators::Emulator* to : targets) plan.move_to.push_back(to->id);
+  }
+  // Deleting a launcher itself takes the games installed in its folder (Ubisoft's games/) too.
+  if (launcher != nullptr && !plan.program_dir.empty()) {
+    for (const model::Game& game : *games.Snapshot()) {
+      if (game.id != launchers::GameId(*launcher) && !game.install_path.empty() &&
+          paths::IsWithin(fs::path(game.install_path), {fs::path(plan.program_dir)}))
+        plan.in_program_dir.push_back(game.name);
+    }
   }
   return plan;
 }
@@ -449,8 +476,12 @@ Result<RemovalResult> RemoveSource(config::Config& config, store::GameStore& gam
 
   if (launcher != nullptr) {
     if (const std::optional<model::Game> entry = games.Find(launchers::GameId(*launcher))) {
+      // Its program folder is in the prefix, which is kept unless the user asks for the data to go.
       const fs::path program = fs::path(entry->data_dir) / "drive_c" / ProgramDir(*launcher);
-      if (auto done = DeleteKeeping(program, KeptInProgramDir(source), entry->data_dir); !done) {
+      if (auto done = delete_data
+                          ? DeleteKeeping(program, KeptInProgramDir(source), entry->data_dir)
+                          : Result<void>();
+          !done) {
         result.problems.push_back(std::format("{}: {}", launcher->name, done.error().message));
       }
       forget(entry->id);
@@ -458,19 +489,32 @@ Result<RemovalResult> RemoveSource(config::Config& config, store::GameStore& gam
   }
 
   // Undone on every game it was added to, its mods and settings there deleted, before its program
-  // goes. A game it fails on loses it all the same, and the failure is reported.
+  // goes. A game it fails on keeps it, and so does Mira, so what it deployed there can still be
+  // undone.
   if (const modmanagers::ModManager* manager = modmanagers::Find(source)) {
+    bool failed = false;
     for (const model::Game& game : games.All()) {
       if (!modmanagers::OnGame(game, *manager)) continue;
-      if (auto purged = modmanagers::PurgeFromGame(games, *manager, game.id); !purged)
-        result.problems.push_back(std::format("{}: {}", game.name, purged.error().message));
+      if (auto purged = modmanagers::PurgeFromGame(games, *manager, game.id); !purged) {
+        failed = true;
+        result.problems.push_back(std::format("{}: {}; {} stays on it to try again", game.name,
+                                              purged.error().message, manager->name));
+      }
     }
-    if (auto done = modmanagers::Uninstall(games, *manager); !done)
+    if (auto done = failed ? Result<void>() : modmanagers::Uninstall(games, *manager); !done)
       result.problems.push_back(done.error().message);
     for (const RemovalGame& purged : plan->purged) {
       if (const auto game = games.Find(purged.id))
         events.Publish("game.updated", model::ToJson(*game));
     }
+  }
+
+  if (roms.delete_rom_folder && (roms.delete_files || plan->roms == 0) && move_to == nullptr &&
+      !plan->rom_folder.empty()) {
+    std::error_code ec;
+    fs::remove_all(plan->rom_folder, ec);
+    if (ec)
+      result.problems.push_back(std::format("deleting {}: {}", plan->rom_folder, ec.message()));
   }
 
   std::vector<std::string> deleted = delete_data ? plan->data : std::vector<std::string>();

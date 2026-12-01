@@ -8,6 +8,7 @@
 #include "core/Paths.h"
 #include "core/Strings.h"
 #include "runner/Exec.h"
+#include "steam/AppCache.h"
 #include "steam/Vdf.h"
 
 namespace mira::steam {
@@ -66,6 +67,7 @@ std::optional<fs::path> FindSteamRoot(const config::Config& config) {
   candidates.push_back(paths::Expand("~/.steam/steam"));
   candidates.push_back(paths::Expand("~/.local/share/Steam"));
   candidates.push_back(FlatpakDir() / ".local/share/Steam");
+  candidates.push_back(paths::Expand("~/snap/steam/common/.local/share/Steam"));
 
   std::error_code ec;
   for (const fs::path& candidate : candidates) {
@@ -230,11 +232,12 @@ std::vector<SteamApp> ListApps(const fs::path& steam_root) {
       // (pfx, or Proton's version file) means the game runs through Proton.
       app.is_native = !fs::is_directory(app.compat_data_dir / "pfx", ec) &&
                       !fs::exists(app.compat_data_dir / "version", ec);
-      if (!app.is_native) {
-        if (auto info = ResolveProtonCompatInfo(app.compat_data_dir)) {
-          app.proton_path = info->proton_path;
-          app.client_install_path = info->client_install_path;
-        }
+      if (app.is_native) {
+        // Never launched, so no prefix yet: a game Valve maps to a Proton still runs through it.
+        if (ValveProtonFor(steam_root, app.appid)) app.is_native = false;
+      } else if (auto info = ResolveProtonCompatInfo(app.compat_data_dir)) {
+        app.proton_path = info->proton_path;
+        app.client_install_path = info->client_install_path;
       }
 
       apps.push_back(std::move(app));

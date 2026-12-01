@@ -7,6 +7,8 @@
 #include <tuple>
 #include <vector>
 
+#include "core/AtomicFile.h"
+#include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Strings.h"
 #include "runner/Curl.h"
@@ -58,6 +60,7 @@ Result<void> Download(const runner::ReleaseAsset& release, const std::string& na
     return Err("download_failed", std::format("{} has no Wine in it", release.asset_name));
   }
   fs::rename(root / "lib", root / "runtime" / kExtras, ec);
+  if (ec) log::Warn("AdobeWine: {} has no extras folder: {}", release.asset_name, ec.message());
   fs::copy_file(root / "LICENSE", root / "runtime" / "LICENSE",
                 fs::copy_options::overwrite_existing, ec);
   std::error_code moved;
@@ -126,16 +129,20 @@ Result<void> Prepare(const runner::RunnerRegistry& runners, const model::Game& h
   // composition swapchain only Wine's own dxgi has; a title bar resizes Adobe's maximised windows
   // and leaves panels undrawn; and Wine's own tray window, opened when it finds no desktop tray,
   // stays hidden.
-  std::ofstream(reg)
-      << "Windows Registry Editor Version 5.00\n\n"
-         "[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\Photoshop.exe]\n\"Version\"="
-         "\"win10\"\n\n"
-         "[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\msedgewebview2.exe\\DllOverrides]\n"
-         "\"dxgi\"=\"builtin\"\n\"d3d11\"=\"builtin\"\n\n"
-         "[HKEY_CURRENT_USER\\Software\\Wine\\Drivers]\n\"Graphics\"=\"x11\"\n\n"
-         "[HKEY_CURRENT_USER\\Software\\Wine\\X11 Driver]\n\"Decorated\"=\"N\"\n\n"
-         "[HKEY_CURRENT_USER\\Software\\Wine\\Explorer]\n\"ShowSystray\"=dword:00000000\n\n"
-         "[HKEY_CURRENT_USER\\Software\\Wine\\WineDbg]\n\"ShowCrashDialog\"=dword:00000000\n";
+  if (auto written = WriteFileAtomic(
+          reg,
+          "Windows Registry Editor Version 5.00\n\n"
+          "[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\Photoshop.exe]\n\"Version\"="
+          "\"win10\"\n\n"
+          "[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\msedgewebview2.exe\\DllOverrides]\n"
+          "\"dxgi\"=\"builtin\"\n\"d3d11\"=\"builtin\"\n\n"
+          "[HKEY_CURRENT_USER\\Software\\Wine\\Drivers]\n\"Graphics\"=\"x11\"\n\n"
+          "[HKEY_CURRENT_USER\\Software\\Wine\\X11 Driver]\n\"Decorated\"=\"N\"\n\n"
+          "[HKEY_CURRENT_USER\\Software\\Wine\\Explorer]\n\"ShowSystray\"=dword:00000000\n\n"
+          "[HKEY_CURRENT_USER\\Software\\Wine\\WineDbg]\n\"ShowCrashDialog\"=dword:00000000\n",
+          "write_failed");
+      !written)
+    return written;
   const std::string windows_reg = paths::ZDrivePath(reg);
   // Windows 11 (build 26100) as Creative Cloud expects, and the WinRT notifications AdobeWine adds.
   for (const std::vector<std::string>& args :

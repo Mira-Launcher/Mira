@@ -766,12 +766,18 @@ bool IsAutoInstallRequested(const fs::path& folder) {
   return requested_installs.contains(folder.lexically_normal());
 }
 
+// Why a game whose installer ran but left no program to find waits: running it again won't help.
+constexpr std::string_view kInstalledNothing =
+    "The installer finished, but Mira couldn't find the game. Choose its program (it's in drive C "
+    "of its prefix).";
+
 bool AutoInstalls(const config::Config& config, const model::Game& game) {
   if (!model::WaitsFor(game, model::SetupStep::Install)) return false;
   if (!config.GetBool("auto_setup") || !IsAutoInstallRequested(game.install_path)) return false;
   if (!config.GetBool("install.retry_failed") &&
       game.last_error.starts_with("Install didn't finish"))
     return false;
+  if (game.last_error == kInstalledNothing) return false;
   return DetectInstallerFormat(fs::path(game.install_path) / game.exe_path) !=
          InstallerFormat::kUnknown;
 }
@@ -804,6 +810,27 @@ void AnnounceInstallerLeftover(const config::Config& config, api::EventBus& even
                                              {"bytes", TreeBytes(game.installer_dir)}});
 }
 
+namespace {
+
+// Whether everything in `folder` is an installer or what one ships with, not the user's own files.
+bool HoldsOnlyInstallerFiles(const fs::path& folder) {
+  static constexpr std::string_view kShipped[] = {
+      ".exe", ".msi",  ".bin", ".cab", ".dll", ".dat", ".arc",   ".rar", ".zip",      ".7z",
+      ".iso", ".txt",  ".nfo", ".url", ".inf", ".ini", ".ico",   ".sfv", ".md5",      ".sha",
+      ".xml", ".png",  ".jpg", ".bmp", ".sh",  ".run", ".deb",   ".rpm", ".appimage", ".pdf",
+      ".htm", ".html", ".rtf", ".bat", ".sig", ".asc", ".sha256"};
+  std::error_code ec;
+  if (!fs::exists(folder, ec)) return true;  // already gone
+  for (fs::recursive_directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+    if (it->is_directory(ec)) continue;
+    if (!std::ranges::contains(kShipped, strings::ToLower(it->path().extension().string())))
+      return false;
+  }
+  return !ec;
+}
+
+}  // namespace
+
 Result<void> DeleteInstallerFolder(const config::Config& config, const model::Game& game,
                                    const std::vector<model::Game>& library) {
   if (game.installer_dir.empty()) {
@@ -825,6 +852,9 @@ Result<void> DeleteInstallerFolder(const config::Config& config, const model::Ga
         return Err("installer_dir_in_use",
                    std::format("the installer folder also holds {}", other.name));
     }
+  }
+  if (!HoldsOnlyInstallerFiles(folder)) {
+    return Err("installer_dir_in_use", "the installer folder also holds other files");
   }
   if (auto deleted = DeleteInside(game.installer_dir, config::LibraryRoots(config)); !deleted) {
     return std::unexpected(deleted.error());
@@ -984,8 +1014,7 @@ static Result<model::Game> InstallImpl(config::Config& config, store::GameStore&
       // The installer ran: running it again won't help, picking what it installed will.
       stored.last_error =
           done.error().code == "no_executable"
-              ? "The installer finished, but Mira couldn't find the game. Choose its program "
-                "(it's in drive C of its prefix)."
+              ? std::string(kInstalledNothing)
               : std::format(
                     "Install didn't finish: {}. Run the installer again with its window shown.",
                     done.error().message);

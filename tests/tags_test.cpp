@@ -166,6 +166,13 @@ TEST_CASE("Setting, renaming and removing a tag across the library, with its fol
   CHECK(config.GetStringArray("tags.folders") == std::vector<std::string>{"Metroidvania"});
   CHECK(WaitUntil([&] { return fs::exists(root / "Metroidvania" / "A" / "run.sh"); }));
   CHECK(WaitUntil([&] { return fs::exists(root / "Metroidvania" / "C" / "run.sh"); }));
+  // The folder flag alone leaves which games have it.
+  CHECK(
+      Post(client, "/v1/tags/set", {{"name", "Metroidvania"}, {"folder", false}})["games"].empty());
+  CHECK(config.GetStringArray("tags.folders").empty());
+  CHECK(server.games().Find("a")->tags == std::vector<std::string>{"Indie", "Metroidvania"});
+  REQUIRE(
+      Post(client, "/v1/tags/set", {{"name", "Metroidvania"}, {"folder", true}})["games"].empty());
 
   // Renamed in place, merging a spelling a game already had, and the folder and a game's pick of
   // it follow.

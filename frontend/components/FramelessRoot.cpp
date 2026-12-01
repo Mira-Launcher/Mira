@@ -75,6 +75,16 @@ void FramelessRoot::mouseMoveEvent(QMouseEvent* event) {
   }
 }
 
+bool FramelessRoot::event(QEvent* event) {
+  // A child over the margin passes hover moves up only when it tracks them, so the resize cursor
+  // shows before a press, not just once a drag starts.
+  if (event->type() == QEvent::ChildAdded) {
+    if (auto* child = qobject_cast<QWidget*>(static_cast<QChildEvent*>(event)->child()))
+      child->setMouseTracking(true);
+  }
+  return QWidget::event(event);
+}
+
 Qt::Edges FramelessRoot::ResizableEdgesAt(const QPoint& pos) const {
   constexpr int kCorner = 14;
   Qt::Edges edges = EdgesAt(size(), pos);

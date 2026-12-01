@@ -357,7 +357,7 @@ Result<void> GameStore::Open() {
 }
 
 Result<void> GameStore::ReadAll() {
-  games_.clear();
+  games_ = std::make_shared<std::vector<model::Game>>();
   const std::vector<std::string_view> columns = Columns();
   auto select =
       db_.Prepare(std::format("SELECT {} FROM games ORDER BY rowid", Joined(columns, "{}")));
@@ -373,7 +373,7 @@ Result<void> GameStore::ReadAll() {
     }
     document["reviewed"] = select->Int(column++) != 0;
     if (!select->IsNull(column)) document["last_played_at"] = select->Int(column);
-    games_.push_back(model::GameFromJson(document));
+    games_->push_back(model::GameFromJson(document));
   }
   if (!row) return std::unexpected(row.error());
 
@@ -384,7 +384,7 @@ Result<void> GameStore::ReadAll() {
     tags[tag_rows->Text(0)].push_back(tag_rows->Text(1));
   }
   if (!row) return std::unexpected(row.error());
-  for (model::Game& game : games_) {
+  for (model::Game& game : *games_) {
     if (auto it = tags.find(game.id); it != tags.end()) game.tags = std::move(it->second);
   }
 
@@ -553,7 +553,8 @@ Result<void> GameStore::SetSecret(const std::string& key, const std::string& val
 }
 
 bool GameStore::AdoptHiddenTitle(model::Game& game) const {
-  if (std::ranges::contains(games_, game.id, &model::Game::id) || !hidden_titles_.contains(game.id))
+  if (std::ranges::contains(Games(), game.id, &model::Game::id) ||
+      !hidden_titles_.contains(game.id))
     return false;
   if (!IsHidden(game)) game.tags.push_back("hidden");
   return true;
@@ -567,7 +568,7 @@ std::set<std::string> GameStore::HiddenTitles() const {
 std::set<std::string> GameStore::HiddenKeys() const {
   std::lock_guard lock(mutex_);
   std::set<std::string> keys = hidden_titles_;
-  for (const model::Game& game : games_) {
+  for (const model::Game& game : Games()) {
     if (IsHidden(game)) keys.insert(game.id);
   }
   return keys;
@@ -575,7 +576,7 @@ std::set<std::string> GameStore::HiddenKeys() const {
 
 bool GameStore::IsHiddenKey(const std::string& key) const {
   std::lock_guard lock(mutex_);
-  if (const auto it = std::ranges::find(games_, key, &model::Game::id); it != games_.end()) {
+  if (const auto it = std::ranges::find(Games(), key, &model::Game::id); it != Games().end()) {
     return IsHidden(*it);
   }
   return hidden_titles_.contains(key);
@@ -603,7 +604,7 @@ Result<void> GameStore::SetTitlesHidden(const std::vector<std::string>& keys, bo
 void GameStore::Load() {
   metadata_.Load();
   std::lock_guard lock(mutex_);
-  games_.clear();
+  games_ = std::make_shared<std::vector<model::Game>>();
   read_only_ = false;
   ++revision_;
 
@@ -620,7 +621,7 @@ void GameStore::Load() {
                read.error().message);
     return;
   }
-  log::Info("loaded {} game(s) from {}", games_.size(), file_.string());
+  log::Info("loaded {} game(s) from {}", Games().size(), file_.string());
 }
 
 Result<void> GameStore::Write(model::Game& game) {
@@ -877,27 +878,37 @@ model::Game GameStore::HandOut(model::Game game) const {
 std::vector<model::Game> GameStore::All() const {
   std::lock_guard lock(mutex_);
   std::vector<model::Game> all;
-  all.reserve(games_.size());
-  for (const model::Game& game : games_) all.push_back(HandOut(game));
+  all.reserve(Games().size());
+  for (const model::Game& game : Games()) all.push_back(HandOut(game));
   return all;
+}
+
+std::shared_ptr<const std::vector<model::Game>> GameStore::Snapshot() const {
+  std::lock_guard lock(mutex_);
+  return games_;
+}
+
+std::vector<model::Game>& GameStore::Mutable() {
+  if (games_.use_count() > 1) games_ = std::make_shared<std::vector<model::Game>>(*games_);
+  return *games_;
 }
 
 std::optional<model::Game> GameStore::Find(const std::string& id) const {
   std::lock_guard lock(mutex_);
-  const auto it = std::ranges::find(games_, id, &model::Game::id);
-  if (it == games_.end()) return std::nullopt;
+  const auto it = std::ranges::find(Games(), id, &model::Game::id);
+  if (it == Games().end()) return std::nullopt;
   return HandOut(*it);
 }
 
 bool GameStore::Contains(const std::string& id) const {
   std::lock_guard lock(mutex_);
-  return std::ranges::contains(games_, id, &model::Game::id);
+  return std::ranges::contains(Games(), id, &model::Game::id);
 }
 
 std::map<std::string, int> GameStore::CountBySource(bool skip_hidden) const {
   std::lock_guard lock(mutex_);
   std::map<std::string, int> counts;
-  for (const model::Game& game : games_) {
+  for (const model::Game& game : Games()) {
     if (skip_hidden && IsHidden(game)) continue;
     if (std::string id = SourceIdOf(game.source); !id.empty()) ++counts[std::move(id)];
   }
@@ -906,14 +917,14 @@ std::map<std::string, int> GameStore::CountBySource(bool skip_hidden) const {
 
 std::optional<model::Game> GameStore::FindByInstallPath(const std::string& install_path) const {
   std::lock_guard lock(mutex_);
-  const auto it = std::ranges::find(games_, install_path, &model::Game::install_path);
-  if (it == games_.end()) return std::nullopt;
+  const auto it = std::ranges::find(Games(), install_path, &model::Game::install_path);
+  if (it == Games().end()) return std::nullopt;
   return HandOut(*it);
 }
 
 bool GameStore::HasInstallUnder(const std::string& dir) const {
   std::lock_guard lock(mutex_);
-  return std::ranges::any_of(games_, [&dir](const model::Game& game) {
+  return std::ranges::any_of(Games(), [&dir](const model::Game& game) {
     return game.install_path.size() > dir.size() && game.install_path.starts_with(dir) &&
            game.install_path[dir.size()] == '/';
   });
@@ -930,14 +941,14 @@ std::string GameStore::NextId(const std::string& name, const std::string& instal
     if (kept) {
       kept->Bind(1, install_path).Bind(2, exe_path);
       for (auto row = kept->Step(); row && *row; row = kept->Step()) {
-        if (!std::ranges::contains(games_, kept->Text(0), &model::Game::id)) return kept->Text(0);
+        if (!std::ranges::contains(Games(), kept->Text(0), &model::Game::id)) return kept->Text(0);
       }
     }
   }
   // A removed game's id keeps its play history and settings, which a new game of the same name
   // mustn't take.
   const auto used = [&](const std::string& id) {
-    if (std::ranges::any_of(games_, [&](const model::Game& g) { return g.id == id; })) return true;
+    if (std::ranges::any_of(Games(), [&](const model::Game& g) { return g.id == id; })) return true;
     if (!db_.IsOpen()) return false;
     if (auto kept = db_.Prepare("SELECT 1 FROM removed_games WHERE id = ? LIMIT 1")) {
       const auto row = kept->Bind(1, id).Step();
@@ -959,9 +970,9 @@ Result<void> GameStore::Upsert(model::Game game) {
   if (auto valid = CheckId(game.id); !valid) return valid;
   std::lock_guard lock(mutex_);
   const bool adopted = AdoptHiddenTitle(game);
-  auto it = std::ranges::find(games_, game.id, &model::Game::id);
+  auto it = std::ranges::find(Games(), game.id, &model::Game::id);
   const auto written = Transact([&]() -> Result<void> {
-    if (it == games_.end()) {
+    if (it == Games().end()) {
       if (auto done = Reattach(game); !done) return done;
     }
     if (auto done = Write(game); !done) return done;
@@ -969,10 +980,11 @@ Result<void> GameStore::Upsert(model::Game game) {
   });
   if (!written) return written;
   if (adopted) hidden_titles_.erase(game.id);
-  if (it == games_.end()) {
-    games_.push_back(std::move(game));
+  auto& games = Mutable();
+  if (const auto at = std::ranges::find(games, game.id, &model::Game::id); at == games.end()) {
+    games.push_back(std::move(game));
   } else {
-    *it = std::move(game);
+    *at = std::move(game);
   }
   return {};
 }
@@ -986,7 +998,7 @@ std::string GameStore::KeptDataDir(const std::string& id) const {
   const auto row = select->Bind(1, id).Step();
   if (!row || !*row) return {};
   const std::string dir = select->Text(0);
-  if (dir.empty() || std::ranges::contains(games_, dir, &model::Game::data_dir)) return {};
+  if (dir.empty() || std::ranges::contains(Games(), dir, &model::Game::data_dir)) return {};
   std::error_code ec;
   return fs::is_directory(dir, ec) ? dir : std::string();
 }
@@ -1024,7 +1036,7 @@ std::vector<RemovedGame> GameStore::Removed() const {
     if (tags.is_array())
       for (const json& tag : tags)
         if (tag.is_string()) game.tags.push_back(tag.get<std::string>());
-    if (!std::ranges::contains(games_, game.id, &model::Game::id))
+    if (!std::ranges::contains(Games(), game.id, &model::Game::id))
       removed.push_back(std::move(game));
   }
   return removed;
@@ -1067,7 +1079,7 @@ Result<void> GameStore::Reattach(model::Game& game) {
   if (!row) return std::unexpected(row.error());
   if (*row) {
     const json record = json::parse(kept->Text(0), nullptr, /*allow_exceptions=*/false);
-    if (record.is_object()) Restore(game, record, games_);
+    if (record.is_object()) Restore(game, record, Games());
     if (auto done = db_.Run("DELETE FROM removed_games WHERE id = ?", game.id); !done) return done;
   }
 
@@ -1088,9 +1100,9 @@ Result<void> GameStore::Reattach(model::Game& game) {
 Result<void> GameStore::Merge(const std::optional<model::Game>& base, model::Game& game) {
   if (auto valid = CheckId(game.id); !valid) return valid;
   std::lock_guard lock(mutex_);
-  auto it = std::ranges::find(games_, game.id, &model::Game::id);
+  auto it = std::ranges::find(Games(), game.id, &model::Game::id);
   model::Game merged = game;
-  if (it != games_.end() && base) {
+  if (it != Games().end() && base) {
     const nlohmann::json before = model::ToJson(*base);
     const nlohmann::json edited = model::ToJson(game);
     nlohmann::json live = model::ToJson(*it);
@@ -1111,7 +1123,7 @@ Result<void> GameStore::Merge(const std::optional<model::Game>& base, model::Gam
   }
   const bool adopted = AdoptHiddenTitle(merged);
   const auto written = Transact([&]() -> Result<void> {
-    if (it == games_.end()) {
+    if (it == Games().end()) {
       if (auto done = Reattach(merged); !done) return done;
     }
     if (auto done = Write(merged); !done) return done;
@@ -1119,34 +1131,66 @@ Result<void> GameStore::Merge(const std::optional<model::Game>& base, model::Gam
   });
   if (!written) return written;
   if (adopted) hidden_titles_.erase(merged.id);
-  if (it == games_.end()) {
-    games_.push_back(merged);
+  auto& games = Mutable();
+  if (const auto at = std::ranges::find(games, merged.id, &model::Game::id); at == games.end()) {
+    games.push_back(merged);
   } else {
-    *it = merged;
+    *at = merged;
   }
   game = std::move(merged);
+  return {};
+}
+
+Result<void> GameStore::Rekey(const std::string& from, const std::string& to) {
+  if (auto valid = CheckId(to); !valid) return valid;
+  std::lock_guard lock(mutex_);
+  const auto it = std::ranges::find(Games(), from, &model::Game::id);
+  if (it == Games().end() || std::ranges::contains(Games(), to, &model::Game::id)) return {};
+  // A game that's playing writes its session under the old id when it ends.
+  auto open = db_.Prepare("SELECT 1 FROM sessions WHERE game_id = ? AND finished = 0 LIMIT 1");
+  if (!open) return std::unexpected(open.error());
+  open->Bind(1, from);
+  if (auto row = open->Step(); row && *row) return Err("game_running", "the game is running");
+  model::Game moved = *it;
+  moved.id = to;
+  const auto written = Transact([&]() -> Result<void> {
+    if (auto done = Write(moved); !done) return done;
+    for (const char* sql : {"UPDATE OR IGNORE sessions SET game_id = ? WHERE game_id = ?",
+                            "UPDATE OR IGNORE cloud_sync SET game_id = ? WHERE game_id = ?",
+                            "UPDATE OR IGNORE remote_sync SET game_id = ? WHERE game_id = ?",
+                            "UPDATE OR IGNORE store_playtime SET game_id = ? WHERE game_id = ?"}) {
+      if (auto done = db_.Run(sql, to, from); !done) return done;
+    }
+    // Settings kept from an earlier removal of `to` give way to the game's own now, rather than
+    // coming back over it later.
+    if (auto done = db_.Run("DELETE FROM removed_games WHERE id = ?", to); !done) return done;
+    return Delete(from);
+  });
+  if (!written) return written;
+  auto& games = Mutable();
+  *std::ranges::find(games, from, &model::Game::id) = std::move(moved);
   return {};
 }
 
 Result<model::Game> GameStore::Update(const std::string& id,
                                       std::function<void(model::Game&)> mutator) {
   std::lock_guard lock(mutex_);
-  auto it = std::ranges::find(games_, id, &model::Game::id);
-  if (it == games_.end()) return Err("game_not_found", std::format("no game with id \"{}\"", id));
+  const auto it = std::ranges::find(Games(), id, &model::Game::id);
+  if (it == Games().end()) return Err("game_not_found", std::format("no game with id \"{}\"", id));
   model::Game updated = *it;
   mutator(updated);
   updated.updated_at = model::NowSeconds();
   if (auto written = Transact([&] { return Write(updated); }); !written)
     return std::unexpected(written.error());
-  *it = updated;
+  *std::ranges::find(Mutable(), id, &model::Game::id) = updated;
   return HandOut(std::move(updated));
 }
 
 Result<model::Game> GameStore::FinishSession(const PlaySession& session,
                                              std::function<void(model::Game&)> mutator) {
   std::lock_guard lock(mutex_);
-  auto it = std::ranges::find(games_, session.game_id, &model::Game::id);
-  if (it == games_.end())
+  const auto it = std::ranges::find(Games(), session.game_id, &model::Game::id);
+  if (it == Games().end())
     return Err("game_not_found", std::format("no game with id \"{}\"", session.game_id));
   model::Game updated = *it;
   mutator(updated);
@@ -1172,7 +1216,7 @@ Result<model::Game> GameStore::FinishSession(const PlaySession& session,
         .Run();
   });
   if (!written) return std::unexpected(written.error());
-  *it = updated;
+  *std::ranges::find(Mutable(), session.game_id, &model::Game::id) = updated;
   return updated;
 }
 
@@ -1204,7 +1248,7 @@ Result<std::vector<model::Game>> GameStore::UpdateMany(const std::vector<std::st
   std::lock_guard lock(mutex_);
   std::vector<model::Game> updated;
   const std::set<std::string> wanted(ids.begin(), ids.end());
-  for (const model::Game& game : games_) {
+  for (const model::Game& game : Games()) {
     if (!wanted.contains(game.id)) continue;
     model::Game copy = game;
     if (!mutator(copy)) continue;
@@ -1219,8 +1263,9 @@ Result<std::vector<model::Game>> GameStore::UpdateMany(const std::vector<std::st
     return {};
   });
   if (!written) return std::unexpected(written.error());
+  auto& games = Mutable();
   for (const model::Game& game : updated)
-    *std::ranges::find(games_, game.id, &model::Game::id) = game;
+    *std::ranges::find(games, game.id, &model::Game::id) = game;
   for (model::Game& game : updated) game = HandOut(std::move(game));
   return updated;
 }
@@ -1230,14 +1275,14 @@ Result<std::vector<std::string>> GameStore::RemoveMany(const std::vector<std::st
   std::lock_guard lock(mutex_);
   std::vector<std::string> removed;
   std::vector<std::string> still_hidden;  // store titles that stay hidden once their game is gone
-  for (const model::Game& game : games_) {
+  for (const model::Game& game : Games()) {
     if (std::ranges::find(ids, game.id) == ids.end()) continue;
     removed.push_back(game.id);
     if (IsHidden(game) && !TitleKey(game).empty()) still_hidden.push_back(game.id);
   }
   if (removed.empty()) return removed;
   const auto deleted = Transact([&]() -> Result<void> {
-    for (const model::Game& game : games_) {
+    for (const model::Game& game : Games()) {
       if (!std::ranges::contains(removed, game.id)) continue;
       if (!forget) {
         if (auto kept = KeepRecord(game); !kept) return kept;
@@ -1259,7 +1304,7 @@ Result<std::vector<std::string>> GameStore::RemoveMany(const std::vector<std::st
     return {};
   });
   if (!deleted) return std::unexpected(deleted.error());
-  std::erase_if(games_, [&](const model::Game& game) {
+  std::erase_if(Mutable(), [&](const model::Game& game) {
     return std::ranges::find(removed, game.id) != removed.end();
   });
   hidden_titles_.insert(still_hidden.begin(), still_hidden.end());

@@ -48,6 +48,7 @@
 #include "saves/Match.h"
 #include "saves/remote/Apply.h"
 #include "saves/remote/RemoteConfig.h"
+#include "steam/FriendsStatus.h"
 #include "steam/GridArt.h"
 #include "steam/Shortcuts.h"
 #include "steam/SteamDetector.h"
@@ -340,11 +341,9 @@ void Services::SettingsChanged(const std::vector<std::string>& keys) {
     }
   }
   if (std::ranges::contains(keys, std::string("steam.mira_shortcut")) &&
-      !config.GetBool("steam.mira_shortcut")) {
-    if (const auto root = steam::FindSteamRoot(config)) {
-      if (auto removed = steam::RemoveShortcut(*root, steam::kMiraShortcut); !removed)
-        log::Warn("could not take Mira's shortcut out of Steam: {}", removed.error().message);
-    }
+      !config.GetBool("steam.mira_shortcut") && steam::FindSteamRoot(config)) {
+    if (auto removed = SetMiraShortcut(std::nullopt); !removed)
+      log::Warn("could not take Mira's shortcut out of Steam: {}", removed.error().message);
   }
   events.Publish("config.changed", {{"keys", keys}, {"frontend", config.FrontendSettings()}});
 }
@@ -526,13 +525,15 @@ void Services::WatchExternalGames() {
     }
     LockHiddenWhenIdle();
     RetryRemoteSyncs();
+    const bool shortcut_waiting = RedoMiraShortcut();
     const bool steam_uninstalling = CheckSteamUninstalls();
 
     const std::pair revisions{games.Revision(), config.Revision()};
     if (built_for != revisions) {
       built_for = revisions;
       candidates.clear();
-      for (const model::Game& game : games.All()) {
+      const auto library = games.Snapshot();
+      for (const model::Game& game : *library) {
         if (game.runner_ref.starts_with("steam:")) {
           if (config::Resolver(config, game.overrides).GetBool("steam.track_process")) {
             candidates.push_back({game, game.runner_ref.substr(6), ""});
@@ -542,7 +543,8 @@ void Services::WatchExternalGames() {
         }
       }
     }
-    wait = candidates.empty() && !steam_uninstalling ? kIdleScanEvery : kScanEvery;
+    wait = candidates.empty() && !steam_uninstalling && !shortcut_waiting ? kIdleScanEvery
+                                                                          : kScanEvery;
     if (candidates.empty()) continue;  // nothing to watch: don't touch /proc
 
     index.Refresh();
@@ -553,7 +555,8 @@ void Services::WatchExternalGames() {
     const auto post_script = [&](const model::Game& game) {
       // Not its post-exit steps: started outside Mira, the game never ran its pre-launch ones.
       return library::OwnScript(
-          config::Resolver(config, game.overrides).GetString("launch.post_script"));
+          config::Resolver(config, game.overrides).GetString("launch.post_script"),
+          game.install_path);
     };
     const auto post_timeout = [&](const model::Game& game) {
       return config::Resolver(config, game.overrides).GetInt("launch.post_timeout_s");
@@ -784,6 +787,7 @@ void Services::SortByTags(std::vector<std::string> ids) {
                std::optional<Error> last_error;
                int done = 0;
                for (const std::string& id : ids) {
+                 if (ThisTaskStop().stop_requested()) break;  // the rest stay as they are
                  progress.Report(done++, static_cast<int>(ids.size()));
                  // Per game, so scans can run between moves.
                  auto folders_lock = games.LockFolders();
@@ -791,8 +795,7 @@ void Services::SortByTags(std::vector<std::string> ids) {
                  if (!game || !library::NeedsPlacing(config, *game)) continue;  // changed meanwhile
                  const auto claim = Claim(id, "moved");
                  if (!claim) continue;
-                 std::vector<model::Game> library = games.All();
-                 auto placed = library::Place(config, *game, library);
+                 auto placed = library::Place(config, *game, *games.Snapshot());
                  if (!placed) {
                    log::Warn("couldn't sort {} by its tags: {}", id, placed.error().message);
                    failed.push_back(BatchFailure(id, placed.error()));
@@ -823,11 +826,8 @@ void Services::SortByTags(std::vector<std::string> ids) {
                    last_error = saved.error();
                    continue;
                  }
-                 // The snapshot as saved, rather than a second copy of the library.
-                 std::ranges::replace_if(
-                     library, [&](const model::Game& g) { return g.id == id; }, *saved);
                  library::PruneEmptyContainers(config, library::SortingFolderOf(config, *game),
-                                               library);
+                                               *games.Snapshot());
                  folders_lock.unlock();
                  events.Publish("game.updated", Record(*saved));
                  moved.push_back(id);
@@ -839,10 +839,7 @@ void Services::SortByTags(std::vector<std::string> ids) {
 }
 
 void Services::PublishAllGames() {
-  json records = json::array();
-  const RecordSettings settings = CurrentRecordSettings();
-  for (const model::Game& game : games.All()) records.push_back(Record(game, &settings));
-  if (!records.empty()) events.Publish("games.updated", {{"games", std::move(records)}});
+  events.Publish("library.changed", json::object());
 }
 
 void Services::MarkLeftRootsMissing() {
@@ -999,6 +996,35 @@ Result<void> Services::UninstallThroughSteam(const model::Game& game, bool backu
   steam_uninstalls_[game.id] = {std::chrono::steady_clock::now() + std::chrono::minutes(30),
                                 backups, metadata};
   return {};
+}
+
+Result<steam::ShortcutChange> Services::SetMiraShortcut(
+    std::optional<std::pair<std::string, std::string>> wanted) {
+  const std::lock_guard lock(mira_shortcut_mutex_);
+  mira_shortcut_ = std::move(wanted);
+  return WriteMiraShortcutLocked();
+}
+
+Result<steam::ShortcutChange> Services::WriteMiraShortcutLocked() {
+  const auto root = steam::FindSteamRoot(config);
+  if (!root) return Err("steam_not_found", "Steam isn't installed");
+  auto change = mira_shortcut_
+                    ? steam::EnsureShortcut(*root, steam::kMiraShortcut, mira_shortcut_->first,
+                                            mira_shortcut_->second)
+                    : steam::RemoveShortcut(*root, steam::kMiraShortcut);
+  mira_shortcut_redo_ = change && steam::SteamRunning(steam::SteamPidFile(config));
+  return change;
+}
+
+bool Services::RedoMiraShortcut() {
+  const std::lock_guard lock(mira_shortcut_mutex_);
+  if (!mira_shortcut_redo_ || steam::SteamRunning(steam::SteamPidFile(config)))
+    return mira_shortcut_redo_;
+  if (auto change = WriteMiraShortcutLocked(); !change) {
+    mira_shortcut_redo_ = false;
+    log::Warn("could not write Mira's shortcut to Steam again: {}", change.error().message);
+  }
+  return mira_shortcut_redo_;
 }
 
 bool Services::CheckSteamUninstalls() {

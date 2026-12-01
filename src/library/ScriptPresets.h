@@ -29,8 +29,9 @@ const std::vector<ScriptStep>& PreLaunchSteps();
 const std::vector<ScriptStep>& PostExitSteps();
 
 // A launch.pre_script or launch.post_script as sh -c runs it: the path of a script file runs
-// that file, through sh unless it's executable; anything else is commands.
-std::string OwnScript(std::string_view script);
+// that file, through sh unless it's executable; anything else is commands. A relative path is
+// looked for under `base` (the game's folder) when given.
+std::string OwnScript(std::string_view script, const std::filesystem::path& base = {});
 
 struct LaunchScripts {
   std::string pre;
@@ -41,6 +42,7 @@ struct LaunchScripts {
 // pre-launch script runs first, so a failure cancels the launch before any step starts.
 // `runtime_dir` is the folder mirad's socket is in, whatever the socket_path setting says.
 LaunchScripts ResolveLaunchScripts(const config::Config& config, const config::Resolver& resolver,
-                                   const std::filesystem::path& runtime_dir);
+                                   const std::filesystem::path& runtime_dir,
+                                   const std::filesystem::path& base = {});
 
 }  // namespace mira::library

@@ -12,6 +12,7 @@
 #include "api/Services.h"
 #include "core/Command.h"
 #include "core/Json.h"
+#include "core/Lane.h"
 #include "core/Log.h"
 #include "core/Strings.h"
 #include "desktop/DesktopEntryScanner.h"
@@ -143,7 +144,10 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                  std::vector<std::string> moved_ids;
                  int done = 0;
                  json errors = json::array();
+                 bool stopped = false;
                  for (const model::Game& listed : games) {
+                   // Between games, so the one moving finishes and the rest stay put.
+                   if ((stopped = ThisTaskStop().stop_requested())) break;
                    progress.Report(done++, static_cast<int>(games.size()), listed.name);
                    // Per game, so scans can run between moves.
                    auto folders_lock = s.games.LockFolders();
@@ -194,6 +198,8 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                  s.SyncDesktopEntries();
                  // A game sorted by a link needs its link pointed at its new folder.
                  s.SortByTags(std::move(moved_ids));
+                 if (stopped)
+                   return Err("cancelled", std::format("Stopped after moving {}.", moved));
                  const int failed = static_cast<int>(errors.size());
                  return json{{"moved", moved},
                              {"failed", failed},
@@ -475,11 +481,10 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
         !body["exe"].is_string() || body["exe"].get<std::string>().empty())
       return SendError(res, 400, "invalid_body", "expected {\"exe\", \"launch_options\"}");
     if (!s.config.GetBool("steam.mira_shortcut")) return SendJson(res, {{"status", "disabled"}});
-    const auto root = steam::FindSteamRoot(s.config);
-    if (!root) return SendError(res, 404, "steam_not_found", "Steam isn't installed");
-    const auto change =
-        steam::EnsureShortcut(*root, steam::kMiraShortcut, body.value("exe", std::string()),
-                              body.value("launch_options", std::string()));
+    if (!steam::FindSteamRoot(s.config))
+      return SendError(res, 404, "steam_not_found", "Steam isn't installed");
+    const auto change = s.SetMiraShortcut(
+        std::pair{body["exe"].get<std::string>(), body.value("launch_options", std::string())});
     if (!change) return SendError(res, 500, change.error());
     SendJson(res, {{"status", "ok"},
                    {"added", change->added},
@@ -555,12 +560,14 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                    {"tools", tools},
                    {"games", games},
                    {"program_dir", plan->program_dir},
+                   {"in_program_dir", plan->in_program_dir},
                    {"packages", plan->packages},
                    {"uninstall", plan->uninstall},
                    {"data", plan->data},
                    {"kept", plan->kept},
                    {"roms", plan->roms},
                    {"move_to", plan->move_to},
+                   {"rom_folder", plan->rom_folder},
                    {"purged", purged},
                    {"signs_out", plan->signs_out}});
   });
@@ -595,6 +602,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     if (body.is_object()) {
       roms.delete_files = body.value("delete_roms", false);
       roms.move_to = body.value("move_roms_to", std::string());
+      roms.delete_rom_folder = body.value("delete_rom_folder", false);
     }
     s.StartJob(req, res, "remove_source", source, "Removing " + source,
                [&s, source, delete_data, roms, held](JobRegistry::Progress&) -> Result<json> {

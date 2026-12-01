@@ -2,6 +2,7 @@
 
 #include <array>
 #include <json.hpp>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string_view>
@@ -74,10 +75,14 @@ std::string Extension(const fs::path& file) {
   return extension == ".jpeg" ? ".jpg" : extension;
 }
 
+// Requests sync art at the same time: each reads, changes and saves the list of files Mira wrote.
+std::mutex written_mutex;
+
 }  // namespace
 
 Result<void> SyncGridArt(const fs::path& steam_root, const std::string& appid,
                          const GridPicks& picks, const fs::path& written_file) {
+  const std::lock_guard lock(written_mutex);
   std::set<std::string> written = ReadWritten(written_file);
   std::optional<Error> failure;
   const fs::path userdata = steam_root / "userdata";
@@ -132,6 +137,7 @@ Result<void> SyncGridArt(const fs::path& steam_root, const std::string& appid,
 }
 
 Result<void> RemoveGridArt(const fs::path& steam_root, const fs::path& written_file) {
+  const std::lock_guard lock(written_mutex);
   const std::set<std::string> written = ReadWritten(written_file);
   std::error_code ec;
   for (const std::string& key : written) fs::remove(steam_root / "userdata" / key, ec);

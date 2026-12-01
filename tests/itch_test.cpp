@@ -90,8 +90,13 @@ while True:
         # whichever test started this one, the list is in the shared test dir.
         shared = os.path.dirname(os.path.dirname(sys.argv[0]))
         with open(os.path.join(shared, "itch-caves.json")) as caves:
-            f.write((json.dumps({"jsonrpc": "2.0", "id": rid,
-                                 "result": {"items": json.load(caves)}}) + "\n").encode())
+            items = json.load(caves)
+        # Two caves a page, so a list of more comes with a cursor.
+        start = int(req["params"].get("cursor", 0))
+        result = {"items": items[start:start + 2]}
+        if start + 2 < len(items):
+            result["nextCursor"] = str(start + 2)
+        f.write((json.dumps({"jsonrpc": "2.0", "id": rid, "result": result}) + "\n").encode())
     elif method == "Install.Locations.Add":
         # butler saves a location over the one with the same id.
         locations[req["params"]["id"]] = req["params"]["path"]
@@ -215,6 +220,39 @@ TEST_CASE(
   REQUIRE(second);
   CHECK(second->updated == 2);
   CHECK(fixture.games.Find("itch-202")->exe_path == "bin/Launcher.exe");
+
+  // A second install of a game lands on a row of its own, and the first keeps its row; a list of
+  // more than a page is read whole.
+  const fs::path moss_copy = fixture.dir / "installs" / "moss-copy";
+  test::Touch(moss_copy / "MossMoss.x86_64", "", /*executable=*/true);
+  auto copy = cave(101, "Moss Moss", moss_copy, "linux");
+  copy["id"] = "cave-copy";
+  test::Touch(fixture.dir.parent_path() / "itch-caves.json",
+              nlohmann::json::array({cave(101, "Moss Moss", moss, "linux"),
+                                     cave(202, "Ripples", ripples, "windows"), copy})
+                  .dump());
+  REQUIRE(importer.Import());
+  CHECK(fixture.games.Find("itch-101")->install_path == moss.string());
+  const auto extra = fixture.games.Find("itch-101-cave-copy");
+  REQUIRE(extra);
+  CHECK(extra->install_path == moss_copy.string());
+
+  // Listed in another order, each install keeps the row at its folder.
+  test::Touch(fixture.dir.parent_path() / "itch-caves.json",
+              nlohmann::json::array({copy, cave(202, "Ripples", ripples, "windows"),
+                                     cave(101, "Moss Moss", moss, "linux")})
+                  .dump());
+  REQUIRE(importer.Import());
+  CHECK(fixture.games.Find("itch-101")->install_path == moss.string());
+  CHECK(fixture.games.Find("itch-101-cave-copy")->install_path == moss_copy.string());
+
+  // With the first install gone, the second keeps its own row.
+  test::Touch(fixture.dir.parent_path() / "itch-caves.json",
+              nlohmann::json::array({cave(202, "Ripples", ripples, "windows"), copy}).dump());
+  REQUIRE(importer.Import());
+  CHECK(fixture.games.Find("itch-101-cave-copy")->install_path == moss_copy.string());
+  const auto plain = fixture.games.Find("itch-101");
+  CHECK((!plain || plain->install_path == moss.string()));
 }
 
 TEST_CASE("An itch.io install goes into the store folder, or a folder named by its ID") {

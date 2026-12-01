@@ -1,9 +1,11 @@
 #include <doctest.h>
+#include <unistd.h>
 
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 
+#include "core/Paths.h"
 #include "steam/Shortcuts.h"
 #include "support/LiveServer.h"
 #include "support/TestEnv.h"
@@ -81,6 +83,8 @@ TEST_CASE("Turning off Add Mira to Steam takes the shortcut out, keeping the use
   fs::create_directories(file.parent_path());
   REQUIRE(server.MutableConfig().Set("steam.root", steam.string()));
   REQUIRE(steam::EnsureShortcut(steam, "Game", "/opt/Game", ""));
+  // The user's own shortcut named Mira, to another program, is neither taken over nor removed.
+  REQUIRE(steam::EnsureShortcut(steam, steam::kMiraShortcut, "/usr/bin/stream-tv", ""));
   const auto patch = [&](bool on) {
     const nlohmann::json body = {{"steam", {{"mira_shortcut", on}}}};
     REQUIRE(client.Patch("/v1/config", body.dump(), "application/json")->status == 200);
@@ -91,7 +95,17 @@ TEST_CASE("Turning off Add Mira to Steam takes the shortcut out, keeping the use
   REQUIRE(client.Post("/v1/steam/shortcut", add.dump(), "application/json")->status == 200);
   CHECK(Read(file).find("/opt/Mira.AppImage") != std::string::npos);
 
+  // Written while Steam runs: Steam's rewrite as it exits drops it, so it's written again after.
+  const fs::path pid = paths::Home() / ".steam" / "steam.pid";
+  test::Touch(pid, std::to_string(::getpid()));
+  REQUIRE(client.Post("/v1/steam/shortcut", add.dump(), "application/json")->status == 200);
+  REQUIRE(steam::RemoveShortcut(steam, steam::kMiraShortcut));
+  fs::remove(pid);
+  CHECK(
+      test::WaitUntil([&] { return Read(file).find("/opt/Mira.AppImage") != std::string::npos; }));
+
   patch(false);
   CHECK(Read(file).find("/opt/Mira.AppImage") == std::string::npos);
   CHECK(Read(file).find("/opt/Game") != std::string::npos);
+  CHECK(Read(file).find("/usr/bin/stream-tv") != std::string::npos);
 }

@@ -219,6 +219,18 @@ Result<json> TakeSnapshot(const config::Config& config, const model::Game& game,
     changed_bytes += file->bytes;
   }
   if (!changed) return json{{"snapshot", SnapshotJson(snapshots.front())}, {"taken", false}};
+  // Files gone since the newest backup (a save folder on a drive that's unplugged): that one is
+  // pinned, so backups without them can't prune the last copy that has them.
+  if (!snapshots.empty() && !snapshots.front().pinned &&
+      std::ranges::any_of(previous,
+                          [&](const auto& entry) { return !found.contains(entry.first); })) {
+    snapshots.front().pinned = true;  // also for the prune below, which uses this listing
+    if (auto pinned = WriteFileAtomic(dir / snapshots.front().id / kPinnedFile, "", "saves_failed");
+        !pinned) {
+      snapshots.front().pinned = false;
+      log::Warn("couldn't pin {}'s last full backup: {}", game.name, pinned.error().message);
+    }
+  }
 
   const fs::space_info space = fs::space(dir, ec);
   if (!ec && space.available < changed_bytes + kSpareBytes)
@@ -349,14 +361,41 @@ Result<void> RestoreSnapshot(const config::Config& config, const model::Game& ga
                  std::format("Couldn't put back {}: {}", target.string(), ec.message()), kDiskHint);
     }
   }
+  // The current files are set aside, not overwritten, so a failed rename puts them all back.
+  std::vector<std::pair<fs::path, fs::path>> placed;  // target, set-aside copy (empty: none)
+  const auto roll_back = [&] {
+    for (const auto& [target, aside] : placed) {
+      std::error_code ignored;
+      if (aside.empty())
+        fs::remove(target, ignored);
+      else
+        fs::rename(aside, target, ignored);
+    }
+  };
   for (const auto& [temp, target] : staged) {
     std::error_code ec;
-    fs::rename(temp, target, ec);
+    fs::path aside;
+    if (fs::exists(target, ec)) {
+      aside = target.parent_path() / ("." + target.filename().string() + ".mira-before");
+      fs::remove(aside, ec);  // one left by a crash
+      fs::rename(target, aside, ec);
+    }
+    if (!ec) fs::rename(temp, target, ec);
     if (ec) {
+      if (!aside.empty()) {
+        std::error_code ignored;
+        fs::rename(aside, target, ignored);
+      }
+      roll_back();
       discard();
       return Err("saves_failed",
                  std::format("Couldn't put back {}: {}", target.string(), ec.message()), kDiskHint);
     }
+    placed.emplace_back(target, aside);
+  }
+  for (const auto& [target, aside] : placed) {
+    std::error_code ignored;
+    if (!aside.empty()) fs::remove(aside, ignored);
   }
   return {};
 }

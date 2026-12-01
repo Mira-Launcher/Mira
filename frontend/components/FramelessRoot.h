@@ -20,6 +20,7 @@ class FramelessRoot : public QWidget {
   void mousePressEvent(QMouseEvent* event) override;
   void mouseDoubleClickEvent(QMouseEvent* event) override;
   void mouseMoveEvent(QMouseEvent* event) override;
+  bool event(QEvent* event) override;
 
  private:
   // Edges under `pos` that resize. The top edge only resizes at its

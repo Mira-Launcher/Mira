@@ -161,7 +161,9 @@ RemovalPlanResult GetRemovalPlanSync(const std::string& source) {
                                   .deletes = game.value("deletes", std::string())});
         }
         result.program_dir = body.value("program_dir", std::string());
-        for (auto [key, list] : {std::pair{"packages", &result.packages},
+        result.rom_folder = body.value("rom_folder", std::string());
+        for (auto [key, list] : {std::pair{"in_program_dir", &result.in_program_dir},
+                                 {"packages", &result.packages},
                                  {"uninstall", &result.uninstall},
                                  {"data", &result.data}}) {
           for (const json& part : body.value(key, json::array())) {
@@ -540,15 +542,17 @@ void GetRemovalPlanAsync(QObject* context, const std::string& source,
 }
 
 void RemoveSourceAsync(QObject* context, const std::string& source, bool delete_data,
-                       bool delete_roms, const std::string& move_roms_to,
+                       bool delete_roms, const std::string& move_roms_to, bool delete_rom_folder,
                        std::function<void(RemoveSourceResult)> callback) {
   RunJob<RemoveSourceResult>(
       context, "remove_source",
-      [source, delete_data, delete_roms, move_roms_to](const std::string& query) {
+      [source, delete_data, delete_roms, move_roms_to,
+       delete_rom_folder](const std::string& query) {
         return transport::PostJson("/v1/sources/" + PercentEncode(source) + "/remove" + query,
                                    {{"delete_data", delete_data},
                                     {"delete_roms", delete_roms},
-                                    {"move_roms_to", move_roms_to}});
+                                    {"move_roms_to", move_roms_to},
+                                    {"delete_rom_folder", delete_rom_folder}});
       },
       FillRemoveSource, std::move(callback));
 }

@@ -1,6 +1,7 @@
 #include "config/Schema.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <string_view>
 
@@ -2063,8 +2064,8 @@ std::optional<std::string> Schema::Validate(std::string_view key, const json& va
         return value.is_boolean();
       case Type::Int:
         return value.is_number_integer();
-      case Type::Double:
-        return value.is_number();
+      case Type::Double:  // nan and inf are TOML numbers, but no setting means them
+        return value.is_number() && std::isfinite(value.get<double>());
       case Type::String:
         return value.is_string();
       case Type::StringArray:

@@ -45,7 +45,7 @@ jobs:
       - name: Packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build ccache pkg-config unzip cabextract sqlite3 p7zip-full \
+          sudo apt-get install -y --no-install-recommends ninja-build ccache lld pkg-config unzip cabextract sqlite3 p7zip-full \
             libcurl4-openssl-dev libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev libxcb-cursor0 libpulse0
 
       - uses: jurplel/install-qt-action@v4
@@ -79,8 +79,12 @@ jobs:
 
       - name: Build
         run: |
+          # lld links the large ASan binaries much faster than ld, and line tables (-g1) are all a
+          # sanitizer's stack traces need.
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DMIRA_GLIBC_COMPAT=OFF \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DMIRA_ASAN=ON
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DMIRA_ASAN=ON \
+            -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld \
+            -DCMAKE_C_FLAGS_DEBUG=-g1 -DCMAKE_CXX_FLAGS_DEBUG=-g1
           cmake --build build --target mira_tests mira_gui_tests mira-run
           ccache -sv
 

@@ -395,7 +395,9 @@ void AddGamesCard::ShowInstalled(const QString& path, const ImportGuessResult& g
             ? program->currentData().toString().toStdString()
             : (guess.programs.empty() ? std::string() : guess.programs.front().platform);
     const std::string title = name->text().trimmed().toStdString();
-    const auto failed = [add, error](const QString& what, const ApiError& why) {
+    const int request = request_;
+    const auto failed = [this, add, error, request](const QString& what, const ApiError& why) {
+      if (request != request_) return;  // its page was left
       add->setEnabled(true);
       error->setText(what + error_help::Describe(why));
       error->show();
@@ -405,10 +407,12 @@ void AddGamesCard::ShowInstalled(const QString& path, const ImportGuessResult& g
       const std::string install_path =
           folder ? at.toStdString() : QFileInfo(at).absolutePath().toStdString();
       const std::string program_path = folder ? exe : QFileInfo(at).fileName().toStdString();
+      emit AddingWithoutSetup(QString::fromStdString(install_path));
       api::AddManualGameAsync(this, install_path, program_path, title, platform,
                               /*is_installer=*/false, as_app,
                               [this, failed](GameDetailResult result) {
                                 if (result.ok) return Close();
+                                emit AddingWithoutSetup(QString());  // nothing was added
                                 failed("Could not add it: ", result.error);
                               });
     };
@@ -436,8 +440,11 @@ void AddGamesCard::AddInstaller(const QString& path, const ImportGuessResult& gu
   const std::string program = folder ? guess.programs.front().path : file.fileName().toStdString();
   const std::string platform =
       guess.programs.empty() ? std::string() : guess.programs.front().platform;
+  const int request = request_;
   api::AddManualGameAsync(this, install_path, program, name.toStdString(), platform,
-                          /*is_installer=*/true, /*app=*/false, [this](GameDetailResult result) {
+                          /*is_installer=*/true, /*app=*/false,
+                          [this, request](GameDetailResult result) {
+                            if (!result.ok && request != request_) return;  // its page was left
                             if (!result.ok) return Fail("Could not add it: ", result.error);
                             emit SetupRequested(QString::fromStdString(result.game.id));
                             Close();
@@ -529,7 +536,8 @@ void AddGamesCard::ShowLinks() {
     const std::vector<std::string> links = downloads::ParseLinks(text->toPlainText());
     const std::string folder =
         target != nullptr ? target->currentData().toString().toStdString() : std::string();
-    const auto again = [=](const QString& why) {
+    const auto again = [=, this](const QString& why) {
+      if (request != request_) return;  // its page was left
       start->setText("Download");
       start->setEnabled(true);
       if (why.isEmpty()) return;
@@ -565,6 +573,7 @@ void AddGamesCard::ShowLinks() {
 
 void AddGamesCard::ShowAppMenu() {
   if (!candidates_ || !candidates_->ok) return;
+  ++request_;  // a pick still being read no longer opens its page
   SheetCard* page = NewPage();
   page->SetBack([this] { ShowMenu(); });
   page->SetHeading("From your app menu");
@@ -651,6 +660,7 @@ void AddGamesCard::ShowAppMenu() {
   });
 
   connect(add, &QPushButton::clicked, this, [this, entries, add, error] {
+    const int request = request_;
     std::vector<std::string> ids;
     std::vector<std::string> apps;
     for (const Entry& entry : *entries) {
@@ -661,8 +671,9 @@ void AddGamesCard::ShowAppMenu() {
     add->setEnabled(false);
     error->hide();
     api::ImportDesktopEntriesAsync(
-        this, ids, apps, [this, add, error](DesktopEntryImportResult result) {
+        this, ids, apps, [this, add, error, request](DesktopEntryImportResult result) {
           if (result.ok) return Close();
+          if (request != request_) return;  // its page was left
           add->setEnabled(true);
           error->setText("Could not add them: " + error_help::Describe(result.error));
           error->show();

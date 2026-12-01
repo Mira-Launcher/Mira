@@ -139,6 +139,13 @@ TEST_CASE(
   host.source_ref = "adobe";
   host.data_dir = (env.dir / "prefixes" / "creative-cloud").string();
   REQUIRE(env.games.Upsert(host));
+  // Added by hand before, with the id the import would give Lightroom: it stays the user's.
+  model::Game mine;
+  mine.id = "adobe-lightroom-classic";
+  mine.name = "My Lightroom";
+  mine.source = "manual";
+  mine.install_path = (env.dir / "mine").string();
+  REQUIRE(env.games.Upsert(mine));
   const auto from_adobe =
       launchers::Import(env.config, env.games, env.events, *launchers::Find("adobe"));
   REQUIRE(from_adobe);
@@ -148,8 +155,14 @@ TEST_CASE(
   CHECK(fs::path(photoshop->install_path).filename() == "Adobe Photoshop 2026");
   CHECK(photoshop->exe_path == "Photoshop.exe");
   CHECK(std::ranges::find(photoshop->tags, "app") != photoshop->tags.end());
-  CHECK(env.games.Find("adobe-lightroom-classic"));
+  CHECK(env.games.Find("adobe-lightroom-classic")->source == "manual");
+  const auto lightroom = env.games.Find("adobe-lightroom-classic-2");
+  REQUIRE(lightroom);
+  CHECK(lightroom->source == "adobe");
   CHECK_FALSE(env.games.Find("adobe-lightroom"));
+  // Found again by its own row, not added a third time.
+  REQUIRE(launchers::Import(env.config, env.games, env.events, *launchers::Find("adobe")));
+  CHECK_FALSE(env.games.Find("adobe-lightroom-classic-3"));
 }
 
 TEST_CASE("Windows theme: the desktop's color scheme and a prefix's light/dark setting are read") {

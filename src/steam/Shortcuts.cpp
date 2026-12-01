@@ -11,6 +11,7 @@
 #include <sstream>
 
 #include "core/AtomicFile.h"
+#include "core/Strings.h"
 #include "steam/AccountFolders.h"
 #include "steam/BinaryVdf.h"
 
@@ -117,9 +118,17 @@ Result<ShortcutChange> EditShortcuts(
   return change;
 }
 
+// Ours: its name, and a program named for it too (Mira's moves between AppImage and package, so
+// not the exact path), leaving a user's own shortcut of that name alone.
 bool Named(Node& entry, const std::string& name) {
   const Node* app_name = entry.Child("AppName");
-  return entry.type == kObject && app_name != nullptr && app_name->bytes == name;
+  const Node* exe = entry.Child("Exe");
+  if (entry.type != kObject || app_name == nullptr || app_name->bytes != name || exe == nullptr)
+    return false;
+  std::string program = exe->bytes;
+  std::erase(program, '"');
+  return strings::ToLower(std::filesystem::path(program).filename().string())
+      .contains(strings::ToLower(name));
 }
 
 }  // namespace

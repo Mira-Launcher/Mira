@@ -12,10 +12,12 @@
 #include <cerrno>
 #include <charconv>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstring>
 #include <format>
 #include <iostream>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -144,6 +146,12 @@ ScriptResult RunScriptWithTimeout(const std::string& script, int timeout_s) {
   }
   if (pid == 0) {
     ::setpgid(0, 0);
+    // mira-run ignores these while it saves the session; what the script starts mustn't.
+    struct sigaction dfl{};
+    dfl.sa_handler = SIG_DFL;
+    ::sigemptyset(&dfl.sa_mask);
+    ::sigaction(SIGTERM, &dfl, nullptr);
+    ::sigaction(SIGINT, &dfl, nullptr);
     ::dup2(pipe_fds[1], STDOUT_FILENO);
     ::dup2(pipe_fds[1], STDERR_FILENO);
     ::execl("/bin/sh", "sh", "-c", script.c_str(), static_cast<char*>(nullptr));
@@ -408,11 +416,29 @@ int main(int argc, char** argv) {
   ::sigaction(SIGTERM, &sa, nullptr);
   ::sigaction(SIGINT, &sa, nullptr);
 
+  // A last-alive mark in the unfinished record, which is all mirad can credit if this dies.
+  std::jthread checkpoint([&](std::stop_token stop) {
+    std::mutex mutex;
+    std::condition_variable_any wake;
+    std::unique_lock lock(mutex);
+    while (!wake.wait_for(lock, stop, std::chrono::seconds(60), [] { return false; }) &&
+           !stop.stop_requested()) {
+      proc::SessionRecord alive = record;
+      alive.ended_at = model::NowSeconds();
+      alive.duration_seconds = std::chrono::duration_cast<std::chrono::seconds>(
+                                   std::chrono::steady_clock::now() - monotonic_start)
+                                   .count();
+      [[maybe_unused]] auto written = proc::WriteSessionRecord(args.database, alive);
+    }
+  });
+
   int status = 0;
   pid_t waited;
   do {
     waited = ::waitpid(game_pid, &status, 0);
   } while (waited < 0 && errno == EINTR);
+  checkpoint.request_stop();
+  checkpoint.join();
 
   if (proc::cgroup::Populated(game_group)) {
     // A game that exited on its own may have handed off to another process (a launcher starting the

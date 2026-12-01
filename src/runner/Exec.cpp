@@ -85,20 +85,26 @@ std::vector<std::string> UserSessionEnv() {
         now - read_at < std::chrono::minutes(1))
       return cached;
   }
+  // Running systemctl asks for the session's display again: this read is the answer there.
+  static thread_local bool reading = false;
+  if (reading) return {};
+  reading = true;
+  struct Done {
+    ~Done() { reading = false; }
+  } done;
   // Outside the lock: a hung user bus holds up this launch, not every other one.
   std::vector<std::string> found;
-  FILE* pipe = popen("systemctl --user show-environment 2>/dev/null", "r");
-  if (pipe == nullptr) return found;
-  char line[4096];
-  while (std::fgets(line, sizeof(line), pipe) != nullptr) {
-    std::string entry(line);
-    if (!entry.empty() && entry.back() == '\n') entry.pop_back();
+  Command command;
+  command.argv = {"systemctl", "--user", "show-environment"};
+  command.timeout_s = 10;
+  const Result<ExecResult> shown = RunAndWait(command);
+  if (!shown || shown->exit_code != 0) return found;  // not kept, so the next launch asks again
+  for (const std::string& entry : strings::Split(shown->output, '\n')) {
     for (const char* key : {"DISPLAY=", "WAYLAND_DISPLAY=", "XAUTHORITY=", "XDG_SESSION_TYPE=",
                             "XDG_CURRENT_DESKTOP="}) {
       if (entry.starts_with(key)) found.push_back(entry);
     }
   }
-  if (pclose(pipe) != 0) return found;  // not kept, so the next launch asks again
   const std::lock_guard lock(mutex);
   cached = found;
   read_at = now;
@@ -365,7 +371,13 @@ Result<ExecResult> RunAndWait(const Command& command, const OutputFn& on_output)
     setpgid(0, 0);
     dup2(pipe_fds[1], STDOUT_FILENO);
     dup2(pipe_fds[1], STDERR_FILENO);
-    if (input_fds[0] >= 0) dup2(input_fds[0], STDIN_FILENO);
+    if (input_fds[0] >= 0) {
+      dup2(input_fds[0], STDIN_FILENO);
+    } else if (const int null_fd = open("/dev/null", O_RDONLY); null_fd >= 0) {
+      // Not mirad's terminal: a background group reading it would be stopped by SIGTTIN.
+      dup2(null_fd, STDIN_FILENO);
+      close(null_fd);
+    }
     if (!prepared.cwd.empty() && chdir(prepared.cwd.c_str()) != 0) _exit(127);
     execvpe(prepared.exec_path.c_str(), prepared.argv.data(), prepared.envp.data());
     _exit(127);  // only reached if exec failed

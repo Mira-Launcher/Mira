@@ -873,7 +873,10 @@ void SourcePage::UpdateCover(const QString& id) {
 
 void SourcePage::RefreshStatus() {
   if (IsStore()) {
-    api::GetStoreStatusAsync(this, id_, [this](StoreStatusResult s) { ApplyStoreStatus(s); });
+    const int request = ++status_request_;  // an older reply may predate a sign-out
+    api::GetStoreStatusAsync(this, id_, [this, request](StoreStatusResult s) {
+      if (request == status_request_) ApplyStoreStatus(s);
+    });
   } else if (IsLauncher()) {
     api::GetLaunchersAsync(this, [this](LaunchersResult result) {
       if (!result.ok) {
@@ -1746,7 +1749,7 @@ void SourcePage::HandleEvent(const std::string& type, const std::string& data) {
     return;
   }
   // An emulator installed or firmware added elsewhere (its install job, a second window).
-  if ((IsEmulator() || IsModManager() || IsStore()) && type == "sources.changed")
+  if ((IsEmulator() || IsModManager() || IsStore() || IsLauncher()) && type == "sources.changed")
     return RefreshStatus();
   if (StoreEvent art; events::ParseTitleArtworkEvent(type, data, &art)) {
     // "ready" is LibraryWindow's: it has to land while this page is closed too.

@@ -157,7 +157,7 @@ class LibraryWindow : public QMainWindow,
   QString HiddenShortcut() const;
   void UpdateFooter();
   void UpsertGames(const std::vector<mira_gui::GameSummary>& games);
-  void RemoveGame(const std::string& id);
+  void RemoveGames(const std::vector<std::string>& ids);
   const mira_gui::GameSummary* FindGame(const std::string& id) const;
 
   // The slider moved: resizes whichever page is showing.
@@ -334,6 +334,8 @@ class LibraryWindow : public QMainWindow,
   // The library's own width; the grid shows hidden mode's while in it.
   int library_tile_width_ = 0;
   bool tile_size_synced_ = false;
+  // The next added game was added as it is: its setup card isn't offered.
+  std::string skip_setup_path_;  // a game just added without setting it up
   bool zoom_by_rows_ = false;
   mira_gui::SourcePage* source_page_ = nullptr;
   mira_gui::RunnersPage* runners_page_ = nullptr;
@@ -377,7 +379,7 @@ class LibraryWindow : public QMainWindow,
   // Bumped per RefreshGames, so an older reply landing late can't undo a newer one.
   int games_request_ = 0;
   int game_events_ = 0;  // game records applied from events, so a list reply can tell it is old
-  bool games_retried_ = false;  // the list was already asked again for that
+  int games_retry_ = 0;  // the request that asked again, which doesn't ask again itself
   std::vector<std::function<void()>>
       refresh_done_;  // RefreshGames callbacks waiting on the latest reply
   std::vector<std::function<void()>> refresh_failed_;  // and those to run if it fails

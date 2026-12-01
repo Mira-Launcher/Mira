@@ -160,8 +160,15 @@ Result<std::vector<fs::path>> Install(const SetupPaths& paths, const fs::path& a
 Result<std::vector<fs::path>> Remove(const SetupPaths& paths) {
   std::error_code ec;
   std::vector<fs::path> removed;
+  std::string failed;  // what couldn't be removed, for one error at the end
   const auto remove_if = [&](const fs::path& path, bool ours) {
-    if (ours && fs::remove(path, ec)) removed.push_back(path);
+    if (!ours) return;
+    std::error_code removing;
+    if (fs::remove(path, removing))
+      removed.push_back(path);
+    else if (removing)
+      failed +=
+          std::format("{}{}: {}", failed.empty() ? "" : "; ", path.string(), removing.message());
   };
 
   const fs::path wrapper = paths.bin_dir / "mira";
@@ -182,6 +189,7 @@ Result<std::vector<fs::path>> Remove(const SetupPaths& paths) {
       remove_if(entry.path(),
                 files::ReadFile(entry.path()).value_or("").contains("\nX-Mira-Game-Id="));
     }
+  if (!failed.empty()) return Err("remove_failed", "couldn't remove " + failed);
   return removed;
 }
 

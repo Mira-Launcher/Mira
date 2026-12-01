@@ -126,7 +126,11 @@ TEST_CASE(
 TEST_CASE(
     "GogImporter provisions a title, and scans install_root by folder name, id or the info file") {
   Fixture fixture("gog-import");
-  fixture.UseFakeGogdl();
+  // One line: the fake prints it as is.
+  const std::string imported_body =
+      R"({"title": "A GOG Game", "tasks": [{"category": "game", "type": "FileTask", )"
+      R"("isPrimary": true, "path": "Game.exe"}]})";
+  fixture.UseFakeGogdl(kFreshToken, imported_body);
   gog::GogImporter importer(fixture.config, fixture.games, fixture.events);
   {  // ImportPath tags and provisions a title
     const Result<model::Game> imported =
@@ -141,14 +145,19 @@ TEST_CASE(
     REQUIRE(game);
     CHECK(game->name == "A GOG Game");
 
-    // Importing it again keeps a rename and a game set native by hand.
+    // Importing it again keeps a rename, a game set native and a program picked by hand.
+    const fs::path dir = fixture.dir / "installed" / "555";
+    fs::create_directories(dir);
+    std::ofstream(dir / "Mine.exe") << "";
     REQUIRE(fixture.games.Update("gog-555", [](model::Game& g) {
       g.name = "Mine";
       g.platform = model::Platform::Native;
+      g.exe_path = "Mine.exe";
     }));
-    REQUIRE(importer.ImportPath("555", fixture.dir / "installed" / "555"));
+    REQUIRE(importer.ImportPath("555", dir, /*refresh=*/true));  // as after an update
     CHECK(fixture.games.Find("gog-555")->name == "Mine");
     CHECK(fixture.games.Find("gog-555")->platform == model::Platform::Native);
+    CHECK(fixture.games.Find("gog-555")->exe_path == "Mine.exe");
   }
   {  // Import scans install_root's subdirectories, and reads the id from goggame-<id>.info
     const fs::path root = fixture.dir / "install_root";

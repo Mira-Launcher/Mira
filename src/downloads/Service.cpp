@@ -69,7 +69,11 @@ class TorBox : public Service {
         std::random_device random;
         torrent_file = fs::temp_directory_path() / std::format("mira-{:08x}.torrent", random());
         auto fetched = runner::CurlDownload(link, torrent_file, kMaxTorrentFile);
-        if (!fetched) return std::unexpected(fetched.error());
+        if (!fetched) {
+          std::error_code ec;
+          fs::remove(torrent_file, ec);
+          return std::unexpected(fetched.error());
+        }
         args = {"-F", "file=@" + torrent_file.string()};
       }
       if (only_if_cached) args.insert(args.end(), {"--form-string", "add_only_if_cached=true"});

@@ -305,7 +305,9 @@ TEST_CASE(
   CHECK(ubi_plan["program_dir"] == program.string());
   CHECK(ubi_plan["kept"] == json::array({prefix.string(), (program / "savegames").string()}));
 
-  const json removed = AwaitJob(client, client.Post("/v1/sources/ubisoft/remove"));
+  const json removed = AwaitJob(
+      client,
+      client.Post("/v1/sources/ubisoft/remove", R"({"delete_data": true})", "application/json"));
   REQUIRE(removed["state"] == "finished");
   CHECK(removed["result"]["removed"] == 2);
   CHECK(removed["result"]["problems"].empty());

@@ -245,6 +245,8 @@ Result<void> DesktopEntries::Sync(const std::vector<model::Game>& games) {
     const std::string id =
         name.substr(kPrefix.size(), name.size() - kPrefix.size() - kSuffix.size());
     if (wanted.contains(id)) continue;
+    // Only one Mira wrote: another program's file can share the prefix.
+    if (!files::ReadFile(entry).value_or("").contains("\nX-Mira-Game-Id=")) continue;
     fs::remove(entry, ec);
   }
   return {};

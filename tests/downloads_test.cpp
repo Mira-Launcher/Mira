@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 
+#include "core/Files.h"
 #include "core/Paths.h"
 #include "downloads/Links.h"
 #include "downloads/Queue.h"
@@ -174,4 +175,82 @@ TEST_CASE(
   CHECK(mounts[0].path == "/mnt/My Games");
   CHECK_FALSE(mounts[0].read_only);
   CHECK(mounts[1].read_only);
+}
+
+TEST_CASE(
+    "A restarted download extracts what is on disk, and a failed extraction downloads again") {
+  test::TestEnv env("downloads-extracting");
+  const auto shm = test::OtherDiskDir("downloads-extracting");
+  if (!test::Has(shm.has_value(), "/dev/shm")) return;
+  const bool have_7z = test::Has(runner::FindOnPath("7z").has_value(), "7z");
+  const auto work = [&](const std::string& id) { return *shm / ".mira-downloads" / id; };
+  const auto saved = [&](const char* id, const char* name) {
+    return nlohmann::json{{"id", id},
+                          {"name", name},
+                          {"folder", shm->string()},
+                          {"state", "extracting"},
+                          {"links", nlohmann::json::array()}};
+  };
+  nlohmann::json items = nlohmann::json::array();
+  // Moved on before the restart: nothing left to extract.
+  items.push_back(saved("gone", "Gone"));
+  // Loose files, and the Mira folder on another disk than the work folder.
+  items.push_back(saved("loose", "Loose Pack"));
+  test::Touch(work("loose") / "a.bin", "a");
+  test::Touch(work("loose") / "b.bin", "b");
+  if (have_7z) {
+    items.push_back(saved("bad", "Bad"));
+    test::Touch(work("bad") / "bad.zip", "not an archive at all");
+    // A loose file named like one in the archive is kept beside it.
+    items.push_back(saved("same", "Same Name"));
+    const fs::path src = test::TempDir("downloads-same-src");
+    test::Touch(src / "x.txt", "inside");
+    REQUIRE(fs::create_directories(work("same")));
+    Command zip;
+    zip.argv = {"7z", "a", (work("same") / "x.zip").string(), (src / "x.txt").string()};
+    REQUIRE(runner::RunAndWait(zip)->exit_code == 0);
+    test::Touch(work("same") / "x.txt", "loose");
+    // An archive of the game's folder, with a release's .nfo beside it, is that folder.
+    items.push_back(saved("nested", "Pine Hollow"));
+    // Packed twice under its name, too.
+    const fs::path game = test::TempDir("downloads-nested-src") / "Pine Hollow";
+    test::Touch(game / "Pine Hollow" / "game.exe", "MZ");
+    REQUIRE(fs::create_directories(work("nested")));
+    Command nest;
+    nest.argv = {"7z", "a", (work("nested") / "pine.zip").string(), game.string()};
+    REQUIRE(runner::RunAndWait(nest)->exit_code == 0);
+    test::Touch(work("nested") / "release.nfo", "nfo");
+  }
+  REQUIRE(env.games.SetSecret("downloads.queue", items.dump()));
+  // An archive kept from an earlier download of the same name stays.
+  REQUIRE(env.config.Set("downloads.keep_archives", true));
+  const fs::path kept = paths::Home() / "Mira" / "Archives" / "Same Name";
+  test::Touch(kept / "x.zip", "earlier");
+
+  const fs::path games = env.dir / "Games";
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({games.string()})));
+  Queue queue(env.config, env.games, env.events);
+  queue.Start();
+  const auto state = [&](const std::string& id) -> std::string {
+    for (const auto& item : queue.List())
+      if (item["id"] == id) return item["state"];
+    return "";
+  };
+  const fs::path home = paths::Home() / "Mira";
+  CHECK(state("gone").empty());
+  CHECK(test::WaitUntil([&] { return state("loose") == "done"; }));
+  CHECK(fs::exists(home / "Loose Pack" / "a.bin"));
+  CHECK(fs::exists(home / "Loose Pack" / "b.bin"));
+  if (!have_7z) return;
+  CHECK(test::WaitUntil([&] { return state("bad") == "failed" && state("same") == "done"; }));
+  CHECK_FALSE(fs::exists(work("bad")));
+  size_t files = 0;
+  for (const auto& entry : fs::recursive_directory_iterator(home / "Same Name"))
+    files += entry.is_regular_file();
+  CHECK(files == 2);
+  CHECK(files::ReadFile(kept / "x.zip") == "earlier");
+  CHECK(test::WaitUntil([&] { return state("nested") == "done"; }));
+  CHECK(fs::exists(games / "Pine Hollow" / "game.exe"));
+  CHECK(fs::exists(games / "Pine Hollow" / "release.nfo"));
+  CHECK(std::distance(fs::directory_iterator(kept), fs::directory_iterator()) == 2);
 }

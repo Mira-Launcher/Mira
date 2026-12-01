@@ -9,15 +9,12 @@
 #include "runner/Exec.h"
 
 namespace mira::steam {
-namespace {
 
 bool SteamRunning(const std::filesystem::path& pid_file) {
   std::ifstream file(pid_file);
   pid_t pid = 0;
   return file >> pid && pid > 0 && ::kill(pid, 0) == 0;
 }
-
-}  // namespace
 
 Result<void> SetFriendsStatus(std::string_view status, const std::filesystem::path& pid_file,
                               std::vector<std::string> steam) {
