@@ -580,13 +580,17 @@ void DownloadRemovedGameAsync(QObject* context, const std::string& id,
       std::move(callback));
 }
 
-void DeleteRemovedGameAsync(QObject* context, const std::string& id,
-                            std::function<void(StoreActionResult)> callback) {
-  async::Run(
-      context,
-      [id] {
-        const auto reply = transport::Delete("/v1/removed-games/" + PercentEncode(id));
-        return StoreActionResult{reply.ok, reply.error};
+void ForgetRemovedGamesAsync(QObject* context, const std::vector<std::string>& ids, bool history,
+                             std::function<void(ForgetRemovedGamesResult)> callback) {
+  const json body = {{"ids", ids}, {"history", history}};
+  RunJob<ForgetRemovedGamesResult>(
+      context, "delete",
+      [body](const std::string& query) {
+        return transport::PostJson("/v1/removed-games/forget" + query, body);
+      },
+      [](ForgetRemovedGamesResult& result, const json& reply) {
+        result.forgotten = mapping::Strings(reply, "forgotten");
+        result.failed = mapping::ToGameFailures(reply, "failed");
       },
       std::move(callback));
 }

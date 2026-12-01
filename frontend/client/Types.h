@@ -1372,10 +1372,22 @@ inline bool CanDownloadAgain(const RemovedGame& game) {
   return game.install_path.empty() && !game.download_links.empty();
 }
 
+// It kept a prefix or save backups, which forgetting it deletes.
+inline bool KeptData(const RemovedGame& game) {
+  return game.prefix_bytes > 0 || game.saves_bytes > 0;
+}
+
 struct RemovedGamesResult {
   bool ok = false;
   ApiError error;
   std::vector<RemovedGame> games;
+};
+
+struct ForgetRemovedGamesResult {
+  bool ok = false;
+  ApiError error;
+  std::vector<std::string> forgotten;
+  std::vector<GameFailure> failed;
 };
 
 struct RemovalPlansResult {

@@ -1739,12 +1739,12 @@ void SourcePage::ShowRemovedMenu(const QPoint& pos) {
           : menu.addAction(downloadable > 1 ? QString("Download again (%1)").arg(downloadable)
                                             : QString("Download again"));
   menu.addSeparator();
-  // One at a time: each asks first.
-  QAction* forget = picked.size() == 1 ? menu.addAction("Forget…") : nullptr;
+  QAction* forget = menu.addAction(picked.size() > 1 ? QString("Forget %1…").arg(picked.size())
+                                                     : QString("Forget…"));
   QAction* chosen = ExecInWindow(menu, owned_grid_->viewport()->mapToGlobal(pos));
   if (chosen == nullptr) return;
   if (chosen == forget) {
-    actions::ForgetRemovedGame(this, picked.front(), [this] { RefreshOwned(); });
+    actions::ForgetRemovedGames(this, picked, [this] { RefreshOwned(); });
     return;
   }
   if (chosen == download) {

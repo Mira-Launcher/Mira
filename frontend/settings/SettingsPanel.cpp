@@ -268,13 +268,13 @@ void SettingsPanel::BuildSchemaPages() {
       reload->setSingleShot(true);
       reload->setInterval(500);
       connect(reload, &QTimer::timeout, this, &SettingsPanel::ShowRemovedGames);
-      connect(
-          EventHub::Instance(), &EventHub::Received, reload,
-          [reload](const std::string& type, const std::string&, bool live) {
-            // A removed game that comes back (a scan, Add back) leaves the list too.
-            if (live && (type == "game.removed" || type == "games.removed" || type == "game.added"))
-              reload->start();
-          });
+      connect(EventHub::Instance(), &EventHub::Received, reload,
+              [reload](const std::string& type, const std::string&, bool live) {
+                // A removed game that comes back (a scan, Add back) leaves the list too.
+                if (live && (type == "game.removed" || type == "games.removed" ||
+                             type == "game.added" || type == "removed_games.forgotten"))
+                  reload->start();
+              });
     }
     Card* card = nullptr;
     ExpanderRow* expander = nullptr;
@@ -764,10 +764,10 @@ void SettingsPanel::ShowRemovedGames() {
       }
       // Every row can leave the list: Delete when something was kept, Forget when only the
       // game's own files are left, which stay where they are.
-      const bool kept_data = game.prefix_bytes > 0 || game.saves_bytes > 0;
+      const bool kept_data = KeptData(game);
       auto* remove = new QPushButton(kept_data ? "Delete" : "Forget", row);
       connect(remove, &QPushButton::clicked, this, [this, game] {
-        actions::ForgetRemovedGame(this, game, [this] { ShowRemovedGames(); });
+        actions::ForgetRemovedGames(this, {game}, [this] { ShowRemovedGames(); });
       });
       row->AddControl(remove);
       removed_card_->AddRow(row);

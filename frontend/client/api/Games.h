@@ -117,14 +117,15 @@ void GetInstalledTricksAsync(QObject* context, const std::string& id,
                              std::function<void(InstalledTricksResult)> callback);
 
 // GET /v1/removed-games: the removed games that left something on disk, or every one with `all`.
-// DELETE /v1/removed-games/{id}: deletes a removed game's kept prefix, save backups and record.
 void GetRemovedGamesAsync(QObject* context, bool all,
                           std::function<void(RemovedGamesResult)> callback);
 // POST /v1/removed-games/{id}/download: queues a removed game's download links again.
 void DownloadRemovedGameAsync(QObject* context, const std::string& id,
                               std::function<void(StoreActionResult)> callback);
-void DeleteRemovedGameAsync(QObject* context, const std::string& id,
-                            std::function<void(StoreActionResult)> callback);
+// POST /v1/removed-games/forget, a job: deletes each removed game's kept prefix, save backups and
+// record, and with `history` its play history.
+void ForgetRemovedGamesAsync(QObject* context, const std::vector<std::string>& ids, bool history,
+                             std::function<void(ForgetRemovedGamesResult)> callback);
 
 // POST /v1/games/manual: adds a game record directly, for an installer or
 // a folder outside every library root, tagged `app` when `app`. Response mirrors GetGameAsync.
