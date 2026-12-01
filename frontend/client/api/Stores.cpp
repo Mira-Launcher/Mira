@@ -66,10 +66,7 @@ StoreLibraryResult GetStoreLibrarySync(const std::string& source, bool fresh) {
       "GET /v1/library", Shape::Array, [source](StoreLibraryResult& result, const json& body) {
         for (const json& entry : body) {
           if (!entry.is_object()) continue;
-          std::vector<std::string> steam_tags;
-          for (const json& tag : entry.value("steam_tags", json::array())) {
-            if (tag.is_string()) steam_tags.push_back(tag.get<std::string>());
-          }
+          std::vector<std::string> steam_tags = mapping::Strings(entry, "steam_tags");
           const json reviews = entry.value("steam_reviews", json::object());
           result.titles.push_back(
               {.ref = entry.value("ref", std::string()),
@@ -166,13 +163,9 @@ RemovalPlanResult GetRemovalPlanSync(const std::string& source) {
                                  {"packages", &result.packages},
                                  {"uninstall", &result.uninstall},
                                  {"data", &result.data}}) {
-          for (const json& part : body.value(key, json::array())) {
-            if (part.is_string()) list->push_back(part.get<std::string>());
-          }
+          *list = mapping::Strings(body, key);
         }
-        for (const json& path : body.value("kept", json::array())) {
-          if (path.is_string()) result.kept.push_back(path.get<std::string>());
-        }
+        result.kept = mapping::Strings(body, "kept");
         for (const json& game : body.value("purged", json::array())) {
           if (game.is_object()) result.purged.push_back(game.value("name", std::string()));
         }
@@ -187,9 +180,7 @@ RemovalPlanResult GetRemovalPlanSync(const std::string& source) {
 
 void FillRemoveSource(RemoveSourceResult& result, const json& body) {
   result.removed = body.value("removed", 0);
-  for (const json& problem : body.value("problems", json::array())) {
-    if (problem.is_string()) result.problems.push_back(problem.get<std::string>());
-  }
+  result.problems = mapping::Strings(body, "problems");
 }
 
 SourceRunnerResult SourceRunnerFrom(const transport::Reply& reply, const std::string& endpoint) {

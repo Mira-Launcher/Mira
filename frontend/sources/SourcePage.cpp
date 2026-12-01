@@ -172,7 +172,8 @@ SourcePage::SourcePage(const SourceInfo& source, GameLibraryModel* library, Artw
             if (live) HandleEvent(type, data);
           });
   connect(downloads_, &DownloadTracker::Changed, this, [this](const QString& key) {
-    if (owned_grid_ != nullptr && (key.isEmpty() || key.startsWith(source_.id + ":")))
+    if (owned_grid_ != nullptr && (key.isEmpty() || key.startsWith(source_.id + ":") ||
+                                   (id_ == "local" && key.startsWith("link:"))))
       RebuildOwnedTiles();
   });
   connect(library_, &GameLibraryModel::Changed, this, &SourcePage::LibraryUpdated);
@@ -758,9 +759,11 @@ QWidget* SourcePage::BuildOwnedSection() {
     if (id_ == "local") {
       const auto removed = removed_.constFind(ref);
       if (removed == removed_.constEnd()) return;
+      if (!removed->install_path.empty())
+        return actions::AddBackRemovedGame(this, *removed, [this] { RefreshOwned(); });
+      if (CanDownloadAgain(*removed)) return DownloadAgain(*removed);
       // Its files are gone: picked again, wherever they are now.
-      if (removed->install_path.empty()) return cards::Show(this, new AddGamesCard());
-      return actions::AddBackRemovedGame(this, *removed, [this] { RefreshOwned(); });
+      return cards::Show(this, new AddGamesCard());
     }
     if (id_ != "humble") {
       StartInstall(ref, /*update=*/false);
@@ -1439,10 +1442,17 @@ void SourcePage::RebuildOwnedTiles() {
       const RemovedGame& game = removed_[ref];
       item->setData(QString("local"), GameTileDelegate::SourceRole);
       item->setData(true, GameTileDelegate::DimmedRole);
-      item->setData(RemovedAgo(game.removed_at), GameTileDelegate::StatusTextRole);
-      item->setData(QString("Add back"), GameTileDelegate::ActionRole);
-      item->setData(static_cast<int>(icons::Glyph::Plus), GameTileDelegate::ActionGlyphRole);
-      item->setData(true, GameTileDelegate::ActionEnabledRole);
+      const bool download = CanDownloadAgain(game);
+      bool failed = false;
+      const std::optional<DownloadTracker::TileProgress> downloading =
+          RedownloadProgress(ref, &failed);
+      GameTileDelegate::SetTileProgress(*item, downloading,
+                                        download ? QString("Download again") : QString("Add back"));
+      item->setData(static_cast<int>(download ? icons::Glyph::Download : icons::Glyph::Plus),
+                    GameTileDelegate::ActionGlyphRole);
+      if (!downloading)
+        item->setData(failed ? QString("Download failed") : RemovedAgo(game.removed_at),
+                      GameTileDelegate::StatusTextRole);
       continue;
     }
     // Bundles aren't games, so there's no cover to look up.
@@ -1549,12 +1559,16 @@ void SourcePage::ShowHoverCard(TileGrid* grid, const QModelIndex& index) {
                                ? FormatPlaytime(game.play_seconds) + " played, last " +
                                      FormatPlayedAgo(game.last_played_at).toLower()
                                : QString("Never played");
+    bool failed = false;
+    const bool downloading = RedownloadProgress(id, &failed).has_value();
+    const QString files = failed        ? QString("Its download failed")
+                          : downloading ? QString("Downloading again")
+                          : !game.install_path.empty()
+                              ? QString("Its files are still where they were")
+                          : CanDownloadAgain(game) ? QString("Can be downloaded again")
+                                                   : QString("Its files are gone");
     hover_card_->ShowTitle(QString::fromStdString(id_), id, QString::fromStdString(game.name),
-                           RemovedAgo(game.removed_at), played,
-                           game.install_path.empty()
-                               ? QString("Its files are gone")
-                               : QString("Its files are still where they were"),
-                           {});
+                           RemovedAgo(game.removed_at), played, files, {});
   } else {
     // A running install's status line, else the pill's outcome; an idle one just says Install.
     const QString ref = index.data(GameTileDelegate::IdRole).toString();
@@ -1714,10 +1728,16 @@ void SourcePage::ShowRemovedMenu(const QPoint& pos) {
   if (picked.empty()) return;
   const auto with_files = std::ranges::count_if(
       picked, [](const RemovedGame& game) { return !game.install_path.empty(); });
+  const auto downloadable = std::ranges::count_if(picked, CanDownloadAgain);
   QMenu menu(this);
   QAction* add = menu.addAction(with_files > 1 ? QString("Add back (%1)").arg(with_files)
                                                : QString("Add back"));
-  add->setEnabled(with_files > 0 || picked.size() == 1);
+  add->setEnabled(with_files > 0 || (picked.size() == 1 && downloadable == 0));
+  QAction* download =
+      downloadable == 0
+          ? nullptr
+          : menu.addAction(downloadable > 1 ? QString("Download again (%1)").arg(downloadable)
+                                            : QString("Download again"));
   menu.addSeparator();
   // One at a time: each asks first.
   QAction* forget = picked.size() == 1 ? menu.addAction("Forget…") : nullptr;
@@ -1727,12 +1747,42 @@ void SourcePage::ShowRemovedMenu(const QPoint& pos) {
     actions::ForgetRemovedGame(this, picked.front(), [this] { RefreshOwned(); });
     return;
   }
+  if (chosen == download) {
+    for (const RemovedGame& game : picked) {
+      if (CanDownloadAgain(game)) DownloadAgain(game);
+    }
+    return;
+  }
   if (chosen != add) return;
   if (with_files == 0) return cards::Show(this, new AddGamesCard());
   for (const RemovedGame& game : picked) {
     if (!game.install_path.empty())
       actions::AddBackRemovedGame(this, game, [this] { RefreshOwned(); });
   }
+}
+
+std::optional<DownloadTracker::TileProgress> SourcePage::RedownloadProgress(const QString& id,
+                                                                            bool* failed) {
+  // Its download once mirad reports it, "Downloading…" from the click until then.
+  const DownloadTracker::Entry* link = downloads_->LinkForGame(id);
+  if (link != nullptr) owned_state_.remove(id);
+  *failed = link != nullptr && link->state == DownloadTracker::State::Failed;
+  if (link != nullptr && !*failed) return DownloadTracker::TileProgressFor(*link);
+  if (owned_state_.contains(id))
+    return DownloadTracker::TileProgress{
+        .fraction = -1, .status = owned_state_.value(id), .detail = {}};
+  return std::nullopt;
+}
+
+void SourcePage::DownloadAgain(const RemovedGame& game) {
+  const QString id = QString::fromStdString(game.id);
+  owned_state_.insert(id, "Downloading…");
+  if (owned_grid_ != nullptr) RebuildOwnedTiles();
+  actions::DownloadRemovedGame(this, game, [this, id](bool queued) {
+    if (queued) return;  // its download's events take over
+    owned_state_.remove(id);
+    if (owned_grid_ != nullptr) RebuildOwnedTiles();
+  });
 }
 
 void SourcePage::HandleEvent(const std::string& type, const std::string& data) {

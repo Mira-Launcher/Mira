@@ -92,14 +92,7 @@ std::string ParseSavesDoing(const std::string& data) {
 
 std::vector<std::string> ParseChangedKeys(const std::string& data) {
   const json entry = json::parse(data, nullptr, false);
-  std::vector<std::string> keys;
-  if (entry.is_discarded() || !entry.is_object() || !entry.contains("keys") ||
-      !entry["keys"].is_array())
-    return keys;
-  for (const json& key : entry["keys"]) {
-    if (key.is_string()) keys.push_back(key.get<std::string>());
-  }
-  return keys;
+  return mapping::Strings(entry, "keys");
 }
 
 std::vector<std::string> ParseRemovedIds(const std::string& data) {

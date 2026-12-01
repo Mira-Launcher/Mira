@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "../activity/DownloadTracker.h"
 #include "../client/Types.h"
 #include "../components/TileView.h"
 #include "Sources.h"
@@ -159,6 +160,10 @@ class SourcePage : public QWidget {
   // Local's second section: the games removed from it, under the hidden mode.
   void ShowRemoved(const RemovedGamesResult& result);
   void ShowRemovedMenu(const QPoint& pos);
+  // Queues a removed game's links again; its tile shows the download until the game is back.
+  void DownloadAgain(const RemovedGame& game);
+  // A removed game's download while it runs or is being asked for; `failed` when it failed.
+  std::optional<DownloadTracker::TileProgress> RedownloadProgress(const QString& id, bool* failed);
   void RebuildOwnedTiles();
   void StartInstall(const QString& ref, bool update);
   void ApplyFilter();

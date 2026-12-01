@@ -120,6 +120,9 @@ void GetInstalledTricksAsync(QObject* context, const std::string& id,
 // DELETE /v1/removed-games/{id}: deletes a removed game's kept prefix, save backups and record.
 void GetRemovedGamesAsync(QObject* context, bool all,
                           std::function<void(RemovedGamesResult)> callback);
+// POST /v1/removed-games/{id}/download: queues a removed game's download links again.
+void DownloadRemovedGameAsync(QObject* context, const std::string& id,
+                              std::function<void(StoreActionResult)> callback);
 void DeleteRemovedGameAsync(QObject* context, const std::string& id,
                             std::function<void(StoreActionResult)> callback);
 

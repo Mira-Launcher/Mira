@@ -147,6 +147,17 @@ void AddBackRemovedGame(QWidget* parent, const RemovedGame& game, std::function<
                           });
 }
 
+void DownloadRemovedGame(QWidget* parent, const RemovedGame& game,
+                         std::function<void(bool queued)> done) {
+  api::DownloadRemovedGameAsync(
+      parent, game.id, [parent, name = game.name, done](StoreActionResult queued) {
+        if (!queued.ok)
+          notify::FailedRequest(parent, "Could not download " + QString::fromStdString(name),
+                                queued.error);
+        if (done) done(queued.ok);
+      });
+}
+
 void ForgetRemovedGame(QWidget* parent, const RemovedGame& game, std::function<void()> done) {
   const QString name = QString::fromStdString(game.name);
   const bool kept_data = game.prefix_bytes > 0 || game.saves_bytes > 0;

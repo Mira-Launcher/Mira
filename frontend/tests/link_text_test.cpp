@@ -51,3 +51,28 @@ TEST_CASE("A download a service is fetching shows the service and its progress")
   CHECK(entry.message == "TorBox is getting it…");
   CHECK(entry.progress == 0.25);
 }
+
+TEST_CASE("A removed game's download is found by the game until it finishes, and shows its state") {
+  DownloadInfo download;
+  download.id = "a";
+  download.name = "Celeste";
+  download.game_id = "celeste";
+  download.state = "queued";
+  DownloadTracker tracker;
+  tracker.SetLink(download);
+  const auto* entry = tracker.LinkForGame("celeste");
+  REQUIRE(entry != nullptr);
+  CHECK(DownloadTracker::TileProgressFor(*entry).status == entry->message);
+  CHECK(tracker.LinkForGame("hollow-knight") == nullptr);
+
+  download.state = "downloading";
+  download.total = 100;
+  download.done = 40;
+  tracker.SetLink(download);
+  CHECK(DownloadTracker::TileProgressFor(*tracker.LinkForGame("celeste")).fraction ==
+        doctest::Approx(0.4));
+
+  download.state = "done";
+  tracker.SetLink(download);
+  CHECK(tracker.LinkForGame("celeste") == nullptr);
+}

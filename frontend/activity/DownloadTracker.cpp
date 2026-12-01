@@ -145,9 +145,11 @@ QString DownloadTracker::ProgressText(const Entry& entry, bool short_form) {
 DownloadTracker::TileProgress DownloadTracker::TileProgressFor(const Entry& entry) {
   TileProgress tile;
   tile.fraction = entry.progress;
-  const QString doing = entry.source == "humble" ? "Downloading…"
-                        : entry.update           ? "Updating…"
-                                                 : "Installing…";
+  const QString doing = entry.kind == Kind::Link
+                            ? (entry.message.isEmpty() ? QString("Downloading…") : entry.message)
+                        : entry.source == "humble" ? "Downloading…"
+                        : entry.update             ? "Updating…"
+                                                   : "Installing…";
   tile.status = entry.progress >= 0 ? ProgressText(entry, /*short_form=*/true) : doing;
   QStringList detail;
   if (const QString size = SizeProgressText(entry); !size.isEmpty()) detail << size;
@@ -221,6 +223,7 @@ DownloadTracker::Entry DownloadTracker::FromLink(const DownloadInfo& download) {
   entry.key = KeyFor(Kind::Link, QString(), entry.ref);
   entry.link_password = QString::fromStdString(download.password);
   entry.link_state = QString::fromStdString(download.state);
+  entry.link_game = QString::fromStdString(download.game_id);
   entry.error = download.error;
   entry.changed = QDateTime::currentDateTime();
   const std::string& state = download.state;
@@ -294,6 +297,14 @@ void DownloadTracker::SetLink(const DownloadInfo& download) {
     *found = std::move(entry);
   }
   emit Changed(key);
+}
+
+const DownloadTracker::Entry* DownloadTracker::LinkForGame(const QString& game_id) const {
+  const auto found = std::ranges::find_if(entries_, [&game_id](const Entry& entry) {
+    return entry.kind == Kind::Link && !game_id.isEmpty() && entry.link_game == game_id &&
+           entry.state != State::Finished;
+  });
+  return found == entries_.end() ? nullptr : &*found;
 }
 
 void DownloadTracker::RemoveLink(const QString& id) {

@@ -14,11 +14,7 @@ namespace {
 // Read the same way everywhere a game arrives from mirad, and carried
 // under the same key in the GETs and the SSE payloads.
 std::vector<std::string> ReadTags(const json& entry) {
-  std::vector<std::string> tags;
-  for (const json& tag : entry.value("tags", json::array())) {
-    if (tag.is_string()) tags.push_back(tag.get<std::string>());
-  }
-  return tags;
+  return Strings(entry, "tags");
 }
 
 // `sort_root` and `folder_tags`, each null when it doesn't apply, and the game's `folder_tag` pick.
