@@ -10,6 +10,7 @@ Each emulator's own icon, from its project's repository and under that project's
 | blastem | retrodev.com/blastem `logo.png`, scaled up without smoothing |
 | bsnes | github.com/bsnes-emu/bsnes `bsnes/target-bsnes/resource/bsnes.svg` |
 | cemu | github.com/cemu-project/Cemu `dist/linux/info.cemu.Cemu.png` |
+| desmume | github.com/TASEmulators/desmume `desmume/src/frontend/posix/gtk/org.desmume.DeSmuME.svg` |
 | dolphin | github.com/dolphin-emu/dolphin `Data/dolphin-emu.svg` |
 | dosbox | github.com/dosbox-staging/dosbox-staging `extras/icons/png/icon_256.png` |
 | duckstation | github.com/stenzek/duckstation `scripts/appimage/org.duckstation.DuckStation.png` |

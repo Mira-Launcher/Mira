@@ -35,6 +35,25 @@ Result<RunnerFamily> FamilyFor(const config::Config& config, const std::string& 
   return *family;
 }
 
+Result<void> EnsureRunner(config::Config& config, const std::string& ref, const std::string& source,
+                          const std::function<void(const std::string&)>& say) {
+  if (ref.empty() || ref == "auto" || RunnerRegistry(config).Resolve(ref)) return {};
+  const std::size_t colon = ref.find(':');
+  const std::string kind = ref.substr(0, colon);
+  const std::string tag = ref.substr(colon + 1);
+  const auto family = FamilyFor(config, kind, source);
+  if (!family) return std::unexpected(family.error());
+  const auto releases = ListFamilyReleases(*family, /*every=*/true);
+  if (!releases) return std::unexpected(releases.error());
+  const auto match = std::ranges::find(*releases, tag, &ReleaseAsset::tag);
+  if (match == releases->end()) {
+    return Err("release_not_found", std::format("no {} release tagged \"{}\"", family->label, tag),
+               "Install that runner, or choose another one.");
+  }
+  if (say) say("Downloading " + tag);
+  return DownloadAndInstall(config, kind, *match);
+}
+
 std::vector<model::RunnerBuild> BuildsOfKind(const RunnerRegistry& registry,
                                              const std::string& kind) {
   std::vector<model::RunnerBuild> out = registry.DiscoverAll();

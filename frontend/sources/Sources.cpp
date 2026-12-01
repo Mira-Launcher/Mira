@@ -45,6 +45,7 @@ const std::vector<SourceInfo>& AllSources() {
       {"eden", "Eden", Kind::Emulator, QColor("#b64ef8"), {"switch"}, false, true},
       {"ryujinx", "Ryujinx", Kind::Emulator, QColor("#fd8b62"), {"switch"}, true},
       {"melonds", "melonDS", Kind::Emulator, QColor("#fe544c"), {"nds"}},
+      {"desmume", "DeSmuME", Kind::Emulator, QColor("#8080c0"), {"nds"}},
       {"azahar", "Azahar", Kind::Emulator, QColor("#b5a816"), {"3ds"}},
       {"mesen",
        "Mesen",

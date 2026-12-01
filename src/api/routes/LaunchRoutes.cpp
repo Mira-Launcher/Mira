@@ -25,6 +25,7 @@
 #include "core/Paths.h"
 #include "core/Result.h"
 #include "core/Strings.h"
+#include "display/Display.h"
 #include "emulators/Emulators.h"
 #include "launchers/Launchers.h"
 #include "launchers/Office.h"
@@ -375,6 +376,21 @@ Result<Command> PrepareCommand(Services& s, model::Game& game,
     std::filesystem::create_directories(logs, ec);
     command->env["PROTON_LOG"] = "1";
     command->env["PROTON_LOG_DIR"] = logs.string();
+  }
+  // Inside the command wrappers, around the game.
+  if (resolver.GetBool("gamescope.enabled")) {
+    if (!runner::FindOnPath("gamescope")) {
+      return Err("gamescope_missing", "gamescope isn't installed",
+                 "Install gamescope, or turn off Run in gamescope.",
+                 Fix::Setting("gamescope.enabled"));
+    }
+    std::optional<display::Mode> screen;
+    if (const auto output = display::Primary()) {
+      if (const auto mode = output->modes.find(output->mode); mode != output->modes.end())
+        screen = display::ParseMode(mode->second);
+    }
+    const std::vector<std::string> gamescope = display::GamescopeArgs(resolver, screen);
+    command->argv.insert(command->argv.begin(), gamescope.begin(), gamescope.end());
   }
   ApplyCommandWrappers(*command, wrappers);
   return command;
