@@ -1,5 +1,5 @@
-# `cmake --build <preset> --target appimage` -> build/<preset>/appimage/: Mira-x86_64.AppImage, the .deb
-# and the .rpm (`packages` is the same build).
+# `cmake --build <preset> --target appimage` -> build/<preset>/appimage/Mira-x86_64.AppImage, and
+# `--target packages` -> the same plus the .deb and the .rpm.
 #
 # Builds inside an Ubuntu 22.04 container (packaging/appimage/Dockerfile), so the Qt and other
 # libraries bundled need glibc 2.35 instead of whatever the host has. `appimage-host` and
@@ -36,24 +36,29 @@ else()
   set(MIRA_CONTAINER_USER_ARGS --user "${MIRA_UID}:${MIRA_GID}")
 endif()
 
-add_custom_target(appimage
-  COMMAND "${CMAKE_COMMAND}" -E make_directory "${MIRA_CONTAINER_OUT}" "${MIRA_CONTAINER_BUILD}" "${MIRA_CONTAINER_CCACHE}"
-  COMMAND "${MIRA_CONTAINER_ENGINE}" build
-          ${MIRA_CONTAINER_NETWORK_ARGS}
-          -t "${MIRA_CONTAINER_IMAGE}"
-          -f "${CMAKE_SOURCE_DIR}/packaging/appimage/Dockerfile"
-          "${CMAKE_SOURCE_DIR}/packaging/appimage"
-  COMMAND "${MIRA_CONTAINER_ENGINE}" run --rm
-          ${MIRA_CONTAINER_NETWORK_ARGS}
-          ${MIRA_CONTAINER_USER_ARGS}
-          -e HOME=/tmp
-          -v "${CMAKE_SOURCE_DIR}:/src:ro"
-          -v "${MIRA_CONTAINER_OUT}:/out"
-          -v "${MIRA_CONTAINER_BUILD}:/tmp/mira-build"
-          -v "${MIRA_CONTAINER_CCACHE}:/tmp/ccache"
-          "${MIRA_CONTAINER_IMAGE}"
-          /src/packaging/appimage/build-in-container.sh
-  USES_TERMINAL
-  COMMENT "Building the Mira AppImage in an Ubuntu 22.04 container"
-  VERBATIM)
-add_custom_target(packages DEPENDS appimage)
+# APPIMAGE_ONLY skips the .deb and .rpm, which build-in-container.sh packs after the AppImage.
+function(mira_container_target name appimage_only comment)
+  add_custom_target(${name}
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${MIRA_CONTAINER_OUT}" "${MIRA_CONTAINER_BUILD}" "${MIRA_CONTAINER_CCACHE}"
+    COMMAND "${MIRA_CONTAINER_ENGINE}" build
+            ${MIRA_CONTAINER_NETWORK_ARGS}
+            -t "${MIRA_CONTAINER_IMAGE}"
+            -f "${CMAKE_SOURCE_DIR}/packaging/appimage/Dockerfile"
+            "${CMAKE_SOURCE_DIR}/packaging/appimage"
+    COMMAND "${MIRA_CONTAINER_ENGINE}" run --rm
+            ${MIRA_CONTAINER_NETWORK_ARGS}
+            ${MIRA_CONTAINER_USER_ARGS}
+            -e HOME=/tmp
+            -e APPIMAGE_ONLY=${appimage_only}
+            -v "${CMAKE_SOURCE_DIR}:/src:ro"
+            -v "${MIRA_CONTAINER_OUT}:/out"
+            -v "${MIRA_CONTAINER_BUILD}:/tmp/mira-build"
+            -v "${MIRA_CONTAINER_CCACHE}:/tmp/ccache"
+            "${MIRA_CONTAINER_IMAGE}"
+            /src/packaging/appimage/build-in-container.sh
+    USES_TERMINAL
+    COMMENT "${comment}"
+    VERBATIM)
+endfunction()
+mira_container_target(appimage true "Building the Mira AppImage in an Ubuntu 22.04 container")
+mira_container_target(packages false "Building the Mira AppImage, .deb and .rpm in an Ubuntu 22.04 container")

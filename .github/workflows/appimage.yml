@@ -26,6 +26,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Claim draft release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/draft-release.sh claim
+
       - uses: ./.github/actions/packages
         with:
           appimage-only: ${{ github.event_name == 'pull_request' }}
@@ -42,7 +48,7 @@ jobs:
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .github/scripts/draft-release.sh
+        run: .github/scripts/draft-release.sh upload
 
       - name: Comment
         if: github.event_name == 'pull_request'

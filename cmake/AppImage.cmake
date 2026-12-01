@@ -225,7 +225,13 @@ exec \"\$HERE/usr/bin/mira-gui\" \"$@\"
               --deploy-deps-only "${MIRA_APPDIR}/usr/plugins/wayland-graphics-integration-client"
               ${MIRA_BUNDLED_RUNTIME_ARGS}
               --plugin qt
-              --output appimage
+    # Packed in a second run: the Qt plugin's patchelf can damage a library, which is put back first
+    # and then tagged again by linuxdeploy's own patchelf.
+    COMMAND sh "${CMAKE_SOURCE_DIR}/cmake/check-appdir.sh" --repair "${MIRA_APPDIR}" "${MIRA_QT_LIBS_DIR}"
+    COMMAND "${CMAKE_COMMAND}" -E env "NO_STRIP=1"
+            "LINUXDEPLOY_EXCLUDED_LIBRARIES=${MIRA_EXCLUDED_LIBRARIES}"
+            "LD_LIBRARY_PATH=${MIRA_QT_LIBS_DIR}"
+            "${MIRA_LINUXDEPLOY}" --appdir "${MIRA_APPDIR}" --output appimage
     COMMAND sh "${CMAKE_SOURCE_DIR}/cmake/check-appdir.sh" "${MIRA_APPDIR}" "${MIRA_QT_LIBS_DIR}"
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     DEPENDS mirad mira mira-run mira-gui "${MIRA_LINUXDEPLOY}" "${MIRA_LINUXDEPLOY_QT}"
