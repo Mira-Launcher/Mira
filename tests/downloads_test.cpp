@@ -199,6 +199,12 @@ TEST_CASE(
   test::Touch(work("loose") / "a.bin", "a");
   test::Touch(work("loose") / "b.bin", "b");
   if (have_7z) {
+    const auto pack = [&](const fs::path& archive, const std::vector<fs::path>& from) {
+      Command pack;
+      pack.argv = {"7z", "a", archive.string()};
+      for (const fs::path& path : from) pack.argv.push_back(path.string());
+      REQUIRE(runner::RunAndWait(pack)->exit_code == 0);
+    };
     items.push_back(saved("bad", "Bad"));
     test::Touch(work("bad") / "bad.zip", "not an archive at all");
     // A loose file named like one in the archive is kept beside it.
@@ -206,9 +212,7 @@ TEST_CASE(
     const fs::path src = test::TempDir("downloads-same-src");
     test::Touch(src / "x.txt", "inside");
     REQUIRE(fs::create_directories(work("same")));
-    Command zip;
-    zip.argv = {"7z", "a", (work("same") / "x.zip").string(), (src / "x.txt").string()};
-    REQUIRE(runner::RunAndWait(zip)->exit_code == 0);
+    pack(work("same") / "x.zip", {src / "x.txt"});
     test::Touch(work("same") / "x.txt", "loose");
     // An archive of the game's folder, with a release's .nfo beside it, is that folder.
     items.push_back(saved("nested", "Pine Hollow"));
@@ -216,10 +220,20 @@ TEST_CASE(
     const fs::path game = test::TempDir("downloads-nested-src") / "Pine Hollow";
     test::Touch(game / "Pine Hollow" / "game.exe", "MZ");
     REQUIRE(fs::create_directories(work("nested")));
-    Command nest;
-    nest.argv = {"7z", "a", (work("nested") / "pine.zip").string(), game.string()};
-    REQUIRE(runner::RunAndWait(nest)->exit_code == 0);
+    pack(work("nested") / "pine.zip", {game});
     test::Touch(work("nested") / "release.nfo", "nfo");
+    // A service's zip of a release's single archive is extracted through to the game; one with
+    // anything beside that archive is left as it came out.
+    const fs::path wrapped = test::TempDir("downloads-wrapped-src");
+    test::Touch(wrapped / "Hollow Knight" / "hollow_knight.exe", "MZ");
+    pack(wrapped / "release.7z", {wrapped / "Hollow Knight"});
+    test::Touch(wrapped / "readme.txt", "read me");
+    items.push_back(saved("wrapped", "Hollow Knight"));
+    REQUIRE(fs::create_directories(work("wrapped")));
+    pack(work("wrapped") / "wrapped.zip", {wrapped / "release.7z"});
+    items.push_back(saved("beside", "Balatro"));
+    REQUIRE(fs::create_directories(work("beside")));
+    pack(work("beside") / "beside.zip", {wrapped / "release.7z", wrapped / "readme.txt"});
   }
   REQUIRE(env.games.SetSecret("downloads.queue", items.dump()));
   // An archive kept from an earlier download of the same name stays.
@@ -252,5 +266,9 @@ TEST_CASE(
   CHECK(test::WaitUntil([&] { return state("nested") == "done"; }));
   CHECK(fs::exists(games / "Pine Hollow" / "game.exe"));
   CHECK(fs::exists(games / "Pine Hollow" / "release.nfo"));
+  CHECK(test::WaitUntil([&] { return state("wrapped") == "done" && state("beside") == "done"; }));
+  CHECK(fs::exists(games / "Hollow Knight" / "hollow_knight.exe"));
+  CHECK(fs::exists(home / "Balatro" / "release.7z"));
+  CHECK(fs::exists(home / "Balatro" / "readme.txt"));
   CHECK(std::distance(fs::directory_iterator(kept), fs::directory_iterator()) == 2);
 }

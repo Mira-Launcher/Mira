@@ -101,6 +101,10 @@ class Queue {
   void StartFiles(Download& download);
   void Finish(const std::string& id);
   Result<void> Extract(const Download& download, const std::filesystem::path& dir);
+  // Extracts each of `archives` into `into` with the first password that opens it.
+  Result<void> ExtractInto(const Download& download,
+                           const std::vector<std::filesystem::path>& archives,
+                           const std::filesystem::path& into);
   void NoteOrigin(const Download& download, const std::filesystem::path& placed);
   Result<void> Place(const Download& download, const std::filesystem::path& dir,
                      const std::filesystem::path& content);

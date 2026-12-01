@@ -719,7 +719,7 @@ A [job](#jobs) of kind `mira_update` that downloads Mira's latest release and ch
 
 ## Downloads
 
-One game's links, downloaded with aria2 (a system package) into `.mira-downloads` in its Mira folder. Archives are then extracted, and the result moves into the Mira folder, where the usual sorting and install take over. The game a scan finds where it was placed keeps the links as its `download_links`; one sorted elsewhere first (a ROM moved to its emulator's folder) doesn't. A program goes straight into Games or Applications under the name given, and with `downloads.auto_install` its installer runs if Mira can run it unattended. The queue survives a restart of mirad, continuing what's already on disk.
+One game's links, downloaded with aria2 (a system package) into `.mira-downloads` in its Mira folder. Archives are then extracted, and so is what comes out when it's one archive alone (in however many volumes), such as a download service's zip of a release's `.rar`, up to three levels. The result moves into the Mira folder, where the usual sorting and install take over. The game a scan finds where it was placed keeps the links as its `download_links`; one sorted elsewhere first (a ROM moved to its emulator's folder) doesn't. A program goes straight into Games or Applications under the name given, and with `downloads.auto_install` its installer runs if Mira can run it unattended. The queue survives a restart of mirad, continuing what's already on disk.
 
 With `downloads.torbox_key` set, torrents go through TorBox. Other links use it when it already has them ready, and fall back to it when they can't be read or their download fails. Items Mira adds stay in the TorBox account.
 

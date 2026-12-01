@@ -549,12 +549,51 @@ void Queue::PollFiles(Download& download, const std::vector<Result<FileStatus>>&
   work_.Post([this, id = download.id] { Finish(id); });
 }
 
+Result<void> Queue::ExtractInto(const Download& download, const std::vector<fs::path>& archives,
+                                const fs::path& into) {
+  std::vector<std::string> candidates;
+  if (!download.password.empty()) candidates.push_back(download.password);
+  for (std::string& saved : Passwords()) {
+    if (!std::ranges::contains(candidates, saved)) candidates.push_back(std::move(saved));
+  }
+  std::vector<std::string> chosen;
+  for (const fs::path& archive : archives) {
+    const auto found = library::FindPassword(archive, candidates);
+    if (!found) return std::unexpected(found.error());
+    if (!*found)
+      return Err("password_needed",
+                 std::format("{} needs a password", archive.filename().string()));
+    chosen.push_back(**found);
+    // Kept now, so it isn't lost when a later archive still needs its own.
+    if (!chosen.back().empty()) RememberPassword(chosen.back());
+  }
+  std::error_code ec;
+  fs::create_directories(into, ec);
+  if (ec) return Err("dest_dir_failed", ec.message(), kDiskHint);
+  for (std::size_t i = 0; i < archives.size(); ++i) {
+    if (auto done = runner::Extract(archives[i], into, chosen[i]); !done) return done;
+  }
+  library::RemoveEscapingLinks(into);
+  return {};
+}
+
+// Archives of the game's own folder give that folder, and one packed twice under its name
+// (Game/Game/Game.exe) the inner one.
+static fs::path ContentOf(const fs::path& extracted) {
+  fs::path content = library::OnlyFolderIn(extracted).value_or(extracted);
+  while (const auto inner = library::OnlyFolderIn(content)) {
+    if (inner->filename() != content.filename()) break;
+    content = *inner;
+  }
+  return content;
+}
+
 Result<void> Queue::Extract(const Download& download, const fs::path& dir) {
   std::vector<fs::path> entries;
   std::error_code ec;
   for (const auto& entry : fs::directory_iterator(dir, ec)) {
     const std::string name = entry.path().filename().string();
-    if (name != "extracted" && name != "staged") entries.push_back(entry.path());
+    if (!name.starts_with("extracted") && name != "staged") entries.push_back(entry.path());
   }
   for (fs::path& path : entries) {
     if (path.has_extension() || !fs::is_regular_file(path, ec)) continue;
@@ -584,36 +623,41 @@ Result<void> Queue::Extract(const Download& download, const fs::path& dir) {
     return Place(download, dir, extracted);
   }
 
-  std::vector<std::string> candidates;
-  if (!download.password.empty()) candidates.push_back(download.password);
-  for (std::string& saved : Passwords()) {
-    if (!std::ranges::contains(candidates, saved)) candidates.push_back(std::move(saved));
-  }
-  std::vector<std::string> chosen;
-  for (const fs::path& archive : archives) {
-    const auto found = library::FindPassword(archive, candidates);
-    if (!found) return std::unexpected(found.error());
-    if (!*found)
-      return Err("password_needed",
-                 std::format("{} needs a password", archive.filename().string()));
-    chosen.push_back(**found);
-    // Kept now, so it isn't lost when a later archive still needs its own.
-    if (!chosen.back().empty()) RememberPassword(chosen.back());
-  }
   fs::remove_all(extracted, ec);
-  fs::create_directories(extracted, ec);
-  if (ec) return Err("dest_dir_failed", ec.message(), kDiskHint);
-  for (std::size_t i = 0; i < archives.size(); ++i) {
-    if (auto done = runner::Extract(archives[i], extracted, chosen[i]); !done) return done;
-  }
-  library::RemoveEscapingLinks(extracted);
-  // Archives of the game's own folder give that folder, chosen before what came alongside them
-  // (a release's .nfo) goes in, so it isn't nested inside a second one.
-  fs::path content = library::OnlyFolderIn(extracted).value_or(extracted);
-  // Packed twice under its name (Game/Game/Game.exe): the inner one.
-  while (const auto inner = library::OnlyFolderIn(content)) {
-    if (inner->filename() != content.filename()) break;
-    content = *inner;
+  if (auto done = ExtractInto(download, archives, extracted); !done) return done;
+  fs::path level = extracted;
+  fs::path content = ContentOf(level);
+  // A service's zip of a release's .rar: when all that came out is one archive (in however many
+  // volumes), it's extracted too.
+  for (int depth = 1; depth <= 3; ++depth) {
+    std::vector<fs::path> archives_in;
+    bool only_archive = true;
+    for (const auto& entry : fs::directory_iterator(content, ec)) {
+      if (library::IsLaterVolume(entry.path())) continue;
+      if (!library::LooksLikeArchive(entry.path())) only_archive = false;
+      archives_in.push_back(entry.path());
+    }
+    if (archives_in.size() != 1) break;
+    // Named by the archive's own contents, as a downloaded file with no extension is.
+    if (fs::path& path = archives_in.front();
+        !only_archive && !path.has_extension() && fs::is_regular_file(path, ec)) {
+      if (const char* ext = SniffedArchive(path)) {
+        fs::path named = path;
+        named += ext;
+        fs::rename(path, named, ec);
+        if (!ec) {
+          path = std::move(named);
+          only_archive = true;
+        }
+      }
+    }
+    if (!only_archive) break;
+    const fs::path next = dir / std::format("extracted-{}", depth);
+    fs::remove_all(next, ec);
+    if (auto done = ExtractInto(download, archives_in, next); !done) return done;
+    fs::remove_all(level, ec);  // the inner archive, not kept on disk twice
+    level = next;
+    content = ContentOf(level);
   }
   for (const fs::path& path : entries) {
     if (library::LooksLikeArchive(path) || library::IsLaterVolume(path)) continue;
