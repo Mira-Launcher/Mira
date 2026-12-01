@@ -148,7 +148,9 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                  for (const model::Game& listed : games) {
                    // Between games, so the one moving finishes and the rest stay put.
                    if ((stopped = ThisTaskStop().stop_requested())) break;
-                   progress.Report(done++, static_cast<int>(games.size()), listed.name);
+                   // A hidden game's name stays out of progress a locked client can read later.
+                   progress.Report(done++, static_cast<int>(games.size()),
+                                   store::IsHidden(listed) ? std::string() : listed.name);
                    // Per game, so scans can run between moves.
                    auto folders_lock = s.games.LockFolders();
                    // Read again now: earlier moves take time, and the game may have changed

@@ -213,7 +213,14 @@ void Switcher::Stop(const std::string& game_id) {
 
 void Switcher::RestoreLeftover() {
   const std::lock_guard lock(mutex_);
+  if (!active_.empty()) return;  // a game still running with it
   Restore();
+}
+
+void Switcher::Adopt(const std::string& game_id) {
+  const std::lock_guard lock(mutex_);
+  if (!games_.Secret(kRestoreKey).empty() && !std::ranges::contains(active_, game_id))
+    active_.push_back(game_id);
 }
 
 void Switcher::Restore() {

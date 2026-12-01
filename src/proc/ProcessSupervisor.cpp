@@ -639,6 +639,7 @@ void ProcessSupervisor::WatchWrapped(std::string game_id, pid_t wrapper_pid,
     // so a reader never sees a partial file.
     log::Warn("mira-run for {} exited with no session record ({})", game_id,
               record.error().message);
+    EndUnrecorded(game_id, "The game ended before Mira could record it.");
     return;
   }
   CloseOutUnfinished(*record);
@@ -732,6 +733,7 @@ void ProcessSupervisor::WatchReconciledLive(std::string game_id, pid_t wrapper_p
   if (!record) {
     log::Warn("re-adopted mira-run for {} exited with no readable session record ({})", game_id,
               record.error().message);
+    EndUnrecorded(game_id, "The game ended before Mira could record it.");
     return;
   }
   CloseOutUnfinished(*record);
@@ -839,6 +841,8 @@ void ProcessSupervisor::WatchExternal(std::string game_id, ExternalMatch match,
       log::Warn("never detected a process for {} after {}s -- giving up", game_id,
                 match.detect_timeout_s);
       Forget(game_id);
+      EndUnrecorded(game_id, "Mira never saw the game start, so its play time isn't counted.");
+      RunScript(post_script, game_id, match.post_timeout_s);
       return;
     }
     if (PollWaitStopping()) break;
@@ -921,6 +925,17 @@ void ProcessSupervisor::WatchExternal(std::string game_id, ExternalMatch match,
   events_.Publish("game.state", std::move(event));
 
   RunScript(post_script, game_id, match.post_timeout_s);
+  if (exit_hook_) exit_hook_(game_id);
+}
+
+// Clients still show it running until told it ended.
+void ProcessSupervisor::EndUnrecorded(const std::string& game_id, const std::string& error) {
+  json event = {{"id", game_id}};
+  if (const auto game = games_.Find(game_id)) event = model::ToJson(*game);
+  event["state"] = "exited";
+  event["error"] = error;
+  events_.Publish("game.state", std::move(event));
+  if (exit_hook_) exit_hook_(game_id);
 }
 
 }  // namespace mira::proc

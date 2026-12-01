@@ -260,6 +260,7 @@ class GameStore {
                             const std::string& id);
 
  private:
+  std::set<std::string> RemovedHiddenLocked(const std::string& only) const;
   struct DownloadOrigin {
     std::string path;
     std::vector<std::string> links;

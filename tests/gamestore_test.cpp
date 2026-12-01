@@ -132,6 +132,9 @@ TEST_CASE("hidden store titles survive a reload, and only store games leave one 
   store::GameStore reloaded(file);
   reloaded.Load();
   CHECK(reloaded.HiddenTitles() == std::set<std::string>{"epic-abc", "gog-12"});
+  // A removed local game stays hidden by its id, which a re-download still names.
+  CHECK(reloaded.IsHiddenKey("celeste"));
+  CHECK(reloaded.HiddenKeys().contains("celeste"));
 }
 
 TEST_CASE("a finished session is counted once and outlives its game") {

@@ -46,6 +46,9 @@ class Switcher {
   void Stop(const std::string& game_id);
   // At startup: a game's settings left behind by a mirad that didn't get to put them back.
   void RestoreLeftover();
+  // A game still running from before a mirad restart, which changed the monitor then: the
+  // leftover stays until it exits.
+  void Adopt(const std::string& game_id);
 
  private:
   void Restore();

@@ -224,15 +224,19 @@ bool Services::FilterEvent(std::string& type, json& payload, bool live) {
 
   // A job's events after job.started carry only its id.
   if (type.starts_with("job.")) {
-    std::string target;
+    // Its own target first: a replay after a lock comes when the live map has dropped it.
+    std::string target = text("target");
+    const std::string id = text("id");
     {
       std::lock_guard lock(job_targets_mutex_);
-      const std::string id = text("id");
-      if (type == "job.started" && live) job_targets_[id] = text("target");
-      if (const auto found = job_targets_.find(id); found != job_targets_.end())
+      if (type == "job.started" && live) job_targets_[id] = target;
+      if (const auto found = job_targets_.find(id); target.empty() && found != job_targets_.end())
         target = found->second;
       if ((type == "job.finished" || type == "job.failed") && live) job_targets_.erase(id);
     }
+    // A progress replay of an ended job: the registry keeps it a while.
+    if (target.empty())
+      if (const auto job = jobs.Find(id)) target = job->value("target", std::string());
     return !Conceals(target);
   }
   if (!hidden.Locked()) return true;
@@ -635,6 +639,14 @@ library::ScanSummary Services::Scan() {
 
 void Services::ReconcileSessions() {
   supervisor.Reconcile();
+  // A game still running that changed the monitor keeps it changed until it exits.
+  for (const std::string& id : supervisor.RunningIds()) {
+    const auto game = games.Find(id);
+    if (!game) continue;
+    const config::Resolver resolver(config, game->overrides);
+    if (resolver.GetBool("display.hdr") || !resolver.GetString("display.resolution").empty())
+      display.Adopt(id);
+  }
   // A client that stayed open across a restart may still show games from the old daemon as
   // running. One event, not one per game, so a large library doesn't push the whole buffer out.
   json idle = json::array();

@@ -582,12 +582,26 @@ std::set<std::string> GameStore::HiddenTitles() const {
   return hidden_titles_;
 }
 
+// A removed game keeps its tags, and the hidden tag with them (a re-download names its id).
+std::set<std::string> GameStore::RemovedHiddenLocked(const std::string& only) const {
+  std::set<std::string> ids;
+  if (!db_.IsOpen()) return ids;
+  auto select = db_.Prepare(
+      "SELECT id FROM removed_games WHERE (?1 = '' OR id = ?1) AND EXISTS (SELECT 1 FROM "
+      "json_each(COALESCE(json_extract(record, '$.tags'), '[]')) WHERE value = 'hidden')");
+  if (!select) return ids;
+  select->Bind(1, only);
+  for (auto row = select->Step(); row && *row; row = select->Step()) ids.insert(select->Text(0));
+  return ids;
+}
+
 std::set<std::string> GameStore::HiddenKeys() const {
   std::lock_guard lock(mutex_);
   std::set<std::string> keys = hidden_titles_;
   for (const model::Game& game : Games()) {
     if (IsHidden(game)) keys.insert(game.id);
   }
+  keys.merge(RemovedHiddenLocked(""));
   return keys;
 }
 
@@ -596,7 +610,8 @@ bool GameStore::IsHiddenKey(const std::string& key) const {
   if (const auto it = std::ranges::find(Games(), key, &model::Game::id); it != Games().end()) {
     return IsHidden(*it);
   }
-  return hidden_titles_.contains(key);
+  if (key.empty()) return false;
+  return hidden_titles_.contains(key) || !RemovedHiddenLocked(key).empty();
 }
 
 Result<void> GameStore::SetTitlesHidden(const std::vector<std::string>& keys, bool hidden) {

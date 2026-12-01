@@ -25,6 +25,7 @@
 #include "core/Log.h"
 #include "core/LogHub.h"
 #include "core/Paths.h"
+#include "launchers/Launchers.h"
 #include "library/Drives.h"
 #include "library/Scanner.h"
 #include "library/Watcher.h"
@@ -131,6 +132,13 @@ int main(int argc, char** argv) {
   // before Serve() so a re-adopted still-running game is already tracked by
   // the time the very first client request arrives.
   services.ReconcileSessions();
+  // Its setup was cut short by the last mirad's end; a launcher's own install is set up again by
+  // installing it.
+  for (const mira::model::Game& game : games.All()) {
+    if (game.status == mira::model::GameStatus::SettingUp &&
+        game.platform == mira::model::Platform::Windows && !mira::launchers::ForGame(game))
+      services.ProvisionLater(game);
+  }
   // Left over if the last GUI never got to clear them (killed, or crashed).
   mira::metadata::ClearCandidateThumbs(config);
   services.artwork_selects.Post([&config, &games, &services, &events] {

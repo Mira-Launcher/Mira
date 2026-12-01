@@ -187,6 +187,7 @@ class ProcessSupervisor {
   api::EventBus& events_;
   std::atomic<std::int64_t> stop_timeout_s_;
   std::function<void(const std::string&)> exit_hook_;
+  void EndUnrecorded(const std::string& game_id, const std::string& error);
 
   mutable std::mutex mutex_;
   std::map<std::string, pid_t> running_;
