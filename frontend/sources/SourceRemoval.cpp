@@ -1,6 +1,5 @@
 #include "SourceRemoval.h"
 
-#include <QCheckBox>
 #include <QComboBox>
 #include <QLabel>
 #include <QPushButton>
@@ -13,6 +12,7 @@
 #include "../components/Button.h"
 #include "../components/Format.h"
 #include "../components/PopupDialog.h"
+#include "../components/Switch.h"
 #include "../components/Text.h"
 #include "../system/PackageInstall.h"
 #include "SourceText.h"
@@ -83,7 +83,7 @@ void RemoveSource(QWidget* parent, const SourceInfo& source, std::function<void(
         dialog.SetMessage(lines.join("\n"));
         // Its settings and saves stay unless asked: they're the one thing here that can't be had
         // again.
-        QCheckBox* delete_data = nullptr;
+        Switch* delete_data = nullptr;
         if (!plan.data.empty()) {
           QStringList folders;
           for (const std::string& path : plan.data) {
@@ -94,27 +94,23 @@ void RemoveSource(QWidget* parent, const SourceInfo& source, std::function<void(
           if (with_program)
             folders << "  • " + HomeRelative(QString::fromStdString(plan.program_dir)) + " (" +
                            name + " itself" + InProgramDir(plan) + ")";
-          delete_data = new QCheckBox(
-              "Also delete " + name +
-                  (with_program ? " itself, its settings and saves" : "'s settings and saves"),
-              &dialog);
-          dialog.AddWidget(delete_data);
+          delete_data = dialog.AddSwitch(
+              "Delete " + name +
+              (with_program ? " itself, its settings and saves" : "'s settings and saves"));
           dialog.SetDetail(
               "Your saves for its games are in these folders, and can't be recovered once "
               "deleted:\n" +
               folders.join("\n"));
         }
         if (delete_data == nullptr && launcher && !plan.program_dir.empty()) {
-          delete_data = new QCheckBox("Also delete " + name + " itself", &dialog);
-          dialog.AddWidget(delete_data);
+          delete_data = dialog.AddSwitch("Delete " + name + " itself");
           dialog.SetDetail("Its program folder:\n  • " +
                            HomeRelative(QString::fromStdString(plan.program_dir)) +
                            InProgramDir(plan));
         }
-        QCheckBox* rom_folder = nullptr;
+        Switch* rom_folder = nullptr;
         if (!plan.rom_folder.empty()) {
-          rom_folder = new QCheckBox("Also delete its ROM folder", &dialog);
-          dialog.AddWidget(rom_folder);
+          rom_folder = dialog.AddSwitch("Delete its ROM folder");
           auto* path = new QLabel(HomeRelative(QString::fromStdString(plan.rom_folder)), &dialog);
           path->setWordWrap(true);
           SetTextStyle(path, text::kDetail);
@@ -137,7 +133,8 @@ void RemoveSource(QWidget* parent, const SourceInfo& source, std::function<void(
           // The folder holds these games: it can go only when they're deleted too.
           if (rom_folder != nullptr) {
             const auto follow = [roms, rom_folder] {
-              rom_folder->setEnabled(roms->currentData().toString() == "delete");
+              // The whole row, so its label greys with the switch.
+              rom_folder->parentWidget()->setEnabled(roms->currentData().toString() == "delete");
               if (!rom_folder->isEnabled()) rom_folder->setChecked(false);
             };
             follow();

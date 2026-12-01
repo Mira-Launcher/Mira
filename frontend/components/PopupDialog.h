@@ -15,6 +15,7 @@ class QPushButton;
 namespace mira_gui {
 
 class Button;
+class Switch;
 
 class SheetCard;
 
@@ -39,6 +40,9 @@ class PopupDialog : public QDialog {
 
   // A widget of the caller's under the message and detail.
   void AddWidget(QWidget* widget);
+  // An on/off option as the settings rows show one: its label on the left, a Switch at the right
+  // edge, off until checked.
+  Switch* AddSwitch(const QString& label);
   // Wider than a message needs, for a form.
   void SetWidth(int width);
 

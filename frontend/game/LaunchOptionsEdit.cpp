@@ -1,6 +1,5 @@
 #include "LaunchOptionsEdit.h"
 
-#include <QCheckBox>
 #include <QComboBox>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -204,10 +203,14 @@ bool LaunchOptionsEdit::Edit(LaunchOption& option) {
   auto* args = new QLineEdit(QString::fromStdString(option.args), form_widget);
   args->setPlaceholderText("None");
   form->addRow("Arguments", args);
-  auto* native = new QCheckBox("A Linux program, not run in the game's prefix", form_widget);
+  auto* native = new Switch(form_widget);
+  native->setAccessibleName("Linux program");
   native->setChecked(option.native);
   native->setVisible(windows_);
-  form->addRow(QString(), native);
+  if (windows_) {
+    form->addRow("Linux program", native);
+    form->labelForField(native)->setToolTip("Runs it as is, not in the game's prefix");
+  }
   // The sign-in holds a single-use code: a program elsewhere, like a mod manager, can't use it.
   auto* sign_in = new FlatCombo(form_widget);
   sign_in->addItem("If it's in the game's folder", -1);
