@@ -112,6 +112,13 @@ QString KindLabel(SourceInfo::Kind kind) {
   return {};
 }
 
+bool ShownOnLocal(const RemovedGame& game, bool showing_hidden) {
+  GameSummary summary;
+  summary.source = game.source;
+  const bool hidden = std::ranges::contains(game.tags, std::string("hidden"));
+  return SourceIdOf(summary) == "local" && hidden == showing_hidden;
+}
+
 std::string SourceIdOf(const GameSummary& game) {
   const std::string& game_source = game.source;
   // A store's own launcher is how its games run, not one of them, unless it's an app (Creative

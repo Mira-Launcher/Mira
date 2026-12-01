@@ -86,6 +86,7 @@
 #include "../library/LibraryActions.h"
 #include "../library/LibraryPage.h"
 #include "../library/OwnedTitles.h"
+#include "../library/RemovedGames.h"
 #include "../runners/RunnerUpdater.h"
 #include "../runners/RunnersPage.h"
 #include "../settings/SettingsPanel.h"
@@ -220,6 +221,7 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
   // Before the top bar, which shows its count.
   downloads_ = new mira_gui::DownloadTracker(this);
   owned_titles_ = new mira_gui::OwnedTitles(this);
+  removed_games_ = new mira_gui::RemovedGames(this);
   downloads_->game_name = [this](const std::string& id) {
     const mira_gui::GameSummary* game = FindGame(id);
     return game != nullptr ? QString::fromStdString(game->name) : QString();
@@ -936,6 +938,7 @@ mira_gui::Sidebar* LibraryWindow::BuildSidebar(const mira_gui::FrontendPrefs& pr
   using mira_gui::Sidebar;
   auto* sidebar = new Sidebar(library_, artwork_, update_checker_, prefs, this);
   sidebar->SetOwnedTitles(owned_titles_);
+  sidebar->SetRemovedGames(removed_games_);
   connect(sidebar, &Sidebar::LibraryClicked, this, &LibraryWindow::ShowLibrary);
   connect(sidebar, &Sidebar::RunnersClicked, this, &LibraryWindow::OpenRunners);
   // A second click goes back to the library.
@@ -2254,7 +2257,7 @@ void LibraryWindow::OpenSource(const mira_gui::SourceInfo& source) {
     main_stack_->removeWidget(source_page_);
     source_page_->deleteLater();
   }
-  source_page_ = new mira_gui::SourcePage(source, library_, artwork_, downloads_,
+  source_page_ = new mira_gui::SourcePage(source, library_, artwork_, downloads_, removed_games_,
                                           SourceTileWidth(source.id), this);
   source_page_->SetDragSelectEnabled(drag_select_);
   source_page_->setProperty("source_id", source.id);

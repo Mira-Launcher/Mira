@@ -36,6 +36,7 @@ class StatusLine;
 
 class ArtworkStore;
 class DownloadTracker;
+class RemovedGames;
 class GameFilterProxy;
 class GameLibraryModel;
 class HoverCard;
@@ -61,8 +62,10 @@ class SourcePage : public QWidget {
 
  public:
   // `library` is the window's shared game model; the page shows this source's games from it.
+  // `removed` is the window's shared list of removed games, which Local's page shows.
   SourcePage(const SourceInfo& source, GameLibraryModel* library, ArtworkStore* artwork,
-             DownloadTracker* downloads, int tile_width, QWidget* parent = nullptr);
+             DownloadTracker* downloads, RemovedGames* removed, int tile_width,
+             QWidget* parent = nullptr);
 
   // A store title's cover arrived; a game's own tile repaints from the model.
   void UpdateCover(const QString& id);
@@ -150,6 +153,8 @@ class SourcePage : public QWidget {
   void AskStartFile(const StartChoice& choice);
   void UpdateStatusLine();
   void Import();
+  // The owned section's list arrived: the loading state ends.
+  void OwnedLoaded();
   // `fresh` waits for the store's own answer rather than the list mirad stored.
   void RefreshOwned(bool fresh = false);
   // The rail, placeholders and count while the owned list is asked for or re-checked.
@@ -183,6 +188,7 @@ class SourcePage : public QWidget {
   ArtworkStore* artwork_ = nullptr;
   ZoomSettle* zoom_settle_ = nullptr;
   DownloadTracker* downloads_ = nullptr;
+  RemovedGames* removed_games_ = nullptr;
   bool tool_installed_ = false;
   bool authenticated_ = false;
   int status_request_ = 0;
@@ -255,9 +261,7 @@ class SourcePage : public QWidget {
   // The last lists, kept so a switch of hidden mode shows the other part at once.
   StoreLibraryResult owned_result_;
   HumbleLibraryResult bundles_result_;
-  RemovedGamesResult removed_result_;
   QHash<QString, RemovedGame> removed_;  // id -> a removed game listed on Local, by owned_'s ref
-  bool removed_refresh_queued_ = false;  // a burst of game.added events asks once
   // What the account owns and isn't installed, under the hidden mode, by ref, with its title.
   std::vector<std::pair<QString, QString>> owned_;
   QSet<QString> not_owned_;              // refs listed from a collection but not bought

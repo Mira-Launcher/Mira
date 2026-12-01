@@ -44,6 +44,8 @@ QString KindLabel(SourceInfo::Kind kind);
 std::string SourceIdOf(const GameSummary& game);
 // Every source whose page `game` shows on: its own, and the mod managers added to it.
 std::vector<std::string> SourcesOf(const GameSummary& game);
+// A removed game Local lists: one of its own, hidden ones only while hidden games are shown.
+bool ShownOnLocal(const RemovedGame& game, bool showing_hidden);
 bool InSource(const GameSummary& game, const std::string& source);
 
 // Every source, in the saved order where it names them. One it doesn't name (added since it was

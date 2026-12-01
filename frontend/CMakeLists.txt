@@ -85,6 +85,7 @@ set(MIRA_GUI_SHARED_SOURCES ${MIRA_GUI_API_SOURCES}
   library/GameLibraryModel.cpp
   library/LibrarySort.cpp
   library/OwnedTitles.cpp
+  library/RemovedGames.cpp
   library/PlayChoices.cpp
   library/TitleRatings.cpp
   library/ZoomSettle.cpp
