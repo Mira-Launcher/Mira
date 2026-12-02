@@ -2,6 +2,7 @@
 
 #include <doctest.h>
 
+#include <algorithm>
 #include <cstdio>
 
 using namespace mira::strings;
@@ -30,6 +31,28 @@ TEST_CASE("Slugify produces filesystem-safe, human-readable ids") {
   CHECK(Slugify("Grand Theft Auto: V") == "grand-theft-auto-v");
   CHECK(Slugify("  spaced  out  ") == "spaced-out");
   CHECK(Slugify("!!!") == "game");  // nothing alnum survives; must not be empty
+}
+
+TEST_CASE("A game's id keeps its letters in any script") {
+  CHECK(IdSlug("Grand Theft Auto: V") == "grand-theft-auto-v");
+  CHECK(IdSlug("Pokémon Café") == "pokemon-cafe");
+  CHECK(IdSlug("Ölüdeniz Straße") == "oludeniz-strasse");
+  CHECK(IdSlug("Ведьмак 3") == "ведьмак-3");
+  CHECK(IdSlug("ポケモン") == "ポケモン");
+  CHECK(IdSlug("原神") == "原神");
+  CHECK(IdSlug("Ελληνικά") == "ελληνικά");
+  CHECK(IdSlug("🎮 Party Time!") == "party-time");
+  CHECK(IdSlug("🎮") == "game");
+  CHECK(IdSlug("Pok\xE9mon") == "pok-mon");       // not UTF-8: the byte is a break
+  CHECK(IdSlug("Poke\xCC\x81mon") == "pokemon");  // é as e and a separate accent
+  CHECK(IdSlug("a\xED\xA0\x80"
+               "b\xC0\xAF"
+               "c") == "a-b-c");  // a surrogate and an overlong '/'
+
+  // Unit names stay ASCII, and two ids never share one.
+  CHECK(UnitSafe("celeste") == "celeste");
+  CHECK(UnitSafe("ポケモン") != UnitSafe("原神"));
+  CHECK(std::ranges::all_of(UnitSafe("ポケモン"), [](unsigned char c) { return c < 0x80; }));
 }
 
 TEST_CASE("CleanGameName strips repack/store noise but keeps the title") {

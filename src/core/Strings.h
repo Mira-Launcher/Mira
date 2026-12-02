@@ -34,6 +34,14 @@ bool GlobMatch(std::string_view pattern, std::string_view text);
 // directory names.
 std::string Slugify(std::string_view input);
 
+// A game's id from its name: letters of any script kept and lowercased, accents on Latin letters
+// dropped, anything else a dash ("Ведьмак 3" -> "ведьмак-3", "Pokémon Café" -> "pokemon-cafe").
+std::string IdSlug(std::string_view name);
+
+// `id` as a systemd unit name part, which takes ASCII only: as it is when it's plain, else its
+// ASCII part with a hash of the whole, so two ids never share one.
+std::string UnitSafe(std::string_view id);
+
 // Strips the noise that repacks and stores leave on directory names, e.g.
 // "Celeste-v1.4.0.0-AnkerGames" -> "Celeste".
 std::string CleanGameName(std::string_view directory_name);

@@ -318,13 +318,14 @@ Result<json> RunCloud(const config::Config& config, store::MetadataStore& cache,
   std::vector<std::string> states;
   for (const Look& look : looks) states.push_back(look.state);
   if (action == CloudAction::Sync && std::ranges::contains(states, kConflict))
-    return Err("saves_conflict",
-               std::format("{}'s saves changed both here and in {}'s cloud since they were last "
-                           "in sync.",
-                           game.name, side->Name()),
-               "Choose which to keep. The other is backed up first, so either choice can be "
-               "undone.",
-               Fix::Game(game.id, "saves"));
+    return Err(
+        "saves_conflict",
+        std::format("{}'s saves changed both here and in {}'s cloud since they were last "
+                    "in sync.",
+                    game.name, side->Name()),
+        "Choose which to keep. Using the cloud's backs up this computer's first; keeping this "
+        "computer's replaces the cloud's for good.",
+        Fix::Game(game.id, "saves"));
 
   // Nothing is moved from an empty side: gogdl turns either direction into the other then.
   const auto direction_for = [&](const Look& look) -> std::optional<Direction> {
@@ -351,12 +352,18 @@ Result<json> RunCloud(const config::Config& config, store::MetadataStore& cache,
           !moved)
         return std::unexpected(moved.error());
       auto listing = side->List(config, game, *info, look.location);
-      if (!listing) return std::unexpected(listing.error());
+      // A download leaves the cloud as it was listed, so its state is kept even when asking
+      // again fails; otherwise the next check would read the new files as a conflict.
+      if (!listing && *direction == Direction::Upload) return std::unexpected(listing.error());
+      if (!listing)
+        log::Warn("couldn't list {}'s cloud saves after downloading: {}", game.id,
+                  listing.error().message);
+      const std::int64_t newest = listing ? listing->newest_ns : look.cloud.newest_ns;
       look.files = FilesIn(look.location, look.folder, roots);
       store::CloudSync row{.location = look.location.name,
                            .state = std::string(kSynced),
-                           .synced_at = std::max<std::int64_t>(listing->newest_ns, 1),
-                           .cloud_newest = listing->newest_ns,
+                           .synced_at = std::max<std::int64_t>(newest, 1),
+                           .cloud_newest = newest,
                            .local_marker = LocalMarker(look.folder, look.files),
                            .checked_at = model::NowSeconds()};
       if (auto stored = games.SetCloudSync(game.id, row); !stored)

@@ -16,6 +16,7 @@ LinkDownloads::LinkDownloads(QObject* parent) : QObject(parent) {
       [this](const std::string& type, const std::string& data, bool live) {
         // Replayed history is older than what Load reads.
         if (!live || (type != "download.changed" && type != "download.removed")) return;
+        ++events_;
         const auto payload = nlohmann::json::parse(data, nullptr, false);
         if (!payload.is_object()) return;
         if (type == "download.changed") return Store(api::ParseDownload(payload));
@@ -28,8 +29,11 @@ LinkDownloads::LinkDownloads(QObject* parent) : QObject(parent) {
 }
 
 void LinkDownloads::Load() {
-  api::GetDownloadsAsync(this, [this](DownloadsResult result) {
+  const int seen = events_;
+  api::GetDownloadsAsync(this, [this, seen](DownloadsResult result) {
     if (!result.ok) return Failed("Could not read the downloads", result.error);
+    // A download event came while it was read: this list may undo it.
+    if (seen != events_) return Load();
     std::vector<std::string> gone;
     for (const DownloadInfo& old : downloads_) {
       if (std::ranges::none_of(result.downloads,

@@ -4,10 +4,14 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace mira::store {
 class GameStore;
+}
+namespace mira::config {
+class Resolver;
 }
 
 namespace mira::display {
@@ -34,6 +38,19 @@ std::vector<std::string> ModeChoices(const Output& output);
 // What a game's display settings can do here: nullopt off Plasma on Wayland or without a monitor.
 std::optional<Output> Primary();
 
+// "2560x1440@165.08" or "1920x1080" as width, height and refresh (0 when not given).
+struct Mode {
+  int width = 0;
+  int height = 0;
+  double refresh = 0;
+};
+std::optional<Mode> ParseMode(std::string_view text);
+
+// gamescope and its options up to "--", from the game's gamescope.* settings: full screen at
+// `screen`'s size and refresh when known, since without -r gamescope runs at 60.
+std::vector<std::string> GamescopeArgs(const config::Resolver& resolver,
+                                       const std::optional<Mode>& screen);
+
 // Puts the primary monitor in a game's HDR and resolution while it runs, on Plasma, and back once
 // the last game that asked exits. What to go back to is kept in mira.db, so a crash or a restart
 // of mirad still restores it (RestoreLeftover).
@@ -46,6 +63,9 @@ class Switcher {
   void Stop(const std::string& game_id);
   // At startup: a game's settings left behind by a mirad that didn't get to put them back.
   void RestoreLeftover();
+  // A game still running from before a mirad restart, which changed the monitor then: the
+  // leftover stays until it exits.
+  void Adopt(const std::string& game_id);
 
  private:
   void Restore();

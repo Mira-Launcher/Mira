@@ -36,16 +36,17 @@ Result<std::vector<OwnedGame>> ListOwnedGames(const config::Config& config) {
   if (!result) return std::unexpected(result.error());
 
   const json parsed = json::parse(result->output, nullptr, false);
-  // A bad key/id comes back as an empty {"response":{}} rather than an HTTP
-  // error, so "no games" and "wrong credentials" look alike from here --
-  // reported as the former, since that's also what a legitimately empty
-  // account looks like and there's nothing to distinguish them by.
-  if (parsed.is_discarded() || !parsed.contains("response")) {
+  if (parsed.is_discarded() || !parsed.contains("response") || !parsed["response"].is_object()) {
     return Err("steam_web_api_error", "Steam's Web API didn't return a usable response");
   }
+  // A wrong Steam ID or a profile whose game details are private answers {"response":{}}; an
+  // account with no games still says game_count 0. Read as an empty library, it would drop them.
+  const json& response = parsed["response"];
+  if (!response.contains("game_count"))
+    return Err("steam_owned_hidden", "Steam didn't say which games this account owns",
+               "Check the Steam ID, and that the profile's game details are public.");
 
   std::vector<OwnedGame> owned;
-  const json& response = parsed["response"];
   if (!response.contains("games") || !response["games"].is_array()) return owned;
   for (const json& entry : response["games"]) {
     OwnedGame game;

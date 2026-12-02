@@ -3,6 +3,7 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <format>
 #include <map>
@@ -77,15 +78,30 @@ std::optional<Snapshot> ReadSnapshot(const fs::path& folder) {
   return snapshot;
 }
 
-std::string NewId(const fs::path& dir) {
+// An id is its taking time, with -N for later ones in the same second: in order as (time, N).
+std::pair<std::string, int> IdOrder(const std::string& id) {
+  int n = 1;
+  if (const auto dash = id.rfind('-');
+      dash != std::string::npos &&
+      std::from_chars(id.data() + dash + 1, id.data() + id.size(), n).ec == std::errc())
+    return {id.substr(0, dash), n};
+  return {id, 1};
+}
+
+// After the newest, even when the clock went back since it.
+std::string NewId(const fs::path& dir, const std::vector<Snapshot>& newest_first) {
   const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
-  const std::string base = std::format("{:%Y%m%dT%H%M%SZ}", now);
-  std::string id = base;
+  std::string base = std::format("{:%Y%m%dT%H%M%SZ}", now);
+  int n = 1;
+  if (!newest_first.empty()) {
+    const auto [last, last_n] = IdOrder(newest_first.front().id);
+    if (last >= base) std::tie(base, n) = std::pair{last, last_n + 1};
+  }
+  const auto id = [&] { return n == 1 ? base : std::format("{}-{}", base, n); };
   std::error_code ec;
-  for (int n = 2; fs::exists(dir / id, ec) || fs::exists(dir / (id + std::string(kPartial)), ec);
-       ++n)
-    id = std::format("{}-{}", base, n);
-  return id;
+  while (fs::exists(dir / id(), ec) || fs::exists(dir / (id() + std::string(kPartial)), ec))
+    n = std::max(n, 1) + 1;
+  return id();
 }
 
 // What a partial snapshot left: a backup stopped by a crash or a cancel.
@@ -140,6 +156,64 @@ fs::path GameBackups(const config::Config& config, std::string_view game_id) {
   return BackupRoot(config) / game_id;
 }
 
+std::vector<fs::path> BackupRoots(const config::Config& config) {
+  std::vector<fs::path> roots = {BackupRoot(config)};
+  for (const fs::path& folder : config.GetPathArray("mira_folders")) {
+    if (folder.empty()) continue;
+    if (fs::path root = folder / "saves"; !std::ranges::contains(roots, root))
+      roots.push_back(std::move(root));
+  }
+  return roots;
+}
+
+namespace {
+
+// The game's backup folder in each root that has one; the current one first, even when absent.
+std::vector<fs::path> GameBackupDirs(const config::Config& config, std::string_view game_id) {
+  const fs::path current = GameBackups(config, game_id);
+  if (current.empty()) return {};
+  std::vector<fs::path> dirs = {current};
+  std::error_code ec;
+  for (const fs::path& root : BackupRoots(config)) {
+    if (fs::path dir = root / game_id; dir != current && fs::is_directory(dir, ec))
+      dirs.push_back(std::move(dir));
+  }
+  return dirs;
+}
+
+// The folder holding backup `id` of the game; empty when none does.
+fs::path DirHolding(const config::Config& config, std::string_view game_id, std::string_view id) {
+  for (const fs::path& dir : GameBackupDirs(config, game_id))
+    if (FindSnapshot(dir, id)) return dir;
+  return {};
+}
+
+}  // namespace
+
+std::vector<Snapshot> ListGameSnapshots(const config::Config& config, std::string_view game_id) {
+  std::vector<Snapshot> all;
+  for (const fs::path& dir : GameBackupDirs(config, game_id)) {
+    for (Snapshot& snapshot : ListSnapshots(dir))
+      if (!std::ranges::contains(all, snapshot.id, &Snapshot::id))
+        all.push_back(std::move(snapshot));
+  }
+  std::ranges::sort(
+      all, [](const Snapshot& a, const Snapshot& b) { return IdOrder(a.id) > IdOrder(b.id); });
+  return all;
+}
+
+std::optional<Snapshot> FindGameSnapshot(const config::Config& config, std::string_view game_id,
+                                         std::string_view id) {
+  const fs::path dir = DirHolding(config, game_id, id);
+  return dir.empty() ? std::nullopt : FindSnapshot(dir, id);
+}
+
+std::uintmax_t GameBackupBytes(const config::Config& config, std::string_view game_id) {
+  std::uintmax_t bytes = 0;
+  for (const fs::path& dir : GameBackupDirs(config, game_id)) bytes += BackupBytes(dir);
+  return bytes;
+}
+
 std::vector<Snapshot> ListSnapshots(const fs::path& dir) {
   std::vector<Snapshot> snapshots;
   if (dir.empty()) return snapshots;
@@ -147,8 +221,9 @@ std::vector<Snapshot> ListSnapshots(const fs::path& dir) {
     if (entry.filename().string().ends_with(kPartial)) continue;
     if (auto snapshot = ReadSnapshot(entry)) snapshots.push_back(std::move(*snapshot));
   }
+  // By id, not taken_at: ids keep the order they were taken in across a clock change.
   std::ranges::sort(snapshots, [](const Snapshot& a, const Snapshot& b) {
-    return std::tie(a.taken_at, a.id) > std::tie(b.taken_at, b.id);
+    return IdOrder(a.id) > IdOrder(b.id);
   });
   return snapshots;
 }
@@ -240,7 +315,8 @@ Result<json> TakeSnapshot(const config::Config& config, const model::Game& game,
                "Free some space on that disk, or keep backups on another one.",
                Fix::Setting("saves.backup_root"));
 
-  const std::string id = NewId(dir);
+  // After the newest in any backup folder, so ids stay unique across them.
+  const std::string id = NewId(dir, ListGameSnapshots(config, game.id));
   const fs::path partial = dir / (id + std::string(kPartial));
   const fs::path previous_files =
       snapshots.empty() ? fs::path() : dir / snapshots.front().id / "files";
@@ -325,7 +401,8 @@ std::optional<Snapshot> FindSnapshot(const fs::path& dir, std::string_view id) {
 
 Result<void> RestoreSnapshot(const config::Config& config, const model::Game& game,
                              const Snapshot& snapshot) {
-  const fs::path dir = GameBackups(config, game.id);
+  const fs::path dir = DirHolding(config, game.id, snapshot.id);
+  if (dir.empty()) return Err("snapshot_not_found", "no such backup");
   const fs::path source = dir / snapshot.id / "files";
   const auto lock = LockBackups(dir);
   if (!FindSnapshot(dir, snapshot.id)) return Err("snapshot_not_found", "no such backup");
@@ -402,7 +479,8 @@ Result<void> RestoreSnapshot(const config::Config& config, const model::Game& ga
 
 Result<void> PinSnapshot(const config::Config& config, std::string_view game_id,
                          std::string_view id, bool pinned) {
-  const fs::path dir = GameBackups(config, game_id);
+  const fs::path dir = DirHolding(config, game_id, id);
+  if (dir.empty()) return Err("snapshot_not_found", "no such backup");
   const auto lock = LockBackups(dir);
   if (!FindSnapshot(dir, id)) return Err("snapshot_not_found", "no such backup");
   const fs::path marker = dir / id / kPinnedFile;
@@ -419,7 +497,8 @@ Result<void> PinSnapshot(const config::Config& config, std::string_view game_id,
 
 Result<void> DeleteSnapshot(const config::Config& config, std::string_view game_id,
                             std::string_view id) {
-  const fs::path dir = GameBackups(config, game_id);
+  const fs::path dir = DirHolding(config, game_id, id);
+  if (dir.empty()) return Err("snapshot_not_found", "no such backup");
   const auto lock = LockBackups(dir);
   if (!FindSnapshot(dir, id)) return Err("snapshot_not_found", "no such backup");
   std::error_code ec;
@@ -436,21 +515,32 @@ std::uintmax_t BackupBytes(const fs::path& dir) {
 }
 
 Result<void> DeleteBackups(const config::Config& config, std::string_view game_id) {
-  const fs::path dir = GameBackups(config, game_id);
-  const auto lock = LockBackups(dir);
-  std::error_code ec;
-  if (dir.empty() || !fs::exists(dir, ec)) return {};
-  // Never anything outside the backup folder, however the id or a link points.
-  if (!paths::IsWithin(dir, {BackupRoot(config)}) || fs::is_symlink(dir, ec))
-    return Err(
-        "path_outside_root",
-        std::format("{} isn't inside the backup folder, so it wasn't deleted.", dir.string()));
-  fs::remove_all(dir, ec);
-  if (ec)
-    return Err("saves_failed",
-               std::format("Couldn't delete the backups in {}: {}", dir.string(), ec.message()),
-               kDiskHint);
-  return {};
+  // Every folder is tried; the first failure is the one reported.
+  Result<void> result;
+  for (const fs::path& dir : GameBackupDirs(config, game_id)) {
+    const auto lock = LockBackups(dir);
+    std::error_code ec;
+    if (!fs::exists(dir, ec)) {
+      if (ec && result)
+        result = Err("saves_failed",
+                     std::format("Couldn't check {}: {}", dir.string(), ec.message()), kDiskHint);
+      continue;
+    }
+    // Never anything outside the backup folders, however the id or a link points.
+    if (!paths::IsWithin(dir, BackupRoots(config)) || fs::is_symlink(dir, ec)) {
+      if (result)
+        result = Err(
+            "path_outside_root",
+            std::format("{} isn't inside a backup folder, so it wasn't deleted.", dir.string()));
+      continue;
+    }
+    fs::remove_all(dir, ec);
+    if (ec && result)
+      result = Err("saves_failed",
+                   std::format("Couldn't delete the backups in {}: {}", dir.string(), ec.message()),
+                   kDiskHint);
+  }
+  return result;
 }
 
 void RecordFailure(const fs::path& dir, const std::optional<Error>& error) {

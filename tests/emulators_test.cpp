@@ -7,6 +7,7 @@
 
 #include "core/Strings.h"
 #include "library/Scanner.h"
+#include "library/SourceRemoval.h"
 #include "runner/EmulatorRunner.h"
 #include "support/TestEnv.h"
 
@@ -126,6 +127,14 @@ TEST_CASE("emulators: added files are copied or moved in, run, and move to anoth
   CHECK(fs::exists(downloads / "Dino.bin"));
   CHECK(fs::exists(emulators::RomDir(env.config, duckstation) / "Dino.bin"));
   CHECK_FALSE(fs::exists(downloads / "Dino (USA).cue"));
+  // Deleting it leaves the track another cue beside it still names.
+  const fs::path ps1 = emulators::RomDir(env.config, duckstation);
+  test::Touch(ps1 / "Dino (Europe).cue", "FILE \"Dino.bin\" BINARY\n");
+  const auto dino = env.games.Find("duckstation-dino-usa");
+  REQUIRE(dino);
+  REQUIRE(library::DeleteGameFiles(env.config, *dino, env.games.All()));
+  CHECK_FALSE(fs::exists(ps1 / "Dino (USA).cue"));
+  CHECK(fs::exists(ps1 / "Dino.bin"));
 
   auto game = env.games.Find("snes9x-super-metroid-usa");
   REQUIRE(game);

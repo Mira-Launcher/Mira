@@ -154,6 +154,11 @@ void DownloadList::Rebuild() {
   for (const DownloadTracker::Entry& entry : tracker_->Entries()) {
     if (!filter_ || filter_(entry)) shown.push_back(&entry);
   }
+  // A password typed for a download that's gone goes with it.
+  std::erase_if(typed_, [this](const auto& typed) {
+    return std::ranges::none_of(tracker_->Entries(),
+                                [&](const auto& entry) { return entry.ref == typed.first; });
+  });
   if (rank_)
     std::ranges::stable_sort(shown, {}, [this](const auto* entry) { return rank_(*entry); });
   for (const DownloadTracker::Entry* entry : shown) {

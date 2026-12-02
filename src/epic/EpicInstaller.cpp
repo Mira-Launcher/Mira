@@ -1,5 +1,6 @@
 #include "epic/EpicInstaller.h"
 
+#include "core/Log.h"
 #include "epic/EpicImporter.h"
 #include "epic/Legendary.h"
 #include "library/StoreProgress.h"
@@ -30,7 +31,9 @@ Result<void> InstallTitle(config::Config& config, store::GameStore& games, api::
   // not worth a narrower "import just this one title" path for what's
   // already a slow, human-triggered operation.
   EpicImporter importer(config, games, events);
-  if (auto imported = importer.Import(); !imported) return std::unexpected(imported.error());
+  // Installed either way: the next import adds its row.
+  if (auto imported = importer.Import(); !imported)
+    log::Warn("installed, but the Epic import after it failed: {}", imported.error().message);
   return {};
 }
 

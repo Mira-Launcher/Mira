@@ -1,6 +1,7 @@
 #include "display/Display.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <json.hpp>
@@ -8,8 +9,10 @@
 #include <sstream>
 #include <tuple>
 
+#include "config/Resolver.h"
 #include "core/Command.h"
 #include "core/Log.h"
+#include "core/Strings.h"
 #include "runner/Exec.h"
 #include "store/GameStore.h"
 
@@ -213,7 +216,14 @@ void Switcher::Stop(const std::string& game_id) {
 
 void Switcher::RestoreLeftover() {
   const std::lock_guard lock(mutex_);
+  if (!active_.empty()) return;  // a game still running with it
   Restore();
+}
+
+void Switcher::Adopt(const std::string& game_id) {
+  const std::lock_guard lock(mutex_);
+  if (!games_.Secret(kRestoreKey).empty() && !std::ranges::contains(active_, game_id))
+    active_.push_back(game_id);
 }
 
 void Switcher::Restore() {
@@ -235,6 +245,46 @@ void Switcher::Restore() {
     log::Info("put {} back after the game", saved.value("output", std::string()));
   }
   [[maybe_unused]] auto cleared = games_.SetSecret(kRestoreKey, "");
+}
+
+std::optional<Mode> ParseMode(std::string_view text) {
+  Mode mode;
+  const std::size_t x = text.find('x');
+  if (x == std::string_view::npos) return std::nullopt;
+  const std::size_t at = text.find('@', x);
+  const std::string_view height =
+      text.substr(x + 1, at == std::string_view::npos ? at : at - x - 1);
+  const auto number = [](std::string_view part, auto& out) {
+    const auto [end, ec] = std::from_chars(part.data(), part.data() + part.size(), out);
+    return ec == std::errc() && end == part.data() + part.size();
+  };
+  if (!number(text.substr(0, x), mode.width) || !number(height, mode.height) || mode.width <= 0 ||
+      mode.height <= 0)
+    return std::nullopt;
+  if (at != std::string_view::npos && !number(text.substr(at + 1), mode.refresh))
+    return std::nullopt;
+  return mode;
+}
+
+std::vector<std::string> GamescopeArgs(const config::Resolver& resolver,
+                                       const std::optional<Mode>& screen) {
+  std::vector<std::string> args = {"gamescope", "-f"};
+  if (screen) {
+    args.insert(args.end(),
+                {"-W", std::to_string(screen->width), "-H", std::to_string(screen->height)});
+  }
+  const std::int64_t fps = resolver.GetInt("gamescope.fps_limit");
+  if (fps > 0 || (screen && screen->refresh > 0))
+    args.insert(args.end(), {"-r", std::to_string(fps > 0 ? fps : std::lround(screen->refresh))});
+  if (const auto game = ParseMode(resolver.GetString("gamescope.game_size"))) {
+    args.insert(args.end(),
+                {"-w", std::to_string(game->width), "-h", std::to_string(game->height)});
+  }
+  args.insert(args.end(), {"-F", resolver.GetString("gamescope.upscaler")});
+  for (std::string& arg : strings::SplitArgs(resolver.GetString("gamescope.args")))
+    args.push_back(std::move(arg));
+  args.push_back("--");
+  return args;
 }
 
 }  // namespace mira::display

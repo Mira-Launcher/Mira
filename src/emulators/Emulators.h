@@ -5,6 +5,8 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -152,6 +154,8 @@ std::string CleanName(std::string_view file_name);
 std::vector<std::string> StartChoices(const config::Config& config, const model::Game& game);
 // The game's files: its ROM and those a .cue, .gdi or .m3u names, or its folder.
 std::vector<std::filesystem::path> GameFiles(const config::Config& config, const model::Game& game);
+// Files beside `files` that another file there (a .cue or .m3u not in `files`) also names.
+std::set<std::filesystem::path> NamedByOthers(std::span<const std::filesystem::path> files);
 
 // Whether games added to it are moved rather than copied: emulators.<id>.add_mode, else
 // emulators.move_added.

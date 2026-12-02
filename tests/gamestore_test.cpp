@@ -132,6 +132,14 @@ TEST_CASE("hidden store titles survive a reload, and only store games leave one 
   store::GameStore reloaded(file);
   reloaded.Load();
   CHECK(reloaded.HiddenTitles() == std::set<std::string>{"epic-abc", "gog-12"});
+  // A removed local game stays hidden by its id, which a re-download still names.
+  CHECK(reloaded.IsHiddenKey("celeste"));
+  // A program named in Latin-1, as some old zips extract, saves and can be removed.
+  model::Game latin = MakeGame("pokemon", "Pokemon");
+  latin.candidates.push_back({"Pok\xE9mon.exe", model::Platform::Windows, 1.0, true});
+  CHECK(reloaded.Upsert(latin).has_value());
+  CHECK(reloaded.RemoveMany({"pokemon"}).has_value());
+  CHECK(reloaded.HiddenKeys().contains("celeste"));
 }
 
 TEST_CASE("a finished session is counted once and outlives its game") {
@@ -175,6 +183,14 @@ TEST_CASE("a removed game takes back what the user set on it when it's added aga
   game.tags = {"favorite", "Rpg", "hidden"};
   REQUIRE(store.Upsert(game).has_value());
   REQUIRE(store.Remove("epic-abc").has_value());
+  CHECK(store.KeptDataDir("epic-abc") == prefix.string());
+  // A prefix another removed game kept too isn't this one's to delete.
+  model::Game sibling = MakeGame("epic-def", "Sibling");
+  sibling.data_dir = prefix.string();
+  REQUIRE(store.Upsert(sibling).has_value());
+  REQUIRE(store.Remove("epic-def").has_value());
+  CHECK(store.KeptDataDir("epic-abc").empty());
+  REQUIRE(store.ForgetRemoved("epic-def", false).has_value());
   CHECK(store.KeptDataDir("epic-abc") == prefix.string());
 
   // As a store import adds it back: its own name, exe and a new prefix path.
@@ -387,6 +403,17 @@ TEST_CASE("a damaged database is set aside and the library comes back from its b
   CHECK(fs::exists(file.string() + ".bad"));
   CHECK(store.Upsert(MakeGame("hades", "Hades")).has_value());
   fs::remove(file.string() + ".bad");
+
+  // A backup that can't be restored either is set aside, not backed up over with an empty library.
+  for (const std::string& damaged : {file.string(), file.string() + ".bak"}) {
+    std::ofstream out(damaged, std::ios::binary | std::ios::trunc);
+    out << "not a database";
+  }
+  store::GameStore empty(file);
+  empty.Load();
+  CHECK_FALSE(empty.Find("celeste").has_value());
+  CHECK(fs::exists(file.string() + ".bak.bad"));
+  for (const char* suffix : {".bad", ".bad.2", ".bak.bad"}) fs::remove(file.string() + suffix);
 }
 
 TEST_CASE("concurrent updates all save, and the file ends with every change") {

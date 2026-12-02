@@ -425,6 +425,53 @@ Schema::Schema() {
                 "monitor, and the game's own HDR option turned on.",
          .keywords = "high dynamic range display monitor"});
 
+  s.Add({.key = "gamescope.enabled",
+         .label = "Run in gamescope",
+         .type = Type::Bool,
+         .default_value = false,
+         .scope = Scope::PerGame,
+         .doc = "Runs the game inside gamescope, full screen at the screen's resolution, so it can "
+                "render smaller and be upscaled. For games Mira starts itself, not through Steam. "
+                "Needs gamescope installed."});
+
+  s.Add({.key = "gamescope.game_size",
+         .label = "Game resolution",
+         .type = Type::String,
+         .default_value = "",
+         .scope = Scope::PerGame,
+         .doc = "The resolution the game renders at inside gamescope, for example \"1920x1080\". "
+                "Empty renders at the screen's.",
+         .depends_on = {.key = "gamescope.enabled"}});
+
+  s.Add({.key = "gamescope.upscaler",
+         .label = "Upscaling",
+         .type = Type::String,
+         .default_value = "linear",
+         .scope = Scope::PerGame,
+         .doc = "How gamescope enlarges a smaller game resolution: \"linear\" smooth, \"fsr\" "
+                "AMD FidelityFX sharpening, \"nis\" NVIDIA Image Scaling, \"nearest\" or "
+                "\"pixel\" sharp pixels for pixel art.",
+         .constraint = OneOf({"linear", "fsr", "nis", "nearest", "pixel"}),
+         .depends_on = {.key = "gamescope.enabled"}});
+
+  s.Add({.key = "gamescope.fps_limit",
+         .label = "Frame rate limit",
+         .type = Type::Int,
+         .default_value = 0,
+         .scope = Scope::PerGame,
+         .doc = "Caps the game at this many frames a second. 0 uses the screen's refresh rate.",
+         .constraint = Range(0, 1000),
+         .depends_on = {.key = "gamescope.enabled"}});
+
+  s.Add({.key = "gamescope.args",
+         .label = "More gamescope options",
+         .type = Type::String,
+         .default_value = "",
+         .scope = Scope::PerGame,
+         .doc = "Other gamescope options, for example \"--hdr-enabled\" or "
+                "\"--adaptive-sync\". Split like a command line.",
+         .depends_on = {.key = "gamescope.enabled"}});
+
   s.Group("Proton");
   s.ResetTogether();
 

@@ -1,5 +1,6 @@
 #include "LibrarySort.h"
 
+#include <QCollator>
 #include <algorithm>
 #include <cctype>
 #include <limits>
@@ -7,18 +8,26 @@
 namespace mira_gui {
 namespace {
 
-// Case-insensitive, so "blue prince" sorts next to "Blue Prince" rather
-// than after every capitalised title: game names come from folder names
-// and their capitalisation is not meaningful.
+// `text` without accents and case, so "Éclair" sorts by E under any locale, the C one included.
+QString SortKey(const QString& text) {
+  QString key;
+  for (const QChar c : text.normalized(QString::NormalizationForm_KD))
+    if (c.category() != QChar::Mark_NonSpacing) key += c;
+  return key.toCaseFolded();
+}
+
+// By letters first, then in the user's language's order, ignoring case: "blue prince" sorts next
+// to "Blue Prince", since names come from folder names, whose capitalisation means nothing.
 int CompareNames(const std::string& left, const std::string& right) {
-  const size_t shared = std::min(left.size(), right.size());
-  for (size_t i = 0; i < shared; ++i) {
-    const unsigned char l = static_cast<unsigned char>(std::tolower(left[i]));
-    const unsigned char r = static_cast<unsigned char>(std::tolower(right[i]));
-    if (l != r) return l < r ? -1 : 1;
-  }
-  if (left.size() == right.size()) return 0;
-  return left.size() < right.size() ? -1 : 1;
+  thread_local const QCollator collator = [] {
+    QCollator made;
+    made.setCaseSensitivity(Qt::CaseInsensitive);
+    return made;
+  }();
+  const QString a = QString::fromStdString(left);
+  const QString b = QString::fromStdString(right);
+  if (const int by_letters = collator.compare(SortKey(a), SortKey(b))) return by_letters;
+  return collator.compare(a, b);
 }
 
 // A game that has never been played sorts as older than any that has, in

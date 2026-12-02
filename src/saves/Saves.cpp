@@ -115,7 +115,7 @@ json Overview(const config::Config& config, const store::MetadataStore& cache,
     found = found || !location.files.empty();
   }
   const std::filesystem::path dir = GameBackups(config, game.id);
-  const std::vector<Snapshot> snapshots = ListSnapshots(dir);
+  const std::vector<Snapshot> snapshots = ListGameSnapshots(config, game.id);
   for (const Snapshot& snapshot : snapshots) answer["snapshots"].push_back(SnapshotJson(snapshot));
   if (json failure = LastFailure(dir); !failure.is_null())
     answer["last_error"] = std::move(failure);

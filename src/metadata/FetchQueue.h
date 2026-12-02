@@ -41,6 +41,8 @@ class FetchQueue {
   // Enqueue for a game just added to the library: once its fetch works, the hook set with
   // OnNewGameFetched runs with its id (on a worker).
   void EnqueueNew(const config::Config& config, api::EventBus& events, model::Game game);
+  // A game's fetch that ends after it was removed and forgotten leaves nothing behind.
+  void KeepFor(std::function<bool(const std::string& id)> wanted) { wanted_ = std::move(wanted); }
   void OnNewGameFetched(std::function<void(const std::string& id)> hook) {
     new_game_hook_ = std::move(hook);
   }
@@ -87,6 +89,7 @@ class FetchQueue {
   bool Run(const config::Config& config, api::EventBus& events, const Job& job);
 
   store::MetadataStore& cache_;
+  std::function<bool(const std::string& id)> wanted_;
   std::function<void(const std::string& id)> new_game_hook_;  // set before any fetch
   std::mutex mutex_;
   std::condition_variable idle_;

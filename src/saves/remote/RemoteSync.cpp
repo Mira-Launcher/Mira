@@ -314,8 +314,11 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
                       .files = *staged};
     for (const Revision& leaf : leaves) revision.parents.push_back(leaf.id);
     if (uploading) uploading();
-    if (auto sent = UploadRevision(config, remote, row.key, revision, upload); !sent)
+    if (auto sent = UploadRevision(config, remote, row.key, revision, upload); !sent) {
+      // Half sent: a folder with no manifest is never listed, so nothing else would remove it.
+      [[maybe_unused]] auto gone = DeleteRevision(config, remote, row.key, revision.id);
       return failed(sent.error());
+    }
     in_sync(revision, now);
     if (!download) answer["moved"] = "upload";
     std::vector<Revision> all = *listed;
@@ -393,8 +396,11 @@ Result<void> RunMirror(const config::Config& config, const store::MetadataStore&
                       .taken_at = model::NowSeconds(),
                       .files = *staged};
     for (const Revision& leaf : Leaves(all)) revision.parents.push_back(leaf.id);
-    if (auto sent = UploadRevision(config, remote, row.key, revision, staging); !sent)
+    if (auto sent = UploadRevision(config, remote, row.key, revision, staging); !sent) {
+      // Half sent: a folder with no manifest is never listed, so nothing else would remove it.
+      [[maybe_unused]] auto gone = DeleteRevision(config, remote, row.key, revision.id);
       return failed(sent.error());
+    }
     all.push_back(revision);
     for (const std::string& id :
          Prunable(all, static_cast<std::size_t>(config.GetInt("saves.remote_keep"))))

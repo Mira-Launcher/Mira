@@ -349,11 +349,12 @@ Result<void> Purge(const PurgePlan& plan) {
     if (fs::exists(original, ec)) continue;
     if (fs::rename(backup, original, ec); ec) return failed("put back", original);
   }
-  for (const fs::path& file : plan.manifests) {
-    if (fs::remove(file, ec); ec) return failed("delete", file);
-  }
   for (const fs::path& path : plan.deleted) {
     if (fs::remove_all(path, ec); ec) return failed("delete", path);
+  }
+  // After: a retry of a delete that failed still finds the ids in them.
+  for (const fs::path& file : plan.manifests) {
+    if (fs::remove(file, ec); ec) return failed("delete", file);
   }
   for (const fs::path& dir : plan.emptied) {
     const std::vector<fs::path> left = paths::ListDir(dir);

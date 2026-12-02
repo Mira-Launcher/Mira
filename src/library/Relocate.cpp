@@ -289,6 +289,8 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
 
   if (game.data_dir.empty()) {
     plan.prefix = Part("none", {});
+  } else if (plan.prefix_in_install && plan.single_file) {
+    plan.prefix = Part("stay", game.data_dir, "In the folder the AppImage leaves, so it stays");
   } else if (plan.prefix_in_install) {
     plan.prefix = Part("follow", game.data_dir, "Inside the game's folder, so it moves with it");
   } else if (steam_prefix) {
@@ -301,11 +303,15 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
   } else if (!move_prefix) {
     plan.prefix = Part("in_place", game.data_dir);
   } else {
+    // Not a name another game's prefix has, though that one isn't made yet.
+    std::set<fs::path> taken;
+    for (const model::Game& other : library)
+      if (other.id != game.id && !other.data_dir.empty()) taken.insert(other.data_dir);
     const fs::path target =
         request.data_dir
             ? *request.data_dir
             : PrefixInGameFolder(config, game)
-                  .value_or(NamedDir(config, game, PrefixRoot(config, game), game.data_dir));
+                  .value_or(NamedDir(config, game, PrefixRoot(config, game), game.data_dir, taken));
     if (fs::path(game.data_dir) == target) {
       plan.prefix = Part("in_place", game.data_dir, "Already in Mira's folders");
     } else {

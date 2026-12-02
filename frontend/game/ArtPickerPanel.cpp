@@ -442,7 +442,15 @@ ArtPickerPanel::ArtPickerPanel(std::string game_id, QWidget* parent, bool title)
           });
   // A page's ready event may have been missed while disconnected: ask for it again.
   connect(EventHub::Instance(), &EventHub::ConnectionChanged, this, [this](bool connected) {
-    if (!connected || !page_loading_) return;
+    if (!connected) return;
+    // An apply's answer may have been missed too: no longer waited on, and what queued behind it
+    // goes now.
+    applying_.clear();
+    if (!retry_.empty()) {
+      retry_.clear();
+      Apply();
+    }
+    if (!page_loading_) return;
     page_loading_ = false;
     RequestPage();
   });
@@ -1063,9 +1071,11 @@ void ArtPickerPanel::Apply() {
 void ArtPickerPanel::ApplySlot(const std::string& slot, std::int64_t candidate_id,
                                std::string upload, const QPixmap& image) {
   applying_[slot] = candidate_id;
-  auto done = [this, slot](ArtworkSelectResult result) {
+  auto done = [this, slot, candidate_id](ArtworkSelectResult result) {
     if (result.ok) return;  // game.artwork_selected follows
-    applying_.erase(slot);
+    // Only its own: a newer apply of the slot, sent after a reconnect, stays.
+    if (auto it = applying_.find(slot); it != applying_.end() && it->second == candidate_id)
+      applying_.erase(it);
     emit ApplyFailed(QString::fromStdString(slot), error_help::Describe(result.error));
   };
   if (candidate_id == kUploadId && upload.empty()) {

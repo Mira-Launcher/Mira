@@ -34,7 +34,7 @@ void JobRegistry::Progress::Report(int done, int total, const std::string& messa
 
 std::string JobRegistry::Start(const std::string& kind, const std::string& target,
                                const std::string& label, Work work, const std::string& requested,
-                               Lane* lane) {
+                               Lane* lane, std::function<void()> cancelled) {
   std::string id;
   {
     std::lock_guard lock(mutex_);
@@ -63,48 +63,54 @@ std::string JobRegistry::Start(const std::string& kind, const std::string& targe
   started["label"] = label;
   events_.Publish("job.started", started);
 
-  (lane != nullptr ? *lane : queue_).Post([this, id, identity, work = std::move(work)] {
-    Progress progress(*this, id);
-    std::stop_source cancel;
-    {
-      std::lock_guard lock(mutex_);
-      cancel = cancels_[id];
-    }
-    Result<json> result;
-    // Caught here so the job still ends: the queue would only log it.
-    RunCancellable(cancel.get_token(), [&] {
-      try {
-        result = work(progress);
-      } catch (const std::exception& e) {
-        result = std::unexpected(Error{"internal_error", e.what(), "", {}});
-      }
-    });
-    {
-      std::lock_guard lock(mutex_);
-      cancels_.erase(id);
-    }
-    // However the work reported it, a cancelled job ends as one.
-    if (cancel.stop_requested() && !result)
-      result = std::unexpected(Error{"cancelled", "Cancelled", "", {}});
-    json event = identity;
-    if (result) {
-      event["result"] = *result;
-      Update(id, [&](json& job) {
-        job["state"] = "finished";
-        job["result"] = *result;
+  (lane != nullptr ? *lane : queue_)
+      .Post([this, id, identity, work = std::move(work), cancelled = std::move(cancelled)] {
+        Progress progress(*this, id);
+        std::stop_source cancel;
+        {
+          std::lock_guard lock(mutex_);
+          cancel = cancels_[id];
+        }
+        Result<json> result;
+        // Caught here so the job still ends: the queue would only log it.
+        RunCancellable(cancel.get_token(), [&] {
+          try {
+            if (cancel.stop_requested()) {  // cancelled while it waited its turn
+              if (cancelled) cancelled();
+              result = std::unexpected(Error{"cancelled", "Cancelled", "", {}});
+              return;
+            }
+            result = work(progress);
+          } catch (const std::exception& e) {
+            result = std::unexpected(Error{"internal_error", e.what(), "", {}});
+          }
+        });
+        {
+          std::lock_guard lock(mutex_);
+          cancels_.erase(id);
+        }
+        // However the work reported it, a cancelled job ends as one.
+        if (cancel.stop_requested() && !result)
+          result = std::unexpected(Error{"cancelled", "Cancelled", "", {}});
+        json event = identity;
+        if (result) {
+          event["result"] = *result;
+          Update(id, [&](json& job) {
+            job["state"] = "finished";
+            job["result"] = *result;
+          });
+          events_.Publish("job.finished", std::move(event));
+        } else {
+          log::Warn("{} {} failed: {}", identity.value("kind", ""), identity.value("target", ""),
+                    result.error().message);
+          event["error"] = ErrorJson(result.error());
+          Update(id, [&](json& job) {
+            job["state"] = "failed";
+            job["error"] = ErrorJson(result.error());
+          });
+          events_.Publish("job.failed", std::move(event));
+        }
       });
-      events_.Publish("job.finished", std::move(event));
-    } else {
-      log::Warn("{} {} failed: {}", identity.value("kind", ""), identity.value("target", ""),
-                result.error().message);
-      event["error"] = ErrorJson(result.error());
-      Update(id, [&](json& job) {
-        job["state"] = "failed";
-        job["error"] = ErrorJson(result.error());
-      });
-      events_.Publish("job.failed", std::move(event));
-    }
-  });
   return id;
 }
 
@@ -118,6 +124,12 @@ Result<void> JobRegistry::Cancel(const std::string& id) {
       std::ranges::any_of(jobs_, [&](const json& job) { return job.value("id", "") == id; });
   return known ? Err("not_running", "the job has already ended")
                : Err("job_not_found", "no such job");
+}
+
+int JobRegistry::RunningCount() const {
+  std::lock_guard lock(mutex_);
+  return static_cast<int>(std::ranges::count_if(
+      jobs_, [](const json& job) { return job.value("state", "") == "running"; }));
 }
 
 std::optional<std::string> JobRegistry::RunningFor(const std::string& target) const {

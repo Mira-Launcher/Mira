@@ -9,11 +9,15 @@
 #include <QVariantAnimation>
 #include <QWidget>
 #include <functional>
+#include <map>
+#include <optional>
+#include <utility>
 
 #include "../activity/DownloadTracker.h"
 #include "../system/Distro.h"
 #include "../window/LibraryWindow.h"
 #include "Paint.h"
+#include "QuickSettings.h"
 
 class QProcess;
 class QStackedWidget;
@@ -151,6 +155,14 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
   void Navigate(Nav nav);
   void SelectTab(int index);
   void ShowPage(Page* page);
+  // `then`, run only while the user is still where they asked: a reply that lands after they
+  // went to another page or back to the game is dropped.
+  template <typename F>
+  auto WhileHere(F then) {
+    return [this, at = moves_, then = std::move(then)](auto&&... args) {
+      if (at == moves_) then(std::forward<decltype(args)>(args)...);
+    };
+  }
   void RefreshPages();
   void Back();
   void RaiseFromGame();
@@ -163,6 +175,7 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
   void TogglePerformanceOverlay(const std::string& id);
   // The Guide menu's per-game settings: frame limit, overlay, GameMode.
   void OpenQuickSettings(const std::string& id, const QString& name);
+  void SaveQuick(const std::string& id, const QuickSettings& settings);
   void ShowQuickSettings(const std::string& id, const QString& name, const QuickSettings& settings);
   // An app rather than a game is in front (launched from here), so the controller drives it with
   // keys.
@@ -204,6 +217,9 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
   QStringList tab_names_;
   GamePage* game_page_ = nullptr;
   int tab_ = 0;
+  int moves_ = 0;  // page changes and returns to the game, for WhileHere
+  bool quick_saving_ = false;
+  std::map<std::string, QuickSettings> quick_next_;  // by game: the newest pick waiting to save
   std::optional<Dialog> dialog_;
   std::optional<Menu> menu_;
   bool keys_ = false;             // the keyboard was used last

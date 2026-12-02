@@ -54,3 +54,16 @@ TEST_CASE(
   CHECK(saw_stop);
   CHECK(ran_after == 0);
 }
+
+TEST_CASE("a cancel outlives a nested cancellable step") {
+  std::stop_source outer;
+  outer.request_stop();
+  bool inside = false;
+  bool after = false;
+  RunCancellable(outer.get_token(), [&] {
+    RunCancellable(std::stop_token(), [&] { inside = ThisTaskCancelled(); });
+    after = ThisTaskCancelled();
+  });
+  CHECK(inside);  // the job's cancel is seen inside the step too
+  CHECK(after);
+}

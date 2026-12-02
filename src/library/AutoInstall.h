@@ -97,6 +97,8 @@ enum class InstallMode {
 
 // Queues `id` for an install; false if one is already queued or running.
 bool BeginInstall(const std::string& id);
+// Ends a queued install that was cancelled before it ran.
+void CancelInstall(const std::string& id);
 
 // Runs the installer of a game that isn't set up in its prefix, one at a time, writing its
 // output to the game's log. A quiet install targets C:\Games\<name> in the prefix. Then finds the

@@ -183,6 +183,8 @@ void RegisterStoreRoutes(Router& http, Services& s) {
     s.games.Metadata().DropCatalog(store->id);
     s.games.MarkSourceAdded(store->id, false);
     s.events.Publish("sources.changed", json::object());
+    // Not only at start: games that sign in through it need it now.
+    if (std::string_view(store->id) == "epic") s.operations.Post([&s] { s.EnsureEosOverlay(); });
     SendJson(res, StatusJson(*store, store->status(s.config), s.config));
   });
 

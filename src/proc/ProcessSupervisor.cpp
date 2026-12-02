@@ -405,7 +405,7 @@ namespace {
 
 // `tag` is the launch's start, so a relaunch's scopes never match the old launch's pattern.
 std::string CompanionPrefix(const std::string& game_id, std::int64_t tag) {
-  return std::format("mira-with-{}.{}-", strings::Slugify(game_id), tag);
+  return std::format("mira-with-{}.{}-", strings::UnitSafe(game_id), tag);
 }
 
 void StopUnits(const std::string& pattern) {
@@ -435,7 +435,7 @@ Result<void> ProcessSupervisor::StartTool(const std::string& game_id, Tool tool,
                                           int output_fd, ToolExit exited) {
   const auto now = std::chrono::system_clock::now().time_since_epoch();
   const std::string unit =
-      std::format("mira-tool-{}.{}-{}.scope", strings::Slugify(game_id), strings::Slugify(tool.id),
+      std::format("mira-tool-{}.{}-{}.scope", strings::UnitSafe(game_id), strings::Slugify(tool.id),
                   std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
   command.argv.insert(command.argv.begin(),
                       {"systemd-run", "--user", "--scope", "--quiet", "--collect", "--unit", unit,
@@ -538,7 +538,7 @@ std::vector<ProcessSupervisor::Tool> ProcessSupervisor::Tools(const std::string&
 
 bool ProcessSupervisor::StopTools(const std::string& game_id) {
   if (Tools(game_id).empty()) return false;
-  StopUnits("mira-tool-" + strings::Slugify(game_id) + ".*");
+  StopUnits("mira-tool-" + strings::UnitSafe(game_id) + ".*");
   return true;
 }
 
@@ -639,6 +639,7 @@ void ProcessSupervisor::WatchWrapped(std::string game_id, pid_t wrapper_pid,
     // so a reader never sees a partial file.
     log::Warn("mira-run for {} exited with no session record ({})", game_id,
               record.error().message);
+    EndUnrecorded(game_id, "The game ended before Mira could record it.");
     return;
   }
   CloseOutUnfinished(*record);
@@ -732,6 +733,7 @@ void ProcessSupervisor::WatchReconciledLive(std::string game_id, pid_t wrapper_p
   if (!record) {
     log::Warn("re-adopted mira-run for {} exited with no readable session record ({})", game_id,
               record.error().message);
+    EndUnrecorded(game_id, "The game ended before Mira could record it.");
     return;
   }
   CloseOutUnfinished(*record);
@@ -839,6 +841,8 @@ void ProcessSupervisor::WatchExternal(std::string game_id, ExternalMatch match,
       log::Warn("never detected a process for {} after {}s -- giving up", game_id,
                 match.detect_timeout_s);
       Forget(game_id);
+      EndUnrecorded(game_id, "Mira never saw the game start, so its play time isn't counted.");
+      RunScript(post_script, game_id, match.post_timeout_s);
       return;
     }
     if (PollWaitStopping()) break;
@@ -921,6 +925,17 @@ void ProcessSupervisor::WatchExternal(std::string game_id, ExternalMatch match,
   events_.Publish("game.state", std::move(event));
 
   RunScript(post_script, game_id, match.post_timeout_s);
+  if (exit_hook_) exit_hook_(game_id);
+}
+
+// Clients still show it running until told it ended.
+void ProcessSupervisor::EndUnrecorded(const std::string& game_id, const std::string& error) {
+  json event = {{"id", game_id}};
+  if (const auto game = games_.Find(game_id)) event = model::ToJson(*game);
+  event["state"] = "exited";
+  event["error"] = error;
+  events_.Publish("game.state", std::move(event));
+  if (exit_hook_) exit_hook_(game_id);
 }
 
 }  // namespace mira::proc

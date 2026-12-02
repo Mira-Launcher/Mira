@@ -122,6 +122,10 @@ Services::Services(config::Config& config_in, store::GameStore& games_in, EventB
     SavesAfterPlay(id, [this, id] { SortByTags({id}); });
   });
   fetches.OnNewGameFetched([this](const std::string& id) { TagFromSteam(id); });
+  fetches.KeepFor([this](const std::string& id) {
+    return games.Find(id).has_value() ||
+           std::ranges::any_of(games.Removed(), [&](const auto& gone) { return gone.id == id; });
+  });
   library_roots_ = config::LibraryRoots(config);
 }
 
@@ -224,15 +228,19 @@ bool Services::FilterEvent(std::string& type, json& payload, bool live) {
 
   // A job's events after job.started carry only its id.
   if (type.starts_with("job.")) {
-    std::string target;
+    // Its own target first: a replay after a lock comes when the live map has dropped it.
+    std::string target = text("target");
+    const std::string id = text("id");
     {
       std::lock_guard lock(job_targets_mutex_);
-      const std::string id = text("id");
-      if (type == "job.started" && live) job_targets_[id] = text("target");
-      if (const auto found = job_targets_.find(id); found != job_targets_.end())
+      if (type == "job.started" && live) job_targets_[id] = target;
+      if (const auto found = job_targets_.find(id); target.empty() && found != job_targets_.end())
         target = found->second;
       if ((type == "job.finished" || type == "job.failed") && live) job_targets_.erase(id);
     }
+    // A progress replay of an ended job: the registry keeps it a while.
+    if (target.empty())
+      if (const auto job = jobs.Find(id)) target = job->value("target", std::string());
     return !Conceals(target);
   }
   if (!hidden.Locked()) return true;
@@ -318,6 +326,8 @@ void Services::SettingsChanged(const std::vector<std::string>& keys) {
     log::SetLevel(config.GetString("log.level"));
   if (std::ranges::contains(keys, std::string("launch.stop_timeout_s")))
     supervisor.SetStopTimeout(config.GetInt("launch.stop_timeout_s"));
+  if (std::ranges::contains(keys, std::string("epic.eos_overlay")))
+    operations.Post([this] { EnsureEosOverlay(); });
   SyncDesktopEntries();
   // Sorting folders are watched like the roots, and games move to match the new folders.
   if (std::ranges::any_of(keys, [](const std::string& key) {
@@ -633,6 +643,14 @@ library::ScanSummary Services::Scan() {
 
 void Services::ReconcileSessions() {
   supervisor.Reconcile();
+  // A game still running that changed the monitor keeps it changed until it exits.
+  for (const std::string& id : supervisor.RunningIds()) {
+    const auto game = games.Find(id);
+    if (!game) continue;
+    const config::Resolver resolver(config, game->overrides);
+    if (resolver.GetBool("display.hdr") || !resolver.GetString("display.resolution").empty())
+      display.Adopt(id);
+  }
   // A client that stayed open across a restart may still show games from the old daemon as
   // running. One event, not one per game, so a large library doesn't push the whole buffer out.
   json idle = json::array();
@@ -645,9 +663,10 @@ void Services::ReconcileSessions() {
 
 void Services::StartJob(const httplib::Request& req, httplib::Response& res,
                         const std::string& kind, const std::string& target,
-                        const std::string& label, JobRegistry::Work work, Lane* lane) {
-  const std::string id =
-      jobs.Start(kind, target, label, std::move(work), req.get_param_value("job"), lane);
+                        const std::string& label, JobRegistry::Work work, Lane* lane,
+                        std::function<void()> cancelled) {
+  const std::string id = jobs.Start(kind, target, label, std::move(work),
+                                    req.get_param_value("job"), lane, std::move(cancelled));
   SendJson(res, {{"status", "running"}, {"job", id}}, 202);
 }
 
@@ -707,6 +726,12 @@ void Services::ProvisionLater(const model::Game& game) {
       [this, id = game.id](JobRegistry::Progress&) -> Result<json> {
         const auto current = games.Find(id);
         if (!current) return Err("game_not_found", "the game was removed");
+        // Stopped by mirad stopping: still Setting up, so the next start sets it up.
+        if (ThisTaskStop().stop_requested()) return Err("cancelled", "Cancelled");
+        // A scan is setting it up already.
+        if (!library::StartProvisioning(id)) return Record(*current);
+        const std::unique_ptr<const std::string, void (*)(const std::string*)> provisioning(
+            &id, [](const std::string* done) { library::EndProvisioning(*done); });
         const model::Game provisioned = runner::RunnerRegistry(config).ProvisionGame(*current);
         auto saved = games.Update(id, [&](model::Game& g) {
           runner::TakeRunner(g, provisioned);
@@ -721,7 +746,13 @@ void Services::ProvisionLater(const model::Game& game) {
           return Err("provision_failed", saved->last_error);
         return record;
       },
-      std::string(), &operations);
+      std::string(), &operations,
+      // Cancelled by the user: not left showing "Setting up".
+      [this, id = game.id] {
+        if (auto saved =
+                games.Update(id, [](model::Game& g) { g.status = model::GameStatus::NotSetUp; }))
+          events.Publish("game.updated", Record(*saved));
+      });
 }
 
 void Services::DropPrefixLater(const model::Game& windows) {
@@ -771,6 +802,8 @@ void Services::DropPrefixLater(const model::Game& windows) {
 
 Result<proc::ProcessSupervisor::Reservation> Services::Claim(const std::string& game_id,
                                                              const std::string& purpose) {
+  // Its installer may be writing in its folder and prefix.
+  if (library::Installing(game_id)) return std::unexpected(GameBusyError(game_id, "installed"));
   if (auto claim = supervisor.Reserve(game_id, purpose)) return std::move(*claim);
   if (supervisor.IsRunning(game_id)) return std::unexpected(GameRunningError(game_id));
   return std::unexpected(GameBusyError(game_id, supervisor.ReservedFor(game_id)));
@@ -1185,6 +1218,16 @@ Result<json> Services::RefreshAchievements(const std::string& id) {
   if (!fetched) return std::unexpected(fetched.error());
   store::MetadataStore& cache = games.Metadata();
   const json before = cache.ReadAchievements(id);
+  // A percentages call that failed keeps the rarity known before.
+  if (!before.is_null()) {
+    const auto known = achievements::FromJson(before);
+    for (auto& item : fetched->items) {
+      if (item.rarity >= 0) continue;
+      const auto old =
+          std::ranges::find(known.items, item.key, &std::remove_reference_t<decltype(item)>::key);
+      if (old != known.items.end()) item.rarity = old->rarity;
+    }
+  }
   const bool changed =
       before.is_null() || !achievements::SameContent(achievements::FromJson(before), *fetched);
   if (auto written =
@@ -1297,7 +1340,7 @@ Result<json> Services::RestoreSaves(const std::string& id, const std::string& sn
   if (!claim) return std::unexpected(claim.error());
   const auto game = games.Find(id);
   if (!game) return Err("game_not_found", "no such game");
-  const auto snapshot = saves::FindSnapshot(saves::GameBackups(config, id), snapshot_id);
+  const auto snapshot = saves::FindGameSnapshot(config, id, snapshot_id);
   if (!snapshot) return Err("snapshot_not_found", "no such backup");
 
   const SavesWork work(*this, id, "restoring");
@@ -1535,7 +1578,7 @@ Result<void> Services::SavesBeforeLaunch(const model::Game& game, std::string_vi
     looked = !first_backups_.insert(game.id).second;
   }
   if (!looked && saves::PlanFor(config, game, std::nullopt).backup &&
-      saves::ListSnapshots(saves::GameBackups(config, game.id)).empty()) {
+      saves::ListGameSnapshots(config, game.id).empty()) {
     const saves::Survey survey = saves::SurveyFor(config, games.Metadata(), game);
     if (survey.plan.backup) {
       const SavesWork work(*this, game.id, "backing_up");

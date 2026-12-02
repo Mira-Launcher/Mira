@@ -109,7 +109,8 @@ Result<library::ImportSummary> ItchImporter::Import() {
     if (!existing || game.name.empty())  // a rename stays
       game.name = cave.title.empty() ? cave.game_id : cave.title;
     game.install_path = cave.install_folder;
-    game.platform = cave.is_linux_native ? model::Platform::Native : model::Platform::Windows;
+    if (!existing || existing->platform == model::Platform::Unknown)  // one set by hand stays
+      game.platform = cave.is_linux_native ? model::Platform::Native : model::Platform::Windows;
     game.last_error.clear();
     game.updated_at = model::NowSeconds();
     if (!existing) game.created_at = game.updated_at;
@@ -118,6 +119,11 @@ Result<library::ImportSummary> ItchImporter::Import() {
     // executable detector against the real install folder, same as a
     // manually-scanned game. Only when exe_path isn't already set, so a
     // user's own correction survives a re-import.
+    // A kept one gone from disk (an update renamed it) is looked for again too.
+    if (std::error_code ec;
+        !game.exe_path.empty() &&
+        !std::filesystem::exists(std::filesystem::path(cave.install_folder) / game.exe_path, ec))
+      game.exe_path.clear();
     if (game.exe_path.empty() && !cave.install_folder.empty()) {
       const library::Detector::Result detected =
           library::Detector(library::SettingsFromConfig(config_))

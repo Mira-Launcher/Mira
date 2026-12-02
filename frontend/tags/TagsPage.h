@@ -169,7 +169,12 @@ class TagsPage : public QWidget {
   std::function<void()> bar_apply_;   // what the bar's primary button does while it asks
   std::function<void()> end_rename_;  // ends the open rename's edit, if one is still open
   int asked_ = 0;                     // so a slow preview never answers a newer question
-  int refresh_serial_ = 0;            // so an older refresh reply never overwrites a newer one
+  // Tag writes sent, and the newest whose games were passed on: an older reply landing after it
+  // is dropped (games.updated brings the rest), but one whose newer write failed still counts.
+  int writes_ = 0;
+  int applied_ = 0;
+  void Apply(int write, const std::vector<GameSummary>& games);
+  int refresh_serial_ = 0;  // so an older refresh reply never overwrites a newer one
   QTimer* refresh_timer_ = nullptr;
 };
 

@@ -1,11 +1,13 @@
 #include <httplib.h>
 
 #include <algorithm>
+#include <chrono>
 #include <format>
 #include <limits>
 #include <map>
 #include <ranges>
 #include <set>
+#include <thread>
 
 #include "api/Http.h"
 #include "api/Routes.h"
@@ -148,7 +150,9 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                  for (const model::Game& listed : games) {
                    // Between games, so the one moving finishes and the rest stay put.
                    if ((stopped = ThisTaskStop().stop_requested())) break;
-                   progress.Report(done++, static_cast<int>(games.size()), listed.name);
+                   // A hidden game's name stays out of progress a locked client can read later.
+                   progress.Report(done++, static_cast<int>(games.size()),
+                                   store::IsHidden(listed) ? std::string() : listed.name);
                    // Per game, so scans can run between moves.
                    auto folders_lock = s.games.LockFolders();
                    // Read again now: earlier moves take time, and the game may have changed
@@ -849,6 +853,23 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
         req, res, is_update ? "update" : "install", source + "-" + ref,
         (is_update ? "Updating " : "Installing ") + ref,
         [&s, src, source, ref, is_update](JobRegistry::Progress&) -> Result<json> {
+          // No launch, delete, move or saves restore while the store tool writes its files.
+          // A resume right after a pause waits for the paused run to let go of it.
+          const auto claim = [&] {
+            for (int waited = 0;; ++waited) {
+              auto held = s.Claim(source + "-" + ref, is_update ? "updated" : "installed");
+              if (held || held.error().code != "game_busy" || waited >= 30 ||
+                  ThisTaskStop().stop_requested())
+                return held;
+              std::this_thread::sleep_for(std::chrono::seconds(1));
+            }
+          }();
+          if (!claim) {
+            s.events.Publish("library.install.failed",
+                             FailedEvent({{"source", source}, {"ref", ref}, {"update", is_update}},
+                                         claim.error()));
+            return std::unexpected(claim.error());
+          }
           const Result<void> result = is_update ? src->Update(s.config, s.games, s.events, ref)
                                                 : src->Install(s.config, s.games, s.events, ref);
           if (!result && s.paused_installs.Contains(source + "-" + ref)) {

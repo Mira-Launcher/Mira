@@ -19,7 +19,8 @@ using nlohmann::json;
 struct Waiter {
   QPointer<QObject> context;
   std::function<void(Outcome)> done;
-  bool started = false;  // mirad accepted the request; before that it can't know the job
+  bool started = false;      // mirad accepted the request; before that it can't know the job
+  bool reconnected = false;  // a reconnect came before it started: its end may have been missed
 };
 
 // Main thread only.
@@ -51,8 +52,11 @@ Outcome FromRecord(const json& record, bool failed) {
 
 void Recheck() {
   std::erase_if(Pending(), [](const auto& entry) { return entry.second.context.isNull(); });
-  for (const auto& [token, waiter] : Pending()) {
-    if (!waiter.started) continue;
+  for (auto& [token, waiter] : Pending()) {
+    if (!waiter.started) {
+      waiter.reconnected = true;  // checked once it starts
+      continue;
+    }
     Check(QCoreApplication::instance(), token,
           [token](Outcome outcome) { Resolve(token, std::move(outcome)); });
   }
@@ -88,8 +92,12 @@ void Await(QObject* context, const std::string& token, std::function<void(Outcom
 }
 
 void Started(const std::string& token) {
-  if (const auto found = Pending().find(token); found != Pending().end())
-    found->second.started = true;
+  const auto found = Pending().find(token);
+  if (found == Pending().end()) return;
+  found->second.started = true;
+  if (found->second.reconnected)
+    Check(QCoreApplication::instance(), token,
+          [token](Outcome outcome) { Resolve(token, std::move(outcome)); });
 }
 
 void Check(QObject* context, const std::string& token, std::function<void(Outcome)> ended) {

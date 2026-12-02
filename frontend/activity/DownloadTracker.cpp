@@ -335,7 +335,8 @@ void DownloadTracker::LoadPaused() {
       // Cancelled while the reply was on its way.
       if (cancelled_since_load_.contains(KeyFor(Kind::Title, source, ref))) continue;
       Entry& entry = Upsert(Kind::Title, source, ref);
-      if (entry.state != State::Running) {
+      // Running, or finished while the reply was on its way: the newer state stays.
+      if (entry.state != State::Running && entry.state != State::Finished) {
         entry.state = State::Paused;
         entry.update = install.update;
       }
@@ -510,11 +511,18 @@ int DownloadTracker::RunningCount() const {
                                         [](const Entry& e) { return e.state == State::Running; }));
 }
 
+// A link's row leaves when LinkDownloads removes it, so the two never disagree.
+static bool Clearable(const DownloadTracker::Entry& e) {
+  return e.kind != DownloadTracker::Kind::Link && e.state != DownloadTracker::State::Running &&
+         e.state != DownloadTracker::State::Paused;
+}
+
+bool DownloadTracker::AnyClearable() const {
+  return std::ranges::any_of(entries_, Clearable);
+}
+
 void DownloadTracker::ClearFinished() {
-  // A link's row leaves when LinkDownloads removes it, so the two never disagree.
-  std::erase_if(entries_, [](const Entry& e) {
-    return e.kind != Kind::Link && e.state != State::Running && e.state != State::Paused;
-  });
+  std::erase_if(entries_, Clearable);
   emit Changed(QString());
 }
 

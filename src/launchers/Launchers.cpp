@@ -1012,6 +1012,11 @@ Result<void> AddOfficeApps(config::Config& config, store::GameStore& games, api:
   }
 }
 
+void CancelInstall(const Launcher& launcher) {
+  if (launcher.id == "office") DropQueuedOfficeApps();
+  SetState(launcher, "failed");
+}
+
 bool BeginInstall(const Launcher& launcher) {
   const std::lock_guard lock(state_mutex);
   if (states[launcher.id] == "running") return false;

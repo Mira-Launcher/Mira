@@ -31,6 +31,8 @@
 #include "proc/Session.h"
 #include "runner/Exec.h"
 #include "runner/RunnerRegistry.h"
+#include "runner/RunnerUpdates.h"
+#include "runner/Winetricks.h"
 
 namespace mira::library {
 namespace {
@@ -217,10 +219,12 @@ std::optional<model::Candidate> FirstGameExe(const Detector::Result& detected, c
 }
 
 // Where a quiet install puts the game: C:\Games\<name> in its prefix, where an installer left to
-// itself would put it, so the installer's own folder keeps only the installer.
-fs::path SilentTarget(const model::Game& game, const fs::path& prefix) {
+// itself would put it, so the installer's own folder keeps only the installer. Without spaces for
+// msiexec, which splits its TARGETDIR= at them.
+fs::path SilentTarget(const model::Game& game, const fs::path& prefix, InstallerFormat format) {
   std::string name = game.name;
-  std::erase_if(name, [](char c) { return std::string_view("<>:\"/\\|?*").contains(c); });
+  const std::string_view bad = format == InstallerFormat::kMsi ? "<>:\"/\\|?* " : "<>:\"/\\|?*";
+  std::erase_if(name, [&](char c) { return bad.contains(c); });
   if (name.empty()) name = game.id;
   return prefix / "drive_c" / "Games" / name;
 }
@@ -262,8 +266,15 @@ std::ofstream OpenInstallLog(const fs::path& log_file) {
   return std::ofstream(log_file, std::ios::binary | std::ios::trunc);
 }
 
+// A Visual Studio installer's log, once its .NET Framework check failed.
+bool NeedsDotnet(std::string_view msi_log) {
+  return msi_log.contains("Evaluating condition 'VSDFXAvailable'") &&
+         !msi_log.contains("VSDFXAvailable = TRUE");
+}
+
+// `with_dotnet` installs .NET Framework 4.8 first, on the runner it installs on.
 Result<model::Game> RunInstaller(config::Config& config, const model::Game& game, InstallMode mode,
-                                 const fs::path& log_file) {
+                                 const fs::path& log_file, bool with_dotnet = false) {
   const fs::path installer = fs::path(game.install_path) / game.exe_path;
   const InstallerFormat format = DetectInstallerFormat(installer);
   const bool silent = format != InstallerFormat::kUnknown && mode != InstallMode::kInteractive;
@@ -276,6 +287,13 @@ Result<model::Game> RunInstaller(config::Config& config, const model::Game& game
   const runner::RunnerRegistry runners(config);
   model::Game to_provision = game;
   if (to_provision.runner_ref.empty()) to_provision.runner_ref = config.GetString("install.runner");
+  if (with_dotnet) to_provision.runner_ref = runner::kDotnetRunner;
+  std::error_code fresh_ec;
+  // One that can't be looked at counts as the user's, so it's never remade.
+  const bool fresh_prefix =
+      to_provision.data_dir.empty() || ((!fs::exists(to_provision.data_dir, fresh_ec) ||
+                                         fs::is_empty(to_provision.data_dir, fresh_ec)) &&
+                                        !fresh_ec);
   const model::Game provisioned = runners.ProvisionGame(to_provision);
   if (provisioned.status == model::GameStatus::NotSetUp) {
     return Err("provision_failed",
@@ -298,7 +316,7 @@ Result<model::Game> RunInstaller(config::Config& config, const model::Game& game
     run.argv.insert(run.argv.begin(), {*systemd_run, "--user", "--scope", "--quiet", "--collect",
                                        "--description", "Mira: installing " + game.name, "--"});
   }
-  const fs::path target = SilentTarget(provisioned, provisioned.data_dir);
+  const fs::path target = SilentTarget(provisioned, provisioned.data_dir, format);
   if (silent) {
     std::string windows_target =
         "C:\\" + target.lexically_relative(fs::path(provisioned.data_dir) / "drive_c").string();
@@ -308,13 +326,16 @@ Result<model::Game> RunInstaller(config::Config& config, const model::Game& game
                                                              : "/D=";
     run.argv.push_back(flag + windows_target);
   }
-  // Inno Setup prints nothing; its own log says what a failed run was doing. Copied into the
-  // game's log after the run.
-  const fs::path inno_log = fs::path(provisioned.data_dir) / "drive_c" / "mira-install.log";
-  if (format == InstallerFormat::kInnoSetup) {
-    std::error_code ec;
-    fs::remove(inno_log, ec);
-    run.argv.push_back("/LOG=C:\\mira-install.log");
+  // Inno Setup and msiexec print nothing; their own log says what a failed run was doing. Copied
+  // into the game's log after the run.
+  const fs::path installer_log = fs::path(provisioned.data_dir) / "drive_c" / "mira-install.log";
+  const bool logs_itself = format == InstallerFormat::kInnoSetup || format == InstallerFormat::kMsi;
+  std::error_code log_ec;
+  if (logs_itself) fs::remove(installer_log, log_ec);
+  if (format == InstallerFormat::kInnoSetup) run.argv.push_back("/LOG=C:\\mira-install.log");
+  if (format == InstallerFormat::kMsi) {
+    run.argv.push_back("/l*v");
+    run.argv.push_back("C:\\mira-install.log");
   }
 
   const Detector detector(SettingsFromConfig(config));
@@ -343,6 +364,11 @@ Result<model::Game> RunInstaller(config::Config& config, const model::Game& game
     install_log << text;
     install_log.flush();
   };
+  if (with_dotnet) {
+    write_log("[mira] winetricks dotnet48\n");
+    if (auto tricked = runner::RunTricksVerb(runners, provisioned, "dotnet48", write_log); !tricked)
+      return std::unexpected(tricked.error());
+  }
   std::string command_line;
   for (const std::string& arg : run.argv) command_line += (command_line.empty() ? "" : " ") + arg;
   write_log(std::format("{}({}): {}\n", kInstallLogMark, silent ? "silent" : "interactive",
@@ -350,12 +376,46 @@ Result<model::Game> RunInstaller(config::Config& config, const model::Game& game
   const Result<runner::ExecResult> result = runner::RunAndWait(run, write_log);
   write_log(result ? std::format("\n[mira] installer exited with code {}\n", result->exit_code)
                    : std::format("\n[mira] installer didn't run: {}\n", result.error().message));
-  if (std::ifstream inno(inno_log, std::ios::binary); inno) {
-    write_log("[mira] Inno Setup's log:\n");
-    write_log(std::string(std::istreambuf_iterator<char>(inno), {}));
-    inno.close();
-    std::error_code ec;
-    fs::remove(inno_log, ec);
+  std::string installer_text;
+  if (std::ifstream in(installer_log, std::ios::binary); logs_itself && in) {
+    installer_text.assign(std::istreambuf_iterator<char>(in), {});
+    // A verbose MSI log can run to tens of MB: its end says why it failed.
+    constexpr std::size_t kLogTail = 4 << 20;
+    write_log("[mira] The installer's log:\n" +
+              (installer_text.size() > kLogTail
+                   ? "[...]\n" + installer_text.substr(installer_text.size() - kLogTail)
+                   : installer_text));
+    in.close();
+    fs::remove(installer_log, log_ec);
+  }
+  // wine-mono, which stands in for .NET Framework, fails such a check (its registry says 4.7). Only
+  // a prefix this install made is remade: the runner .NET installs on is older.
+  // Only for a run that failed: one that installed anyway is left as it is.
+  if (result && result->exit_code != 0 && format == InstallerFormat::kMsi &&
+      NeedsDotnet(installer_text)) {
+    if (with_dotnet || !fresh_prefix) {
+      return Err(
+          "needs_dotnet", "the installer needs .NET Framework 4.8",
+          std::format("Remove the game's Wine prefix, then install again: Mira installs .NET "
+                      "Framework 4.8 on {} first.",
+                      runner::kDotnetRunner),
+          Fix::Game(game.id, "log"));
+    }
+    write_log(std::format("[mira] It needs .NET Framework 4.8: remaking the prefix on {} with it\n",
+                          runner::kDotnetRunner));
+    if (auto ready = runner::EnsureRunner(config, std::string(runner::kDotnetRunner),
+                                          std::string(runner::kDotnetRunnerSource));
+        !ready)
+      return std::unexpected(ready.error());
+    for (pid_t found : proc::FindPrefixProcesses(provisioned.data_dir)) ::kill(found, SIGKILL);
+    fs::remove_all(provisioned.data_dir, log_ec);
+    if (log_ec)
+      return Err("prefix_remove_failed",
+                 std::format("couldn't remove {}: {}", provisioned.data_dir, log_ec.message()));
+    model::Game again = game;
+    again.data_dir = provisioned.data_dir;
+    install_log.close();
+    return RunInstaller(config, again, mode, log_file, /*with_dotnet=*/true);
   }
   if (!result) {
     // Wine's own processes leave the installer's group, so they're ended through the prefix.
@@ -882,6 +942,10 @@ Result<void> RunInstall(config::Config& config, store::GameStore& games, api::Ev
   // Its art and store info were looked up by the installer's name.
   if (fetches != nullptr) fetches->EnqueueNew(config, events, *done);
   return {};
+}
+
+void CancelInstall(const std::string& id) {
+  Finish(id, "Cancelled");
 }
 
 bool BeginInstall(const std::string& id) {

@@ -76,7 +76,7 @@ void DownloadsPanel::ShowBelow(QWidget* anchor) {
 void DownloadsPanel::Fit() {
   const int count = list_->Count();
   empty_->setVisible(count == 0);
-  clear_->setEnabled(tracker_->RunningCount() < static_cast<int>(tracker_->Entries().size()));
+  clear_->setEnabled(tracker_->AnyClearable());
   // Grows with its rows up to six, then scrolls. Measured at the popover's width, since a
   // failed row's message and hint wrap onto more lines than a cover's height.
   scroll_->setVisible(count > 0);

@@ -701,6 +701,10 @@ void BigScreenWindow::FollowLaunch() {
     const GameSummary* game = services_.library->Find(launching_.key.toStdString());
     // Running isn't up yet: the launch screen stays until the game's window takes focus.
     const bool running = game != nullptr && game->running;
+    if (game == nullptr) {  // removed while launching: nothing is left to wait for
+      if (playing_ == launching_.key) playing_.clear();
+      return EndLaunch();
+    }
     if (running && playing_ != launching_.key) {
       playing_ = launching_.key;
       if (!isActiveWindow()) return EndLaunch();
@@ -789,32 +793,33 @@ void BigScreenWindow::CancelInstall(const Item& item) {
 void BigScreenWindow::Uninstall(const Item& item) {
   if (!item.game) return;
   // What it loses depends on whose files they are, which mirad's plan says.
-  api::GetRemovalPlansAsync(this, {item.game->id}, [this, item](RemovalPlansResult plans) {
-    if (!plans.ok || plans.plans.empty()) {
-      Toast("Could not uninstall " + item.name);
-      return;
-    }
-    const RemovalPlan plan = plans.plans.front();
-    // The desktop card's two switches, as a choice before the question.
-    const bool prefix = HasPrefixToDelete(plan), saves = !plan.saves.empty();
-    if (!prefix && !saves) return ConfirmUninstall(item, plan, false, false);
-    const QString rest = plan.files_in_prefix.empty() ? "its prefix" : "the rest of its prefix";
-    std::vector<std::pair<QString, std::function<void()>>> entries;
-    const auto add = [&](const QString& label, bool delete_prefix, bool delete_saves) {
-      entries.push_back({label, [this, item, plan, delete_prefix, delete_saves] {
-                           ConfirmUninstall(item, plan, delete_prefix, delete_saves);
-                         }});
-    };
-    add(prefix && saves ? "Keep " + rest + " and save backups"
-        : prefix        ? "Keep " + rest
-                        : QString("Keep its save backups"),
-        false, false);
-    if (prefix) add("Delete " + rest + " too", true, false);
-    if (saves) add("Delete its save backups too", false, true);
-    if (prefix && saves) add("Delete " + rest + " and save backups too", true, true);
-    ShowMenu(RemoveGamesCard::ActionText({plan}).section(' ', 0, 0) + " " + item.name + "?",
-             std::move(entries));
-  });
+  api::GetRemovalPlansAsync(
+      this, {item.game->id}, WhileHere([this, item](RemovalPlansResult plans) {
+        if (!plans.ok || plans.plans.empty()) {
+          Toast("Could not uninstall " + item.name);
+          return;
+        }
+        const RemovalPlan plan = plans.plans.front();
+        // The desktop card's two switches, as a choice before the question.
+        const bool prefix = HasPrefixToDelete(plan), saves = !plan.saves.empty();
+        if (!prefix && !saves) return ConfirmUninstall(item, plan, false, false);
+        const QString rest = plan.files_in_prefix.empty() ? "its prefix" : "the rest of its prefix";
+        std::vector<std::pair<QString, std::function<void()>>> entries;
+        const auto add = [&](const QString& label, bool delete_prefix, bool delete_saves) {
+          entries.push_back({label, [this, item, plan, delete_prefix, delete_saves] {
+                               ConfirmUninstall(item, plan, delete_prefix, delete_saves);
+                             }});
+        };
+        add(prefix && saves ? "Keep " + rest + " and save backups"
+            : prefix        ? "Keep " + rest
+                            : QString("Keep its save backups"),
+            false, false);
+        if (prefix) add("Delete " + rest + " too", true, false);
+        if (saves) add("Delete its save backups too", false, true);
+        if (prefix && saves) add("Delete " + rest + " and save backups too", true, true);
+        ShowMenu(RemoveGamesCard::ActionText({plan}).section(' ', 0, 0) + " " + item.name + "?",
+                 std::move(entries));
+      }));
 }
 
 void BigScreenWindow::ConfirmUninstall(const Item& item, const RemovalPlan& plan,
@@ -861,33 +866,37 @@ void BigScreenWindow::ManageSaves(const Item& item) {
 }
 
 void BigScreenWindow::ShowSaves(const Item& item) {
-  api::GetSavesAsync(this, item.game->id, [this, item](SavesResult saves) {
-    if (!saves.ok) return Toast("Could not read " + item.name + "'s saves");
-    std::vector<std::pair<QString, std::function<void()>>> entries;
-    if (saves.cloud && saves.cloud->state == "conflict") {
-      entries.push_back({"Keep this computer's", [this, item] { SyncSaves(item, "upload"); }});
-      entries.push_back(
-          {saves_text::UseTheirs(*saves.cloud), [this, item] { SyncSaves(item, "download"); }});
-    } else if (saves.cloud && saves.cloud->state != "unsupported" && saves.cloud->state != "off") {
-      entries.push_back({"Sync now", [this, item] { SyncSaves(item, "sync"); }});
-    }
-    if (saves.status != "registry_only" && saves.status != "no_entry")
-      entries.push_back({"Back up now", [this, item] { BackUpSaves(item); }});
-    if (!saves.snapshots.empty()) {
-      entries.push_back(
-          {QString("Backups (%1)").arg(saves.snapshots.size()),
-           [this, item, snapshots = saves.snapshots] { ShowBackups(item, snapshots); }});
-    }
-    if (entries.empty() || (saves.status == "off" && !saves.cloud)) {
-      return Toast(saves.status == "steam_cloud"     ? "Steam keeps " + item.name + "'s saves"
-                   : saves.status == "registry_only" ? item.name + " saves in the Windows registry"
-                   : saves.status == "off" ? "Backing up " + item.name + "'s saves is off"
-                                           : "Mira doesn't know where " + item.name + " saves");
-    }
-    const QDateTime now = QDateTime::currentDateTime();
-    ShowMenu(saves.cloud ? saves_text::CloudState(*saves.cloud) : saves_text::Summary(saves, now),
-             std::move(entries));
-  });
+  api::GetSavesAsync(
+      this, item.game->id, WhileHere([this, item](SavesResult saves) {
+        if (!saves.ok) return Toast("Could not read " + item.name + "'s saves");
+        std::vector<std::pair<QString, std::function<void()>>> entries;
+        if (saves.cloud && saves.cloud->state == "conflict") {
+          entries.push_back({"Keep this computer's", [this, item] { SyncSaves(item, "upload"); }});
+          entries.push_back(
+              {saves_text::UseTheirs(*saves.cloud), [this, item] { SyncSaves(item, "download"); }});
+        } else if (saves.cloud && saves.cloud->state != "unsupported" &&
+                   saves.cloud->state != "off") {
+          entries.push_back({"Sync now", [this, item] { SyncSaves(item, "sync"); }});
+        }
+        if (saves.status != "registry_only" && saves.status != "no_entry")
+          entries.push_back({"Back up now", [this, item] { BackUpSaves(item); }});
+        if (!saves.snapshots.empty()) {
+          entries.push_back(
+              {QString("Backups (%1)").arg(saves.snapshots.size()),
+               [this, item, snapshots = saves.snapshots] { ShowBackups(item, snapshots); }});
+        }
+        if (entries.empty() || (saves.status == "off" && !saves.cloud)) {
+          return Toast(saves.status == "steam_cloud" ? "Steam keeps " + item.name + "'s saves"
+                       : saves.status == "registry_only"
+                           ? item.name + " saves in the Windows registry"
+                       : saves.status == "off" ? "Backing up " + item.name + "'s saves is off"
+                                               : "Mira doesn't know where " + item.name + " saves");
+        }
+        const QDateTime now = QDateTime::currentDateTime();
+        ShowMenu(
+            saves.cloud ? saves_text::CloudState(*saves.cloud) : saves_text::Summary(saves, now),
+            std::move(entries));
+      }));
 }
 
 void BigScreenWindow::ShowBackups(const Item& item, const std::vector<SaveSnapshot>& snapshots) {
@@ -1120,6 +1129,7 @@ void BigScreenWindow::RefreshPages() {
 
 void BigScreenWindow::ShowPage(Page* page) {
   escape_armed_.invalidate();  // the second Esc has to follow the first on Home
+  ++moves_;
   // The page's own Shown() picks the hero again, starting its trailer over.
   if (page != stack_->currentWidget()) hero_->Leave();
   stack_->setCurrentWidget(page);
@@ -1203,6 +1213,7 @@ void BigScreenWindow::Guide() {
 
 void BigScreenWindow::ReturnToGame() {
   // Out of the way, so the window manager hands focus back to the game.
+  ++moves_;
   handed_off_ = true;
   showMinimized();
 }
@@ -1243,29 +1254,44 @@ void BigScreenWindow::Screenshot(const QString& game_name) {
 }
 
 void BigScreenWindow::TogglePerformanceOverlay(const std::string& id) {
-  LoadQuickSettings(this, id, [this, id](bool ok, QuickSettings settings) {
-    if (!ok) return Toast("Couldn't read the game's settings");
-    if (settings.overlay || settings.fps_limit > 0) {
-      // MangoHud is loaded: its own toggle, right Shift + F12.
-      ReturnToGame();
-      QTimer::singleShot(400, this, [this] {
-        QString error;
-        if (!keyboard_->Press(KEY_F12, &error, KEY_RIGHTSHIFT))
-          Tell("Couldn't toggle the overlay", error);
-      });
-      return;
-    }
-    settings.overlay = true;
-    SaveQuickSettings(this, id, settings, [this](const QString& error) {
-      Toast(error.isEmpty() ? "The overlay shows from the next start" : error);
-    });
-  });
+  LoadQuickSettings(this, id, WhileHere([this, id](bool ok, QuickSettings settings) {
+                      if (!ok) return Toast("Couldn't read the game's settings");
+                      if (settings.overlay || settings.fps_limit > 0) {
+                        // MangoHud is loaded: its own toggle, right Shift + F12.
+                        ReturnToGame();
+                        QTimer::singleShot(400, this, [this] {
+                          QString error;
+                          if (!keyboard_->Press(KEY_F12, &error, KEY_RIGHTSHIFT))
+                            Tell("Couldn't toggle the overlay", error);
+                        });
+                        return;
+                      }
+                      settings.overlay = true;
+                      SaveQuick(id, settings);
+                      Toast("The overlay shows from the next start");
+                    }));
 }
 
 void BigScreenWindow::OpenQuickSettings(const std::string& id, const QString& name) {
-  LoadQuickSettings(this, id, [this, id, name](bool ok, QuickSettings settings) {
-    if (!ok) return Toast("Couldn't read the game's settings");
-    ShowQuickSettings(id, name, settings);
+  LoadQuickSettings(this, id, WhileHere([this, id, name](bool ok, QuickSettings settings) {
+                      if (!ok) return Toast("Couldn't read the game's settings");
+                      ShowQuickSettings(id, name, settings);
+                    }));
+}
+
+// One save at a time, each reading what the last wrote; picks made meanwhile save the newest after.
+void BigScreenWindow::SaveQuick(const std::string& id, const QuickSettings& settings) {
+  if (quick_saving_) {
+    quick_next_[id] = settings;
+    return;
+  }
+  quick_saving_ = true;
+  SaveQuickSettings(this, id, settings, [this](const QString& error) {
+    quick_saving_ = false;
+    if (!error.isEmpty()) Toast(error);
+    if (quick_next_.empty()) return;
+    auto next = quick_next_.extract(quick_next_.begin());
+    SaveQuick(next.key(), next.mapped());
   });
 }
 
@@ -1274,9 +1300,7 @@ void BigScreenWindow::ShowQuickSettings(const std::string& id, const QString& na
   Menu menu{name + " · from its next start"};
   const auto change = [this, id, name](QuickSettings next) {
     ShowQuickSettings(id, name, next);
-    SaveQuickSettings(this, id, next, [this](const QString& error) {
-      if (!error.isEmpty()) Toast(error);
-    });
+    SaveQuick(id, next);
   };
   static const int kLimits[] = {0, 30, 40, 60, 90, 120};
   menu.entries.emplace_back(

@@ -57,10 +57,13 @@ namespace {
 // folder.
 Result<void> MoveOldLayout(const config::Config& config) {
   const fs::path old_file = config.File().parent_path() / "tools" / "legendary";
-  std::error_code ec;
-  if (!fs::is_regular_file(old_file, ec)) return {};
   const fs::path moving = old_file.string() + ".moving";
-  fs::rename(old_file, moving, ec);
+  std::error_code ec;
+  // A move cut short before is finished from where it stopped.
+  if (fs::is_regular_file(old_file, ec))
+    fs::rename(old_file, moving, ec);
+  else if (!fs::is_regular_file(moving, ec))
+    return {};
   if (!ec) fs::create_directories(old_file, ec);
   if (!ec) fs::rename(moving, ManagedLegendaryPath(config), ec);
   if (ec)

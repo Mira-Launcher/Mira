@@ -147,15 +147,19 @@ Result<fs::path> ImportInto(const config::Config& config, const fs::path& droppe
   const bool wrap =
       fs::is_regular_file(path, ec) && strings::ToLower(path.extension().string()) != ".appimage";
   fs::path entry = wrap ? path.stem() : path.filename();
-  // A folder named "New folder" or "Downloads" is named for its program instead.
-  if (fs::is_directory(path, ec) &&
-      strings::IsGenericName(strings::CleanGameName(entry.string()))) {
-    const Detector::Result found = Detector(SettingsFromConfig(config)).Detect(path);
-    if (!found.candidates.empty()) {
-      std::string product =
-          strings::CleanGameName(PeProductName(path / found.candidates.front().rel_path));
+  // A folder named "New folder" or "Downloads", or a lone setup.exe, is named for its program.
+  if (strings::IsGenericName(strings::CleanGameName(entry.string()))) {
+    fs::path program;
+    if (wrap) {
+      program = path;
+    } else if (fs::is_directory(path, ec)) {
+      const Detector::Result found = Detector(SettingsFromConfig(config)).Detect(path);
+      if (!found.candidates.empty()) program = path / found.candidates.front().rel_path;
+    }
+    if (!program.empty()) {
+      std::string product = strings::CleanGameName(PeProductName(program));
       std::ranges::replace(product, '/', ' ');
-      if (!strings::IsGenericName(product)) entry = product;
+      if (!product.empty() && !strings::IsGenericName(product)) entry = product;
     }
   }
   const fs::path target = *root / entry;

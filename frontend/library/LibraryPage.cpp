@@ -748,9 +748,13 @@ void LibraryPage::UpdateCounts() {
     pill_->SetCount(key, static_cast<int>(count));
     tabs_->SetCount(key, static_cast<int>(count));
   }
+  // Counted over the games this page can show, like the keys above.
+  std::vector<GameSummary> in_library;
+  std::ranges::copy_if(library_->Games(), std::back_inserter(in_library),
+                       [this](const GameSummary& game) { return library_->InLibrary(game); });
   QList<FilterSortPill::TagCount> tags;
   for (const LibraryTag& tag :
-       TagsUnder(library_->Games(), FilterKey(), apps_, library_->ShowingHidden())) {
+       TagsUnder(in_library, FilterKey(), apps_, library_->ShowingHidden())) {
     tags.append({tag.tag, tag.count});
   }
   pill_->SetTags(tags);

@@ -199,7 +199,7 @@ class Services {
   // `lane` is where the work runs; the jobs' own lane when null.
   void StartJob(const httplib::Request& req, httplib::Response& res, const std::string& kind,
                 const std::string& target, const std::string& label, JobRegistry::Work work,
-                Lane* lane = nullptr);
+                Lane* lane = nullptr, std::function<void()> cancelled = {});
   // Queues a full metadata fetch for each game and reports as each finishes,
   // for a job: {refreshed, failed} once all have.
   Result<nlohmann::json> RefreshMetadata(std::vector<model::Game> games,

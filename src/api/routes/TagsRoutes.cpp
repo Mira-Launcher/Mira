@@ -9,6 +9,7 @@
 #include "api/Routes.h"
 #include "api/Services.h"
 #include "config/Schema.h"
+#include "core/Log.h"
 #include "core/Strings.h"
 #include "library/FolderTags.h"
 #include "metadata/MetadataFetcher.h"
@@ -93,12 +94,14 @@ void Changed(Services& s, const std::vector<model::Game>& updated, bool folders_
   json games = json::array();
   std::vector<std::string> ids;
   const Services::RecordSettings settings = s.CurrentRecordSettings();
+  json shown = json::array();  // the reply leaves out what a locked client doesn't see
   for (const model::Game& game : updated) {
     games.push_back(s.Record(game, &settings));
+    if (!s.Conceals(game)) shown.push_back(games.back());
     ids.push_back(game.id);
   }
   if (!updated.empty()) s.events.Publish("games.updated", {{"games", games}});
-  SendJson(res, {{"games", std::move(games)}});
+  SendJson(res, {{"games", std::move(shown)}});
   if (folders_changed) {
     s.SettingsChanged({"tags.folders"});
   } else {
@@ -240,6 +243,7 @@ void RegisterTagsRoutes(Router& http, Services& s) {
       return SendError(res, 400, "invalid_body", "favorite, hidden and app have their own actions");
     }
     std::vector<std::string> folders = s.config.GetStringArray("tags.folders");
+    const std::vector<std::string> folders_before = folders;
     const bool folder_renamed = std::ranges::any_of(
         folders, [&](const std::string& f) { return library::SameTag(f, from); });
     if (folder_renamed) {
@@ -268,7 +272,13 @@ void RegisterTagsRoutes(Router& http, Services& s) {
       if (library::SameTag(game.folder_tag, from)) game.folder_tag = to;
       return true;
     });
-    if (!updated) return SendStoreError(res, updated.error());
+    if (!updated) {
+      // The games keep the old name, so the folder list does too.
+      if (folder_renamed)
+        if (auto back = SaveFolders(s, folders_before); !back)
+          log::Warn("couldn't put back tags.folders: {}", back.error().message);
+      return SendStoreError(res, updated.error());
+    }
     Changed(s, *updated, folder_renamed, res);
   });
 

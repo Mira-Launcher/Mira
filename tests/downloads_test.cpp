@@ -234,6 +234,10 @@ TEST_CASE(
     items.push_back(saved("beside", "Balatro"));
     REQUIRE(fs::create_directories(work("beside")));
     pack(work("beside") / "beside.zip", {wrapped / "release.7z", wrapped / "readme.txt"});
+    // Placed just before the restart: only its archive is left to keep.
+    items.push_back(saved("placed", "Placed"));
+    test::Touch(work("placed") / "placed.zip", "not opened again");
+    test::Touch(work("placed") / ".placed", "");
   }
   REQUIRE(env.games.SetSecret("downloads.queue", items.dump()));
   // An archive kept from an earlier download of the same name stays.
@@ -270,5 +274,9 @@ TEST_CASE(
   CHECK(fs::exists(games / "Hollow Knight" / "hollow_knight.exe"));
   CHECK(fs::exists(home / "Balatro" / "release.7z"));
   CHECK(fs::exists(home / "Balatro" / "readme.txt"));
+  CHECK(test::WaitUntil([&] { return state("placed") == "done"; }));
+  CHECK_FALSE(fs::exists(games / "Placed"));
+  CHECK(fs::exists(home / "Archives" / "Placed" / "placed.zip"));
+  CHECK_FALSE(fs::exists(work("placed")));
   CHECK(std::distance(fs::directory_iterator(kept), fs::directory_iterator()) == 2);
 }

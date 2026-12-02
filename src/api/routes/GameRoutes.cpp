@@ -7,6 +7,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <optional>
 
 #include "api/Http.h"
@@ -42,10 +43,11 @@ json UnknownGame(const std::string& id) {
 
 // A game's save backups folder for the remove card, or null when it has none.
 json SavesFolder(const config::Config& config, const std::string& id) {
-  const std::filesystem::path dir = saves::GameBackups(config, id);
+  if (saves::GameBackups(config, id).empty()) return nullptr;
   std::error_code ec;
-  return !dir.empty() && std::filesystem::is_directory(dir, ec) ? json(dir.string())
-                                                                : json(nullptr);
+  for (const std::filesystem::path& root : saves::BackupRoots(config))
+    if (std::filesystem::is_directory(root / id, ec)) return (root / id).string();
+  return nullptr;
 }
 
 // Whether the game's Proton build has its protonfix, and an installed build that does when it
@@ -269,12 +271,15 @@ void RegisterGameRoutes(Router& http, Services& s) {
       if (picked.kind != model::Platform::Unknown) patch["platform"] = model::ToString(picked.kind);
     }
     PatchGame(s, id, patch, res, [&](model::Game& game) {
+      // Checked again on the stored game: a program confirmed during the walk stays.
+      const bool found_now =
+          first_found && game.exe_path.empty() && model::WaitsFor(game, model::SetupStep::Failed);
       game.candidates = detected.candidates;
-      if (first_found) game.exe_path = game.candidates.front().rel_path;
+      if (found_now) game.exe_path = game.candidates.front().rel_path;
       for (model::Candidate& candidate : game.candidates)
         candidate.chosen = candidate.rel_path == game.exe_path;
       game.reviewed = false;
-      if (first_found) {
+      if (found_now) {
         game.platform = game.candidates.front().kind;
         game.setup = game.candidates.front().is_installer ? model::SetupStep::Install
                                                           : model::SetupStep::Confirm;
@@ -472,8 +477,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
     for (const store::RemovedGame& game : s.games.Removed()) {
       if (s.Conceals(game)) continue;
       const std::string prefix = s.games.KeptDataDir(game.id);
-      const std::filesystem::path backups = saves::GameBackups(s.config, game.id);
-      const std::uintmax_t backup_bytes = saves::BackupBytes(backups);
+      const std::uintmax_t backup_bytes = saves::GameBackupBytes(s.config, game.id);
       std::error_code ec;
       const bool files =
           !game.install_path.empty() &&
@@ -538,6 +542,8 @@ void RegisterGameRoutes(Router& http, Services& s) {
                  int done = 0;
                  for (const std::string& id : ids) {
                    progress.Report(done++, static_cast<int>(ids.size()));
+                   // A scan can't bring the game back while its kept prefix is deleted.
+                   const auto folders_lock = s.games.LockFolders();
                    if (s.games.Contains(id)) {
                      failed.push_back(
                          BatchFailure(id, Error{"game_in_library", "the game is back", {}, {}}));
@@ -657,7 +663,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
             if (!plan.files_in_prefix.empty()) prefix -= std::min(prefix, files);
             sizes[id] = {{"files", files},
                          {"prefix", prefix},
-                         {"saves", saves::BackupBytes(saves::GameBackups(s.config, id))}};
+                         {"saves", saves::GameBackupBytes(s.config, id)}};
           }
           return sizes;
         });
@@ -742,6 +748,9 @@ void RegisterGameRoutes(Router& http, Services& s) {
   // --- manual add -----------------------------------------------------------
 
   http.Post("/v1/games/manual", [&s](const Request& req, Response& res) {
+    // One at a time: two programs whose names slug alike would get the same new id.
+    static std::mutex adding;
+    const std::lock_guard lock(adding);
     constexpr std::string_view kShape =
         R"({"install_path": "...", "exe_path": "...", "name"?, "platform"?, "is_installer"?, "app"?})";
     const auto body = BodyObject(req, res, kShape);
@@ -817,6 +826,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
       // setting_up until then.
       game.status = model::NeedsRunnerSetup(platform) ? model::GameStatus::SettingUp
                                                       : model::GameStatus::Ready;
+      game.setup = model::SetupStep::None;  // its program, picked by hand: no installer to wait on
       game.last_error.clear();
     }
     // An installer needs the prefix too: it installs the game into it. A web game keeps its browser

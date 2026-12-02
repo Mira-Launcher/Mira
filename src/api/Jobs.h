@@ -48,8 +48,11 @@ class JobRegistry {
   // client picked one (so it can listen before this reply lands), else a new
   // one. `label` is a human name for it ("Scanning your library"). Runs on `lane` when given, so
   // work that must not overlap (winetricks in one prefix) shares one, else on the registry's own.
+  // Work cancelled before its turn never runs; `cancelled` runs instead, to undo what was set up
+  // when it was queued.
   std::string Start(const std::string& kind, const std::string& target, const std::string& label,
-                    Work work, const std::string& requested = std::string(), Lane* lane = nullptr);
+                    Work work, const std::string& requested = std::string(), Lane* lane = nullptr,
+                    std::function<void()> cancelled = {});
 
   // The job as GET /v1/jobs/{id} shows it, while running and for a while after.
   std::optional<nlohmann::json> Find(const std::string& id) const;
@@ -57,6 +60,8 @@ class JobRegistry {
   // Stops a running job: the processes it runs are killed and it ends as
   // job.failed with code "cancelled". Err job_not_found or not_running.
   Result<void> Cancel(const std::string& id);
+  // How many jobs are still running.
+  int RunningCount() const;
   // The id of the job still running for `target`, if any.
   std::optional<std::string> RunningFor(const std::string& target) const;
 

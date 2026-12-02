@@ -2,6 +2,9 @@
 
 #include <doctest.h>
 
+#include "config/Resolver.h"
+#include "support/TestEnv.h"
+
 using namespace mira;
 
 TEST_CASE("The primary monitor, its HDR and modes are read from kscreen-doctor") {
@@ -26,4 +29,20 @@ TEST_CASE("The primary monitor, its HDR and modes are read from kscreen-doctor")
                                                                    "2560x1440@60", "1920x1080@120",
                                                                    "1920x1080@60"});
   CHECK_FALSE(display::ParsePrimary("Output: 1 DP-1 uuid\n\tpriority 2\n"));
+}
+
+TEST_CASE("gamescope fills the screen at its refresh, with the game's size and options") {
+  test::TestEnv env("gamescope-args");
+  CHECK(display::ParseMode("2560x1440@165.08")->refresh == doctest::Approx(165.08));
+  CHECK_FALSE(display::ParseMode("big"));
+  const config::Resolver resolver(env.config, {{"gamescope.game_size", "1280x720"},
+                                               {"gamescope.upscaler", "fsr"},
+                                               {"gamescope.args", "--adaptive-sync"}});
+  CHECK(display::GamescopeArgs(resolver, display::Mode{1920, 1080, 239.76}) ==
+        std::vector<std::string>{"gamescope", "-f", "-W", "1920", "-H", "1080", "-r", "240", "-w",
+                                 "1280", "-h", "720", "-F", "fsr", "--adaptive-sync", "--"});
+  // An unknown screen leaves its size to gamescope; a frame limit still applies.
+  const config::Resolver capped(env.config, {{"gamescope.fps_limit", 60}});
+  CHECK(display::GamescopeArgs(capped, std::nullopt) ==
+        std::vector<std::string>{"gamescope", "-f", "-r", "60", "-F", "linear", "--"});
 }

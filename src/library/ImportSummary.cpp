@@ -36,14 +36,15 @@ void AdoptGameAt(const config::Config& config, store::GameStore& games, api::Eve
     return;
   }
   events.Publish("game.removed", {{"id", at_path->id}});
-  // Its save backups follow it.
-  const fs::path old_backups = saves::GameBackups(config, at_path->id);
-  const fs::path new_backups = saves::GameBackups(config, id);
-  std::error_code ec;
-  if (!old_backups.empty() && !new_backups.empty() && fs::exists(old_backups, ec) &&
-      !fs::exists(new_backups, ec))
-    fs::rename(old_backups, new_backups, ec);
-  if (ec) log::Warn("couldn't move the save backups of {}: {}", at_path->id, ec.message());
+  // Its save backups follow it, in every folder they were made in.
+  if (saves::GameBackups(config, at_path->id).empty() || saves::GameBackups(config, id).empty())
+    return;
+  for (const fs::path& root : saves::BackupRoots(config)) {
+    std::error_code ec;
+    if (!fs::exists(root / at_path->id, ec) || fs::exists(root / id, ec)) continue;
+    fs::rename(root / at_path->id, root / id, ec);
+    if (ec) log::Warn("couldn't move the save backups of {}: {}", at_path->id, ec.message());
+  }
 }
 
 bool SaveImported(ImportSummary& summary, api::EventBus& events, store::GameStore& games,

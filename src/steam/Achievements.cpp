@@ -8,6 +8,7 @@
 
 #include "core/Files.h"
 #include "core/Json.h"
+#include "core/Log.h"
 #include "runner/Curl.h"
 #include "runner/Exec.h"
 #include "steam/BinaryVdf.h"
@@ -229,16 +230,23 @@ Result<GameAchievements> FetchAchievements(const config::Config& config, const s
   const fs::path stats = root ? *root / "appcache" / "stats" : fs::path();
   std::optional<Node> schema =
       root ? ReadStatsFile(stats / std::format("UserGameStatsSchema_{}.bin", appid)) : std::nullopt;
-  if (schema) {
-    const std::string account = AccountId(config, *root);
-    std::optional<Node> progress =
-        account.empty()
-            ? std::nullopt
-            : ReadStatsFile(stats / std::format("UserGameStats_{}_{}.bin", account, appid));
+  const bool web_api = !config.GetString("steam.web_api_key").empty() &&
+                       !config.GetString("steam.steamid64").empty();
+  const std::string account = schema ? AccountId(config, *root) : std::string();
+  std::optional<Node> progress =
+      account.empty()
+          ? std::nullopt
+          : ReadStatsFile(stats / std::format("UserGameStats_{}_{}.bin", account, appid));
+  // Without this account's progress here (played elsewhere), the Web API knows what's unlocked.
+  if (schema && (progress || !web_api)) {
     set = FromLocalFiles(*schema, progress, appid, language);
-  } else if (!config.GetString("steam.web_api_key").empty() &&
-             !config.GetString("steam.steamid64").empty()) {
+  } else if (web_api) {
     set = FromWebApi(config, appid, language);
+    // Offline or refused: the list on this computer, all locked, rather than nothing.
+    if (!set && schema) {
+      log::Warn("Steam's Web API couldn't list {}'s achievements: {}", appid, set.error().message);
+      set = FromLocalFiles(*schema, progress, appid, language);
+    }
   } else {
     return Err("no_local_achievements",
                "Steam hasn't stored this game's achievements on this computer",

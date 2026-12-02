@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "core/Result.h"
@@ -21,6 +22,11 @@ namespace mira::runner {
 // than teaching winetricks-awareness to every IRunner.
 // winetricks on PATH, else the copy Mira installed; empty if neither.
 std::string WinetricksPath();
+
+// The runner, and its download source, that .NET Framework 4.x installs on: Proton 11 can't unpack
+// the cabinet of winetricks' dotnet40, which dotnet48 starts with.
+inline constexpr std::string_view kDotnetRunner = "proton:UMU-Proton-10.0-4";
+inline constexpr std::string_view kDotnetRunnerSource = "proton_umu";
 
 // Installs the latest winetricks release's script into Mira's tools folder.
 Result<void> InstallWinetricks();

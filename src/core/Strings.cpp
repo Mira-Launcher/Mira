@@ -206,6 +206,133 @@ std::string Slugify(std::string_view input) {
   return out.empty() ? "game" : out;
 }
 
+namespace {
+
+// The next code point of UTF-8 `text` at `i`, moving `i` past it; U+FFFD for a byte that isn't
+// valid UTF-8.
+char32_t NextCodePoint(std::string_view text, std::size_t& i) {
+  const auto byte = [&](std::size_t at) { return static_cast<unsigned char>(text[at]); };
+  const unsigned char first = byte(i);
+  const int extra = first < 0x80           ? 0
+                    : (first >> 5) == 0x6  ? 1
+                    : (first >> 4) == 0xE  ? 2
+                    : (first >> 3) == 0x1E ? 3
+                                           : -1;
+  if (extra < 0 || i + extra >= text.size() + (extra == 0 ? 1 : 0)) {
+    ++i;
+    return 0xFFFD;
+  }
+  char32_t cp = extra == 0 ? first : first & (0x3F >> extra);
+  for (int k = 1; k <= extra; ++k) {
+    if ((byte(i + k) & 0xC0) != 0x80) {
+      ++i;
+      return 0xFFFD;
+    }
+    cp = (cp << 6) | (byte(i + k) & 0x3F);
+  }
+  i += extra + 1;
+  // Overlong forms, surrogates and past Unicode's end aren't characters.
+  constexpr char32_t kLeast[] = {0, 0x80, 0x800, 0x10000};
+  if (cp < kLeast[extra] || (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF) return 0xFFFD;
+  return cp;
+}
+
+void AppendUtf8(std::string& out, char32_t cp) {
+  if (cp < 0x80) {
+    out += static_cast<char>(cp);
+  } else if (cp < 0x800) {
+    out += static_cast<char>(0xC0 | (cp >> 6));
+    out += static_cast<char>(0x80 | (cp & 0x3F));
+  } else if (cp < 0x10000) {
+    out += static_cast<char>(0xE0 | (cp >> 12));
+    out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+    out += static_cast<char>(0x80 | (cp & 0x3F));
+  } else {
+    out += static_cast<char>(0xF0 | (cp >> 18));
+    out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+    out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+    out += static_cast<char>(0x80 | (cp & 0x3F));
+  }
+}
+
+// A Latin letter with an accent as its plain letters; empty for any other code point.
+std::string_view PlainLatin(char32_t cp) {
+  // U+00C0..U+017F, in order.
+  static constexpr std::string_view kLatin[] = {
+      "a", "a", "a",  "a",  "a", "a", "ae", "c", "e", "e", "e", "e", "i", "i", "i",  "i",
+      "d", "n", "o",  "o",  "o", "o", "o",  "",  "o", "u", "u", "u", "u", "y", "th", "ss",
+      "a", "a", "a",  "a",  "a", "a", "ae", "c", "e", "e", "e", "e", "i", "i", "i",  "i",
+      "d", "n", "o",  "o",  "o", "o", "o",  "",  "o", "u", "u", "u", "u", "y", "th", "y",
+      "a", "a", "a",  "a",  "a", "a", "c",  "c", "c", "c", "c", "c", "c", "c", "d",  "d",
+      "d", "d", "e",  "e",  "e", "e", "e",  "e", "e", "e", "e", "e", "g", "g", "g",  "g",
+      "g", "g", "g",  "g",  "h", "h", "h",  "h", "i", "i", "i", "i", "i", "i", "i",  "i",
+      "i", "i", "ij", "ij", "j", "j", "k",  "k", "k", "l", "l", "l", "l", "l", "l",  "l",
+      "l", "l", "l",  "n",  "n", "n", "n",  "n", "n", "n", "n", "n", "o", "o", "o",  "o",
+      "o", "o", "oe", "oe", "r", "r", "r",  "r", "r", "r", "s", "s", "s", "s", "s",  "s",
+      "s", "s", "t",  "t",  "t", "t", "t",  "t", "u", "u", "u", "u", "u", "u", "u",  "u",
+      "u", "u", "u",  "u",  "w", "w", "y",  "y", "y", "z", "z", "z", "z", "z", "z",  "s"};
+  static_assert(std::size(kLatin) == 0x180 - 0xC0);
+  if (cp >= 0xC0 && cp <= 0x17F) return kLatin[cp - 0xC0];
+  return {};
+}
+
+// Lowercase for the scripts that have case beyond Latin; any other code point as it is.
+char32_t Lower(char32_t cp) {
+  if (cp >= 0x410 && cp <= 0x42F) return cp + 0x20;                 // Cyrillic А..Я
+  if (cp >= 0x400 && cp <= 0x40F) return cp + 0x50;                 // Cyrillic Ѐ..Џ
+  if (cp >= 0x391 && cp <= 0x3A9 && cp != 0x3A2) return cp + 0x20;  // Greek Α..Ω
+  if (cp >= 0x531 && cp <= 0x556) return cp + 0x30;                 // Armenian
+  return cp;
+}
+
+// Whether a non-ASCII code point is part of a word: not punctuation, a symbol, an emoji, a
+// joiner or an accent mark on its own.
+bool WordCodePoint(char32_t cp) {
+  if (cp < 0xC0 || cp == 0xD7 || cp == 0xF7) return false;  // Latin-1 punctuation, × and ÷
+  if (cp >= 0x300 && cp <= 0x36F) return false;             // combining accents
+  if (cp >= 0x2000 && cp <= 0x2BFF) return false;    // punctuation, arrows, symbols, dingbats
+  if (cp >= 0x3000 && cp <= 0x303F) return false;    // CJK punctuation
+  if (cp >= 0xFE00 && cp <= 0xFE0F) return false;    // variation selectors
+  if (cp >= 0xFF00 && cp <= 0xFF0F) return false;    // fullwidth punctuation
+  if (cp >= 0x1F000 && cp <= 0x1FAFF) return false;  // emoji and pictographs
+  if (cp >= 0xE0000) return false;                   // tags
+  return cp != 0xFFFD && cp != 0xFEFF;
+}
+
+}  // namespace
+
+std::string IdSlug(std::string_view name) {
+  std::string out;
+  bool dash = false;
+  const auto word = [&](std::string_view part) {
+    if (dash && !out.empty()) out += '-';
+    dash = false;
+    out += part;
+  };
+  for (std::size_t i = 0; i < name.size();) {
+    const char32_t cp = NextCodePoint(name, i);
+    if (cp < 0x80 && std::isalnum(static_cast<int>(cp))) {
+      word(std::string(1, static_cast<char>(std::tolower(static_cast<int>(cp)))));
+    } else if (const std::string_view plain = PlainLatin(cp); !plain.empty()) {
+      word(plain);
+    } else if (cp >= 0x300 && cp <= 0x36F) {
+      // An accent stored apart from its letter (as macOS names files): dropped, not a break.
+    } else if (cp >= 0x80 && WordCodePoint(cp)) {
+      std::string encoded;
+      AppendUtf8(encoded, Lower(cp));
+      word(encoded);
+    } else {
+      dash = true;
+    }
+  }
+  return out.empty() ? "game" : out;
+}
+
+std::string UnitSafe(std::string_view id) {
+  const bool ascii = std::ranges::all_of(id, [](unsigned char c) { return c < 0x80; });
+  return ascii ? Slugify(id) : std::format("{}-{}", Slugify(id), StableHash(id).substr(0, 8));
+}
+
 std::string CleanGameName(std::string_view directory_name) {
   std::string working = StripVersionNumbers(directory_name);
   std::ranges::replace(working, '_', ' ');

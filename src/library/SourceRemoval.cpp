@@ -112,9 +112,11 @@ std::string WhatGetsDeleted(const model::Game& game, std::string_view source) {
 Result<void> UninstallItch(const config::Config& config, const std::string& game_ref) {
   const Result<std::int64_t> profile_id = itch::CurrentProfileId(config);
   if (!profile_id) return std::unexpected(profile_id.error());
-  const Result<json> caves = itch::Call(config, "Fetch.Caves", {{"profileId", *profile_id}});
+  // Every page: a game past the first was left on disk.
+  const Result<std::vector<json>> caves =
+      itch::FetchAllPages(config, "Fetch.Caves", {{"profileId", *profile_id}});
   if (!caves) return std::unexpected(caves.error());
-  for (const json& cave : caves->value("items", json::array())) {
+  for (const json& cave : *caves) {
     if (std::to_string(cave.value("game", json::object()).value("id", std::int64_t{0})) != game_ref)
       continue;
     if (auto done = itch::CallLong(config, "Uninstall.Perform",
@@ -195,6 +197,10 @@ Result<OwnFiles> FilesToDelete(const config::Config& config, const model::Game& 
   if (const emulators::Emulator* emulator = emulators::ForGame(game)) {
     OwnFiles files{.paths = emulators::GameFiles(config, game),
                    .roots = emulators::GameRoots(config, *emulator)};
+    // A track another cue beside it still names stays.
+    const std::set<fs::path> shared = emulators::NamedByOthers(files.paths);
+    std::erase_if(files.paths,
+                  [&](const fs::path& path) { return shared.contains(path.lexically_normal()); });
     std::ranges::move(config::PathsOf(config, "emulators.roms_root"),
                       std::back_inserter(files.roots));
     return files;
@@ -455,7 +461,11 @@ Result<RemovalResult> RemoveSource(config::Config& config, store::GameStore& gam
         std::erase_if(library, [&](const model::Game& known) { return known.id == game->id; });
         continue;
       } else {
+        // Its file stays where it is; only the record goes.
         result.problems.push_back(std::format("{}: {}", game->name, moved.error().message));
+        forget(game->id);
+        std::erase_if(library, [&](const model::Game& known) { return known.id == game->id; });
+        continue;
       }
     }
     // A game that didn't move keeps its file.

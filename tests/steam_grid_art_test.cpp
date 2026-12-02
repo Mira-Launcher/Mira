@@ -61,6 +61,18 @@ TEST_CASE("Art picked in Mira goes into Steam's grid, and Steam's own custom art
   CHECK_FALSE(fs::exists(grid / "730_hero.png"));
   CHECK(Read(grid / "730_icon.png") == "steam icon");
   CHECK(Read(grid / "730_logo.png") == "steam logo");
+
+  // A pick that can't be copied puts the user's art back instead of leaving the slot empty.
+  CHECK_FALSE(steam::SyncGridArt(root, "730", {{"logo", files / "gone.png"}}, written));
+  CHECK(Read(grid / "730_logo.png") == "steam logo");
+
+  // A damaged list of Mira's files isn't read as none: Mira's own art isn't set aside as the
+  // user's.
+  REQUIRE(steam::SyncGridArt(root, "730", {{"hero", files / "hero.chosen.png"}}, written));
+  test::Touch(written, "[\"userdata/42");
+  CHECK_FALSE(steam::SyncGridArt(root, "730", {{"hero", files / "hero.chosen.jpeg"}}, written));
+  CHECK_FALSE(fs::exists(grid / "730_hero.png.before-mira"));
+  CHECK_FALSE(steam::RemoveGridArt(root, written));
 }
 
 TEST_CASE("Turning on steam.sync_art puts picks into Steam, and later picks follow") {

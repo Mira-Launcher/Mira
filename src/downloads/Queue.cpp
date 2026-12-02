@@ -47,6 +47,7 @@ using nlohmann::json;
 
 constexpr const char* kQueueKey = "downloads.queue";
 constexpr const char* kPasswordsKey = "downloads.passwords";
+constexpr const char* kPlaced = ".placed";  // in a work folder whose game is in place
 
 std::string NewId() {
   std::random_device random;
@@ -398,7 +399,11 @@ void Queue::Fetch(const std::string& id) {
   }
   std::lock_guard lock(mutex_);
   Download* download = FindLocked(id);
-  if (download == nullptr || download->state != "resolving") return;
+  if (download == nullptr) {
+    fs::remove(dir, ec);  // removed meanwhile: the folder made above is empty
+    return;
+  }
+  if (download->state != "resolving") return;
   if (!failure.code.empty()) return Fail(*download, failure);
   download->files = std::move(files);
   if (jobs.empty()) return StartFiles(*download);
@@ -588,7 +593,7 @@ static fs::path ContentOf(const fs::path& extracted) {
   return content;
 }
 
-Result<void> Queue::Extract(const Download& download, const fs::path& dir) {
+Result<void> Queue::ExtractAndPlace(const Download& download, const fs::path& dir) {
   std::vector<fs::path> entries;
   std::error_code ec;
   for (const auto& entry : fs::directory_iterator(dir, ec)) {
@@ -620,7 +625,16 @@ Result<void> Queue::Extract(const Download& download, const fs::path& dir) {
       if (ec) break;
     }
     if (ec) return Err("move_failed", ec.message(), kDiskHint);
-    return Place(download, dir, extracted);
+    auto placed = Place(download, dir, extracted);
+    // Back where a retry's aria2 finds them complete, instead of downloading them again.
+    if (!placed) {
+      const fs::path staged = dir / "staged" / FolderName(download.name);
+      for (const fs::path& path : entries) {
+        fs::rename(extracted / path.filename(), path, ec);
+        if (ec) fs::rename(staged / path.filename(), path, ec);
+      }
+    }
+    return placed;
   }
 
   fs::remove_all(extracted, ec);
@@ -666,13 +680,24 @@ Result<void> Queue::Extract(const Download& download, const fs::path& dir) {
     fs::rename(path, fs::exists(dest, ec) ? library::FreeName(dest) : dest, ec);
     if (ec) return Err("move_failed", ec.message(), kDiskHint);
   }
-  if (auto placed = Place(download, dir, content); !placed) return placed;
+  return Place(download, dir, content);
+}
 
+Result<void> Queue::Extract(const Download& download, const fs::path& dir) {
+  // Placed before a restart: what's left is only to keep the archives.
+  if (std::error_code ec; !fs::exists(dir / kPlaced, ec)) {
+    if (auto placed = ExtractAndPlace(download, dir); !placed) return placed;
+    std::ofstream(dir / kPlaced).flush();
+  }
   if (config_.GetBool("downloads.keep_archives")) {
     const fs::path kept = HomeOf(download) / "Archives" / FolderName(download.name);
+    std::error_code ec;
     fs::create_directories(kept, ec);
-    for (const fs::path& path : entries) {
-      if (!fs::exists(path, ec)) continue;
+    std::vector<fs::path> archives;  // all that's left beside the placed game
+    for (const auto& entry : fs::directory_iterator(dir, ec))
+      if (entry.path().filename() != kPlaced && !entry.is_directory(ec))
+        archives.push_back(entry.path());
+    for (const fs::path& path : archives) {
       // Beside one kept from an earlier download of the same name, not over it.
       fs::path dest = kept / path.filename();
       if (fs::exists(dest, ec)) dest = library::FreeName(dest);
@@ -1035,7 +1060,7 @@ std::vector<std::string> Queue::Passwords() const {
 }
 
 Result<void> Queue::SetPasswords(const std::vector<std::string>& passwords) {
-  return games_.SetSecret(kPasswordsKey, json(passwords).dump());
+  return games_.SetSecret(kPasswordsKey, core::Dump(json(passwords)));
 }
 
 // Most recently working first.
@@ -1106,7 +1131,7 @@ void Queue::Save() {
     item["retries"] = download.retries;
     saved.push_back(std::move(item));
   }
-  if (auto done = games_.SetSecret(kQueueKey, saved.dump()); !done)
+  if (auto done = games_.SetSecret(kQueueKey, core::Dump(saved)); !done)
     log::Warn("couldn't save the download queue: {}", done.error().message);
 }
 

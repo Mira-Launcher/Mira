@@ -210,6 +210,9 @@ Result<std::vector<ReleaseAsset>> FetchReleases(const std::string& repo, const s
 // file's recorded name to match what sha512sum -c finds on disk --
 // callers that want a different final name rename after this returns.
 Result<void> DownloadVerified(const ReleaseAsset& asset, const fs::path& target) {
+  // No checksum file, but GitHub published the asset's digest.
+  if (asset.checksum_url.empty() && asset.digest.starts_with("sha256:"))
+    return DownloadWithDigest(asset, target, {});
   std::error_code ec;
   if (auto downloaded = CurlDownload(asset.download_url, target); !downloaded) return downloaded;
 
@@ -328,7 +331,12 @@ Result<std::vector<ReleaseAsset>> ListReleases(const config::Config& config,
   if (kind == "proton" || kind == "wine") return ListFamilyReleases(Families(config, kind).front());
   const Result<Source> source = SourceFor(config, kind);
   if (!source) return std::unexpected(source.error());
-  return FetchReleases(source->repo, source->asset_pattern, source->exclude);
+  // Through the same cache, so an Updates check doesn't ask GitHub again within minutes.
+  RunnerFamily family;
+  family.repo = source->repo;
+  family.asset_pattern = source->asset_pattern;
+  family.exclude = source->exclude;
+  return ListFamilyReleases(family);
 }
 
 std::vector<RunnerFamily> Families(const config::Config& config, const std::string& kind) {
@@ -466,10 +474,12 @@ struct CachedReleases {
 };
 std::mutex release_cache_mutex;
 std::map<std::string, CachedReleases> release_cache;
+std::map<std::string, std::pair<Clock::time_point, ReleaseAsset>> latest_cache;  // by url|pattern
 }  // namespace
 
 Result<std::vector<ReleaseAsset>> ListFamilyReleases(const RunnerFamily& family, bool every) {
-  const std::string key = family.repo + "|" + family.asset_pattern + (every ? "|every" : "");
+  std::string key = family.repo + "|" + family.asset_pattern + (every ? "|every" : "");
+  for (const std::string& out : family.exclude) key += "|-" + out;
   {
     std::lock_guard lock(release_cache_mutex);
     if (auto it = release_cache.find(key);
@@ -487,6 +497,7 @@ Result<std::vector<ReleaseAsset>> ListFamilyReleases(const RunnerFamily& family,
 void ForgetCachedReleases() {
   std::lock_guard lock(release_cache_mutex);
   release_cache.clear();
+  latest_cache.clear();
 }
 
 Result<void> DownloadAndInstall(const config::Config& config, const std::string& kind,
@@ -546,8 +557,29 @@ Result<void> DownloadAndInstall(const config::Config& config, const std::string&
   return extracted;
 }
 
+static Result<ReleaseAsset> FetchLatest(const std::string& url, const std::string& pattern,
+                                        const std::vector<std::string>& exclude);
+
+// Cached ten minutes like the release lists: GitHub allows 60 unsigned requests an hour.
 Result<ReleaseAsset> LatestRelease(const std::string& url, const std::string& pattern,
                                    const std::vector<std::string>& exclude) {
+  std::string key = url + "|" + pattern;
+  for (const std::string& out : exclude) key += "|-" + out;
+  {
+    std::lock_guard lock(release_cache_mutex);
+    if (auto it = latest_cache.find(key);
+        it != latest_cache.end() && Clock::now() - it->second.first < std::chrono::minutes(10))
+      return it->second.second;
+  }
+  auto latest = FetchLatest(url, pattern, exclude);
+  if (!latest) return latest;
+  std::lock_guard lock(release_cache_mutex);
+  latest_cache[key] = {Clock::now(), *latest};
+  return latest;
+}
+
+static Result<ReleaseAsset> FetchLatest(const std::string& url, const std::string& pattern,
+                                        const std::vector<std::string>& exclude) {
   const Result<json> release = CurlJson(url);
   if (!release)
     return Err("release_api_error",

@@ -20,10 +20,12 @@
 #include "config/Resolver.h"
 #include "core/Files.h"
 #include "core/Json.h"
+#include "core/Lane.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Result.h"
 #include "core/Strings.h"
+#include "display/Display.h"
 #include "emulators/Emulators.h"
 #include "launchers/Launchers.h"
 #include "launchers/Office.h"
@@ -375,6 +377,21 @@ Result<Command> PrepareCommand(Services& s, model::Game& game,
     command->env["PROTON_LOG"] = "1";
     command->env["PROTON_LOG_DIR"] = logs.string();
   }
+  // Inside the command wrappers, around the game.
+  if (resolver.GetBool("gamescope.enabled")) {
+    if (!runner::FindOnPath("gamescope")) {
+      return Err("gamescope_missing", "gamescope isn't installed",
+                 "Install gamescope, or turn off Run in gamescope.",
+                 Fix::Setting("gamescope.enabled"));
+    }
+    std::optional<display::Mode> screen;
+    if (const auto output = display::Primary()) {
+      if (const auto mode = output->modes.find(output->mode); mode != output->modes.end())
+        screen = display::ParseMode(mode->second);
+    }
+    const std::vector<std::string> gamescope = display::GamescopeArgs(resolver, screen);
+    command->argv.insert(command->argv.begin(), gamescope.begin(), gamescope.end());
+  }
   ApplyCommandWrappers(*command, wrappers);
   return command;
 }
@@ -722,6 +739,11 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
       return SendError(res, 409, "already_running",
                        std::format("\"{}\" is already running", game->id));
     }
+    // Its installer, or apps being added, run in the prefix that starting it would end.
+    if (const launchers::Launcher* launcher = launchers::ForGame(*game);
+        launcher && s.jobs.RunningFor(launcher->id))
+      return SendError(res, 409, "install_running",
+                       std::format("{} is still being set up", launcher->name));
     if (reservation) {
       // The last session's saves are still uploading: they're the newest, so there's nothing to
       // fetch first.
@@ -1126,6 +1148,10 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
         req, res, "install", game->id, "Installing " + game->name,
         [&s, id = game->id, interactive, installer,
          target](JobRegistry::Progress&) -> Result<json> {
+          if (ThisTaskStop().stop_requested()) {  // mirad stopping
+            library::CancelInstall(id);
+            return std::unexpected(Error{"cancelled", "Cancelled", "", {}});
+          }
           if (auto done = library::RunInstall(
                   s.config, s.games, s.events, &s.fetches, id,
                   interactive ? library::InstallMode::kInteractive : library::InstallMode::kAuto,
@@ -1135,7 +1161,8 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
           }
           return json{{"id", id}};
         },
-        &s.operations);
+        // Stopped before it ran: its queued state ends here, as RunInstall would.
+        &s.operations, [id = game->id] { library::CancelInstall(id); });
   });
 
   // The user's answers for a game that isn't set up: what starts it, its name, which title it is.
@@ -1257,6 +1284,8 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
                  folders_lock.unlock();
                  if (!saved) return std::unexpected(saved.error());
                  s.SyncDesktopEntry(saved->id);
+                 // A game sorted by a link needs its link pointed at its new folder.
+                 s.SortByTags({saved->id});
                  json record = s.Record(*saved);
                  s.events.Publish("game.updated", record);
                  return record;
@@ -1293,6 +1322,18 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
             s.events.Publish("tricks.failed", FailedEvent({{"id", id}, {"verb", verb}}, removed));
             return std::unexpected(removed);
           }
+          if (ThisTaskStop().stop_requested()) {  // mirad stopping
+            const Error cancelled{"cancelled", "Cancelled", "", {}};
+            s.events.Publish("tricks.failed", FailedEvent({{"id", id}, {"verb", verb}}, cancelled));
+            return std::unexpected(cancelled);
+          }
+          // Its prefix isn't moved, deleted or run in while the verb installs into it.
+          const auto claim = s.Claim(id, "set up with winetricks");
+          if (!claim) {
+            s.events.Publish("tricks.failed",
+                             FailedEvent({{"id", id}, {"verb", verb}}, claim.error()));
+            return std::unexpected(claim.error());
+          }
           if (auto ran = runner::RunTricksVerb(registry, *game, verb); !ran) {
             log::Error("winetricks {} failed for {}: {}", verb, id, ran.error().message);
             s.events.Publish("tricks.failed",
@@ -1302,7 +1343,11 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
           s.events.Publish("tricks.finished", {{"id", id}, {"verb", verb}});
           return json{{"id", id}, {"verb", verb}};
         },
-        &s.tricks);
+        &s.tricks,
+        [&s, id, verb] {
+          s.events.Publish("tricks.failed", FailedEvent({{"id", id}, {"verb", verb}},
+                                                        Error{"cancelled", "Cancelled", "", {}}));
+        });
   });
 }
 

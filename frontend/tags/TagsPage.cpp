@@ -881,9 +881,9 @@ void TagsPage::ShowMenu(const std::string& name, QWidget* anchor) {
   menu.addAction("Remove from every game…", this, [this, name, label, count = tag->ids.size()] {
     ++asked_;
     bar_apply_ = [this, name] {
-      api::RemoveTagAsync(this, name, [this](PatchGamesResult result) {
+      api::RemoveTagAsync(this, name, [this, write = ++writes_](PatchGamesResult result) {
         if (!result.ok) return Failed("Could not remove that tag", result.error);
-        emit GamesChanged(result.games);
+        Apply(write, result.games);
         Refresh();
       });
     };
@@ -974,9 +974,9 @@ void TagsPage::Rename(const std::string& from, const std::string& to) {
       },
       merge ? "Merge" : "Rename",
       [this, from, to] {
-        api::RenameTagAsync(this, from, to, [this](PatchGamesResult result) {
+        api::RenameTagAsync(this, from, to, [this, write = ++writes_](PatchGamesResult result) {
           if (!result.ok) return Failed("Could not rename that tag", result.error);
-          emit GamesChanged(result.games);
+          Apply(write, result.games);
           Refresh();
         });
       },
@@ -1000,7 +1000,14 @@ void TagsPage::FoldersReordered() {
       [](int moving) { return QString("Use this folder order? %1.").arg(FoldersMove(moving)); },
       "Reorder",
       [this, folders] {
-        PatchSetting("tags.folders", "an array of strings", mapping::ListText(folders));
+        // In the order asked, over the folders as they are now: one added or removed meanwhile
+        // keeps that change.
+        std::vector<std::string> now;
+        for (const std::string& folder : folders)
+          if (std::ranges::contains(settings_.folders, folder)) now.push_back(folder);
+        for (const std::string& folder : settings_.folders)
+          if (!std::ranges::contains(now, folder)) now.push_back(folder);
+        PatchSetting("tags.folders", "an array of strings", mapping::ListText(now));
       });
 }
 
@@ -1040,14 +1047,15 @@ void TagsPage::SetFolder(const std::string& name, bool folder) {
       folder ? "Use as folder" : "Stop using as folder",
       [this, name, folder] {
         // Only the folder flag: games tagged meanwhile keep it.
-        api::SetTagAsync(this, name, std::nullopt, folder, [this](PatchGamesResult result) {
-          if (!result.ok) {
-            Sync();
-            return Failed("Could not change that folder tag", result.error);
-          }
-          emit GamesChanged(result.games);
-          Refresh();
-        });
+        api::SetTagAsync(this, name, std::nullopt, folder,
+                         [this, write = ++writes_](PatchGamesResult result) {
+                           if (!result.ok) {
+                             Sync();
+                             return Failed("Could not change that folder tag", result.error);
+                           }
+                           Apply(write, result.games);
+                           Refresh();
+                         });
       });
 }
 
@@ -1064,9 +1072,19 @@ void TagsPage::SetSorted(const std::string& root, bool sorted) {
                       : QString("Stop sorting %1 by tag? %2 back.").arg(name, FoldersMove(moving));
       },
       sorted ? "Sort by tag" : "Stop sorting",
-      [this, roots] {
-        PatchSetting("tags.sorted_roots", "an array of strings", mapping::ListText(roots));
+      [this, root, sorted] {
+        // From the roots as they are now: another changed meanwhile keeps its change.
+        std::vector<std::string> now = settings_.sorted_roots;
+        std::erase_if(now, [&](const std::string& r) { return SameFolder(r, root); });
+        if (sorted) now.push_back(root);
+        PatchSetting("tags.sorted_roots", "an array of strings", mapping::ListText(now));
       });
+}
+
+void TagsPage::Apply(int write, const std::vector<GameSummary>& games) {
+  if (write < applied_) return;
+  applied_ = write;
+  emit GamesChanged(games);
 }
 
 void TagsPage::PatchSetting(const std::string& key, const std::string& type,

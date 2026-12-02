@@ -87,7 +87,9 @@ SavesConflictCard::SavesConflictCard(const GameSummary& game, ArtworkStore* artw
     return button;
   };
   LaidOutButton* keep =
-      choice("Keep this computer's", &local_, "Uploads them over the cloud's", "keep_local");
+      choice("Keep this computer's", &local_,
+             in_store ? "Replaces the cloud's, with no copy kept" : "Becomes the newest copy",
+             "keep_local");
   LaidOutButton* theirs =
       choice("Use the cloud's", &cloud_, "This computer's are backed up first", "use_cloud");
   theirs->setFocus();

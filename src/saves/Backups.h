@@ -46,6 +46,14 @@ struct Snapshot {
 std::filesystem::path BackupRoot(const config::Config& config);
 // One game's folder there; empty for an id that can't be a folder name.
 std::filesystem::path GameBackups(const config::Config& config, std::string_view game_id);
+// Every folder backups were made in: BackupRoot first, then "saves" in each Mira folder, so
+// backups made before the default Mira folder or saves.backup_root changed are still found.
+std::vector<std::filesystem::path> BackupRoots(const config::Config& config);
+// One game's backups from all of them, newest first.
+std::vector<Snapshot> ListGameSnapshots(const config::Config& config, std::string_view game_id);
+std::optional<Snapshot> FindGameSnapshot(const config::Config& config, std::string_view game_id,
+                                         std::string_view id);
+std::uintmax_t GameBackupBytes(const config::Config& config, std::string_view game_id);
 
 // A game's snapshots in `dir` (GameBackups), newest first. Unreadable ones are left out.
 std::vector<Snapshot> ListSnapshots(const std::filesystem::path& dir);

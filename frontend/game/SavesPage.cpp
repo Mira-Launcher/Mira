@@ -548,8 +548,9 @@ void SavesPage::Sync(const std::string& action) {
 void SavesPage::Pin(const SaveSnapshot& snapshot) {
   api::PinSaveBackupAsync(
       this, id_, snapshot.id, !snapshot.pinned, [this](GameActionResult result) {
-        if (!result.ok)
-          notify::FailedRequest(this, "Could not change the backup's pin", result.error);
+        if (result.ok) return;
+        notify::FailedRequest(this, "Could not change the backup's pin", result.error);
+        FillBackups();  // the toggle back to what's stored
       });
 }
 

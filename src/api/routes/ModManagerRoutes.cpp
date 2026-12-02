@@ -81,6 +81,8 @@ void RegisterModManagerRoutes(Router& http, Services& s) {
     s.StartJob(
         req, res, "mod_manager", id, "Adding " + manager->name + " to " + game->name,
         [&s, id, manager, held](JobRegistry::Progress&) -> Result<json> {
+          // Released with the work, before the job's finished event.
+          const proc::ProcessSupervisor::Reservation claim = std::move(*held);
           const auto added = modmanagers::AddToGame(s.config, s.games, *manager, id);
           if (!added) return std::unexpected(added.error());
           Changed(s, added);
@@ -116,6 +118,7 @@ void RegisterModManagerRoutes(Router& http, Services& s) {
     const auto held = std::make_shared<proc::ProcessSupervisor::Reservation>(std::move(*claim));
     s.StartJob(req, res, "mod_manager", id, "Removing " + manager->name + " from " + game->name,
                [&s, id, manager, held](JobRegistry::Progress&) -> Result<json> {
+                 const proc::ProcessSupervisor::Reservation claim = std::move(*held);
                  const auto removed = modmanagers::PurgeFromGame(s.games, *manager, id);
                  if (!removed) return std::unexpected(removed.error());
                  Changed(s, removed);

@@ -112,6 +112,8 @@ Result<void> AddOfficeApps(config::Config& config, store::GameStore& games, api:
 
 // False if this launcher is already installing.
 bool BeginInstall(const Launcher& launcher);
+// Ends a queued install that was cancelled before it ran.
+void CancelInstall(const Launcher& launcher);
 std::string InstallState(const Launcher& launcher);  // idle, running, finished, failed
 // `on_progress` gets the install's progress, 0..1, when the installer reports it. `installer` is
 // the user's own installer, for an app that needs one.

@@ -1318,6 +1318,7 @@ void LibraryWindow::RefreshGames(std::function<void()> done, std::function<void(
   // round trip.
   const int request = ++games_request_;
   const int events_seen = game_events_;
+  replay_.reset();  // a newer list holds them
   // Kept until a refresh lands, so a newer one superseding this still runs it.
   if (done) refresh_done_.push_back(std::move(done));
   if (failed) refresh_failed_.push_back(std::move(failed));
@@ -1330,10 +1331,12 @@ void LibraryWindow::RefreshGames(std::function<void()> done, std::function<void(
         if (result.ok && events_seen != game_events_ && request != games_retry_) {
           RefreshGames();
           games_retry_ = games_request_;
+          replay_.emplace();  // what lands during the retry goes on top of its list
           return;
         }
         const auto failing = std::exchange(refresh_failed_, {});
         if (!result.ok) {
+          replay_.reset();
           mira_gui::notify::FailedRequest(this, "Could not list games", result.error);
           for (const auto& failed : failing) failed();
           return;  // what's shown stays, and the callbacks wait for the next refresh
@@ -1342,6 +1345,8 @@ void LibraryWindow::RefreshGames(std::function<void()> done, std::function<void(
         // Before the tiles paint, so a game without art is never asked for it.
         for (const mira_gui::GameSummary& game : result.games) artwork_->NoteArt(game.id, game.art);
         library_->Replace(result.games);
+        if (auto replay = std::exchange(replay_, std::nullopt))
+          for (const auto& apply : *replay) apply();
         for (const auto& done : waiting) done();
       });
 }
@@ -1359,14 +1364,21 @@ void LibraryWindow::ConnectionChanged(bool connected) {
     if (state.ok) ApplyHiddenState(state.password, state.locked);
   });
   // Folders a scan couldn't place wait in mirad until someone says which game each is.
+  // Settled while these are asked: the replies leave them out.
+  settled_.clear();
   mira_gui::api::ListUnclearMovesAsync(this, [this](mira_gui::UnclearMovesResult result) {
-    for (const mira_gui::UnclearMove& move : result.moves) AskUnclearMove(move);
+    for (const mira_gui::UnclearMove& move : result.moves)
+      if (!settled_.contains("unclear:" + move.folder)) AskUnclearMove(move);
   });
   mira_gui::api::ListUnclearDropsAsync(this, [this](mira_gui::UnclearDropsResult result) {
-    for (const mira_gui::UnclearDrop& drop : result.drops) AskUnclearDrop(drop);
+    for (const mira_gui::UnclearDrop& drop : result.drops)
+      if (!settled_.contains("drop:" + drop.path)) AskUnclearDrop(drop);
   });
   mira_gui::api::ListArchivesAsync(this, [this](mira_gui::FoundArchivesResult result) {
     if (!result.ok) return;
+    std::erase_if(result.archives, [this](const mira_gui::FoundArchive& archive) {
+      return settled_.contains("archive:" + archive.path);
+    });
     downloads_->SetArchives(result.archives);
     for (const mira_gui::FoundArchive& archive : result.archives) OfferArchive(archive);
   });
@@ -1493,6 +1505,7 @@ void LibraryWindow::UpsertGames(const std::vector<mira_gui::GameSummary>& games)
     artwork_->NoteArt(game.id, game.art);
   }
   library_->Upsert(games);
+  if (replay_) replay_->push_back([this, games] { library_->Upsert(games); });
 }
 
 void LibraryWindow::RemoveGames(const std::vector<std::string>& ids) {
@@ -1504,6 +1517,7 @@ void LibraryWindow::RemoveGames(const std::vector<std::string>& ids) {
       DropCard(kind + id);
   }
   library_->Remove(ids);
+  if (replay_) replay_->push_back([this, ids] { library_->Remove(ids); });
   owned_titles_->Refresh();  // the titles are installable again
 }
 
@@ -1761,6 +1775,7 @@ void LibraryWindow::LaunchGame(const std::string& id, const std::string& option)
         // Ahead of mirad's own game.state, which says the same. An untracked
         // (Steam) launch never gets one, so it isn't marked at all.
         if (tracked) library_->SetRunning(id, true);
+        HideHoverCardOf(id);  // it was shown before the launch
       },
       [this, id] { library_->SetLaunching(id, false); });
 }
@@ -2242,8 +2257,13 @@ bool LibraryWindow::LeaveOverlays() {
   if (settings_loading_) CloseSettings();  // asked for, not shown yet: going elsewhere wins
   if (SettingsOpen()) RequestCloseSettings();
   if (GameEditOpen()) RequestCloseGameEdit();
-  // Still open: cancelled, or saving first.
-  return !SettingsOpen() && !GameEditOpen();
+  // Still open: cancelled, or saving first. The nav row clicked to get here goes back to the page
+  // still shown.
+  if (SettingsOpen() || GameEditOpen()) {
+    UpdateLibraryNavActive();
+    return false;
+  }
+  return true;
 }
 
 void LibraryWindow::OpenSource(const mira_gui::SourceInfo& source) {
@@ -2754,6 +2774,7 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
     // Settled elsewhere (another client, the CLI) or gone from disk: nothing left to ask.
     const std::string folder = mira_gui::events::ParseSettledFolder(data);
     if (folder.empty()) return;
+    settled_.insert("unclear:" + folder);
     DropCard("unclear:" + folder);
     return;
   }
@@ -2767,7 +2788,9 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
   if (type == "library.drop_settled") {
     // Sorted elsewhere (another client, the CLI) or gone from disk: nothing left to ask.
     const std::string path = mira_gui::events::ParseSettledPath(data);
-    if (!path.empty()) DropCard("drop:" + path);
+    if (path.empty()) return;
+    settled_.insert("drop:" + path);
+    DropCard("drop:" + path);
     return;
   }
 
@@ -2787,6 +2810,7 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
     const std::string path = mira_gui::events::ParseSettledPath(data);
     if (!live || path.empty()) return;
     downloads_->RemoveArchive(QString::fromStdString(path));
+    settled_.insert("archive:" + path);
     DropCard("archive:" + path);
     return;
   }
@@ -2797,6 +2821,7 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
     // Untracked: clear it, since nothing will ever say it stopped.
     mira_gui::GameLaunchedEvent launched;
     if (mira_gui::events::ParseGameLaunched(data, &launched) && !launched.tracked) {
+      HideHoverCardOf(launched.id);
       library_->SetRunning(launched.id, false);
     }
     return;
@@ -2838,6 +2863,7 @@ void LibraryWindow::OpenBigScreen() {
             &LibraryWindow::RefreshLibrary);
     connect(big_screen_, &mira_gui::bigscreen::BigScreenWindow::Closed, this, [this] {
       controller_->SetBigScreenOpen(false);
+      if (mira_gui::tray::Quitting()) return;  // closed by Quit, not to go back to the desktop
       if (mira_gui::display::RestartFor(/*big_screen=*/false)) return;
       show();
       raise();

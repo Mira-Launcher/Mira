@@ -187,6 +187,16 @@ TEST_CASE("Search matches names and the user's tags, and #word only tags") {
   CHECK(Shown(proxy) == std::vector<std::string>{"q"});
   proxy.SetSearch("rapid #indie");
   CHECK(Shown(proxy).empty());
+  // Accents and case are left out, in any script.
+  library.Replace({Game("p", "Pokémon Café"), Game("w", "Ведьмак 3"), Game("j", "ポケモン")});
+  proxy.SetSearch("pokemon cafe");
+  CHECK(Shown(proxy) == std::vector<std::string>{"p"});
+  proxy.SetSearch("ВЕДЬМАК");
+  CHECK(Shown(proxy) == std::vector<std::string>{"w"});
+  proxy.SetSearch("ポケ");
+  CHECK(Shown(proxy) == std::vector<std::string>{"j"});
+  library.Replace({Game("q", "Quest of Ages", {"RPG", "Indie"}), Game("r", "Rapid", {"Strategy"}),
+                   Game("p", "Pinned Thing", {"favorite", "app"}), Game("i", "Indigo")});
   // Tags Mira gives a meaning to have their own filters, so search ignores them.
   proxy.SetSearch("#fav");
   CHECK(Shown(proxy).empty());

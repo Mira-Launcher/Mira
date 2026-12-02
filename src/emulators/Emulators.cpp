@@ -209,6 +209,12 @@ const std::vector<Emulator>& All() {
        .asset = "melonDS-*-appimage-x86_64.zip",
        .binary = "melonDS-x86_64.AppImage",
        .data = {"~/.config/melonDS"}},
+      {.id = "desmume",
+       .name = "DeSmuME",
+       .consoles = {"nds"},
+       .extensions = {".nds", ".srl", ".zip"},
+       .binary = "desmume",
+       .data = {"~/.config/desmume"}},
       {.id = "dolphin",
        .name = "Dolphin",
        .consoles = {"gamecube", "wii"},
@@ -479,7 +485,7 @@ const std::vector<Maker>& Makers() {
       {"Sony", {"duckstation", "pcsx2", "ppsspp", "rpcs3", "shadps4", "kyty", "vita3k"}},
       {"Nintendo",
        {"mesen", "snes9x", "bsnes", "mupen64plus", "rmg", "dolphin", "cemu", "mgba", "melonds",
-        "azahar", "eden", "ryujinx"}},
+        "desmume", "azahar", "eden", "ryujinx"}},
       {"Sega", {"blastem", "ymir", "flycast", "redream"}},
       {"Microsoft", {"xemu", "xenia"}},
       {"Atari", {"stella", "atari800", "hatari"}},
@@ -679,7 +685,7 @@ std::string Slug(const Emulator& emulator, const fs::path& rom_dir, const Found&
   const fs::path rel = ByFolder(emulator) && item.dir != rom_dir
                            ? item.dir.lexically_relative(rom_dir)
                            : (item.dir / item.exe).lexically_relative(rom_dir).replace_extension();
-  return strings::Slugify(rel.string());
+  return strings::IdSlug(rel.string());
 }
 
 // Fails when `to` is taken by another file, so a game isn't added on a different file of that name.
@@ -698,10 +704,15 @@ Result<void> Transfer(const fs::path& from, const fs::path& to, bool move) {
   if (fs::exists(to, ec)) return {};
   fs::create_directories(to.parent_path(), ec);
   if (move) return library::MovePath(from, to, true);
-  fs::copy(from, to, fs::copy_options::recursive, ec);
+  // Beside it first: a copy cut short by a crash would otherwise hold the name.
+  fs::path part = to;
+  part += ".mira-part";
+  fs::remove_all(part, ec);
+  fs::copy(from, part, fs::copy_options::recursive, ec);
+  if (!ec) fs::rename(part, to, ec);
   if (ec) {
     std::error_code ignored;
-    fs::remove_all(to, ignored);  // a partial copy would count as done next time
+    fs::remove_all(part, ignored);
     return Err("copy_failed",
                std::format("couldn't copy {}: {}", from.filename().string(), ec.message()));
   }
@@ -730,6 +741,14 @@ Result<void> TransferAll(const std::vector<std::pair<fs::path, fs::path>>& pairs
     if (!there) done.emplace_back(from, to);
   }
   return {};
+}
+
+// Files TransferAll moved, put back when the row that would point at them couldn't be saved.
+void MoveBack(const std::vector<std::pair<fs::path, fs::path>>& moved) {
+  for (auto it = moved.rbegin(); it != moved.rend(); ++it)
+    if (auto back = library::MovePath(it->second, it->first, true); !back)
+      log::Warn("couldn't move {} back to {}: {}", it->second.string(), it->first.string(),
+                back.error().message);
 }
 
 // The newest file matching `asset` the folder listing at `listing_url` links to, by version.
@@ -1032,6 +1051,19 @@ std::vector<std::string> StartChoices(const config::Config& config, const model:
   return std::move(candidates.files);
 }
 
+std::set<fs::path> NamedByOthers(std::span<const fs::path> files) {
+  std::set<fs::path> shared;
+  std::set<fs::path> folders;
+  for (const fs::path& file : files) folders.insert(file.parent_path());
+  for (const fs::path& folder : folders) {
+    for (const fs::path& other : paths::ListDir(folder)) {
+      if (std::ranges::contains(files, other)) continue;
+      for (const fs::path& named : Named(other)) shared.insert(named.lexically_normal());
+    }
+  }
+  return shared;
+}
+
 std::vector<fs::path> GameFiles(const config::Config& config, const model::Game& game) {
   const Emulator* emulator = ForGame(game);
   if (emulator != nullptr && ByFolder(*emulator) && !IsLooseFile(config, game))
@@ -1099,15 +1131,7 @@ Result<library::ImportSummary> AddFiles(config::Config& config, store::GameStore
   // keeps working.
   std::vector<std::pair<fs::path, fs::path>> copies;
   if (move) {
-    std::set<fs::path> shared;
-    std::set<fs::path> folders;
-    for (const fs::path& file : files) folders.insert(file.parent_path());
-    for (const fs::path& folder : folders) {
-      for (const fs::path& other : paths::ListDir(folder)) {
-        if (std::ranges::contains(files, other)) continue;
-        for (const fs::path& named : Named(other)) shared.insert(named.lexically_normal());
-      }
-    }
+    const std::set<fs::path> shared = NamedByOthers(files);
     std::erase_if(transfers, [&](const auto& transfer) {
       if (!shared.contains(transfer.first.lexically_normal())) return false;
       copies.push_back(transfer);
@@ -1201,25 +1225,43 @@ Result<model::Game> MoveGame(config::Config& config, store::GameStore& games,
     if (paths::IsWithin(install, {root})) from_dir = root;
   }
   const fs::path to_dir = RomDir(config, to);
-  std::vector<std::pair<fs::path, fs::path>> moves;
-  for (const fs::path& file : GameFiles(config, game)) {
+  const std::vector<fs::path> files = GameFiles(config, game);
+  // A track another cue beside it also names is copied, so that cue keeps working.
+  const std::set<fs::path> shared = NamedByOthers(files);
+  std::vector<std::pair<fs::path, fs::path>> moves, copies;
+  for (const fs::path& file : files) {
     const fs::path target = to_dir / file.lexically_relative(from_dir);
     std::error_code ec;
     if (fs::exists(target, ec))
       return Err("already_there", std::format("{} already has {}", to.name, game.name));
-    moves.emplace_back(file, target);
+    (shared.contains(file.lexically_normal()) ? copies : moves).emplace_back(file, target);
   }
-  if (auto moved = TransferAll(moves, true); !moved) return std::unexpected(moved.error());
+  if (auto copied = TransferAll(copies, false); !copied) return std::unexpected(copied.error());
+  const auto drop_copies = [&] {
+    std::error_code ec;
+    for (const auto& [from_file, copy] : copies) fs::remove(copy, ec);
+  };
+  if (auto moved = TransferAll(moves, true); !moved) {
+    drop_copies();
+    return std::unexpected(moved.error());
+  }
   const fs::path moved = to_dir / install.lexically_relative(from_dir);
-  return games.Update(game.id, [&](model::Game& g) {
+  auto updated = games.Update(game.id, [&](model::Game& g) {
     g.source = to.id;
     g.runner_ref = "emulator:" + to.id;
     g.install_path = moved.lexically_normal().string();
   });
+  if (!updated) {
+    MoveBack(moves);
+    drop_copies();
+  }
+  return updated;
 }
 
 Result<library::ImportSummary> Import(config::Config& config, store::GameStore& games,
                                       api::EventBus& events, const Emulator& emulator) {
+  // Not halfway through a move to another emulator, whose files are gone from here already.
+  const auto folders_lock = games.LockFolders();
   std::error_code ec;
   fs::create_directories(RomDir(config, emulator), ec);
   const std::vector<fs::path> roots = GameRoots(config, emulator);
@@ -1413,8 +1455,9 @@ Result<library::ImportSummary> AdoptExisting(config::Config& config, store::Game
       moves.emplace_back(part,
                          rom_dir / (rel.empty() || *rel.begin() == ".." ? part.filename() : rel));
     }
-    if (move &&
-        std::ranges::none_of(moves, [&](const auto& m) { return fs::exists(m.second, ec); })) {
+    const bool moving = move && std::ranges::none_of(
+                                    moves, [&](const auto& m) { return fs::exists(m.second, ec); });
+    if (moving) {
       if (auto moved = TransferAll(moves, true); !moved) return std::unexpected(moved.error());
       file = rom_dir / file.filename();
     }
@@ -1430,7 +1473,10 @@ Result<library::ImportSummary> AdoptExisting(config::Config& config, store::Game
                       : !emulator.folder_game.empty() ? emulator.folder_game
                                                       : StartFile(emulator, file);
     });
-    if (updated) events.Publish("game.updated", model::ToJson(*updated));
+    if (updated)
+      events.Publish("game.updated", model::ToJson(*updated));
+    else if (moving)
+      MoveBack(moves);
   }
 
   if (move) {

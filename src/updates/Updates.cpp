@@ -303,6 +303,10 @@ Result<nlohmann::json> DownloadMira(
       std::error_code ignored;
       fs::remove(previous, ignored);
       fs::create_hard_link(appimage, previous, ignored);
+      if (ignored) {  // a filesystem without hard links
+        fs::copy_file(appimage, previous, ignored);
+        if (ignored) fs::remove(previous, ignored);  // not a partial copy that looks whole
+      }
       fs::rename(download, appimage, ec);
     }
     if (ec) {

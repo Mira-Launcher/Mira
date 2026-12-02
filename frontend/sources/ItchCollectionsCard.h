@@ -35,6 +35,7 @@ class ItchCollectionsCard : public SheetCard {
   QLabel* status_ = nullptr;
   QLineEdit* link_ = nullptr;
   QPushButton* add_ = nullptr;
+  int request_ = 0;
 };
 
 }  // namespace mira_gui

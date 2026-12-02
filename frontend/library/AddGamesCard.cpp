@@ -403,10 +403,15 @@ void AddGamesCard::ShowInstalled(const QString& path, const ImportGuessResult& g
       error->show();
     };
     // Where it is now: its folder and the program in it, relative to that folder.
-    const auto add_at = [this, exe, title, platform, as_app, folder, failed](const QString& at) {
+    const auto add_at = [this, exe, title, platform, as_app, folder, path,
+                         failed](const QString& at) {
+      // A loose program moved into the library comes back as the folder it was put in.
+      const bool wrapped = !folder && QFileInfo(at).isDir();
       const std::string install_path =
-          folder ? at.toStdString() : QFileInfo(at).absolutePath().toStdString();
-      const std::string program_path = folder ? exe : QFileInfo(at).fileName().toStdString();
+          folder || wrapped ? at.toStdString() : QFileInfo(at).absolutePath().toStdString();
+      const std::string program_path = folder    ? exe
+                                       : wrapped ? QFileInfo(path).fileName().toStdString()
+                                                 : QFileInfo(at).fileName().toStdString();
       emit AddingWithoutSetup(QString::fromStdString(install_path));
       api::AddManualGameAsync(this, install_path, program_path, title, platform,
                               /*is_installer=*/false, as_app,

@@ -21,8 +21,14 @@ void SendDone(Response& res, const Result<void>& result) {
 }  // namespace
 
 void RegisterDownloadRoutes(Router& http, Services& s) {
-  http.Get("/v1/downloads",
-           [&s](const Request&, Response& res) { SendJson(res, s.downloads.List()); });
+  http.Get("/v1/downloads", [&s](const Request&, Response& res) {
+    json list = s.downloads.List();
+    if (list.is_array())
+      std::erase_if(list.get_ref<json::array_t&>(), [&](const json& item) {
+        return item.is_object() && s.Conceals(item.value("game_id", std::string()));
+      });
+    SendJson(res, list);
+  });
 
   http.Get("/v1/downloads/passwords",
            [&s](const Request&, Response& res) { SendJson(res, s.downloads.Passwords()); });

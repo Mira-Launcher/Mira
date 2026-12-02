@@ -380,12 +380,22 @@ std::vector<LibraryTag> TagsUnder(const std::vector<GameSummary>& games, const Q
   return tags;
 }
 
+namespace {
+// Case and accents left out, so "pokemon" finds "Pokémon" and "uber" finds "Über".
+QString Folded(const QString& text) {
+  QString folded;
+  for (const QChar c : text.normalized(QString::NormalizationForm_KD))
+    if (c.category() != QChar::Mark_NonSpacing) folded += c;
+  return folded.toCaseFolded();
+}
+}  // namespace
+
 bool GameFilterProxy::MatchesSearch(const GameSummary& game, const QString& search) {
-  const QString name = QString::fromStdString(game.name);
+  const QString name = Folded(QString::fromStdString(game.name));
   const QStringList words = search.split(QChar(' '), Qt::SkipEmptyParts);
   return std::ranges::all_of(words, [&](const QString& word) {
     if (word.startsWith(QChar('#'))) return AnyTagStartsWith(game, word.mid(1));
-    return name.contains(word, Qt::CaseInsensitive) || AnyTagStartsWith(game, word);
+    return name.contains(Folded(word)) || AnyTagStartsWith(game, word);
   });
 }
 
