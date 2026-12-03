@@ -26,6 +26,7 @@
 #include "library/GameIdentity.h"
 #include "library/GameSetup.h"
 #include "metadata/MetadataFetcher.h"
+#include "runner/RunnerRegistry.h"
 #include "store/GameStore.h"
 #include "support/LiveServer.h"
 #include "support/TestEnv.h"
@@ -1439,6 +1440,31 @@ TEST_CASE("Runner deletion removes only an installed build") {
         "application/json");
     REQUIRE(patched != nullptr);
     REQUIRE(patched->status == 200);
+
+    // The games set to it, and who picked it for each.
+    model::Game game;
+    game.id = "celeste";
+    game.name = "Celeste";
+    game.runner_ref = "proton:Fake-Proton-1";
+    game.runner_config[runner::kAutoPicked] = true;
+    REQUIRE(server.games().Upsert(game).has_value());
+    game.id = "balatro";
+    game.name = "Balatro";
+    game.runner_config = nlohmann::json::object();
+    REQUIRE(server.games().Upsert(game).has_value());
+    auto listed = client.Get("/v1/runners/proton:Fake-Proton-1/games");
+    REQUIRE(listed != nullptr);
+    REQUIRE(listed->status == 200);
+    const nlohmann::json users = nlohmann::json::parse(listed->body);
+    REQUIRE(users.size() == 2);
+    for (const nlohmann::json& user : users) {
+      CHECK(user["picked"] == (user["id"] == "celeste" ? "auto" : "user"));
+    }
+    auto bad = client.Post("/v1/runners/update",
+                           R"({"reference": "proton:Fake-Proton-1", "games": "balatro"})",
+                           "application/json");
+    REQUIRE(bad != nullptr);
+    CHECK(bad->status == 400);
 
     REQUIRE(fs::exists(build_dir));
     auto deleted = client.Delete("/v1/runners/proton:Fake-Proton-1");
