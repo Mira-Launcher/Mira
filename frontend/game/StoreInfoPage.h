@@ -13,6 +13,8 @@ class QScrollArea;
 
 namespace mira_gui {
 
+class StateLine;
+
 class Card;
 class ColumnGrid;
 
@@ -42,7 +44,7 @@ class StoreInfoPage : public QWidget {
   int request_ = 0;
   QScrollArea* scroll_ = nullptr;
   ColumnGrid* grid_ = nullptr;
-  QLabel* state_ = nullptr;  // loading, none yet, or the error
+  StateLine* state_ = nullptr;  // loading, none yet, or the error
   Card* about_ = nullptr;
   Card* screenshots_ = nullptr;
   Card* requirements_ = nullptr;

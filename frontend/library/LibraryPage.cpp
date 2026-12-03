@@ -767,7 +767,7 @@ void LibraryPage::UpdateEmptyState() {
     empty_hint_->setVisible(owned_matches_.empty() &&
                             !(listed && !filtered && library_->ShowingHidden()));
     empty_hint_->setText(!listed    ? (owned_titles_ != nullptr && owned_titles_->Failed()
-                                           ? QString("Couldn't reach your stores")
+                                           ? QString("Could not reach your stores")
                                            : QString("Asking your stores…"))
                          : filtered ? QString("No games match")
                                     : QString("Everything you own is installed"));

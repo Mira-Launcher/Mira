@@ -210,7 +210,7 @@ void SourcesPage::OfferExistingGames(QWidget* window, const QString& id, const Q
         for (const auto& [path, games] : r.dirs)
           lines << QString("%1 (%2)").arg(QString::fromStdString(path), Counted(games, "game"));
         for (const std::string& shortcut : r.shortcuts)
-          lines << QString::fromStdString(shortcut) + " (desktop entry)";
+          lines << QString::fromStdString(shortcut) + " (menu entry)";
         PopupDialog dialog(window, Tone::Info, "Games " + name + " already has");
         dialog.SetMessage("Mira found these. Move them into " + name +
                           "'s folder, or play them from where they are?");

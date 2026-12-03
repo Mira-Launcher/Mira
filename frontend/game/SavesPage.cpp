@@ -19,6 +19,7 @@
 #include <array>
 #include <utility>
 
+#include "../app/ErrorHelp.h"
 #include "../app/Notify.h"
 #include "../client/JsonMapping.h"
 #include "../client/api/Games.h"
@@ -31,6 +32,7 @@
 #include "../components/LaidOutButton.h"
 #include "../components/Metrics.h"
 #include "../components/Scrolling.h"
+#include "../components/SettingRow.h"
 #include "../library/GamePresentation.h"
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
@@ -437,7 +439,11 @@ void SavesPage::LoadSettings() {
   api::GetGameConfigAsync(this, id_, [this, request](GameConfigResult result) {
     if (request != settings_request_) return;
     settings_->ClearRows();
-    if (!result.ok) return;
+    if (!result.ok) {
+      settings_->AddRow(
+          NoteRow("Could not read its save settings: " + error_help::Describe(result.error)));
+      return;
+    }
     const auto value = [&](const std::string& key) {
       const auto found = std::ranges::find(result.entries, key, &GameConfigEntry::key);
       return found != result.entries.end() ? found->value_display : std::string();

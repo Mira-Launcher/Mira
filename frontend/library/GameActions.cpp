@@ -280,8 +280,7 @@ void ToggleDesktopEntry(QWidget* parent, const std::string& id, bool currently_e
                             currently_enabled ? "false" : "true", false};
   // Success needs no notice: the menu entry itself appears or goes.
   api::PatchGameConfigAsync(parent, id, {edit}, [parent](PatchGameConfigResult result) {
-    if (!result.ok)
-      notify::FailedRequest(parent, "Could not update the desktop entry", result.error);
+    if (!result.ok) notify::FailedRequest(parent, "Could not update the menu entry", result.error);
   });
 }
 

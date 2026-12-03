@@ -79,7 +79,9 @@ void RemoveSource(QWidget* parent, const SourceInfo& source, std::function<void(
           lines << (item == "app" ? "Keeps app data and settings (prefixes stay on disk)"
                                   : "Keeps game data and saves (prefixes stay on disk)");
         lines << name + " goes back to Add source, to set up again any time.";
-        PopupDialog dialog(parent, Tone::Warning, "Remove " + name);
+        // Worded as the menu that asked: a launcher is uninstalled.
+        const QString verb = launcher ? "Uninstall" : "Remove";
+        PopupDialog dialog(parent, Tone::Warning, verb + " " + name + "?");
         dialog.SetMessage(lines.join("\n"));
         // Its settings and saves stay unless asked: they're the one thing here that can't be had
         // again.
@@ -141,7 +143,7 @@ void RemoveSource(QWidget* parent, const SourceInfo& source, std::function<void(
             QObject::connect(roms, &QComboBox::currentIndexChanged, rom_folder, follow);
           }
         }
-        dialog.AddButton("Remove", /*accept=*/true)->SetKind(ButtonKind::Danger);
+        dialog.AddButton(verb, /*accept=*/true)->SetKind(ButtonKind::Danger);
         dialog.AddButton("Cancel", /*accept=*/false, /*default_button=*/true);
         if (dialog.exec() != QDialog::Accepted) return;
         const std::vector<std::string> uninstall = plan.uninstall;

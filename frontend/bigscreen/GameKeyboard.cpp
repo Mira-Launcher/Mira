@@ -91,7 +91,7 @@ bool GameKeyboard::EnsureDevice(QString* error) {
   std::strncpy(setup.name, "Mira on-screen keyboard", UINPUT_MAX_NAME_SIZE - 1);
   if (ioctl(fd, UI_DEV_SETUP, &setup) < 0 || ioctl(fd, UI_DEV_CREATE) < 0) {
     ::close(fd);
-    *error = "Couldn't create a virtual keyboard.";
+    *error = "Could not create a virtual keyboard.";
     return false;
   }
   fd_ = fd;

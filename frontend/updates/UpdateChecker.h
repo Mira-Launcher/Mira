@@ -21,6 +21,10 @@ class UpdateChecker : public QObject {
   const QStringList& Unchecked() const { return unchecked_; }
   // Why the last check failed; empty once one works.
   const QString& Error() const { return error_; }
+  // A check is under way.
+  bool Checking() const { return asking_; }
+  // updates.check is off and nobody has asked for a check since.
+  bool Off() const { return off_; }
 
   // While updates.check is on. `refresh` is someone asking: it checks regardless, past mirad's
   // cached answers. `done` runs once an answer lands, or fails.
@@ -37,6 +41,8 @@ class UpdateChecker : public QObject {
   QStringList unchecked_;
   QString error_;
   int request_ = 0;  // only the newest answer is kept
+  bool asking_ = false;
+  bool off_ = false;
   std::vector<std::function<void()>> waiting_;
 };
 

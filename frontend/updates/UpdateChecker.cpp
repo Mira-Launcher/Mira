@@ -34,17 +34,20 @@ void UpdateChecker::Check(bool refresh, std::function<void()> done) {
   if (done) waiting_.push_back(std::move(done));
   if (refresh) return Ask(true);
   const int request = ++request_;
+  asking_ = true;
+  emit Changed();
   api::GetConfigAsync(this, [this, request](ConfigResult config) {
     if (request != request_) return;
     if (!config.ok) {
       error_ = error_help::Describe(config.error);
-      emit Changed();
       return Answered();
     }
     const auto check = config.values.find("updates.check");
     if (check != config.values.end() && check->second == "false") {
       updates_.clear();
-      emit Changed();
+      unchecked_.clear();
+      error_.clear();
+      off_ = true;
       return Answered();
     }
     Ask(false);
@@ -52,11 +55,16 @@ void UpdateChecker::Check(bool refresh, std::function<void()> done) {
 }
 
 void UpdateChecker::Answered() {
+  asking_ = false;
+  emit Changed();
   for (const auto& done : std::exchange(waiting_, {})) done();
 }
 
 void UpdateChecker::Ask(bool refresh) {
   const int request = ++request_;
+  asking_ = true;
+  off_ = false;
+  emit Changed();
   api::GetUpdatesAsync(this, refresh, [this, request](UpdatesResult result) {
     if (request != request_) return;
     if (result.ok) {
@@ -67,7 +75,6 @@ void UpdateChecker::Ask(bool refresh) {
       updates_ = std::move(result.updates);
     }
     error_ = result.ok ? QString() : error_help::Describe(result.error);
-    emit Changed();
     Answered();
   });
 }

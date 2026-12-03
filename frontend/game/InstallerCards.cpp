@@ -38,11 +38,11 @@ InstallerLeftoverCard::InstallerLeftoverCard(const GameSummary& game,
   error_ = ErrorLine();
 
   QHBoxLayout* buttons = ButtonRow();
-  auto* keep = new Button("Keep", ButtonKind::Primary, this);
+  auto* keep = new QPushButton("Keep", this);
   keep->setDefault(true);  // a stray Return never deletes
   connect(keep, &QPushButton::clicked, this, &InstallerLeftoverCard::CloseRequested);
   buttons->addWidget(keep);
-  delete_ = new QPushButton("Delete", this);
+  delete_ = new Button("Delete", ButtonKind::Danger, this);
   connect(delete_, &QPushButton::clicked, this, [this] {
     delete_->setEnabled(false);
     error_->hide();

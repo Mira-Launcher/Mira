@@ -23,6 +23,7 @@
 #include "../components/Metrics.h"
 #include "../components/ProgressRail.h"
 #include "../components/Scrolling.h"
+#include "../components/StateLine.h"
 #include "../components/Text.h"
 #include "../runners/RunnerUpdater.h"
 #include "../system/Distro.h"
@@ -76,19 +77,17 @@ UpdatesPanel::UpdatesPanel(UpdateChecker* checker, MiraUpdater* mira, RunnerUpda
   SetTextStyle(title, text::kSection);
   header->addWidget(title);
   header->addStretch(1);
-  auto* check = new Button("Check again", ButtonKind::Text, this);
-  connect(check, &QPushButton::clicked, this, [this] { checker_->Check(/*refresh=*/true); });
-  header->addWidget(check);
+  check_ = new Button("Check again", ButtonKind::Text, this);
+  connect(check_, &QPushButton::clicked, this, [this] { checker_->Check(/*refresh=*/true); });
+  header->addWidget(check_);
   update_all_ = new Button("Update all", ButtonKind::Link, this);
   connect(update_all_, &QPushButton::clicked, this, &UpdatesPanel::UpdateAll);
   header->addWidget(update_all_);
   layout->addLayout(header);
 
-  empty_ = new QLabel("Mira and everything it downloaded are up to date", this);
-  SetTextStyle(empty_, text::kSubtle);
-  empty_->setWordWrap(true);
-  empty_->setContentsMargins(kRowPaddingX, 6, kRowPaddingX, 10);
-  layout->addWidget(empty_);
+  state_ = new StateLine(this);
+  state_->setContentsMargins(kRowPaddingX, 6, kRowPaddingX, 10);
+  layout->addWidget(state_);
 
   auto* scroll = new QScrollArea(this);
   scroll->setObjectName("updates_scroll");
@@ -204,12 +203,22 @@ void UpdatesPanel::Rebuild() {
   }
 
   const bool any = rows_->count() > 1;
-  // Nothing listed only says it's up to date when the check worked.
-  empty_->setText(!checker_->Error().isEmpty() ? "Couldn't check for updates: " + checker_->Error()
-                  : !checker_->Unchecked().isEmpty()
-                      ? "Couldn't check " + checker_->Unchecked().join(", ") + " for updates"
-                      : QString("Mira and everything it downloaded are up to date"));
-  empty_->setVisible(!any);
+  // Nothing listed only says it's up to date when a check ran and worked.
+  check_->setText(checker_->Off() ? "Check now" : "Check again");
+  check_->setEnabled(!checker_->Checking());
+  if (any) {
+    state_->Clear();
+  } else if (checker_->Checking()) {
+    state_->SetLoading("Checking for updates…");
+  } else if (!checker_->Error().isEmpty()) {
+    state_->SetFailed("Could not check for updates: " + checker_->Error());
+  } else if (checker_->Off()) {
+    state_->SetEmpty("Checking for updates is off");
+  } else if (!checker_->Unchecked().isEmpty()) {
+    state_->SetFailed("Could not check " + checker_->Unchecked().join(", ") + " for updates");
+  } else {
+    state_->SetEmpty("Mira and everything it downloaded are up to date");
+  }
   auto* scroll = findChild<QScrollArea*>("updates_scroll");
   scroll->setVisible(any);
   const int height = rows_->hasHeightForWidth() ? rows_->totalHeightForWidth(width())

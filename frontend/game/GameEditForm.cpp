@@ -1065,9 +1065,9 @@ bool GameEditForm::Save() {
     const QString suffix = QFileInfo(QString::fromStdString(*patch.exe_path)).suffix().toLower();
     const bool native = !QStringList{"exe", "msi", "bat", "cmd", "html", "htm"}.contains(suffix);
     if (native) {
-      if (!notify::Confirm(this, "Run it natively?",
-                           "This program runs without Wine or Proton, so the game's prefix is "
-                           "deleted. Its saves there are backed up first.",
+      if (!notify::Confirm(this, "Delete the game's prefix?",
+                           "This program runs without Wine or Proton, so its prefix isn't needed "
+                           "any more. Its saves there are backed up first.",
                            "Delete the prefix", /*destructive=*/true))
         return false;
       patch.drop_prefix = true;

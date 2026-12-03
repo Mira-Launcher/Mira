@@ -888,7 +888,7 @@ void TagsPage::ShowMenu(const std::string& name, QWidget* anchor) {
       });
     };
     bar_->SetText(QString("Remove %1 from %2?").arg(label, Counted(count, "game")), "Remove",
-                  "Cancel");
+                  "Cancel", /*destructive=*/true);
   });
   ExecInWindow(menu, anchor->mapToGlobal(QPoint(0, anchor->height())));
   if (rename) StartRename(name);
