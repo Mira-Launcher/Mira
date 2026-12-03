@@ -483,15 +483,18 @@ void RunnersPage::RebuildTools() {
 }
 
 void RunnersPage::Update(const RunnerInfo& runner, const RunnerUpdate& update) {
-  updater_->Update({.reference = runner.reference,
-                    .kind = runner.kind,
-                    .name = runner.name,
-                    .label = runner.label},
-                   update.name, [this](bool ok, const ApiError& error) {
-                     if (ok) return;
-                     SetStatus("Could not start the update: " + error_help::Describe(error), true);
-                     RebuildInstalled();
-                   });
+  updater_->Update(
+      {.reference = runner.reference,
+       .kind = runner.kind,
+       .name = runner.name,
+       .label = runner.label},
+      update.name, [this](const RunnerUpdater::Started& started) {
+        if (started.ok) return;
+        if (!started.cancelled) {
+          SetStatus("Could not start the update: " + error_help::Describe(started.error), true);
+        }
+        RebuildInstalled();
+      });
 }
 
 void RunnersPage::SetupTool(const RunnerTool& tool) {

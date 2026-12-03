@@ -351,7 +351,10 @@ void UpdatesPanel::Update(const UpdateRow& update) {
     const auto [kind, name] = SplitReference(update.id);
     runners_->Update(
         {.reference = update.id, .kind = kind, .name = name, .label = update.installed},
-        update.release, done);
+        update.release, [done](const RunnerUpdater::Started& started) {
+          if (started.cancelled) return done(true, {});
+          done(started.ok, started.error);
+        });
   } else if (update.kind == "emulator") {
     api::InstallEmulatorAsync(this, update.id,
                               [done](StoreActionResult r) { done(r.ok, r.error); });
