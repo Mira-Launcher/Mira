@@ -223,8 +223,8 @@ class ThumbDelegate : public QStyledItemDelegate {
     }
 
     QFont font = painter->font();
-    font.setPointSizeF(font.pointSizeF() * 0.8);
-    font.setBold(true);
+    font.setPixelSize(tokens.font_size_small);
+    font.setWeight(QFont::DemiBold);
     painter->setFont(font);
     const QFontMetricsF metrics(font);
     // A small label in a corner of the preview.

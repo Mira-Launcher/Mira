@@ -5,7 +5,6 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFontDatabase>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -69,9 +68,7 @@ QWidget* TwoLines(QWidget* parent, const QString& top, const QString& bottom, bo
   lines->setSpacing(2);
   QLabel* first = MakeLabel(box, top);
   if (mono) {
-    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    font.setPointSizeF(first->font().pointSizeF() * 0.92);
-    first->setFont(font);
+    first->setFont(MonoFont(first->font()));
     first->setTextInteractionFlags(Qt::TextSelectableByMouse);
   }
   lines->addWidget(first);

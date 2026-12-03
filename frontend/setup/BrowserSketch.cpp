@@ -1,10 +1,10 @@
 #include "BrowserSketch.h"
 
-#include <QFontDatabase>
 #include <QPainter>
 #include <QPainterPath>
 #include <algorithm>
 
+#include "../components/Text.h"
 #include "../theme/Theme.h"
 
 namespace mira_gui {
@@ -87,7 +87,7 @@ int BrowserSketch::Layout(int width, QPainter* painter) const {
   QFont heading = base;
   heading.setPixelSize(14);
   heading.setBold(true);
-  QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+  QFont mono = MonoFont(base);
   mono.setPixelSize(11);
 
   const int inner = width - 2 * kPad;

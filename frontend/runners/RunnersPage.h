@@ -81,6 +81,7 @@ class RunnersPage : public QWidget {
   // doesn't rebuild the list. Reset by RebuildCatalog.
   std::map<QString, QWidget*> progress_rows_;
   bool catalog_loaded_ = false;
+  bool runners_loaded_ = false;  // the installed list has come at least once
   std::string default_windows_;  // default_runner.windows
 };
 

@@ -25,10 +25,7 @@ SetupLog::SetupLog(const std::string& id, const QString& name, QWidget* parent)
   tail_->setWordWrap(true);
   tail_->setTextFormat(Qt::PlainText);
   tail_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  QFont mono("monospace");
-  mono.setStyleHint(QFont::Monospace);
-  mono.setPointSizeF(mono.pointSizeF() * 0.9);
-  tail_->setFont(mono);
+  tail_->setFont(MonoFont(tail_->font()));
   SetTextStyle(tail_, text::kDetail);
   layout->addWidget(tail_);
   auto* open = new Button("View full log", ButtonKind::Link, this);

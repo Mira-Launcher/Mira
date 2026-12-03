@@ -1,5 +1,6 @@
 #include "Text.h"
 
+#include <QFontDatabase>
 #include <QStyle>
 #include <QWidget>
 
@@ -42,6 +43,12 @@ void SetTextStyle(QWidget* widget, TextStyle style) {
 
 QString Anchor(const QString& href, const QString& text) {
   return QString("<a href=\"%1\">%2</a>").arg(href.toHtmlEscaped(), text.toHtmlEscaped());
+}
+
+QFont MonoFont(const QFont& base) {
+  QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+  mono.setPointSizeF(base.pointSizeF());
+  return mono;
 }
 
 }  // namespace mira_gui

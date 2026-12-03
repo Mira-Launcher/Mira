@@ -123,7 +123,6 @@ class GameSetupCard : public QWidget {
   QComboBox* target_ = nullptr;
   Segmented* kind_ = nullptr;
   Switch* delete_archive_ = nullptr;
-  QLabel* foot_ = nullptr;
   QPushButton* other_ = nullptr;  // Look again, or Another app is extracting it
   Button* shown_ = nullptr;
   Button* main_ = nullptr;

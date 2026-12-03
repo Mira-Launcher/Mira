@@ -209,18 +209,18 @@ class HeroStrip : public QWidget {
     fade.setColorAt(1, tokens.window);
     painter.fillRect(rect(), fade);
 
+    // The wordmark is the one text larger than the rest (a settled exception), grown with it.
     QFont word = font();
-    word.setPixelSize(32);
+    word.setPixelSize(theme::TextPx(32));
     word.setWeight(QFont::Bold);
+    const QFont line = font();
+    const int line_base = height() - 14;
     painter.setFont(word);
     painter.setPen(tokens.text);
-    const int base = height() - 14 - 20;
-    painter.drawText(QPoint(36, base), "Mira");
-    QFont line = font();
-    line.setPixelSize(13);
+    painter.drawText(QPoint(36, line_base - QFontMetrics(line).height() - 4), "Mira");
     painter.setFont(line);
     painter.setPen(tokens.text_muted);
-    painter.drawText(QPoint(37, height() - 14), "Your games and Windows apps, one launcher");
+    painter.drawText(QPoint(37, line_base), "Your games and Windows apps, one launcher");
   }
 
  private:

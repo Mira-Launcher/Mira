@@ -9,6 +9,9 @@ namespace mira_gui {
 constexpr int kControlHeight = 32;
 // The space either side of a row in a card or a popover: before its first part, after its last.
 constexpr int kRowPaddingX = 18;
+// The space after a frameless button (an icon or a link) that ends a row or a card header: its
+// glyph sits inside its hover box, so the box reaches past the rows' controls to end its ink there.
+constexpr int kFramelessEndPadding = kRowPaddingX - 8;
 // Where a row's label starts in its card (the line's margin, the dot and the spaces after it), and
 // so where a card's title and anything else under it start.
 constexpr int kLabelInset = 8 + 6 + 6 + 4;

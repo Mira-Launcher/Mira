@@ -13,6 +13,7 @@
 #include <algorithm>
 
 #include "../theme/Theme.h"
+#include "Button.h"
 #include "DividedRows.h"
 #include "Fold.h"
 #include "Labels.h"
@@ -200,12 +201,29 @@ void Card::SetLeading(QWidget* widget) {
 void Card::AddHeaderWidget(QWidget* widget, Qt::Alignment align) {
   header_layout_->insertWidget(TrailingEnd(), widget, 0, align);
   header_->show();
+  FitHeaderEnd();
 }
 
 void Card::SetHeaderEnd(QWidget* widget) {
   header_layout_->addWidget(widget, 0, Qt::AlignTop);
   header_end_ = widget;
   header_->show();
+  FitHeaderEnd();
+}
+
+void Card::FitHeaderEnd() {
+  if (prominent_) return;
+  // A field or framed button ends where the rows' controls do.
+  QLayoutItem* last = header_layout_->itemAt(header_layout_->count() - 1);
+  QWidget* end = last != nullptr ? last->widget() : nullptr;
+  auto* tool = qobject_cast<QToolButton*>(end);
+  auto* button = qobject_cast<Button*>(end);
+  const bool frameless = (tool != nullptr && tool->autoRaise()) ||
+                         (button != nullptr && (button->Kind() == ButtonKind::Link ||
+                                                button->Kind() == ButtonKind::Text));
+  QMargins margins = header_layout_->contentsMargins();
+  margins.setRight(frameless ? kFramelessEndPadding : kRowPaddingX);
+  header_layout_->setContentsMargins(margins);
 }
 
 int Card::TrailingEnd() const {
@@ -229,6 +247,7 @@ void Card::SetTitleWidget(QWidget* widget) {
 }
 
 void Card::SetProminentTitle() {
+  prominent_ = true;
   SetTextStyle(title_, text::kHeading);
   header_layout_->setContentsMargins(kRowPaddingX + 2, 16, 10, 6);
 }
@@ -260,6 +279,7 @@ void Card::SetCollapsible(bool collapsed) {
     header_layout_->insertWidget(
         header_end_ != nullptr ? header_layout_->indexOf(header_end_) : header_layout_->count(),
         chevron_);
+    FitHeaderEnd();
     header_->setCursor(Qt::PointingHandCursor);
     header_->installEventFilter(this);
     header_->show();
@@ -281,7 +301,8 @@ void Card::SetExpanded(bool expanded) {
   if (chevron_ != nullptr) {
     fold::ShowChevron(chevron_, expanded);
     // Folded, the header is the whole card, so it gets the bottom padding.
-    header_layout_->setContentsMargins(kLabelInset, 12, kRowPaddingX - 6, expanded ? 4 : 12);
+    header_layout_->setContentsMargins(kLabelInset, 12, header_layout_->contentsMargins().right(),
+                                       expanded ? 4 : 12);
   }
   update();
 }

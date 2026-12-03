@@ -339,12 +339,6 @@ void GameSetupCard::AddButtons() {
     other_->setToolTip("Look through its folder again for the program that starts it");
     connect(other_, &QPushButton::clicked, this, &GameSetupCard::LookAgain);
     buttons->insertWidget(at++, other_);
-  } else {
-    foot_ = Hint(page_, installed_ ? "The other programs can be added as launch options later."
-                                   : "Closing it keeps it in the library, marked Not set up.");
-    foot_->setWordWrap(false);
-    foot_->setIndent(kRowTextInset);
-    buttons->insertWidget(at++, foot_);
   }
   shown_ = new Button("Show the installer", ButtonKind::Secondary, page_);
   shown_->setToolTip("Open the installer's window and click through it yourself");
@@ -710,7 +704,6 @@ void GameSetupCard::Refresh() {
                  : installer_.ok && installer_.silent ? "Install quietly"
                                                       : "Show the installer");
   main_->setEnabled(ready);
-  if (foot_ != nullptr) foot_->setVisible(!installs);
   if (other_ != nullptr) other_->setEnabled(!busy_);
 }
 

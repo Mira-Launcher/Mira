@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "../components/Format.h"
 #include "../components/Labels.h"
 #include "../components/Segmented.h"
 #include "../components/Switch.h"
@@ -476,7 +477,7 @@ class SidebarPreview : public QWidget {
     if (shown_.apps) {
       const std::vector<Picture> apps = PreviewApps(context_);
       return {{"Microsoft 365",
-               QString("%1 apps").arg(apps.size()),
+               Counted(static_cast<qsizetype>(apps.size()), "app"),
                {apps.begin(), apps.begin() + std::min<std::size_t>(3, apps.size())},
                FindSourceInfo("office")->color}};
     }
@@ -495,7 +496,7 @@ class SidebarPreview : public QWidget {
     std::vector<Source> sources;
     for (const QString& id : ids.mid(0, 2)) {
       Source source{FindSourceInfo(id)->name,
-                    QString("%1 games").arg(by_source[id].size()),
+                    Counted(static_cast<qsizetype>(by_source[id].size()), "game"),
                     {},
                     FindSourceInfo(id)->color};
       for (std::size_t i = 0; i < by_source[id].size() && i < 3; ++i) {
