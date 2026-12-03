@@ -16,6 +16,7 @@
 #include "../components/Button.h"
 #include "../components/Chip.h"
 #include "../components/FlowLayout.h"
+#include "../components/FolderCompletion.h"
 #include "../components/Labels.h"
 #include "../components/Metrics.h"
 #include "../components/PathField.h"
@@ -83,6 +84,7 @@ RunInPrefixCard::RunInPrefixCard(std::string game_id, std::string install_path, 
   auto* program_row = new SettingRow("Program", QString(), this);
   program_ = new QLineEdit(program_row);
   program_->setPlaceholderText("Absolute, or in its game folder");
+  CompleteInside(program_, QString::fromStdString(install_path_));
   program_row->AddWideControl(program_);
   // Choose sits inside the field, so both fields share their edges.
   QAction* choose =
