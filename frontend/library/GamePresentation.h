@@ -51,14 +51,6 @@ inline QColor ProtonDbTierColor(const std::string& tier) {
   return QColor("#444444");  // "pending"
 }
 
-// Platinum/gold/silver are light enough that white text on them would wash
-// out; the rest are dark enough that black text would.
-inline QColor ContrastingTextColor(const QColor& background) {
-  const double luminance =
-      0.299 * background.red() + 0.587 * background.green() + 0.114 * background.blue();
-  return luminance > 140 ? QColor("#1c1f25") : QColor("#ffffff");
-}
-
 // Shared so the same game reads identically in the
 // grid, its hover card, and its edit page.
 inline QString StatusLabel(const std::string& status) {

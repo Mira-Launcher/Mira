@@ -17,6 +17,13 @@ ReviewBucket ReviewBucketOf(const std::string& score_description) {
   return ReviewBucket::NotRated;
 }
 
+ReviewBucket ReviewBucketOfShare(int percent) {
+  if (percent >= 80) return ReviewBucket::VeryPositive;
+  if (percent >= 70) return ReviewBucket::MostlyPositive;
+  if (percent >= 40) return ReviewBucket::Mixed;
+  return ReviewBucket::Negative;
+}
+
 QColor ReviewBucketColor(ReviewBucket bucket) {
   switch (bucket) {
     case ReviewBucket::OverwhelminglyPositive:

@@ -34,6 +34,8 @@ inline constexpr std::array<ReviewBucket, 7> kReviewBuckets = {
 ReviewBucket ReviewBucketOf(const std::string& score_description);
 // The color Steam's store gives the group: blue for positive, tan for mixed, rust for negative;
 // invalid for NotRated.
+// The group a positive share falls in, by Steam's cut-offs, for a title with only its share.
+ReviewBucket ReviewBucketOfShare(int percent);
 QColor ReviewBucketColor(ReviewBucket bucket);
 QString ReviewBucketName(ReviewBucket bucket);
 
