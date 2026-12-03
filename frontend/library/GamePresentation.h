@@ -15,14 +15,6 @@
 // card, so a game reads the same way everywhere.
 namespace mira_gui {
 
-// A finished bulk refresh, e.g. "Refreshed 180 games. 20 found nothing."
-inline QString BatchRefreshSummary(const MetadataBatchResult& result) {
-  QString text = result.refreshed == 1 ? QString("Refreshed 1 game.")
-                                       : QString("Refreshed %1 games.").arg(result.refreshed);
-  if (result.failed > 0) text += QString(" %1 found nothing.").arg(result.failed);
-  return text;
-}
-
 // A color per lifecycle state so status reads at a glance without a
 // legend. The theme owns the colors; see theme/Theme.h.
 inline QColor StatusColor(const std::string& status) {

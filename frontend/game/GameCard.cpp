@@ -453,12 +453,10 @@ void GameCard::UpdatePlay() {
 void GameCard::UpdateIdentity() {
   if (title_info_) {
     title_->setText(QString::fromStdString(title_info_->name));
-    const SourceInfo* info = FindSourceInfo(QString::fromStdString(title_info_->source));
     status_->setText(
         QString("<span style='color:%1; font-weight:600;'>Not installed</span> · %2")
             .arg(theme::Current().text_muted.name(),
-                 (info != nullptr ? info->name : QString::fromStdString(title_info_->source))
-                     .toHtmlEscaped()));
+                 SourceName(QString::fromStdString(title_info_->source)).toHtmlEscaped()));
     return;
   }
   const GameSummary* game = library_->Find(id_);

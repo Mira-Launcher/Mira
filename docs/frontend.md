@@ -322,7 +322,7 @@ Metadata is fetched when a game is first added, and again by mirad as the game m
 | Metadata and artwork endpoints | `ArtworkStore`, `HoverCard`, `StoreInfoPage`, `ArtPickerPanel` |
 | `POST /v1/library/scan` | *Refresh library* |
 | `/v1/library`, `/v1/library/install`, `/update`, `/artwork` | `SourcePage` |
-| `/v1/{epic,gog,itch,amazon,humble}/*`, `/v1/launchers/*`, `/v1/sources/*` | `SourcePage`, `ItchCollectionsDialog` |
+| `/v1/{epic,gog,itch,amazon,humble}/*`, `/v1/launchers/*`, `/v1/sources/*` | `SourcePage`, `ItchCollectionsCard` |
 | `POST /v1/steam/scan`, `/v1/lutris/import`, `/v1/heroic/import` | Steam, Lutris and Heroic pages |
 | `/v1/desktop-entries/*` | `library/AddGamesCard`, Settings |
 | `/v1/config`, `/v1/config/schema`, `/reset` | `SettingsPanel`, `OverridesEditor`, `RunnersPage` |

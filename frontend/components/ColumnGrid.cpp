@@ -96,11 +96,6 @@ void ColumnGrid::Reflow() {
   invalidate();
 }
 
-void ColumnGrid::SetMaxColumns(int max) {
-  max_columns_ = std::max(1, max);
-  invalidate();
-}
-
 void ColumnGrid::SetColumnWidth(int width) {
   column_width_ = width;
   invalidate();

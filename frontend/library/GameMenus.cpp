@@ -20,7 +20,6 @@
 #include "../theme/Icons.h"
 #include "GameActions.h"
 #include "GameLibraryModel.h"
-#include "GamePresentation.h"
 #include "PlayChoices.h"
 
 namespace mira_gui {

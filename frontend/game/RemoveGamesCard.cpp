@@ -14,7 +14,6 @@
 #include "../components/Switch.h"
 #include "../library/ArtworkStore.h"
 #include "../sources/Sources.h"
-#include "../theme/Theme.h"
 #include "CardParts.h"
 
 namespace mira_gui {

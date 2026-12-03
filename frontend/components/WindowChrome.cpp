@@ -6,7 +6,6 @@
 #include <QWindow>
 
 #include "../theme/Icons.h"
-#include "../theme/Theme.h"
 #include "IconButton.h"
 
 namespace mira_gui {

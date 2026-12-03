@@ -227,10 +227,7 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
     const mira_gui::GameSummary* game = FindGame(id);
     return game != nullptr ? QString::fromStdString(game->name) : QString();
   };
-  downloads_->source_name = [](const QString& id) {
-    const mira_gui::SourceInfo* source = mira_gui::FindSourceInfo(id);
-    return source != nullptr ? source->name : id;
-  };
+  downloads_->source_name = [](const QString& id) { return mira_gui::SourceName(id); };
   connect(downloads_, &mira_gui::DownloadTracker::Changed, this, &LibraryWindow::DownloadChanged);
   // A notification the desktop didn't take waits in Activity rather than interrupting.
   mira_gui::notify::SetFallback([tracker = downloads_](mira_gui::notify::Level level,

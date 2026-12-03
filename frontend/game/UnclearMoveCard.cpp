@@ -5,7 +5,6 @@
 
 #include "../components/Format.h"
 #include "../components/SettingRow.h"
-#include "../components/Text.h"
 #include "../library/GameLibraryModel.h"
 #include "CardParts.h"
 

@@ -10,7 +10,6 @@
 #include "../components/Button.h"
 #include "../components/FlatCombo.h"
 #include "../components/Format.h"
-#include "../components/Labels.h"
 #include "../components/SettingRow.h"
 #include "../library/ArtworkStore.h"
 #include "../theme/Icons.h"

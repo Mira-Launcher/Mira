@@ -17,7 +17,6 @@
 #include "../components/Text.h"
 #include "../components/WindowCards.h"
 #include "../dialogs/LogWindow.h"
-#include "../game/CardParts.h"
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
 

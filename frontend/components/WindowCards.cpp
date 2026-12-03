@@ -5,7 +5,6 @@
 #include <QPointer>
 #include <QShortcut>
 
-#include "../theme/Theme.h"
 #include "ModalOverlay.h"
 
 namespace mira_gui::cards {

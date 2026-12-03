@@ -27,7 +27,6 @@
 #include "../dialogs/LogWindow.h"
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
-#include "CardParts.h"
 
 namespace mira_gui {
 namespace {

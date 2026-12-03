@@ -37,7 +37,6 @@ class ColumnGrid : public QLayout {
   // Splits the flowed cards again from their current heights, e.g. once loaded values gave them
   // their real ones.
   void Reflow();
-  void SetMaxColumns(int max);
   // A column's width; 0 (the default) follows the text size (CardColumnWidth).
   void SetColumnWidth(int width);
 

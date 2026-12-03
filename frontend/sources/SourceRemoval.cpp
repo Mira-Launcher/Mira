@@ -126,9 +126,8 @@ void RemoveSource(QWidget* parent, const SourceInfo& source, std::function<void(
           roms->addItem("Keep " + Counted(plan.roms, item) + " in Mira's folder", QString());
           roms->addItem("Delete " + Counted(plan.roms, item), QString("delete"));
           for (const std::string& to : plan.move_to) {
-            const SourceInfo* emulator = FindSourceInfo(QString::fromStdString(to));
             roms->addItem("Move " + Counted(plan.roms, item) + " to " +
-                              (emulator ? emulator->name : QString::fromStdString(to)),
+                              SourceName(QString::fromStdString(to)),
                           QString::fromStdString(to));
           }
           dialog.AddWidget(roms);

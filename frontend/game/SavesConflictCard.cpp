@@ -9,7 +9,6 @@
 #include "../client/Types.h"
 #include "../client/api/Games.h"
 #include "../components/Button.h"
-#include "../components/Format.h"
 #include "../components/Labels.h"
 #include "../components/LaidOutButton.h"
 #include "../components/Metrics.h"
@@ -53,8 +52,6 @@ SavesConflictCard::SavesConflictCard(const GameSummary& game, ArtworkStore* artw
 
   SetLeading(MakeCover(this, game, kCover, artwork));
 
-  // The store's name from the game, so the line is whole before the saves arrive.
-  const SourceInfo* store = FindSourceInfo(QString::fromStdString(game.source));
   auto* heading = new QWidget(this);
   auto* heading_layout = new QVBoxLayout(heading);
   heading_layout->setContentsMargins(0, 0, 0, 0);
@@ -67,7 +64,7 @@ SavesConflictCard::SavesConflictCard(const GameSummary& game, ArtworkStore* artw
   QLabel* place = MakeLabel(
       heading,
       in_store ? QString("They changed here and in %1's cloud since they were last in sync.")
-                     .arg(store != nullptr ? store->name : QString::fromStdString(game.source))
+                     .arg(SourceName(QString::fromStdString(game.source)))
                : QString("They changed here and elsewhere since they were last in sync."),
       text::kSubtle);
   heading_layout->addWidget(place);

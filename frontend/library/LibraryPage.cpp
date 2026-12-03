@@ -556,8 +556,7 @@ void LibraryPage::UpdateOwnedMatches() {
     item->setData(QStringList{source, ref}, GameTileDelegate::TitleCoverRole);
     QStringList stores;
     for (const auto& [store, store_ref] : match.copies) {
-      const SourceInfo* info = FindSourceInfo(store);
-      stores << (info != nullptr ? info->name : store);
+      stores << SourceName(store);
     }
     item->setData(QString::fromStdString(match.protondb_tier), GameTileDelegate::ProtonDbRole);
     if (match.review_percent >= 0)
@@ -611,9 +610,7 @@ void LibraryPage::InstallMatch(const QModelIndex& index, const QPoint& global_po
   // Owned on several stores: which copy to install is the player's call.
   QMenu menu(this);
   for (const auto& [source, ref] : match.copies) {
-    const SourceInfo* info = FindSourceInfo(source);
-    connect(menu.addAction("Install from " + (info != nullptr ? info->name : source)),
-            &QAction::triggered, this,
+    connect(menu.addAction("Install from " + SourceName(source)), &QAction::triggered, this,
             [this, source, ref] { emit InstallTitleRequested(source, ref); });
   }
   ExecInWindow(menu, global_pos);
@@ -629,10 +626,8 @@ void LibraryPage::ShowTitleMenu(const QModelIndex& index, const QPoint& global_p
   if (installing) menu.addSeparator();
   if (index.data(GameTileDelegate::ActionEnabledRole).toBool()) {
     for (const auto& [source, ref] : match.copies) {
-      const SourceInfo* info = FindSourceInfo(source);
-      const QString label = match.copies.size() == 1
-                                ? QString("Install")
-                                : "Install from " + (info != nullptr ? info->name : source);
+      const QString label =
+          match.copies.size() == 1 ? QString("Install") : "Install from " + SourceName(source);
       connect(menu.addAction(label), &QAction::triggered, this,
               [this, source, ref] { emit InstallTitleRequested(source, ref); });
     }
@@ -644,10 +639,8 @@ void LibraryPage::ShowTitleMenu(const QModelIndex& index, const QPoint& global_p
     emit TitleCoverRequested(source, ref, match.title);
   });
   for (const auto& [source, page] : match.store_urls) {
-    const SourceInfo* info = FindSourceInfo(source);
-    const QString label = match.store_urls.size() == 1
-                              ? QString("Open store page")
-                              : "Open store page on " + (info != nullptr ? info->name : source);
+    const QString label = match.store_urls.size() == 1 ? QString("Open store page")
+                                                       : "Open store page on " + SourceName(source);
     connect(menu.addAction(label), &QAction::triggered, this,
             [page] { QDesktopServices::openUrl(QUrl(page)); });
   }

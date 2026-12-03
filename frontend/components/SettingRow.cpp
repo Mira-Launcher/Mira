@@ -22,7 +22,6 @@
 #include "Fold.h"
 #include "Labels.h"
 #include "Metrics.h"
-#include "ToolTip.h"
 
 namespace mira_gui {
 

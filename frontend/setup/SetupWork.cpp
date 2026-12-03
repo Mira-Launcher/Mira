@@ -278,10 +278,8 @@ void SetupWork::HandleEvent(const std::string& type, const std::string& data) {
   if (setup && (event.state == "finished" || event.state == "failed") &&
       tools_running_.remove(source)) {
     if (event.state == "failed") {
-      const SourceInfo* info = FindSourceInfo(source);
       notify::FailedRequest(qobject_cast<QWidget*>(parent()),
-                            "Could not set up " + (info ? info->name : source) + "'s tools.",
-                            event.error);
+                            "Could not set up " + SourceName(source) + "'s tools.", event.error);
     }
     emit Changed();
   }

@@ -15,12 +15,6 @@ constexpr int kPad = 12;  // around the page
 constexpr int kGap = 8;   // between parts
 constexpr int kRadius = 8;
 
-QColor Mix(const QColor& a, const QColor& b, double t) {
-  return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * t,
-                          a.greenF() + (b.greenF() - a.greenF()) * t,
-                          a.blueF() + (b.blueF() - a.blueF()) * t);
-}
-
 // The accent outline and wash that says "this one".
 void Mark(QPainter* painter, const QRectF& rect) {
   const theme::Tokens& tokens = theme::Current();
@@ -79,7 +73,7 @@ void BrowserSketch::paintEvent(QPaintEvent*) {
 
 int BrowserSketch::Layout(int width, QPainter* painter) const {
   const theme::Tokens& tokens = theme::Current();
-  const QColor page = Mix(tokens.surface, tokens.window, 0.5);
+  const QColor page = theme::Mix(tokens.surface, tokens.window, 0.5);
   QFont base = font();
   base.setPixelSize(12);
   QFont small = base;

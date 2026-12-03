@@ -23,7 +23,6 @@
 #include "../components/Scrolling.h"
 #include "../components/StateLine.h"
 #include "../components/Text.h"
-#include "../library/GamePresentation.h"
 #include "../library/TitleRatings.h"
 #include "../library/WebImage.h"
 #include "HeroBackdrop.h"
