@@ -33,6 +33,8 @@
 #include "../components/Format.h"
 #include "../components/Labels.h"
 #include "../components/MenuPlacement.h"
+#include "../components/Metrics.h"
+#include "../components/PageHeader.h"
 #include "../components/SearchField.h"
 #include "../components/SettingRow.h"
 #include "../components/Switch.h"
@@ -357,13 +359,13 @@ TagsPage::TagsPage(ArtworkStore* artwork, QWidget* parent) : QWidget(parent), ar
   overview_ = new QWidget(stack_);
   overview_->setObjectName("settings_canvas");
   auto* overview_layout = new QVBoxLayout(overview_);
-  overview_layout->setContentsMargins(32, 22, 32, 24);
-  overview_layout->setSpacing(12);
-  auto* title = new QLabel("Tags", overview_);
-  title->setObjectName("page_title");
-  overview_layout->addWidget(title);
+  overview_layout->setContentsMargins(0, 0, 0, 0);
+  overview_layout->setSpacing(0);
+  overview_layout->addWidget(new PageHeader("Tags", overview_));
   grid_ = new QGridLayout();
   grid_->setSpacing(16);
+  // The header's own bottom margin and this make the usual gap under a title.
+  grid_->setContentsMargins(32, kTitleGap - 6, 32, 24);
   overview_layout->addLayout(grid_, /*stretch=*/1);
 
   const int more_width = std::unique_ptr<QToolButton>(MoreButton(nullptr))->sizeHint().width();
@@ -888,7 +890,7 @@ void TagsPage::ShowMenu(const std::string& name, QWidget* anchor) {
       });
     };
     bar_->SetText(QString("Remove %1 from %2?").arg(label, Counted(count, "game")), "Remove",
-                  "Cancel");
+                  "Cancel", /*destructive=*/true);
   });
   ExecInWindow(menu, anchor->mapToGlobal(QPoint(0, anchor->height())));
   if (rename) StartRename(name);

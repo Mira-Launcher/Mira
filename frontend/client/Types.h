@@ -961,6 +961,19 @@ struct RunnerTool {
   bool installed = false;
 };
 
+// GET /v1/runners/{reference}/games: a game set to the build, and whether the user picked it.
+struct RunnerGame {
+  std::string id;
+  std::string name;
+  bool picked_by_user = false;
+};
+
+struct RunnerGamesResult {
+  bool ok = false;
+  ApiError error;
+  std::vector<RunnerGame> games;
+};
+
 struct RunnerToolsResult {
   bool ok = false;
   ApiError error;

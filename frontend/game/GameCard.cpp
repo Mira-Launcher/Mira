@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "../app/ErrorHelp.h"
 #include "../app/Notify.h"
 #include "../client/EventHub.h"
 #include "../client/Events.h"
@@ -452,12 +453,10 @@ void GameCard::UpdatePlay() {
 void GameCard::UpdateIdentity() {
   if (title_info_) {
     title_->setText(QString::fromStdString(title_info_->name));
-    const SourceInfo* info = FindSourceInfo(QString::fromStdString(title_info_->source));
     status_->setText(
         QString("<span style='color:%1; font-weight:600;'>Not installed</span> · %2")
             .arg(theme::Current().text_muted.name(),
-                 (info != nullptr ? info->name : QString::fromStdString(title_info_->source))
-                     .toHtmlEscaped()));
+                 SourceName(QString::fromStdString(title_info_->source)).toHtmlEscaped()));
     return;
   }
   const GameSummary* game = library_->Find(id_);
@@ -486,15 +485,20 @@ void GameCard::LoadAchievements(bool refresh) {
   const int request = ++achievements_request_;
   api::GetAchievementsAsync(this, id_, [this, refresh, request](AchievementsResult result) {
     if (request != achievements_request_) return;
-    // A game no store reads them for, or with them turned off, shows nothing.
+    // A game no store reads them for shows nothing; one whose store couldn't be read says so.
     if (!result.ok && !result.missing) {
       achievements_.reset();
-      achievements_button_->hide();
       CloseAchievements();
+      const bool applies = result.error.code != "no_achievements_source";
+      achievements_button_->setVisible(applies);
+      achievements_button_->setText("Could not read the achievements");
+      achievements_button_->setToolTip(error_help::Describe(result.error));
+      achievements_button_->setEnabled(false);
       return;
     }
     if (result.ok) {
       achievements_ = result;
+      achievements_button_->setToolTip(QString());
       achievements_button_->setText(AchievementsSummary(result));
       achievements_button_->setEnabled(result.total > 0);
       achievements_button_->setCursor(result.total > 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);

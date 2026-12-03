@@ -1992,7 +1992,7 @@ Schema::Schema() {
          .label = "Menu entries folder",
          .type = Type::String,
          .default_value = "~/.local/share/applications",
-         .doc = "The folder where desktop entries are written. Mira only changes the files it "
+         .doc = "The folder Mira writes its menu entries to. Mira only changes the files it "
                 "created itself.",
          .path = PathKind::Folder});
 
@@ -2011,7 +2011,7 @@ Schema::Schema() {
          .label = "Extra application folders",
          .type = Type::StringArray,
          .default_value = json::array(),
-         .doc = "Extra folders to search for desktop entries, in addition to the standard "
+         .doc = "Extra folders to search for menu entries, in addition to the standard "
                 "application folders and the Flatpak export folders.",
          .path = PathKind::Folder});
 

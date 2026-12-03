@@ -10,7 +10,6 @@
 #include "../components/Button.h"
 #include "../components/FlatCombo.h"
 #include "../components/Format.h"
-#include "../components/Labels.h"
 #include "../components/SettingRow.h"
 #include "../library/ArtworkStore.h"
 #include "../theme/Icons.h"
@@ -23,7 +22,7 @@ InstallerLeftoverCard::InstallerLeftoverCard(const GameSummary& game,
                                              const std::string& installer_dir, std::int64_t bytes,
                                              ArtworkStore* artwork, QWidget* parent)
     : SheetCard(QString(), parent), game_id_(game.id) {
-  setFixedWidth(560);
+  SetWidth(CardWidth::Medium);
   AddGameCardHeading(this, game, "Delete " + QString::fromStdString(game.name) + "'s installer?",
                      artwork);
   SetClose("Keep it", [this] { emit CloseRequested(); });
@@ -38,11 +37,11 @@ InstallerLeftoverCard::InstallerLeftoverCard(const GameSummary& game,
   error_ = ErrorLine();
 
   QHBoxLayout* buttons = ButtonRow();
-  auto* keep = new Button("Keep", ButtonKind::Primary, this);
+  auto* keep = new QPushButton("Keep", this);
   keep->setDefault(true);  // a stray Return never deletes
   connect(keep, &QPushButton::clicked, this, &InstallerLeftoverCard::CloseRequested);
   buttons->addWidget(keep);
-  delete_ = new QPushButton("Delete", this);
+  delete_ = new Button("Delete", ButtonKind::Danger, this);
   connect(delete_, &QPushButton::clicked, this, [this] {
     delete_->setEnabled(false);
     error_->hide();
@@ -63,7 +62,7 @@ ProgramsFoundCard::ProgramsFoundCard(const GameSummary& game, const ProgramsFoun
                                      ArtworkStore* artwork, std::function<GameLaunch()> current,
                                      QWidget* parent)
     : SheetCard(QString(), parent), game_id_(game.id), current_(std::move(current)) {
-  setFixedWidth(560);
+  SetWidth(CardWidth::Medium);
   AddGameCardHeading(this, game,
                      QString::fromStdString(event.by) + " installed " +
                          (event.programs.size() == 1 ? "a program" : "programs"),

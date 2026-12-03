@@ -4,6 +4,7 @@
 #include <QString>
 
 #include "Button.h"
+#include "Metrics.h"
 #include "Variants.h"
 
 class QLabel;
@@ -44,7 +45,7 @@ class PopupDialog : public QDialog {
   // edge, off until checked.
   Switch* AddSwitch(const QString& label);
   // Wider than a message needs, for a form.
-  void SetWidth(int width);
+  void SetWidth(CardWidth width);
 
   // Clickable link under the detail, for a popup that names where to go fix
   // the problem. Opens `url` in the desktop's browser.

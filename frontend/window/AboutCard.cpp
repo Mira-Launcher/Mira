@@ -17,7 +17,6 @@
 #include "../components/Text.h"
 #include "../components/WindowCards.h"
 #include "../dialogs/LogWindow.h"
-#include "../game/CardParts.h"
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
 
@@ -54,7 +53,7 @@ QLabel* Below(QWidget* parent, const QString& text) {
 }  // namespace
 
 AboutCard::AboutCard(QWidget* parent) : SheetCard(QString(), parent) {
-  setFixedWidth(440);
+  SetWidth(CardWidth::Narrow);
   SetProminentTitle();
   logo_ = new QLabel(this);
   logo_->setFixedSize(kLogoSize, kLogoSize);

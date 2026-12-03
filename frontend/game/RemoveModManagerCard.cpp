@@ -21,13 +21,13 @@ constexpr int kBadge = 40;
 RemoveModManagerCard::RemoveModManagerCard(const QString& game_name, const SourceInfo& manager,
                                            QWidget* parent)
     : LiveCard(QString(), parent), manager_name_(manager.name), vortex_(manager.id == "vortex") {
-  setFixedWidth(520);
+  SetWidth(CardWidth::Medium);
   SetLeading(MakeSourceBadge(manager, kBadge, this));
   SetTitle("Remove " + manager_name_ + " from " + game_name);
   SetProminentTitle();
 
   const auto known = [this] { return summary_.has_value() && summary_->ok; };
-  const auto unknown = [this] { return summary_.has_value() ? "Couldn't check" : "…"; };
+  const auto unknown = [this] { return summary_.has_value() ? "Could not check" : "…"; };
   if (vortex_) {
     AddInfoRow("Mod files in the game's folder", [this, known, unknown] {
       if (!known()) return QString(unknown());
@@ -71,7 +71,7 @@ void RemoveModManagerCard::SetSummary(const ModManagerPurgeResult& summary) {
   summary_ = summary;
   Refresh();
   confirm_->setEnabled(summary.ok && !summary.open);
-  note_->setText(!summary.ok    ? QString("Couldn't check what it would delete")
+  note_->setText(!summary.ok    ? QString("Could not check what it would delete")
                  : summary.open ? "Close " + manager_name_ + " first"
                                 : QString());
 }

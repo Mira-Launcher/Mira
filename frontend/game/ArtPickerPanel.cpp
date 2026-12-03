@@ -223,8 +223,8 @@ class ThumbDelegate : public QStyledItemDelegate {
     }
 
     QFont font = painter->font();
-    font.setPointSizeF(font.pointSizeF() * 0.8);
-    font.setBold(true);
+    font.setPixelSize(tokens.font_size_small);
+    font.setWeight(QFont::DemiBold);
     painter->setFont(font);
     const QFontMetricsF metrics(font);
     // A small label in a corner of the preview.
@@ -786,11 +786,16 @@ void ArtPickerPanel::ShowNothingFound() {
 void ArtPickerPanel::ShowPage(const ArtCandidatesEvent& event) {
   page_loading_ = false;
   if (!event.error.empty()) {
-    // No key or no match: what the fetch cached is all there is.
+    // No key or no match: what the fetch cached is all there is. Unreachable is a failure.
     more_pages_ = false;
     SetPlaceholders(0);
     RebuildChips();
-    if (candidates_.empty()) ShowNothingFound();
+    if (!candidates_.empty()) return;
+    if (event.code == "steamgriddb_unreachable") {
+      return ShowMessage("Could not look on SteamGridDB: " + QString::fromStdString(event.error),
+                         true);
+    }
+    ShowNothingFound();
     return;
   }
   std::set<std::int64_t> live;

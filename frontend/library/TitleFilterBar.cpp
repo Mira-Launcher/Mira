@@ -38,11 +38,6 @@ Chip* Dropdown(QWidget* parent, QMenu* menu) {
   return button;
 }
 
-QString StoreName(const QString& id) {
-  const SourceInfo* info = FindSourceInfo(id);
-  return info != nullptr ? info->name : id;
-}
-
 // "Any", the one value, or how many.
 template <typename Set, typename Name>
 QString Picked(const Set& picked, const QString& several, Name name) {
@@ -148,7 +143,7 @@ void TitleFilterBar::SetStores(const std::vector<QString>& stores) {
   }
   store_menu_->clear();
   for (const QString& store : stores_) {
-    QAction* action = store_menu_->addAction(StoreName(store));
+    QAction* action = store_menu_->addAction(SourceName(store));
     action->setCheckable(true);
     action->setChecked(filter_.stores.contains(store.toStdString()));
     connect(action, &QAction::toggled, this, [this, value = store.toStdString()](bool on) {
@@ -213,7 +208,7 @@ void TitleFilterBar::Clear() {
 
 void TitleFilterBar::Update() {
   store_->setText("Store: " + Picked(filter_.stores, "stores", [](const std::string& id) {
-                    return StoreName(QString::fromStdString(id));
+                    return SourceName(QString::fromStdString(id));
                   }));
   tier_->setText("ProtonDB: " + Picked(filter_.tiers, "tiers", ProtonDbTierName));
   review_->setText("Steam reviews: " + Picked(filter_.reviews, "labels", ReviewBucketName));

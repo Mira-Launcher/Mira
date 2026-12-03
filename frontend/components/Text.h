@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QFont>
+
 #include "Variants.h"
 
 class QWidget;
@@ -40,5 +42,8 @@ void SetTextStyle(QWidget* widget, TextStyle style);
 // A link in a label's rich text, `text` going to `href`, both escaped. Drawn in the palette's link
 // color (the accent), so it follows a theme change; a link that stands alone is a Link button.
 QString Anchor(const QString& href, const QString& text);
+
+// The desktop's fixed-width font at `base`'s size, for paths and logs.
+QFont MonoFont(const QFont& base);
 
 }  // namespace mira_gui

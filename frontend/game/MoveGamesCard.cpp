@@ -17,14 +17,11 @@
 #include "../components/WindowCards.h"
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
-#include "CardParts.h"
 
 namespace mira_gui {
 namespace {
 
 using Part = RelocationPlan::Part;
-
-constexpr int kWidth = 560;
 
 bool PartMoves(const Part& part) {
   return part.action == "move" || part.action == "follow";
@@ -126,7 +123,7 @@ bool MoveGamesCard::Moves(const RelocationPlan& plan) {
 
 MoveGamesCard::MoveGamesCard(std::vector<RelocationPlan> plans, QWidget* parent)
     : LiveCard(QString(), parent), plans_(std::move(plans)) {
-  setFixedWidth(kWidth);
+  SetWidth(CardWidth::Medium);
   SetProminentTitle();
   std::vector<std::string> moving;
   for (const RelocationPlan& plan : plans_) {

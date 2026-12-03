@@ -12,6 +12,7 @@
 #include <QTimer>
 #include <algorithm>
 
+#include "../components/Badge.h"
 #include "../components/TileView.h"
 #include "../components/paint/Pill.h"
 #include "../components/paint/Rail.h"
@@ -20,6 +21,7 @@
 #include "../theme/Theme.h"
 #include "ArtworkStore.h"
 #include "GamePresentation.h"
+#include "TitleRatings.h"
 
 namespace mira_gui {
 namespace {
@@ -42,17 +44,6 @@ QPixmap Faded(const QPixmap& cover) {
 
 constexpr int kScrimHeight = 62;
 constexpr int kActionHeight = 24;
-
-QFont TierFont(const QFont& font) {
-  QFont tier_font = font;
-  tier_font.setWeight(QFont::Bold);
-  tier_font.setPixelSize(10);
-  return tier_font;
-}
-
-QString TierLabel(const QString& tier) {
-  return tier.left(1).toUpper() + tier.mid(1);
-}
 
 }  // namespace
 
@@ -320,7 +311,7 @@ void GameTileDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
                       small_metrics.elidedText(line, Qt::ElideRight, text_rect.width()));
   } else if (const QVariant review = index.data(ReviewRole);
              !progress.isValid() && (source != nullptr || review.isValid())) {
-    // "Steam", "97% positive", or "Epic Games · 97%" with the share in Steam's blue.
+    // "Steam", "97% positive", or "Epic Games · 97%" with the share in its review group's color.
     painter->setFont(small_font);
     const QColor muted(255, 255, 255, 128);
     QRect rest = status_rect;
@@ -333,23 +324,18 @@ void GameTileDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     };
     if (source != nullptr) draw(review.isValid() ? source->name + " · " : source->name, muted);
     if (review.isValid()) {
-      draw(QString("%1%").arg(review.toInt()), QColor(102, 192, 244, 230));
+      draw(QString("%1%").arg(review.toInt()),
+           ReviewBucketColor(ReviewBucketOfShare(review.toInt())));
       if (source == nullptr) draw(" positive", muted);
     }
   }
 
-  if (const QString tier = index.data(ProtonDbRole).toString(); !tier.isEmpty()) {
-    const QFont tier_font = TierFont(option.font);
-    painter->setFont(tier_font);
-    const QString label = TierLabel(tier);
-    const QRect badge(rect.left() + 6, rect.top() + 6,
-                      QFontMetrics(tier_font).horizontalAdvance(label) + 12, 18);
-    const QColor color = ProtonDbTierColor(tier.toStdString());
-    painter->setPen(Qt::NoPen);
-    painter->setBrush(color);
-    painter->drawRoundedRect(badge, 9, 9);
-    painter->setPen(ContrastingTextColor(color));
-    painter->drawText(badge, Qt::AlignCenter, label);
+  // Unrated titles show no tier: "Not rated yet" says nothing a missing pill doesn't.
+  if (const std::string tier = index.data(ProtonDbRole).toString().toStdString();
+      !ProtonDbFilterTier(tier).empty()) {
+    const QString label = ProtonDbTierName(ProtonDbFilterTier(tier));
+    const QRect badge(rect.topLeft() + QPoint(6, 6), FilledBadgeSize(option.font, label));
+    PaintFilledBadge(*painter, badge, option.font, label, ProtonDbTierColor(tier));
   }
 
   if (const QRect pill = ActionRect(option.rect, index); !pill.isNull()) {

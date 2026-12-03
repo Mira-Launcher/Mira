@@ -38,10 +38,15 @@ void ListRunnerSourcesAsync(QObject* context, const std::string& kind,
 // GET /v1/runners/updates. Also reaches GitHub, cached by mirad.
 void GetRunnerUpdatesAsync(QObject* context, std::function<void(RunnerUpdatesResult)> callback);
 
-// POST /v1/runners/update. Starts like a download; games on the old build
-// move to the new one when it finishes.
+// POST /v1/runners/update. Starts like a download; when it finishes, the settings and games that
+// follow the old build move to the new one, plus the hand-picked games in `also_move`.
 void UpdateRunnerAsync(QObject* context, const std::string& reference,
+                       const std::vector<std::string>& also_move,
                        std::function<void(RunnerDownloadResult)> callback);
+
+// GET /v1/runners/{reference}/games: the games set to a build.
+void ListRunnerGamesAsync(QObject* context, const std::string& reference,
+                          std::function<void(RunnerGamesResult)> callback);
 
 // GET /v1/runners/tools and POST /v1/runners/tools/{id}/setup (reported as
 // <id>.setup.* events).

@@ -12,10 +12,12 @@ class QVBoxLayout;
 
 namespace mira_gui {
 
+class Button;
 class DownloadTracker;
 class MiraUpdater;
 class ProgressRail;
 class RunnerUpdater;
+class StateLine;
 class UpdateChecker;
 struct UpdateRow;
 
@@ -56,7 +58,8 @@ class UpdatesPanel : public Popover {
   DownloadTracker* downloads_;
   QVBoxLayout* rows_ = nullptr;
   QPushButton* update_all_ = nullptr;
-  QLabel* empty_ = nullptr;
+  StateLine* state_ = nullptr;
+  Button* check_ = nullptr;
   QLabel* mira_status_ = nullptr;
   ProgressRail* mira_rail_ = nullptr;
   std::set<std::string> started_;  // rows whose request hasn't been answered, by kind and id

@@ -44,9 +44,11 @@ void ChangeBar::SetCount(int count) {
                        : QString("%1 unsaved changes").arg(count));
 }
 
-void ChangeBar::SetText(const QString& text, const QString& save, const QString& discard) {
+void ChangeBar::SetText(const QString& text, const QString& save, const QString& discard,
+                        bool destructive) {
   text_->setText(text);
   save_->setText(save);
+  save_->SetKind(destructive ? ButtonKind::Danger : ButtonKind::Primary);
   discard_->setText(discard);
   setVisible(!text.isEmpty());
   if (!text.isEmpty()) {

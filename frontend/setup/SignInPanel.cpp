@@ -218,7 +218,7 @@ SignInPanel::SignInPanel(const QString& id, QWidget* parent, bool header, bool s
   error_->setVisible(false);
   layout->addWidget(error_);
 
-  log_ = new SetupLog(id.toStdString(), source != nullptr ? source->name : id, this);
+  log_ = new SetupLog(id.toStdString(), SourceName(id), this);
   connect(log_, &SetupLog::Progress, this, [this](double progress) {
     // mirad's own progress events win; the log's percentages fill in for installers without.
     if (install_progress_ < 0 && install_rail_ != nullptr) install_rail_->SetProgress(progress);

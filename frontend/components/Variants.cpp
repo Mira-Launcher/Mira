@@ -20,6 +20,8 @@ QColor ToneColor(Tone tone) {
       return tokens.info;
     case Tone::Success:
       return tokens.success;
+    case Tone::Running:
+      return tokens.running;
     case Tone::Warning:
       return tokens.warning;
     case Tone::Danger:

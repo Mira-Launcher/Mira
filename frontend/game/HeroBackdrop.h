@@ -20,9 +20,7 @@ constexpr int kCardInset = 24;
 // Where the panel's cover and the first settings cards start, under the card's Close.
 constexpr int kPanelTop = 72;
 
-// A card page's header row (Back plus title), on the inset for the back arrow's glyph rather than
-// its button, whose padding is 6, and the page's content under it.
-constexpr QMargins kPageHeaderMargins{kCardInset - 6, 12, kCardInset, 4};
+// A card page's content, under its header.
 constexpr QMargins kPageContentMargins{kCardInset, 10, kCardInset, kCardInset};
 
 // A card whose top is a game's hero art, darkening into the card's surface

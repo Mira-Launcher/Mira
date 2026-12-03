@@ -34,7 +34,7 @@ TEST_CASE("A sheet keeps its close button at the header's end and its error over
   buttons->addWidget(new QPushButton("Install", &card));
   QLabel* error = card.ErrorLine();
   CHECK(error == card.ErrorLine());
-  error->setText("Couldn't read the installer");
+  error->setText("Could not read the installer");
   error->show();
 
   card.resize(560, 300);

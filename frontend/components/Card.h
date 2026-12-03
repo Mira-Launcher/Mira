@@ -75,6 +75,8 @@ class Card : public QFrame {
   bool HandleGrip(QWidget* grip, QEvent* event);
   // Where AddHeaderWidget inserts: before the chevron and the end widget.
   int TrailingEnd() const;
+  // Sets the header's right margin for what ends it, so that lines up with the rows below.
+  void FitHeaderEnd();
   // Gives a sunken row (a list's, an opened expander's) that ends the card the card's rounded
   // bottom corners, so its square ones don't poke past them.
   void RoundBottomRow();
@@ -88,6 +90,7 @@ class Card : public QFrame {
   QToolButton* chevron_ = nullptr;
   QToolButton* reset_ = nullptr;
   QWidget* header_end_ = nullptr;
+  bool prominent_ = false;
   QWidget* body_ = nullptr;
   QVBoxLayout* body_layout_ = nullptr;
   QScrollArea* scroll_ = nullptr;

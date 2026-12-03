@@ -2,8 +2,10 @@
 
 #include <QString>
 #include <functional>
+#include <optional>
 
 #include "Card.h"
+#include "Metrics.h"
 
 class QHBoxLayout;
 class QLabel;
@@ -31,10 +33,13 @@ class SheetCard : public Card {
   QLabel* ErrorLine();
   // The card's last row: buttons on the right, after a stretch.
   QHBoxLayout* ButtonRow();
+  // Its width, kept to the text size as that changes.
+  void SetWidth(CardWidth width);
   // A "Cancel" button at the end of ButtonRow.
   QPushButton* AddCancel(const std::function<void()>& cancel);
 
  private:
+  std::optional<CardWidth> width_;
   QLabel* error_ = nullptr;
   QHBoxLayout* buttons_ = nullptr;
 };

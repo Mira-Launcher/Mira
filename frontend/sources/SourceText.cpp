@@ -14,7 +14,7 @@ SourceCopy CopyFor(const std::string& id) {
   if (id == "local") {
     return {
         "Games from no store or launcher: found in your library folders, added by hand, or from "
-        "desktop entries.",
+        "your app menu.",
         "", "Scan library folders"};
   }
   if (id == "steam") {

@@ -7,6 +7,8 @@ class QPushButton;
 
 namespace mira_gui {
 
+class Button;
+
 // "2 unsaved changes  [Discard] [Save]", floating at the bottom of `over` and
 // only shown while there is something to save. RoomChanged tells the scrolls under
 // it how much room to keep at their bottom, so it never covers a row.
@@ -17,8 +19,9 @@ class ChangeBar : public QFrame {
   explicit ChangeBar(QWidget* over);
   void SetCount(int count);
   // Another message and button labels, e.g. for a picked cover. Empty `text` hides the bar.
+  // `destructive` makes the save button red, for a question whose answer deletes.
   void SetText(const QString& text, const QString& save = "Save",
-               const QString& discard = "Discard");
+               const QString& discard = "Discard", bool destructive = false);
   void SetBusy(bool busy);  // while a save runs
   // The space it takes at the bottom of `over`, gap included.
   int RoomNeeded() const;
@@ -37,7 +40,7 @@ class ChangeBar : public QFrame {
 
   QLabel* text_ = nullptr;
   QPushButton* discard_ = nullptr;
-  QPushButton* save_ = nullptr;
+  Button* save_ = nullptr;
 };
 
 }  // namespace mira_gui

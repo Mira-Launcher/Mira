@@ -283,6 +283,7 @@ void RunnersPage::RefreshInstalled() {
     if (installed_error_) SetStatus(QString());
     installed_error_ = false;
     runners_ = result.runners;
+    runners_loaded_ = true;
     RebuildInstalled();
   });
 }
@@ -377,7 +378,7 @@ void RunnersPage::RebuildInstalled() {
     row->AddControl(more);
     installed_->AddRow(row);
   }
-  if (shown == 0) {
+  if (shown == 0 && runners_loaded_) {
     installed_->AddRow(NoteRow(kind == "proton"
                                    ? "No Proton builds yet. Install one from Get more."
                                    : "No Wine builds yet. Install one from Get more."));
@@ -483,15 +484,18 @@ void RunnersPage::RebuildTools() {
 }
 
 void RunnersPage::Update(const RunnerInfo& runner, const RunnerUpdate& update) {
-  updater_->Update({.reference = runner.reference,
-                    .kind = runner.kind,
-                    .name = runner.name,
-                    .label = runner.label},
-                   update.name, [this](bool ok, const ApiError& error) {
-                     if (ok) return;
-                     SetStatus("Could not start the update: " + error_help::Describe(error), true);
-                     RebuildInstalled();
-                   });
+  updater_->Update(
+      {.reference = runner.reference,
+       .kind = runner.kind,
+       .name = runner.name,
+       .label = runner.label},
+      update.name, [this](const RunnerUpdater::Started& started) {
+        if (started.ok) return;
+        if (!started.cancelled) {
+          SetStatus("Could not start the update: " + error_help::Describe(started.error), true);
+        }
+        RebuildInstalled();
+      });
 }
 
 void RunnersPage::SetupTool(const RunnerTool& tool) {

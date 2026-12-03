@@ -92,10 +92,7 @@ DownloadsPage::DownloadsPage(LinkDownloads* links, DownloadTracker* tracker, Art
   auto* body_layout = new QVBoxLayout(body);
   body_layout->setContentsMargins(32, 12, 32, 22);
   body_layout->setSpacing(16);
-  empty_ = MakeLabel(body,
-                     "Nothing is downloading or installing. Add games from links with Add "
-                     "games › Download from links.",
-                     text::kSubtle);
+  empty_ = MakeLabel(body, "Nothing downloading or installing", text::kSubtle);
   empty_->setWordWrap(true);
   body_layout->addWidget(empty_);
 
@@ -126,7 +123,7 @@ DownloadsPage::DownloadsPage(LinkDownloads* links, DownloadTracker* tracker, Art
       const DownloadInfo* download = links_->Find(id.toStdString());
       if (download != nullptr && download->state != "done" &&
           !notify::Confirm(this, "Cancel this download?", "What it downloaded so far is deleted",
-                           "Cancel download"))
+                           "Cancel download", /*destructive=*/true))
         return;
       links_->Remove(id.toStdString());
     });
@@ -187,7 +184,8 @@ void DownloadsPage::UpdateHeader() {
     speed += std::max(0.0, entry.bytes_per_second);
   }
   QStringList parts;
-  if (needs_you > 0) parts << QString("%1 need you").arg(needs_you);
+  if (needs_you > 0)
+    parts << (needs_you == 1 ? QString("1 needs you") : QString("%1 need you").arg(needs_you));
   if (running > 0) parts << QString("%1 running").arg(running);
   if (waiting > 0) parts << QString("%1 waiting").arg(waiting);
   if (speed > 0) parts << "↓ " + SizeText(static_cast<qint64>(speed)) + "/s";
@@ -206,7 +204,7 @@ void DownloadsPage::EditPasswords() {
       return notify::FailedRequest(this, "Could not read the saved passwords", result.error);
     PopupDialog dialog(this, Tone::Info, "Saved passwords");
     dialog.SetMessage("Tried on every encrypted archive, most recently working first.");
-    dialog.SetWidth(460);
+    dialog.SetWidth(CardWidth::Narrow);
     auto* list = new ListEdit(ListEdit::Kind::Text, "Add password", &dialog);
     QStringList items;
     for (const std::string& password : result.passwords) items << QString::fromStdString(password);

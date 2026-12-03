@@ -313,17 +313,6 @@ void RefreshMetadataAsync(QObject* context, const std::string& id, bool announce
       context, [id, announce] { return RefreshMetadataSync(id, announce); }, std::move(callback));
 }
 
-void RefreshMetadataManyAsync(QObject* context, const std::vector<std::string>& ids,
-                              std::function<void(MetadataBatchResult)> callback) {
-  const json body = {{"ids", ids}};
-  RunJob<MetadataBatchResult>(
-      context, "metadata",
-      [body](const std::string& query) {
-        return transport::PostJson("/v1/games/metadata/refresh" + query, body);
-      },
-      FillMetadataBatch, std::move(callback));
-}
-
 void SelectArtworkAsync(QObject* context, const std::string& id, const std::string& slot,
                         std::int64_t candidate_id,
                         std::function<void(ArtworkSelectResult)> callback) {

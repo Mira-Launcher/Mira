@@ -497,7 +497,10 @@ Removable builds whose source has a newer release:
 ```
 
 ### `POST /v1/runners/update`
-Body `{"reference": "kind:name"}`. Installs the newer release like a download, then moves everything naming the old build onto the new one: games' runners, their overrides and every runner setting (`default_runner.windows`, a store's `<id>.runner`, ...). The old build stays. The moved games arrive as `games.updated`, then `runners.updated {kind, from, to, games}` fires before `runners.download.finished`, which then carries `replaced`. `409 no_update` when nothing is newer.
+Body `{"reference": "kind:name", "games"?: ["id"]}`. Installs the newer release like a download, then moves what follows the old build onto the new one: every runner setting naming it (`default_runner.windows`, a store's `<id>.runner`, ...) and the games whose build Mira picked for them (their `picked` is `auto` in `GET /v1/runners/{reference}/games`). A game whose build the user picked stays on the old one unless its id is in `games`; their overrides naming the build move with them. The old build stays. The moved games arrive as `games.updated`, then `runners.updated {kind, from, to, games}` fires before `runners.download.finished`, which then carries `replaced`. `409 no_update` when nothing is newer.
+
+### `GET /v1/runners/{reference}/games`
+The games set to that build: `[{"id", "name", "picked"}]`, `picked` being `auto` when Mira chose the build for the game (it follows the build's updates) or `user` when the user did (it stays on the build through an update unless asked).
 
 ### `GET /v1/runners/tools`
 
