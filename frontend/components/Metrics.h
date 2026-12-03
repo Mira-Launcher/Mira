@@ -27,6 +27,11 @@ constexpr int kCardColumn = 516;
 constexpr int kColumnGap = 12;
 // A column's width at the current text size: wider at a larger one, so labels still fit.
 int CardColumnWidth();
+// The widths of a card that stands alone (SheetCard), at the tuned text size: Narrow for a question
+// or a short form, Medium for most, Wide for one with long paths or several choices side by side.
+enum class CardWidth { Narrow, Medium, Wide };
+// Its width at the current text size.
+int CardWidthPx(CardWidth width);
 // How wide `columns` columns of cards `column_width` px wide are, with the gaps between them.
 int ColumnsWidth(int columns, int column_width);
 

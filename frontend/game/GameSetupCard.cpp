@@ -1,6 +1,5 @@
 #include "GameSetupCard.h"
 
-#include <QButtonGroup>
 #include <QComboBox>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -8,7 +7,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
-#include <QRadioButton>
 #include <QRegularExpression>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -40,7 +38,6 @@
 namespace mira_gui {
 namespace {
 
-constexpr int kWidth = 620;
 constexpr int kLabelWidth = 120;
 constexpr int kGlyphTile = 32;
 constexpr QSize kCover(46, 62);
@@ -174,7 +171,7 @@ GameSetupCard::GameSetupCard(const ArchiveContentsResult& archive, ArtworkStore*
 
 SheetCard* GameSetupCard::NewPage() {
   auto* page = new SheetCard(QString(), this);
-  page->setFixedWidth(kWidth);
+  page->SetWidth(CardWidth::Wide);
   layout_->addWidget(page);
   return page;
 }
@@ -292,25 +289,16 @@ void GameSetupCard::AddTitleRow() {
 
 void GameSetupCard::AddProgramRow() {
   auto* row = FieldRow(page_, "Program");
-  if (installed_) {
-    auto* list = new QWidget(row);
-    program_list_layout_ = new QVBoxLayout(list);
-    program_list_layout_->setContentsMargins(0, 2, 0, 2);
-    program_list_layout_->setSpacing(6);
-    program_list_ = new QButtonGroup(this);
-    row->AddWideControl(list);
-  } else {
-    program_ = new QComboBox(row);
-    program_->setProperty("boxed", true);
-    program_->setMinimumContentsLength(12);
-    program_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    row->AddWideControl(program_);
-    connect(program_, &QComboBox::activated, this, [this] {
+  // Best first, as Add games lists a folder's programs.
+  program_ = new FlatCombo(row);
+  row->AddWideControl(program_);
+  connect(program_, &QComboBox::activated, this, [this] {
+    if (!installed_) {
       picked_kind_ = false;
       if (Installs()) LoadInstaller();
-      Refresh();
-    });
-  }
+    }
+    Refresh();
+  });
   if (!IsArchive()) {
     auto* browse = new QPushButton("Browse…", row);
     connect(browse, &QPushButton::clicked, this, &GameSetupCard::Browse);
@@ -325,8 +313,7 @@ void GameSetupCard::AddInstallRows() {
   installer_row_->AddWideControl(installer_line_);
   page_->AddRow(installer_row_);
   target_row_ = FieldRow(page_, "Install onto");
-  target_ = new QComboBox(target_row_);
-  target_->setProperty("boxed", true);
+  target_ = new FlatCombo(target_row_);
   target_row_->AddWideControl(target_);
   page_->AddRow(target_row_);
 }
@@ -545,32 +532,17 @@ void GameSetupCard::SetPrograms(const std::vector<Program>& programs) {
   const auto facts = [](const Program& program) {
     return program.bytes < 0 ? QString() : SizeText(program.bytes);
   };
-  if (program_ != nullptr) {
-    program_->clear();
-    for (const Program& program : programs_) {
-      const QString size = facts(program);
-      const QString path =
-          QFileInfo(program.path).isAbsolute() ? HomeRelative(program.path) : program.path;
-      program_->addItem(size.isEmpty() ? path : path + kDot + size, program.path);
-    }
-    if (programs_.empty())
-      program_->addItem(!IsArchive()               ? QString("None found")
-                        : archive_.password_needed ? QString("Read from the archive once it opens")
-                                                   : QString("Chosen once it's extracted"));
-    program_->setEnabled(!programs_.empty());
-  } else {
-    for (QAbstractButton* button : program_list_->buttons()) delete button;
-    for (std::size_t i = 0; i < programs_.size() && i < 6; ++i) {
-      const Program& program = programs_[i];
-      const QString size = facts(program);
-      auto* radio = new QRadioButton(size.isEmpty() ? program.path : program.path + kDot + size);
-      radio->setChecked(i == 0);
-      program_list_->addButton(radio, static_cast<int>(i));
-      program_list_layout_->addWidget(radio);
-    }
-    connect(program_list_, &QButtonGroup::idClicked, this, &GameSetupCard::Refresh,
-            Qt::UniqueConnection);
+  program_->clear();
+  for (const Program& program : programs_) {
+    const QString size = facts(program);
+    const QString path = HomeRelative(program.path);
+    program_->addItem(size.isEmpty() ? path : path + kDot + size, program.path);
   }
+  if (programs_.empty())
+    program_->addItem(!IsArchive()               ? QString("None found")
+                      : archive_.password_needed ? QString("Read from the archive once it opens")
+                                                 : QString("Chosen once it's extracted"));
+  program_->setEnabled(!programs_.empty());
   Refresh();
 }
 
@@ -682,7 +654,7 @@ void GameSetupCard::OpenWithPassword() {
 
 QString GameSetupCard::ChosenProgram() const {
   if (programs_.empty()) return {};
-  const int at = program_ != nullptr ? program_->currentIndex() : program_list_->checkedId();
+  const int at = program_->currentIndex();
   return at >= 0 && at < static_cast<int>(programs_.size())
              ? programs_[static_cast<std::size_t>(at)].path
              : QString();

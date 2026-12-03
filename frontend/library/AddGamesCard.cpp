@@ -48,7 +48,6 @@
 namespace mira_gui {
 namespace {
 
-constexpr int kWidth = 560;
 constexpr int kTile = 30;
 constexpr int kEntryIcon = 32;
 
@@ -81,7 +80,7 @@ QLabel* Detail(QWidget* parent, const QString& text) {
 
 SheetCard* NewPage() {
   auto* page = new SheetCard();
-  page->setFixedWidth(kWidth);
+  page->SetWidth(CardWidth::Medium);
   page->SetProminentTitle();
   return page;
 }

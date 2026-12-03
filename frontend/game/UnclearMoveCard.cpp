@@ -19,7 +19,7 @@ constexpr QSize kCover(32, 48);
 UnclearMoveCard::UnclearMoveCard(const UnclearMove& move, const GameLibraryModel* library,
                                  ArtworkStore* artwork, QWidget* parent)
     : SheetCard(QString(), parent), folder_(move.folder) {
-  setFixedWidth(560);
+  SetWidth(CardWidth::Medium);
 
   SetHeading(QString("Which game is %1?").arg(HomeRelative(QString::fromStdString(move.folder))));
 

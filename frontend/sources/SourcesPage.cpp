@@ -37,15 +37,6 @@
 
 namespace mira_gui {
 
-namespace {
-
-const char* kAddedHint =
-    "Click a source to open it. Turning off its games keeps them out of the library; nothing is "
-    "deleted.";
-const char* kCatalogHint = "Pick a source to set up. Search by name, kind or what it does.";
-
-}  // namespace
-
 SourcesPage::SourcesPage(QWidget* parent) : QFrame(parent) {
   setObjectName("sources_card");
   auto* outer = new QVBoxLayout(this);
@@ -55,26 +46,22 @@ SourcesPage::SourcesPage(QWidget* parent) : QFrame(parent) {
   auto* header = new QHBoxLayout();
   header->setContentsMargins(24, 18, 14, 14);
   header->setSpacing(10);
-  auto* titles = new QVBoxLayout();
-  titles->setSpacing(2);
+  // Headed as a card, which it is: over the library, closed with its X.
   auto* title = new QLabel("Sources", this);
-  title->setObjectName("page_title");
-  hint_ = MakeLabel(this, kAddedHint, text::kSubtle);
-  titles->addWidget(title);
-  titles->addWidget(hint_);
-  header->addLayout(titles, /*stretch=*/1);
+  SetTextStyle(title, text::kHeading);
+  header->addWidget(title, /*stretch=*/1, Qt::AlignVCenter);
 
   search_ = new SearchField("Search sources", this);
   search_->setFixedWidth(220);
-  header->addWidget(search_, 0, Qt::AlignTop);
+  header->addWidget(search_, 0, Qt::AlignVCenter);
 
   views_ = new Segmented({{"added", "Added"}, {"catalog", "Add source"}}, this);
-  header->addWidget(views_, 0, Qt::AlignTop);
+  header->addWidget(views_, 0, Qt::AlignVCenter);
 
   auto* close = new IconButton(icons::Glyph::Close, "Close (Esc)", this);
   close->setAccessibleName("Close Sources");
   connect(close, &QToolButton::clicked, this, &SourcesPage::CloseRequested);
-  header->addWidget(close, 0, Qt::AlignTop);
+  header->addWidget(close, 0, Qt::AlignVCenter);
   outer->addLayout(header);
   outer->addWidget(MakeDivider(this, Qt::Horizontal));
 
@@ -166,7 +153,6 @@ void SourcesPage::ShowView(int view) {
   mirror_row_->setVisible(hidden_mode_ && view == 0);
   added_->setVisible(view == 0);
   catalog_->setVisible(view == 1);
-  hint_->setText(view == 1 ? kCatalogHint : kAddedHint);
 }
 
 bool SourcesPage::SetupOpen() const {
@@ -317,7 +303,7 @@ void SourcesPage::OpenSetup(const QString& id) {
   }
 
   setup_card_ = new SourceSetupCard(source, this);
-  setup_card_->setFixedWidth(560);
+  setup_card_->SetWidth(CardWidth::Medium);
   setup_card_->SetLeading(MakeSourceBadge(source, 24, setup_card_));
   setup_card_->SetClose("Close", [this] { CloseSetup(); });
   if (source.kind == SourceInfo::Kind::Launcher) {

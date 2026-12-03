@@ -204,7 +204,7 @@ void DownloadsPage::EditPasswords() {
       return notify::FailedRequest(this, "Could not read the saved passwords", result.error);
     PopupDialog dialog(this, Tone::Info, "Saved passwords");
     dialog.SetMessage("Tried on every encrypted archive, most recently working first.");
-    dialog.SetWidth(460);
+    dialog.SetWidth(CardWidth::Narrow);
     auto* list = new ListEdit(ListEdit::Kind::Text, "Add password", &dialog);
     QStringList items;
     for (const std::string& password : result.passwords) items << QString::fromStdString(password);

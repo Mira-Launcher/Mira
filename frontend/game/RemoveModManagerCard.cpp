@@ -21,7 +21,7 @@ constexpr int kBadge = 40;
 RemoveModManagerCard::RemoveModManagerCard(const QString& game_name, const SourceInfo& manager,
                                            QWidget* parent)
     : LiveCard(QString(), parent), manager_name_(manager.name), vortex_(manager.id == "vortex") {
-  setFixedWidth(520);
+  SetWidth(CardWidth::Medium);
   SetLeading(MakeSourceBadge(manager, kBadge, this));
   SetTitle("Remove " + manager_name_ + " from " + game_name);
   SetProminentTitle();

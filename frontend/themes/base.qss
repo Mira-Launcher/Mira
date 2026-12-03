@@ -730,13 +730,6 @@ mira_gui--Card QComboBox {
   background: @window;
 }
 
-/* A choice among fields, boxed as they are. */
-mira_gui--Card QComboBox[boxed="true"]:!editable {
-  background: @window;
-  border: 1px solid @border;
-  padding-right: 6px;
-}
-
 /* An unsaved change. */
 QWidget#row_dot {
   background: @accent;

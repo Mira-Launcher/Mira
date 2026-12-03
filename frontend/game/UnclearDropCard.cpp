@@ -13,7 +13,7 @@ namespace mira_gui {
 
 UnclearDropCard::UnclearDropCard(const UnclearDrop& drop, QWidget* parent)
     : SheetCard(QString(), parent), path_(drop.path) {
-  setFixedWidth(560);
+  SetWidth(CardWidth::Medium);
 
   const QString name = drop.name.empty() ? QFileInfo(QString::fromStdString(drop.path)).fileName()
                                          : QString::fromStdString(drop.name);

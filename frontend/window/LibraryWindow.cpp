@@ -60,6 +60,7 @@
 #include "../client/api/Stores.h"
 #include "../components/Format.h"
 #include "../components/FramelessRoot.h"
+#include "../components/IconButton.h"
 #include "../components/Metrics.h"
 #include "../components/ModalOverlay.h"
 #include "../components/PopupDialog.h"
@@ -2022,10 +2023,8 @@ QWidget* LibraryWindow::BuildSettingsPage() {
   auto* header_layout = new QHBoxLayout(header);
   header_layout->setContentsMargins(0, 0, 0, 0);
   header_layout->setSpacing(6);
-  auto* back = new QToolButton(header);
-  back->setAutoRaise(true);
-  mira_gui::icons::Follow(back, mira_gui::icons::Glyph::ArrowLeft);
-  back->setToolTip("Back to the library");
+  auto* back =
+      new mira_gui::IconButton(mira_gui::icons::Glyph::ArrowLeft, "Back to the library", header);
   connect(back, &QToolButton::clicked, this, &LibraryWindow::RequestCloseSettings);
   header_layout->addWidget(back);
   auto* title = new QLabel("Settings", header);

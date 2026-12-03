@@ -81,7 +81,7 @@ QString RemoveGamesCard::ActionText(const std::vector<RemovalPlan>& plans) {
 RemoveGamesCard::RemoveGamesCard(std::vector<GameSummary> games, std::vector<RemovalPlan> plans,
                                  ArtworkStore* artwork, QWidget* parent)
     : LiveCard(QString(), parent), games_(std::move(games)), plans_(std::move(plans)) {
-  setFixedWidth(520);
+  SetWidth(CardWidth::Medium);
   const bool one = plans_.size() == 1;
 
   if (one) {

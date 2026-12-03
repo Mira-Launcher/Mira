@@ -49,7 +49,7 @@ LaidOutButton* MakeSavesChoice(QWidget* parent, const QString& name, const QStri
 SavesConflictCard::SavesConflictCard(const GameSummary& game, ArtworkStore* artwork,
                                      QWidget* parent)
     : SheetCard(QString(), parent), id_(game.id) {
-  setFixedWidth(620);
+  SetWidth(CardWidth::Wide);
 
   SetLeading(MakeCover(this, game, kCover, artwork));
 

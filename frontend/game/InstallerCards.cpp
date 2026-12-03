@@ -23,7 +23,7 @@ InstallerLeftoverCard::InstallerLeftoverCard(const GameSummary& game,
                                              const std::string& installer_dir, std::int64_t bytes,
                                              ArtworkStore* artwork, QWidget* parent)
     : SheetCard(QString(), parent), game_id_(game.id) {
-  setFixedWidth(560);
+  SetWidth(CardWidth::Medium);
   AddGameCardHeading(this, game, "Delete " + QString::fromStdString(game.name) + "'s installer?",
                      artwork);
   SetClose("Keep it", [this] { emit CloseRequested(); });
@@ -63,7 +63,7 @@ ProgramsFoundCard::ProgramsFoundCard(const GameSummary& game, const ProgramsFoun
                                      ArtworkStore* artwork, std::function<GameLaunch()> current,
                                      QWidget* parent)
     : SheetCard(QString(), parent), game_id_(game.id), current_(std::move(current)) {
-  setFixedWidth(560);
+  SetWidth(CardWidth::Medium);
   AddGameCardHeading(this, game,
                      QString::fromStdString(event.by) + " installed " +
                          (event.programs.size() == 1 ? "a program" : "programs"),

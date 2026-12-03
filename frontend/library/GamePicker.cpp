@@ -17,6 +17,7 @@
 #include "../components/FlowLayout.h"
 #include "../components/IconButton.h"
 #include "../components/Labels.h"
+#include "../components/PageHeader.h"
 #include "../components/Scrolling.h"
 #include "../components/SearchField.h"
 #include "../theme/Icons.h"
@@ -107,26 +108,14 @@ GamePicker::GamePicker(ArtworkStore* artwork, const QString& back_label, QWidget
   outer->setContentsMargins(0, 0, 0, 0);
   outer->setSpacing(0);
 
-  header_box_ = new QWidget(this);
-  header_box_->setObjectName("settings_canvas");
-  header_ = new QHBoxLayout(header_box_);
-  header_->setContentsMargins(24, 20, 32, 10);
-  header_->setSpacing(8);
-  // As Settings' own back arrow.
-  auto* back = new IconButton(icons::Glyph::ArrowLeft, back_label, header_box_);
-  connect(back, &QToolButton::clicked, this, &GamePicker::Closed);
-  header_->addWidget(back);
-  title_ = new QLabel(header_box_);
-  title_->setObjectName("page_title");
-  header_->addWidget(title_);
-  header_->addSpacing(4);
-  header_->addStretch(1);
-  search_ = new SearchField("Search games", header_box_);
+  header_ = new PageHeader(QString(), this);
+  header_->SetBack(back_label, [this] { emit Closed(); });
+  search_ = new SearchField("Search games", header_);
   search_->setObjectName("library_search");
   search_->setFixedWidth(240);
   connect(search_, &QLineEdit::textChanged, this, &GamePicker::Filter);
-  header_->addWidget(search_);
-  outer->addWidget(header_box_);
+  header_->AddControl(search_);
+  outer->addWidget(header_);
 
   scroll_ = new QScrollArea(this);
   scroll_->setObjectName("settings_page");
@@ -201,12 +190,11 @@ void GamePicker::SetShowingHidden(bool showing) {
 }
 
 void GamePicker::SetTitle(const QString& title) {
-  title_->setText(title);
+  header_->SetTitle(title);
 }
 
 void GamePicker::AddHeaderWidget(QWidget* widget) {
-  widget->setParent(header_box_);
-  header_->insertWidget(header_->count() - 2, widget);  // before the stretch and the search
+  header_->AddBesideTitle(widget);
 }
 
 void GamePicker::AddBarWidget(QWidget* widget) {

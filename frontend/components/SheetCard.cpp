@@ -7,6 +7,7 @@
 #include <QVBoxLayout>
 
 #include "../theme/Icons.h"
+#include "../theme/Theme.h"
 #include "IconButton.h"
 #include "Metrics.h"
 #include "Text.h"
@@ -14,6 +15,15 @@
 namespace mira_gui {
 
 SheetCard::SheetCard(const QString& title, QWidget* parent) : Card(title, parent) {}
+
+void SheetCard::SetWidth(CardWidth width) {
+  const bool first = !width_.has_value();
+  width_ = width;
+  setFixedWidth(CardWidthPx(width));
+  if (!first) return;
+  connect(theme::Notifier::Instance(), &theme::Notifier::Changed, this,
+          [this] { setFixedWidth(CardWidthPx(*width_)); });
+}
 
 QLabel* SheetCard::SetHeading(const QString& title, const QString& subtitle) {
   auto* heading = new QLabel(title, this);

@@ -7,7 +7,6 @@
 
 #include "../client/Types.h"
 
-class QButtonGroup;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -116,8 +115,6 @@ class GameSetupCard : public QWidget {
   QLineEdit* name_ = nullptr;
   Badge* generic_ = nullptr;
   QComboBox* program_ = nullptr;
-  QButtonGroup* program_list_ = nullptr;
-  QVBoxLayout* program_list_layout_ = nullptr;
   Segmented* does_ = nullptr;
   QLabel* does_hint_ = nullptr;
   SettingRow* installer_row_ = nullptr;

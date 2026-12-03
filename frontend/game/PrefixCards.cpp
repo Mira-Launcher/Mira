@@ -32,8 +32,6 @@
 namespace mira_gui {
 namespace {
 
-constexpr int kWidth = 520;
-
 // No catalog endpoint exists, just a shortlist of common verbs, alongside the free-text field.
 constexpr const char* kCommonVerbs[] = {
     "corefonts", "vcrun2022", "vcrun2019", "dotnet48", "dotnet6",
@@ -76,7 +74,7 @@ RunInPrefixCard::RunInPrefixCard(std::string game_id, std::string install_path, 
     : SheetCard(QString(), parent),
       game_id_(std::move(game_id)),
       install_path_(std::move(install_path)) {
-  setFixedWidth(kWidth);
+  SetWidth(CardWidth::Medium);
   SetProminentTitle();
   SetHeading("Run in " + name + "'s prefix");
   SetClose("Close", [this] { cards::Close(this); });
@@ -148,7 +146,7 @@ void RunInPrefixCard::Run() {
 WinetricksCard::WinetricksCard(std::string game_id, const QString& name, const QString& verb,
                                QWidget* parent)
     : SheetCard(QString(), parent), game_id_(std::move(game_id)), name_(name) {
-  setFixedWidth(kWidth);
+  SetWidth(CardWidth::Medium);
   SetProminentTitle();
   SetHeading("Winetricks for " + name);
   SetClose("Close", [this] { cards::Close(this); });
