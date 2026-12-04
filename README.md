@@ -137,6 +137,8 @@ ctest --test-dir build/dev
 
 `mira_tests` also checks that every route mirad serves is in `docs/api.md`, and that the code keeps rules the compiler doesn't (`tests/house_rules_test.cpp`); a line that must break one carries `NOLINT(mira-<rule>): <reason>`.
 
+`tools/ci-local.sh` runs CI's checks before a push: the whole-file format check, the gcc-14 sanitizer build with both suites, and a benchmark against main (`--no-bench` skips it).
+
 Run the suite under the `tsan` preset for changes to anything shared across threads (`Config`, `GameStore`, `EventBus`).
 
 ## Performance

@@ -349,7 +349,7 @@ void GamePage::paintEvent(QPaintEvent*) {
   if (item_.game) {
     const GameSummary& game = *item_.game;
     facts.append(
-        {"Played", game.play_seconds > 0 ? FormatPlaytime(game.play_seconds) : QString("—")});
+        {"Played", game.play_seconds > 0 ? FormatPlaytime(game.play_seconds) : QString("Never")});
     facts.append({"Last played", FormatLastPlayed(game.last_played_at)});
     facts.append({"Runs with",
                   game.platform == "native"                           ? QString("Linux build")

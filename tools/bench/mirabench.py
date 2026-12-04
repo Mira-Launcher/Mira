@@ -16,6 +16,7 @@ from pathlib import Path
 # Mira stores absolute paths, so a fixture is built and its scenarios run in one HOME. Base and branch
 # running side by side each have their own, named alike so paths are the same length.
 HOME = Path(os.environ.get("MIRA_BENCH_HOME", "/tmp/mira-bench-home"))
+HOME_MARK = ".mira-bench-home"  # the HOME a fixture was built in
 
 
 class UnixHTTPConnection(http.client.HTTPConnection):
@@ -196,6 +197,10 @@ def unpack(fixture_tar, dest=HOME):
     dest.mkdir(parents=True)
     with tarfile.open(fixture_tar) as tar:
         tar.extractall(dest, filter="tar")
+    built_in = (dest / HOME_MARK).read_text()
+    if built_in != str(dest):
+        # mirad would find every game folder anew at the new path and add each game twice.
+        raise SystemExit(f"{fixture_tar} was built with MIRA_BENCH_HOME={built_in}, not {dest}: build and run it in one HOME")
     return dest
 
 
