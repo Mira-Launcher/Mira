@@ -26,6 +26,7 @@ TEST_CASE("a lane runs tasks in order on one worker and never exceeds its worker
       int seen = peak.load();
       while (now > seen && !peak.compare_exchange_weak(seen, now)) {
       }
+      // NOLINT(mira-test-sleep): holds the task so tasks overlap
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
       --active;
     });

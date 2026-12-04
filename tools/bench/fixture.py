@@ -21,7 +21,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter
 
 sys.path.insert(0, str(Path(__file__).parent))
-from mirabench import HOME, Mirad  # noqa: E402
+from mirabench import HOME, HOME_MARK, Mirad  # noqa: E402
 
 WORDS = ("star dust iron hollow night river crown echo neon wild frost ember shadow last sky lost deep "
          "quiet storm ghost glass rune tide void solar lunar arcade pixel drift rogue knight tower dream "
@@ -251,6 +251,7 @@ def main():
     for leftover in ("run", "tmp", "mirad.log"):
         path = home / leftover
         shutil.rmtree(path) if path.is_dir() else path.unlink(missing_ok=True)
+    (home / HOME_MARK).write_text(str(home))
     with tarfile.open(args.out, "w") as tar:
         tar.add(home, arcname=".")
     shutil.rmtree(home)

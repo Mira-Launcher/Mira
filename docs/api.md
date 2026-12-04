@@ -739,7 +739,7 @@ Events: `download.changed` carries one of these whenever it changes, and `downlo
 `{"links": ["..."], "name"?: "...", "password"?: "...", "folder"?: "..."}` queues a game and answers `201` with it. Without a name, it's guessed from the link and then from the first file's name once the links are read. `password` is tried before the saved ones. `folder` is one of `mira_folders` (`400 invalid_folder` otherwise); without it, `default_mira_folder`, else the Mira folder in the home folder.
 
 ### Controlling a download
-- `POST /v1/downloads/{id}/pause` and `/resume`
+- `POST /v1/downloads/{id}/pause` and `POST /v1/downloads/{id}/resume`
 - `POST /v1/downloads/{id}/retry`: one that failed, or a `retrying` one now
 - `POST /v1/downloads/{id}/front`: moves a queued one ahead of the others waiting
 - `POST /v1/downloads/{id}/password`: `{"password": "..."}` tried at once on one waiting for it, else kept and tried, before the saved ones, when it's downloaded (`400 invalid_password` when empty). One waits only when no saved password opens it either. A password that works is saved and tried on later archives.

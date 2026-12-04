@@ -156,6 +156,7 @@ TEST_CASE("Watcher follows its roots, skips its prefixes and runner folders, and
   // A copy still settling when the roots reload is scanned once it settles.
   REQUIRE(env.config.Set("scan.delay_s", 1.0).has_value());
   Touch(new_root / "Gris" / "gris", "", /*executable=*/true);
+  // NOLINT(mira-test-sleep): inside the 1 s settle window
   std::this_thread::sleep_for(std::chrono::milliseconds(300));
   watcher.ReloadRoots();
   CHECK(test::WaitUntil([&] { return games.Find("gris").has_value(); }));
@@ -163,6 +164,7 @@ TEST_CASE("Watcher follows its roots, skips its prefixes and runner folders, and
 
   // A root that is deleted and comes back is watched again.
   fs::remove_all(new_root);
+  // NOLINT(mira-test-sleep): nothing observable marks the root as gone
   std::this_thread::sleep_for(std::chrono::milliseconds(300));
   fs::create_directories(new_root);
   Touch(new_root / "Tboi" / "tboi", "", /*executable=*/true);

@@ -110,6 +110,7 @@ echo "(0,)"
     const auto pid = Lines(successor);
     return !pid.empty() && std::ranges::contains(Lines(clients), pid.front());
   }));
+  // NOLINT(mira-test-sleep): the session must outlast the 1 s threshold under test
   std::this_thread::sleep_until(started + std::chrono::milliseconds(1100));
   fs::remove(running);
   REQUIRE(ran.get().has_value());
