@@ -15,7 +15,8 @@ TEST_CASE("WaitNext delivers a concurrent event, times out cleanly, and wakes on
   std::atomic<bool> stop{false};
   std::optional<model::Event> received;
   std::thread subscriber([&] { received = bus.WaitNext(0, stop, std::chrono::seconds(5)); });
-  std::this_thread::sleep_for(std::chrono::milliseconds(20));  // let it start waiting
+  // NOLINT(mira-test-sleep): lets it start waiting; passes either way
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
   bus.Publish("game.added", {{"id", "celeste"}});
   subscriber.join();
   REQUIRE(received.has_value());
@@ -33,6 +34,7 @@ TEST_CASE("WaitNext delivers a concurrent event, times out cleanly, and wakes on
   stop = false;
   start = std::chrono::steady_clock::now();
   std::thread stopper([&] {
+    // NOLINT(mira-test-sleep): stops a wait already under way
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     stop = true;
     bus.WakeWaiters();
