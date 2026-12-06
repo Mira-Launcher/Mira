@@ -1317,6 +1317,7 @@ void SourcePage::ShowOwned(const StoreLibraryResult& result) {
   not_owned_.clear();
   tiers_.clear();
   store_urls_.clear();
+  hosts_.clear();
   tags_.clear();
   reviews_.clear();
   review_percents_.clear();
@@ -1337,6 +1338,8 @@ void SourcePage::ShowOwned(const StoreLibraryResult& result) {
         store_urls_.insert(QString::fromStdString(title.ref),
                            QString::fromStdString(title.store_url));
       }
+      if (!title.host.empty())
+        hosts_.insert(QString::fromStdString(title.ref), QString::fromStdString(title.host));
       if (!title.protondb_tier.empty()) {
         tiers_.insert(QString::fromStdString(title.ref),
                       QString::fromStdString(title.protondb_tier));
@@ -1476,6 +1479,7 @@ void SourcePage::RebuildOwnedTiles() {
     }
     item->setData(true, GameTileDelegate::DimmedRole);
     item->setData(tiers_.value(ref), GameTileDelegate::ProtonDbRole);
+    item->setData(hosts_.value(ref), GameTileDelegate::HostRole);
     item->setData(
         review_percents_.contains(ref) ? QVariant(review_percents_.value(ref)) : QVariant(),
         GameTileDelegate::ReviewRole);

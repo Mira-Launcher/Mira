@@ -57,6 +57,11 @@ void ChoosePlay(QWidget* parent, const GameSummary& game,
 // that follows is what actually updates the view.
 void Stop(QWidget* parent, const std::string& id);
 
+// Updates a store's game ("<source>-<ref>") through its store. `failed` runs when it couldn't
+// start, after the error is shown.
+void UpdateFromStore(QWidget* parent, const GameSummary& game,
+                     std::function<void()> failed = nullptr);
+
 // Adds a removed game back from its files where they were, with the settings it kept; `done` runs
 // either way, after a failure is reported.
 void AddBackRemovedGame(QWidget* parent, const RemovedGame& game, std::function<void()> done);

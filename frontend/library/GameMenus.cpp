@@ -68,17 +68,10 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
   const QString store_prefix = source_id + "-";
   if (source != nullptr && source->kind == SourceInfo::Kind::Store && source_id != "humble" &&
       QString::fromStdString(id).startsWith(store_prefix) && status == "ready" && !installing) {
-    const std::string ref = id.substr(store_prefix.size());
     QAction* update = menu.addAction("Update");
     update->setEnabled(!running);
-    connect(update, &QAction::triggered, this, [this, source_id, ref, name] {
-      api::InstallStoreTitleAsync(parent_, source_id.toStdString(), ref, /*update=*/true,
-                                  [this, name](StoreActionResult result) {
-                                    if (!result.ok)
-                                      notify::FailedRequest(
-                                          parent_, "Could not update " + name + ".", result.error);
-                                  });
-    });
+    connect(update, &QAction::triggered, this,
+            [this, game] { actions::UpdateFromStore(parent_, game); });
   }
   if (host_.install_actions) host_.install_actions(menu, id);
   // The game's other ways to start, and its tools.

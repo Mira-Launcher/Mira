@@ -108,6 +108,16 @@ QPixmap EntryCover(const DownloadTracker& tracker, ArtworkStore* artwork,
   return artwork->Cover(game, kCover, dpr);
 }
 
+// A line of a row's text that wraps within the row.
+QLabel* RowLine(const QString& text, const char* name, TextStyle style, QWidget* row) {
+  auto* label = new QLabel(text, row);
+  label->setObjectName(name);
+  SetTextStyle(label, style);
+  label->setWordWrap(true);
+  label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  return label;
+}
+
 }  // namespace
 
 DownloadList::DownloadList(DownloadTracker* tracker, ArtworkStore* artwork, Style style,
@@ -302,12 +312,8 @@ QWidget* DownloadList::BuildRow(const DownloadTracker::Entry& entry, bool first)
     style = text::kError;
   }
   const QString origin = Origin(*tracker_, entry);
-  auto* status = new QLabel(origin.isEmpty() ? state : origin + "  ·  " + state, row);
-  status->setObjectName("download_status");
-  SetTextStyle(status, style);
-  status->setWordWrap(true);
-  status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-  text->addWidget(status);
+  text->addWidget(
+      RowLine(origin.isEmpty() ? state : origin + "  ·  " + state, "download_status", style, row));
 
   // Waiting with nothing on disk yet: no rail, as a busy one would look like it's downloading.
   const bool idle =
@@ -319,6 +325,10 @@ QWidget* DownloadList::BuildRow(const DownloadTracker::Entry& entry, bool first)
     rail->SetProgress(entry.progress);
     text->addWidget(rail);
   }
+  // What will slow it down, under the rail; its fix is one of the row's buttons.
+  if (!entry.note.empty())
+    text->addWidget(
+        RowLine(error_help::Describe(entry.note), "download_note", text::kWarning, row));
   text->addStretch(1);
   layout->addLayout(text, /*stretch=*/1);
 
@@ -416,19 +426,23 @@ QWidget* DownloadList::BuildRow(const DownloadTracker::Entry& entry, bool first)
     });
     actions->addWidget(show);
   } else if (entry.state == State::Failed) {
-    if (const auto action = error_help::ActionFor(entry.error)) {
-      auto* fix = new QPushButton(action->label, row);
-      connect(fix, &QPushButton::clicked, this, [this, run = action->run] {
-        emit Leaving();
-        run();
-      });
-      actions->addWidget(fix);
-    }
+    AddFixButton(entry.error, row, actions);
   }
   if (style_ == Style::Compact) actions->addStretch(1);
   layout->addLayout(actions);
   layout->setAlignment(actions, Qt::AlignVCenter);
   return row;
+}
+
+void DownloadList::AddFixButton(const ApiError& error, QWidget* row, QBoxLayout* actions) {
+  const auto help = error_help::ActionFor(error);
+  if (!help) return;
+  auto* button = new QPushButton(help->label, row);
+  connect(button, &QPushButton::clicked, this, [this, run = help->run] {
+    emit Leaving();
+    run();
+  });
+  actions->addWidget(button);
 }
 
 void DownloadList::AddLinkActions(const DownloadTracker::Entry& entry, QWidget* row,
@@ -442,6 +456,8 @@ void DownloadList::AddLinkActions(const DownloadTracker::Entry& entry, QWidget* 
     actions->addWidget(button);
   };
   // The way forward first, Pause after it, Cancel last.
+  if (state == "failed") AddFixButton(entry.error, row, actions);
+  AddFixButton(entry.note, row, actions);
   if (state == "paused") action("Resume", "resume");
   if (state == "failed") action("Retry", "retry");
   if (state == "retrying") action("Try now", "retry");

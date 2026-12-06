@@ -1242,6 +1242,9 @@ void LibraryWindow::InstallErrorNavigator() {
   nav.install_packages = [self](const std::string& feature) {
     if (self) mira_gui::system::EnsurePackages(self, feature, "Mira", [](bool) {});
   };
+  nav.download_through_service = [self](const std::string& id) {
+    if (self) self->link_downloads_->Act(id, "service");
+  };
   nav.start_daemon = [self] {
     if (!self) return;
     // Kept, not deleted after Ready: its destructor stops a mirad it started.

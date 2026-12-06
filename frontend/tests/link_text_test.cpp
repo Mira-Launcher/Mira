@@ -1,6 +1,7 @@
 #include <doctest.h>
 
 #include "activity/DownloadTracker.h"
+#include "client/api/Downloads.h"
 #include "downloads/LinkText.h"
 
 using namespace mira_gui;
@@ -50,6 +51,21 @@ TEST_CASE("A download a service is fetching shows the service and its progress")
   const auto entry = DownloadTracker::FromLink(download);
   CHECK(entry.message == "TorBox is getting it…");
   CHECK(entry.progress == 0.25);
+}
+
+TEST_CASE("A download says what will slow it down, with its fix, until its files are in") {
+  const nlohmann::json note = {
+      {"code", "host_daily_limit"},
+      {"message", "Pixeldrain slows free downloads to about 1 MB/s"},
+      {"fix", {{"kind", "download"}, {"target", "a"}, {"step", "service"}}}};
+  DownloadInfo download =
+      api::ParseDownload({{"id", "a"}, {"state", "downloading"}, {"note", note}});
+  const auto entry = DownloadTracker::FromLink(download);
+  CHECK(entry.note.message == note["message"].get<std::string>());
+  CHECK(entry.note.fix.kind == "download");
+  CHECK(entry.note.fix.target == "a");
+  download.state = "extracting";
+  CHECK(DownloadTracker::FromLink(download).note.empty());
 }
 
 TEST_CASE("A removed game's download is found by the game until it finishes, and shows its state") {

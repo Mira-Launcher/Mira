@@ -24,6 +24,8 @@ struct Navigator {
   std::function<void()> start_daemon;
   std::function<void(const std::string& feature)> install_packages;  // GET /v1/system/packages?for=
   std::function<QString(const std::string& source)> source_name;
+  // POST /v1/downloads/{id}/service
+  std::function<void(const std::string& download_id)> download_through_service;
 };
 void SetNavigator(Navigator navigator);
 

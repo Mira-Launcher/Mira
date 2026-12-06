@@ -225,6 +225,10 @@ DownloadTracker::Entry DownloadTracker::FromLink(const DownloadInfo& download) {
   entry.link_state = QString::fromStdString(download.state);
   entry.link_game = QString::fromStdString(download.game_id);
   entry.error = download.error;
+  // Only while it's still to come.
+  if (download.state == "queued" || download.state == "downloading" || download.state == "paused" ||
+      download.state == "retrying")
+    entry.note = download.note;
   entry.changed = QDateTime::currentDateTime();
   const std::string& state = download.state;
   if (state == "paused" || state == "password") {

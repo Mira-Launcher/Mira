@@ -559,6 +559,7 @@ void LibraryPage::UpdateOwnedMatches() {
       stores << SourceName(store);
     }
     item->setData(QString::fromStdString(match.protondb_tier), GameTileDelegate::ProtonDbRole);
+    item->setData(QString::fromStdString(match.host), GameTileDelegate::HostRole);
     if (match.review_percent >= 0)
       item->setData(match.review_percent, GameTileDelegate::ReviewRole);
     // The tile names its first store; every store that sells it is in the tooltip and Install's

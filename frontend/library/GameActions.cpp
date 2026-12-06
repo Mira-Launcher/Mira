@@ -18,6 +18,7 @@
 #include "../client/api/Games.h"
 #include "../client/api/Library.h"
 #include "../client/api/ModManagers.h"
+#include "../client/api/Stores.h"
 #include "../components/Format.h"
 #include "../components/MenuPlacement.h"
 #include "../components/PopupDialog.h"
@@ -378,6 +379,19 @@ void BatchSetDesktopEntry(QWidget* parent, const std::vector<std::string>& ids, 
     if (!result.ok)
       notify::FailedRequest(parent, "Could not update the application menu", result.error);
   });
+}
+
+void UpdateFromStore(QWidget* parent, const GameSummary& game, std::function<void()> failed) {
+  const std::string prefix = game.source + "-";
+  if (!game.id.starts_with(prefix)) return;
+  api::InstallStoreTitleAsync(parent, game.source, game.id.substr(prefix.size()), /*update=*/true,
+                              [parent, name = QString::fromStdString(game.name),
+                               failed = std::move(failed)](StoreActionResult result) {
+                                if (result.ok) return;
+                                notify::FailedRequest(parent, "Could not update " + name + ".",
+                                                      result.error);
+                                if (failed) failed();
+                              });
 }
 
 }  // namespace mira_gui::actions

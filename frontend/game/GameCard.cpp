@@ -18,6 +18,7 @@
 #include "../client/Events.h"
 #include "../client/api/Artwork.h"
 #include "../client/api/Games.h"
+#include "../client/api/Stores.h"
 #include "../components/Button.h"
 #include "../components/Card.h"
 #include "../components/ChangeBar.h"
@@ -134,6 +135,7 @@ void GameCard::Build(const GameSummary* title) {
   connect(panel_, &GamePanel::BackClicked, this, &GameCard::Back);
   UpdateIdentity();
   connect(play_, &QPushButton::clicked, this, &GameCard::PlayClicked);
+  connect(panel_->Update(), &QPushButton::clicked, this, &GameCard::UpdateClicked);
   connect(theme::Notifier::Instance(), &theme::Notifier::Changed, this, &GameCard::UpdatePlay);
   // Follows the game starting and stopping, and changes made elsewhere (the CLI, a batch edit).
   connect(library_, &QAbstractItemModel::dataChanged, this, &GameCard::UpdatePlay);
@@ -414,6 +416,13 @@ QString GameCard::Noun() const {
   return game != nullptr ? mira_gui::Noun(*game) : "game";
 }
 
+void GameCard::UpdateClicked() {
+  const GameSummary* game = library_->Find(id_);
+  if (game == nullptr) return;
+  panel_->Update()->setEnabled(false);
+  actions::UpdateFromStore(this, *game, [this] { panel_->Update()->setEnabled(true); });
+}
+
 void GameCard::UpdatePlay() {
   const GameSummary* game = library_->Find(id_);
   const bool running = game != nullptr && game->running;
@@ -430,6 +439,16 @@ void GameCard::UpdatePlay() {
   play_->setIcon(running ? icons::For(icons::Glyph::Stop, theme::Current().on_accent)
                          : icons::For(icons::Glyph::Play, theme::Current().on_accent));
   play_->SetKind(running ? ButtonKind::Danger : ButtonKind::Primary);
+
+  const bool can_update =
+      game != nullptr && !game->store_update.empty() && game->status == "ready" && !running;
+  const QString build = can_update ? QString::fromStdString(game->store_update) : QString();
+  panel_->SetUpdate(!can_update              ? QString()
+                    : build == "New version" ? QString("Update")
+                                             : "Update to " + build);
+  const bool installing =
+      game != nullptr && library_->install_progress && library_->install_progress(game->id);
+  panel_->Update()->setEnabled(!installing);
 
   const std::vector<PlayChoice> tools =
       game != nullptr ? ToolChoices(*game) : std::vector<PlayChoice>();

@@ -1,6 +1,7 @@
 #include "Downloads.h"
 
 #include "../Async.h"
+#include "../JsonMapping.h"
 #include "../Transport.h"
 #include "Request.h"
 
@@ -40,11 +41,10 @@ DownloadInfo ParseDownload(const json& entry) {
     info.service = entry["service"].value("name", std::string());
     info.service_progress = entry["service"].value("progress", 0.0);
   }
-  if (entry.contains("error") && entry["error"].is_object()) {
-    info.error.code = entry["error"].value("code", std::string());
-    info.error.message = entry["error"].value("message", std::string());
-    info.error.hint = entry["error"].value("hint", std::string());
-  }
+  if (entry.contains("error") && entry["error"].is_object())
+    info.error = mapping::ToApiError(entry["error"]);
+  if (entry.contains("note") && entry["note"].is_object())
+    info.note = mapping::ToApiError(entry["note"]);
   if (entry.contains("files") && entry["files"].is_array()) {
     for (const json& item : entry["files"]) {
       DownloadFile file;

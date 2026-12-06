@@ -271,6 +271,7 @@ void GameTileDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
   // The source shares the status line: after the status, or alone and quieter without one.
   const SourceInfo* source =
       show_source_ ? FindSourceInfo(index.data(SourceRole).toString()) : nullptr;
+  const QString host = index.data(HostRole).toString();  // the site a store's build comes from
   const QRect status_rect(rect.left() + 8, rect.bottom() - 19, rect.width() - 16, 15);
   const QFontMetrics small_metrics(small_font);
   if (not_set_up) {
@@ -310,7 +311,7 @@ void GameTileDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     painter->drawText(text_rect, Qt::AlignLeft | Qt::AlignVCenter,
                       small_metrics.elidedText(line, Qt::ElideRight, text_rect.width()));
   } else if (const QVariant review = index.data(ReviewRole);
-             !progress.isValid() && (source != nullptr || review.isValid())) {
+             !progress.isValid() && (source != nullptr || review.isValid() || !host.isEmpty())) {
     // "Steam", "97% positive", or "Epic Games · 97%" with the share in its review group's color.
     painter->setFont(small_font);
     const QColor muted(255, 255, 255, 128);
@@ -322,7 +323,10 @@ void GameTileDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
       painter->drawText(rest, Qt::AlignLeft | Qt::AlignVCenter, shown);
       rest.setLeft(rest.left() + small_metrics.horizontalAdvance(shown));
     };
-    if (source != nullptr) draw(review.isValid() ? source->name + " · " : source->name, muted);
+    QStringList names;
+    if (source != nullptr) names << source->name;
+    if (!host.isEmpty()) names << host;
+    draw(names.join(" · ") + (review.isValid() && !names.isEmpty() ? " · " : ""), muted);
     if (review.isValid()) {
       draw(QString("%1%").arg(review.toInt()),
            ReviewBucketColor(ReviewBucketOfShare(review.toInt())));

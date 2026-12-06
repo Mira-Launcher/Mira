@@ -19,6 +19,7 @@ struct OwnedMatch {
   std::string protondb_tier;                            // from the first copy that has one
   std::string review_summary;                           // Steam's review label, likewise
   int review_percent = -1;
+  std::string host;  // the first copy's StoreTitle::host
 };
 
 // The not-installed titles whose name contains `query` (as the library search
