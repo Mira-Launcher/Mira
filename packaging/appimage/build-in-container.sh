@@ -3,6 +3,8 @@
 # finished AppImage, .deb and .rpm are copied to /out.
 set -eu
 BUILD=/tmp/mira-build
+# The cache keeps every earlier build's counters; zeroed so `ccache -s` shows this build's hits.
+ccache -z >/dev/null
 cmake -S /src -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER=gcc-13 -DCMAKE_CXX_COMPILER=g++-13 \
   -DCMAKE_PREFIX_PATH="$QT_ROOT" -DMIRA_GLIBC_COMPAT=OFF -DMIRA_BUNDLE_CXX_RUNTIME=ON

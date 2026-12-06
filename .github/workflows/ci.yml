@@ -80,7 +80,9 @@ jobs:
       - name: Build
         run: |
           # lld links the large ASan binaries much faster than ld, and line tables (-g1) are all a
-          # sanitizer's stack traces need.
+          # sanitizer's stack traces need. The restored cache carries every earlier run's counters, so
+          # they're zeroed to log this run's hits.
+          ccache -z
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DMIRA_GLIBC_COMPAT=OFF \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DMIRA_ASAN=ON \
             -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld \

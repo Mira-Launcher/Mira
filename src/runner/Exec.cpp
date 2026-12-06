@@ -65,8 +65,19 @@ namespace {
 
 // mirad blocks SIGINT/SIGTERM on every thread (see mirad_main.cpp), and a
 // child inherits the forking thread's mask across exec. Unblocked in the
-// child so a game can be stopped with SIGTERM. Async-signal-safe.
+// child so a game can be stopped with SIGTERM. Caught signals go back to
+// their defaults first, as exec would: a child stopped before its exec
+// otherwise runs the parent's handlers (a test binary's crash report).
+// Async-signal-safe.
 void UnblockSignals() {
+  for (int sig = 1; sig < NSIG; ++sig) {
+    struct sigaction current{};
+    if (sigaction(sig, nullptr, &current) != 0) continue;
+    if (current.sa_handler == SIG_DFL || current.sa_handler == SIG_IGN) continue;
+    struct sigaction reset{};
+    reset.sa_handler = SIG_DFL;
+    sigaction(sig, &reset, nullptr);
+  }
   sigset_t none;
   sigemptyset(&none);
   sigprocmask(SIG_SETMASK, &none, nullptr);
@@ -196,7 +207,14 @@ PreparedCommand Prepare(const Command& command) {
 // other's write ends and hold readers open until the other child exits.
 Result<pid_t> ForkWithPipe(int pipe_fds[2]) {
   if (pipe2(pipe_fds, O_CLOEXEC) != 0) return Err("exec_pipe_failed", std::strerror(errno));
+  // The child starts with every signal blocked until UnblockSignals has reset the handlers: the
+  // parent puts it in its own group at once, so a group signal can arrive before that.
+  sigset_t all;
+  sigset_t previous;
+  sigfillset(&all);
+  pthread_sigmask(SIG_SETMASK, &all, &previous);
   const pid_t pid = fork();
+  if (pid != 0) pthread_sigmask(SIG_SETMASK, &previous, nullptr);
   if (pid < 0) {
     const std::string message = std::strerror(errno);
     close(pipe_fds[0]);
