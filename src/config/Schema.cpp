@@ -171,7 +171,7 @@ std::vector<Choice> StepChoices(const std::vector<library::ScriptStep>& steps) {
 std::string SourceOf(std::string_view key) {
   static constexpr std::string_view kSources[] = {
       "steam",  "epic",      "gog",     "itch", "humble", "amazon", "lutris",
-      "heroic", "battlenet", "ubisoft", "ea",   "office", "adobe"};
+      "heroic", "battlenet", "ubisoft", "ea",   "office", "adobe",  "free"};
   static constexpr std::pair<std::string_view, std::string_view> kTools[] = {
       {"legendary", "epic"}, {"gog", "gog"},       {"comet", "gog"},
       {"itch", "itch"},      {"humble", "humble"}, {"amazon", "amazon"}};
@@ -878,6 +878,14 @@ Schema::Schema() {
   s.Group("Where to find runners");
   s.ResetTogether();
 
+  s.Add({.key = "runners.browser_firefox",
+         .label = "Play web games in Firefox",
+         .type = Type::Bool,
+         .default_value = false,
+         .doc = "When only Firefox or a browser based on it is installed, play web games in it "
+                "instead of being asked to install Chromium, which opens them in a window of their "
+                "own."});
+
   s.Add({.key = "runners.download_when_missing",
          .label = "Download a runner when none is installed",
          .type = Type::Bool,
@@ -1409,6 +1417,14 @@ Schema::Schema() {
              "Your own collections always show. You cannot install a paid game you do not "
              "own."});
 
+  s.Add({.key = "itch.games",
+         .label = "Games added by link",
+         .type = Type::StringArray,
+         .default_value = json::array(),
+         .doc = "Free itch.io games added by pasting their link into Download from links, by "
+                "itch.io game id.",
+         .config_only = true});
+
   s.Add({.key = "itch.install_root",
          .label = "Install folder",
          .type = Type::String,
@@ -1419,6 +1435,25 @@ Schema::Schema() {
          .path = PathKind::Folder,
          .old_defaults = {"~/Mira/Games/Itch", "~/.local/share/mira/itch"},
          .config_only = true});
+
+  s.Item("free", "Free games");
+
+  s.Add({.key = "free.install_root",
+         .label = "Install folder",
+         .type = Type::String,
+         .default_value = "",
+         .doc = "The folder free games are installed into. Mira never scans it for games, so it "
+                "can be inside a library folder. Empty is Games/Free in the default Mira folder.",
+         .path = PathKind::Folder,
+         .config_only = true});
+
+  s.Add({.key = "free.manifest_url",
+         .label = "Free games list",
+         .type = Type::String,
+         .default_value = "https://raw.githubusercontent.com/Mira-Launcher/Mira/main/data/"
+                          "free-games.json",
+         .doc = "Where the list of free games is downloaded from, once a day. Empty uses the list "
+                "built into Mira."});
 
   s.Item("humble", "Humble Bundle");
 
@@ -1936,8 +1971,9 @@ Schema::Schema() {
   s.Add({.key = "detect.rules",
          .label = "Detection scoring rules",
          .type = Type::StringArray,
-         .default_value = json::array({"deny_patterns", "name_similarity", "engine", "helpers",
-                                       "depth", "size", "build", "shallowest", "program_info"}),
+         .default_value =
+             json::array({"deny_patterns", "name_similarity", "engine", "helpers", "depth", "size",
+                          "build", "shallowest", "program_info", "starters"}),
          .doc = "The rules that score candidate executables to find the game's main executable. "
                 "Remove a rule to turn it off.",
          .old_defaults = {json::array({"deny_patterns", "name_similarity", "depth", "shallowest"})},

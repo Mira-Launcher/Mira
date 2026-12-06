@@ -84,6 +84,14 @@ list(FILTER MIRA_CORE_SOURCES EXCLUDE REGEX "src/mirad_main\\.cpp$")
 list(FILTER MIRA_CORE_SOURCES EXCLUDE REGEX "src/cli/.*\\.cpp$")
 list(FILTER MIRA_CORE_SOURCES EXCLUDE REGEX "src/wrapper/.*\\.cpp$")
 
+# The free games list built in, for when the copy in the repo can't be downloaded.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/data/free-games.json)
+# As bytes: past 64 KiB a string literal is beyond what compilers must accept.
+file(READ ${CMAKE_SOURCE_DIR}/data/free-games.json MIRA_FREE_GAMES_HEX HEX)
+string(REGEX REPLACE "(..)" "0x\\1," MIRA_FREE_GAMES_MANIFEST "${MIRA_FREE_GAMES_HEX}")
+configure_file(cmake/FreeGamesManifest.cpp.in ${CMAKE_BINARY_DIR}/generated/FreeGamesManifest.cpp @ONLY)
+list(APPEND MIRA_CORE_SOURCES ${CMAKE_BINARY_DIR}/generated/FreeGamesManifest.cpp)
+
 # mira_flags (-Wall -Wextra -Wpedantic, optionally -Werror) is applied PRIVATE
 # everywhere rather than propagated via mira_core's public link interface: it
 # needs to bind to each target's own compile command, and a downstream

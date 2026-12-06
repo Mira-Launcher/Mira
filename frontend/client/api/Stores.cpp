@@ -80,7 +80,8 @@ StoreLibraryResult GetStoreLibrarySync(const std::string& source, bool fresh) {
                .review_summary = reviews.value("score_description", std::string()),
                .review_percent = reviews.value("percent_positive", -1),
                .store_url = entry.value("store_url", std::string()),
-               .host = entry.value("host", std::string())});
+               .host = entry.value("host", std::string()),
+               .category = entry.value("category", std::string())});
         }
       });
 }

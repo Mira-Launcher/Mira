@@ -1,6 +1,10 @@
 #include "library/Catalog.h"
 
+#include <filesystem>
+
+#include "core/Files.h"
 #include "core/Log.h"
+#include "core/Strings.h"
 #include "library/ILibrarySource.h"
 #include "library/SourceRegistry.h"
 #include "model/Types.h"
@@ -35,7 +39,17 @@ void MarkTracked(const store::GameStore& games, CatalogEntry& entry) {
   if (games.Contains(id)) {
     entry.installed = true;
     entry.game_id = id;
+    if (!entry.version.empty()) {
+      if (const auto game = games.Find(id))
+        entry.update = InstalledVersion(game->install_path) != entry.version;
+    }
   }
+}
+
+std::string InstalledVersion(const std::string& install_path) {
+  if (install_path.empty()) return {};
+  const auto text = files::ReadFile(std::filesystem::path(install_path) / ".mira-version");
+  return text ? strings::Trim(*text) : std::string();
 }
 
 std::optional<bool> CatalogCache::Check(const config::Config& config, store::GameStore& games,
@@ -54,8 +68,8 @@ std::optional<bool> CatalogCache::Check(const config::Config& config, store::Gam
   std::vector<store::MetadataStore::CatalogRow> rows;
   rows.reserve(listed->size());
   for (const CatalogEntry& entry : *listed)
-    rows.push_back(
-        {entry.ref, entry.title, entry.play_seconds, entry.owned, entry.url, entry.host});
+    rows.push_back({entry.ref, entry.title, entry.play_seconds, entry.owned, entry.url, entry.host,
+                    entry.category, entry.version});
   // Held through the write so a sign-out can't land between the check and it.
   std::lock_guard lock(mutex_);
   if (generations_[source.Name()] != generation) return std::nullopt;
@@ -123,6 +137,8 @@ Result<std::vector<CatalogEntry>> CatalogCache::List(const config::Config& confi
       entry.owned = row.owned;
       entry.url = row.url;
       entry.host = row.host;
+      entry.category = row.category;
+      entry.version = row.version;
       MarkTracked(games, entry);
       entries.push_back(std::move(entry));
     }

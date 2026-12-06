@@ -726,13 +726,10 @@ std::filesystem::path DefaultMiraFolder(const Config& config) {
 
 std::string_view MiraFolderPart(std::string_view key) {
   static constexpr std::pair<std::string_view, std::string_view> kParts[] = {
-      {"prefix_root", "prefixes"},
-      {"relocate.install_root", "Games"},
-      {"epic.install_root", "Games/Epic"},
-      {"gog.install_root", "Games/GOG"},
-      {"itch.install_root", "Games/Itch"},
-      {"amazon.install_root", "Games/Amazon"},
-      {"humble.download_root", "Games/Humble"},
+      {"prefix_root", "prefixes"},         {"relocate.install_root", "Games"},
+      {"epic.install_root", "Games/Epic"}, {"gog.install_root", "Games/GOG"},
+      {"itch.install_root", "Games/Itch"}, {"amazon.install_root", "Games/Amazon"},
+      {"free.install_root", "Games/Free"}, {"humble.download_root", "Games/Humble"},
       {"emulators.roms_root", "Roms"}};
   for (const auto& [setting, part] : kParts)
     if (setting == key) return part;
@@ -753,7 +750,7 @@ std::vector<std::filesystem::path> PathsOf(const Config& config, std::string_vie
 std::vector<std::filesystem::path> StoreInstallRoots(const Config& config) {
   std::vector<std::filesystem::path> roots;
   for (const char* key : {"epic.install_root", "gog.install_root", "itch.install_root",
-                          "amazon.install_root", "humble.download_root"})
+                          "amazon.install_root", "free.install_root", "humble.download_root"})
     std::ranges::move(PathsOf(config, key), std::back_inserter(roots));
   return roots;
 }

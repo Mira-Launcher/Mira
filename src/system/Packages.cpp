@@ -2,6 +2,7 @@
 
 #include <dlfcn.h>
 
+#include <atomic>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -101,6 +102,11 @@ constexpr Entry kEntries[] = {
     {"browser",
      {"browser", runner::kBrowsers, "", "Runs HTML games", "chromium", "chromium", "chromium",
       "chromium"},
+     true},
+    // Asked for once when only Firefox's family would run web games.
+    {"chromium",
+     {"chromium", "chromium chromium-browser", "", "Opens web games in a window of their own",
+      "chromium", "chromium", "chromium", "chromium"},
      true},
     {"controllers",
      {"sdl3", "", "libSDL3.so.0", "Controllers and sounds in big screen", "sdl3", "libsdl3-0",
@@ -217,10 +223,21 @@ Distro DetectDistro() {
   return ParseOsRelease(text.str(), std::filesystem::exists("/run/ostree-booted", ec));
 }
 
+namespace {
+std::atomic<std::vector<Tool> (*)(std::string_view)> tool_provider{nullptr};
+}  // namespace
+
+void SetToolProvider(std::vector<Tool> (*provider)(std::string_view feature)) {
+  tool_provider = provider;
+}
+
 std::vector<Tool> ToolsFor(std::string_view feature) {
   std::vector<Tool> tools;
   for (const Entry& entry : kEntries) {
     if (feature.empty() ? !entry.on_demand : entry.feature == feature) tools.push_back(entry.tool);
+  }
+  if (tools.empty() && !feature.empty()) {
+    if (const auto provider = tool_provider.load()) tools = provider(feature);
   }
   return tools;
 }

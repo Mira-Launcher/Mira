@@ -15,7 +15,7 @@ namespace {
 using nlohmann::json;
 namespace fs = std::filesystem;
 
-constexpr std::array<std::string_view, 8> kMigrations = {
+constexpr std::array<std::string_view, 9> kMigrations = {
     R"sql(
 CREATE TABLE metadata(
   id TEXT PRIMARY KEY,
@@ -99,6 +99,11 @@ CREATE TABLE cloud_saves(
     // The site a title its store doesn't host comes from, for a tile to say before it's installed.
     R"sql(
 ALTER TABLE catalog ADD COLUMN host TEXT NOT NULL DEFAULT '';
+)sql",
+    // A title's group in its store, and the version the store has now.
+    R"sql(
+ALTER TABLE catalog ADD COLUMN category TEXT NOT NULL DEFAULT '';
+ALTER TABLE catalog ADD COLUMN version TEXT NOT NULL DEFAULT '';
 )sql",
 };
 
@@ -507,14 +512,14 @@ std::optional<std::vector<MetadataStore::CatalogRow>> MetadataStore::ReadCatalog
   if (auto row = checked->Step(); !row || !*row) return std::nullopt;
 
   auto select = db_.Prepare(
-      "SELECT ref, title, play_seconds, owned, url, host FROM catalog WHERE source = ? ORDER BY "
-      "position");
+      "SELECT ref, title, play_seconds, owned, url, host, category, version FROM catalog WHERE "
+      "source = ? ORDER BY position");
   if (!select) return std::nullopt;
   select->Bind(1, source);
   std::vector<CatalogRow> rows;
   for (auto row = select->Step(); row && *row; row = select->Step()) {
     rows.push_back({select->Text(0), select->Text(1), select->Int(2), select->Int(3) != 0,
-                    select->Text(4), select->Text(5)});
+                    select->Text(4), select->Text(5), select->Text(6), select->Text(7)});
   }
   return rows;
 }
@@ -541,8 +546,8 @@ Result<bool> MetadataStore::WriteCatalog(const std::string& source,
     if (!clear) return std::unexpected(clear.error());
     if (auto done = clear->Bind(1, source).Run(); !done) return std::unexpected(done.error());
     auto add = db_.Prepare(
-        "INSERT INTO catalog(source, position, ref, title, play_seconds, owned, url, host) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?)");
+        "INSERT INTO catalog(source, position, ref, title, play_seconds, owned, url, host, "
+        "category, version) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     if (!add) return std::unexpected(add.error());
     for (std::size_t at = 0; at < rows.size(); ++at) {
       const CatalogRow& row = rows[at];
@@ -554,6 +559,8 @@ Result<bool> MetadataStore::WriteCatalog(const std::string& source,
                           .Bind(6, std::int64_t{row.owned ? 1 : 0})
                           .Bind(7, row.url)
                           .Bind(8, row.host)
+                          .Bind(9, row.category)
+                          .Bind(10, row.version)
                           .Run();
           !done) {
         return std::unexpected(done.error());

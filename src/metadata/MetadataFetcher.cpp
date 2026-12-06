@@ -35,6 +35,7 @@
 #include "core/Strings.h"
 #include "emulators/Emulators.h"
 #include "epic/Legendary.h"
+#include "freegames/FreeGames.h"
 #include "library/GameIdentity.h"
 #include "lutris/LutrisImporter.h"
 #include "metadata/ImageFit.h"
@@ -933,6 +934,32 @@ bool FetchStoreCover(const config::Config& config, const model::Game& game, json
   return false;
 }
 
+// The itch.io page of an itch game or a free game from itch, from its store listing; empty if none.
+std::string ItchPage(const store::MetadataStore& cache, const model::Game& game) {
+  if (game.source != "itch" && game.source != "free") return {};
+  std::string url = cache.CatalogUrl(game.source, game.source_ref);
+  return url.contains(".itch.io/") ? url : std::string();
+}
+
+// A free game's cover from its list; empty for other games.
+std::string ListedCover(const model::Game& game) {
+  if (game.source != "free") return {};
+  const auto manifest = freegames::Current();
+  const freegames::Game* entry = freegames::Find(*manifest, game.source_ref);
+  return entry != nullptr ? entry->cover : std::string();
+}
+
+// itch.io's own cover (landscape, sometimes animated), from its page's data.json.
+bool FetchItchCover(const config::Config& config, const std::string& page, const model::Game& game,
+                    json& info) {
+  if (page.empty()) return false;
+  std::string base = page.substr(0, page.find_first_of("?#"));
+  while (base.ends_with('/')) base.pop_back();
+  const json data = CurlJson({"curl", "-sSL", "--max-time", "20", base + "/data.json"});
+  const std::string url = Value(data, "cover_image", std::string());
+  return !url.empty() && FetchArtworkInto(config, url, game.id, "itch", "cover", info);
+}
+
 // Steam's store page, review summary, tags and ProtonDB tier for `appid`, whose GetItems item is
 // `item`. Returns whether the store answered, so a rate-limited try can be made again.
 bool FetchSteamDetails(const config::Config& config, store::MetadataStore& cache,
@@ -1409,6 +1436,19 @@ Result<void> Fetch(const config::Config& config, store::MetadataStore& cache,
     info["source"] = "steam";
     FetchSteamOwned(config, cache, game.runner_ref.substr(std::string_view("steam:").size()),
                     game.name, game.id, griddb_id, info);
+  } else if (const std::string cover = ListedCover(game);
+             !cover.empty() && FetchArtworkInto(config, cover, game.id, "free", "cover", info)) {
+    info["source"] = "free";  // else, if it went missing, found like any other game's
+  } else if (const std::string itch = ItchPage(cache, game); !itch.empty()) {
+    // Portrait art first: Steam's or SteamGridDB's. itch.io's own landscape cover is the fallback.
+    info["source"] = "steamgriddb";
+    Result<void> fetched = FetchNonSteam(config, cache, game, griddb_id, info);
+    if (!info.contains("artwork") &&
+        (FetchStoreCover(config, game, info) || FetchItchCover(config, itch, game, info))) {
+      info["source"] = "itch";
+      fetched = {};
+    }
+    if (!fetched) return std::unexpected(fetched.error());
   } else {
     // GOG, itch and Amazon games have their store's own art in gamesdb;
     // SteamGridDB then only adds alternates, so it may fail.
@@ -1470,7 +1510,18 @@ Result<void> FetchTitleWith(const config::Config& config, store::MetadataStore& 
   const std::string api_key = config.GetString("steamgriddb.api_key");
   const bool picked = CoverPicked(cached);
   if (!picked && !cache.ArtFor(game.id, "cover")) {
-    if (!FetchStoreCover(config, game, info, steam_item) && !api_key.empty()) {
+    // An itch game's own cover is landscape: portrait art from Steam or SteamGridDB goes first.
+    const std::string itch = ItchPage(cache, game);
+    const std::string listed = ListedCover(game);
+    const bool by_name =
+        listed.empty() || !FetchArtworkInto(config, listed, game.id, "free", "cover", info);
+    if (by_name && !itch.empty() && game.source != "steam" &&
+        (steam_match.Known() || config.GetBool("metadata.steam_by_name"))) {
+      if (const std::string& appid = steam_match(); !appid.empty())
+        FetchArtworkInto(config, SteamCoverUrl(appid), game.id, "steam_cdn", "cover", info);
+    }
+    if (by_name && !info.contains("artwork") &&
+        (!itch.empty() || !FetchStoreCover(config, game, info, steam_item)) && !api_key.empty()) {
       const std::string auth_header = std::format("Authorization: Bearer {}", api_key);
       // The match the user picked, else the name's top match.
       const std::int64_t matched = Value(cached, "steamgriddb_id", std::int64_t{0});
@@ -1481,13 +1532,16 @@ Result<void> FetchTitleWith(const config::Config& config, store::MetadataStore& 
       }
     }
     // Same last resort as a tracked game's: Steam's art for the same name.
-    if (!info.contains("artwork") && game.source != "steam" &&
+    if (by_name && !info.contains("artwork") && game.source != "steam" &&
         (steam_match.Known() || config.GetBool("metadata.steam_by_name"))) {
       if (const std::string& appid = steam_match(); !appid.empty()) {
         FetchArtworkInto(config, SteamCoverUrl(appid), game.id, "steam_cdn", "cover", info);
       }
       steam_match.Record(info);
     }
+    if (!info.contains("artwork") && !itch.empty() &&
+        !FetchStoreCover(config, game, info, steam_item))
+      FetchItchCover(config, itch, game, info);
     if (info.contains("artwork"))
       RefitSlot(ArtworkDir(config, game.id), info["artwork"], ArtBox(config, "cover", true));
   }

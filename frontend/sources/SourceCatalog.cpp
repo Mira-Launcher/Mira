@@ -114,13 +114,16 @@ void SourceCatalog::SetSources(const std::vector<SourceInfo>& sources) {
     const int group = GroupOf(source);
     ++counts[group];
     auto* tile = new SourceTile(source, groups_[group].grid);
-    tile->Line()->setText(Needs(source));
+    tile->Line()->setText(id == "free" ? QString("No account needed") : Needs(source));
     QLabel* blurb = MakeLabel(tile, copy.blurb, text::kSubtle);
     blurb->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     tile->Body()->addWidget(blurb, 1);
     // Lutris and Heroic have nothing to set up: their button imports right away.
     const bool imports = id == "lutris" || id == "heroic";
-    auto* button = new Button(imports ? "Import games" : "Set up…", ButtonKind::Primary, tile);
+    auto* button = new Button(imports        ? "Import games"
+                              : id == "free" ? "Add"
+                                             : "Set up…",
+                              ButtonKind::Primary, tile);
     button->setDefault(true);
     button->setAccessibleName((imports ? "Import games from " : "Set up ") + source.name);
     button->setToolTip(

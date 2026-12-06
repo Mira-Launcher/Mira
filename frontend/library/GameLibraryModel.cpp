@@ -447,6 +447,10 @@ void GameFilterProxy::SetSource(const std::string& source) {
   ChangeFilter([&] { source_ = source; });
 }
 
+void GameFilterProxy::SetOnly(std::optional<std::set<std::string>> ids) {
+  ChangeFilter([&] { only_ = std::move(ids); });
+}
+
 void GameFilterProxy::SetSort(const std::string& key, bool descending) {
   if (key == sort_key_ && descending == descending_) return;
   sort_key_ = key;
@@ -465,6 +469,7 @@ const GameSummary* GameFilterProxy::GameAt(const QModelIndex& index) const {
 bool GameFilterProxy::filterAcceptsRow(int source_row, const QModelIndex&) const {
   const GameSummary& game = library_->Games()[source_row];
   if (!library_->Shown(game)) return false;
+  if (only_ && !only_->contains(game.id)) return false;
   if (!search_.isEmpty() && !MatchesSearch(game, search_)) return false;
   if (!HasTags(game, tags_)) return false;
   if (!source_.empty()) return InSource(game, source_);

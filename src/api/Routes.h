@@ -13,6 +13,10 @@ struct Request;
 struct Response;
 }  // namespace httplib
 
+namespace mira::library {
+class ILibrarySource;
+}  // namespace mira::library
+
 namespace mira::api {
 
 class Services;
@@ -62,6 +66,11 @@ void RegisterSaveRoutes(Router& http, Services& s);
 void RegisterRunnerRoutes(Router& http, Services& s);
 void RegisterEventRoutes(Router& http, Services& s);
 void RegisterLogRoutes(Router& http, Services& s);
+
+// Installs or updates a store's title as a job: the work behind POST /v1/library/install.
+void StartLibraryInstall(Services& s, const httplib::Request& req, httplib::Response& res,
+                         library::ILibrarySource& src, const std::string& source,
+                         const std::string& ref, bool is_update);
 
 // Serves one cached art slot for `id`, or 404s.
 void SendCachedArtwork(const store::MetadataStore& cache, const std::string& id,

@@ -1687,6 +1687,7 @@ struct StoreTitle {
   int review_percent = -1;     // share of positive Steam reviews, -1 when none is cached
   std::string store_url;       // its page on the store; empty when the store gives none
   std::string host;            // the site an itch.io title comes from when itch.io doesn't host it
+  std::string category;        // the store's group for it, if it has groups
 };
 
 // GET /v1/sources/{id}/removal.

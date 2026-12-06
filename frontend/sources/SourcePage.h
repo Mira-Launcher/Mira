@@ -35,6 +35,7 @@ class SearchField;
 class StatusLine;
 
 class ArtworkStore;
+class Chip;
 class DownloadTracker;
 class RemovedGames;
 class GameFilterProxy;
@@ -260,6 +261,8 @@ class SourcePage : public QWidget {
 
   // The last lists, kept so a switch of hidden mode shows the other part at once.
   StoreLibraryResult owned_result_;
+  Chip* category_ = nullptr;  // the free games' groups, as a filter
+  QString category_filter_;   // empty: every group
   HumbleLibraryResult bundles_result_;
   QHash<QString, RemovedGame> removed_;  // id -> a removed game listed on Local, by owned_'s ref
   // What the account owns and isn't installed, under the hidden mode, by ref, with its title.

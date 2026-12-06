@@ -151,6 +151,8 @@ class GameFilterProxy : public QSortFilterProxyModel {
   void SetAppsIn(AppsIn apps);
   // Only this source's games; empty for every source.
   void SetSource(const std::string& source);
+  // Only these games; none for every game.
+  void SetOnly(std::optional<std::set<std::string>> ids);
   // The sidebar's sort.
   void SetSort(const std::string& key, bool descending);
 
@@ -170,6 +172,7 @@ class GameFilterProxy : public QSortFilterProxyModel {
   QStringList tags_;
   AppsIn apps_ = AppsIn::All;
   std::string source_;
+  std::optional<std::set<std::string>> only_;
   std::string sort_key_ = "name";
   bool descending_ = false;
 };
