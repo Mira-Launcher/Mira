@@ -13,6 +13,7 @@
 #include <QLocale>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
@@ -64,6 +65,7 @@
 #include "../library/RemovedGames.h"
 #include "../library/TileGrid.h"
 #include "../library/ZoomSettle.h"
+#include "../system/PackageInstall.h"
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
 #include "ItchCollectionsCard.h"
@@ -1905,6 +1907,15 @@ void SourcePage::HandleEvent(const std::string& type, const std::string& data) {
     owned_state_.remove(ref);
     if (event.error.code != "cancelled") {
       ShowError(owned_note_ != nullptr ? owned_note_ : import_result_, "It failed", event.error);
+    }
+    // Missing system packages: asks for them right away, then installs again.
+    if (event.error.fix.kind == "packages") {
+      const auto it = std::ranges::find(owned_, ref, [](const auto& entry) { return entry.first; });
+      const QString name = it != owned_.end() ? it->second : ref;
+      system::EnsurePackages(window(), event.error.fix.target, name,
+                             [page = QPointer(this), ref, update = event.update](bool ready) {
+                               if (ready && page) page->StartInstall(ref, update);
+                             });
     }
   } else if (event.state == "finished") {
     if (id_ == "steam") {
