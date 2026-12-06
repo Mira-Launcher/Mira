@@ -95,6 +95,20 @@ Result<std::vector<library::CatalogEntry>> ItchSource::Catalog(
     }
   }
 
+  // Free games added by their link, which the account doesn't own.
+  for (const std::string& added : config.GetStringArray("itch.games")) {
+    std::int64_t id = 0;
+    try {
+      id = std::stoll(added);
+    } catch (...) {
+      continue;
+    }
+    if (const Result<json> fetched = Call(config, "Fetch.Game", {{"gameId", id}, {"fresh", true}});
+        fetched && fetched->contains("game") && (*fetched)["game"].is_object()) {
+      add_entry(id, (*fetched)["game"], true);
+    }
+  }
+
   // Where each title not yet installed comes from, when itch.io doesn't host it. butler keeps the
   // builds it was told about, so only a title it hasn't seen goes to itch.io.
   for (library::CatalogEntry& entry : entries) {
@@ -105,6 +119,7 @@ Result<std::vector<library::CatalogEntry>> ItchSource::Catalog(
     if (plan && !plan->hosted && !plan->external.empty())
       entry.host = SiteName(plan->external.front().host);
   }
+
   return entries;
 }
 

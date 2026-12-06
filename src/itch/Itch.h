@@ -84,4 +84,12 @@ Result<ItchCollection> AddCollection(config::Config& config, std::string_view li
 
 Result<void> RemoveCollection(config::Config& config, std::int64_t id);
 
+// A free game's page link (https://author.itch.io/game) added to the games listed under itch.io,
+// for a game the account doesn't own. Fails for a paid game or one only free in a sale.
+struct AddedGame {
+  std::int64_t id = 0;
+  std::string title;
+};
+Result<AddedGame> AddGameByLink(config::Config& config, std::string_view link);
+
 }  // namespace mira::itch

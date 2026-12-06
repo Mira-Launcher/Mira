@@ -26,6 +26,12 @@ bool IsJpeg(const std::filesystem::path& file) {
          magic[2] == 0xFF;
 }
 
+bool IsGif(const std::filesystem::path& file) {
+  std::unique_ptr<FILE, decltype(&std::fclose)> in(std::fopen(file.c_str(), "rb"), &std::fclose);
+  char magic[4] = {};
+  return in && std::fread(magic, 1, 4, in.get()) == 4 && std::string_view(magic, 4) == "GIF8";
+}
+
 // Art is far smaller; a header claiming more is a decompression bomb (50M pixels decode to 200 MB).
 constexpr long long kMaxPixels = 50'000'000;
 
@@ -80,6 +86,8 @@ std::optional<Fitted> FitImage(const std::filesystem::path& file, Box box) {
   const bool fits = width <= box.width && height <= box.height;
   // A JPEG that fits is kept: encoding it again only loses detail.
   if (fits && IsJpeg(file)) return std::nullopt;
+  // A GIF is kept whole, so an animated cover stays animated.
+  if (IsGif(file)) return std::nullopt;
 
   std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
       stbi_load(file.c_str(), &width, &height, &channels, 4), &stbi_image_free);
