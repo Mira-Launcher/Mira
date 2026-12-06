@@ -1,4 +1,5 @@
 #include <doctest.h>
+#include <httplib.h>
 
 #include <filesystem>
 #include <fstream>
@@ -12,6 +13,7 @@
 #include "library/Drives.h"
 #include "runner/Exec.h"
 #include "support/TestEnv.h"
+#include "support/WebServer.h"
 
 using namespace mira;
 using namespace mira::downloads;
@@ -279,4 +281,74 @@ TEST_CASE(
   CHECK(fs::exists(home / "Archives" / "Placed" / "placed.zip"));
   CHECK_FALSE(fs::exists(work("placed")));
   CHECK(std::distance(fs::directory_iterator(kept), fs::directory_iterator()) == 2);
+}
+
+TEST_CASE("A store install takes the first mirror that works and goes into its own folder") {
+  test::TestEnv env("downloads-into");
+  if (!test::Has(runner::FindOnPath("aria2c").has_value(), "aria2c")) return;
+  if (!test::Has(runner::FindOnPath("7z").has_value(), "7z")) return;
+  const auto pack = [](const fs::path& folder, const fs::path& archive) {
+    Command command;
+    command.argv = {"7z", "a", archive.string(), (folder / "*").string()};
+    REQUIRE(runner::RunAndWait(command)->exit_code == 0);
+  };
+  const fs::path src = TempDir("downloads-into-src");
+  test::Touch(src / "v1" / "Celeste" / "Celeste.x86_64", "one");
+  test::Touch(src / "v1" / "Celeste" / "old-only.dat", "kept");
+  pack(src / "v1", src / "v1.zip");
+  test::Touch(src / "v2" / "Celeste" / "Celeste.x86_64", "two");
+  test::Touch(src / "v2" / "Celeste" / "Content" / "farewell.bin", "new");
+  pack(src / "v2", src / "v2.zip");
+
+  test::WebServer server;
+  server.routes.Get("/page", [](const httplib::Request&, httplib::Response& res) {
+    res.set_content("<html>a host's page</html>", "text/html");
+  });
+  server.routes.Get(R"(/(v\d)\.zip)", [&](const httplib::Request& req, httplib::Response& res) {
+    res.set_content(*files::ReadFile(src / (req.matches[1].str() + ".zip")), "application/zip");
+  });
+  const std::string base = server.Start();
+
+  Queue queue(env.config, env.games, env.events);
+  queue.Start();
+  const auto finished = [&](const nlohmann::json& added) {
+    std::optional<nlohmann::json> last;
+    test::WaitUntil(
+        [&] {
+          last = queue.Get(added["id"]);
+          return last && ((*last)["state"] == "done" || (*last)["state"] == "failed");
+        },
+        std::chrono::seconds(30));
+    return last.value_or(nlohmann::json::object());
+  };
+  const fs::path target = env.dir / "Itch" / "Celeste";
+
+  // A page Mira can't read is passed over for the next link.
+  const auto first = queue.AddInto("Celeste", {base + "/page", base + "/v1.zip"}, "itch-1", target);
+  REQUIRE(first);
+  const auto done = finished(*first);
+  CHECK(done["state"] == "done");
+  // Still lists the file it got.
+  REQUIRE(done["files"].size() == 1);
+  CHECK(done["files"][0]["name"] == "v1.zip");
+  CHECK(files::ReadFile(target / "Celeste.x86_64") == "one");
+  test::Touch(target / "saves" / "slot1.save", "progress");
+
+  // An update goes over it: changed files replaced, the rest left as they were.
+  const auto update = queue.AddInto("Celeste", {base + "/v2.zip"}, "itch-1", target);
+  REQUIRE(update);
+  CHECK(finished(*update)["state"] == "done");
+  CHECK(files::ReadFile(target / "Celeste.x86_64") == "two");
+  CHECK(files::ReadFile(target / "old-only.dat") == "kept");
+  CHECK(files::ReadFile(target / "Content" / "farewell.bin") == "new");
+  CHECK(files::ReadFile(target / "saves" / "slot1.save") == "progress");
+
+  // No link works: the error names where it looked.
+  const auto none =
+      queue.AddInto("Celeste", {base + "/page"}, "itch-1", env.dir / "Itch" / "Other");
+  REQUIRE(none);
+  const nlohmann::json failed = finished(*none);
+  CHECK(failed["state"] == "failed");
+  CHECK(failed["error"]["code"] == "mirrors_failed");
+  CHECK(failed["error"]["message"].get<std::string>().find("127.0.0.1") != std::string::npos);
 }

@@ -40,7 +40,10 @@ struct Download {
   bool name_guessed = false;  // none was given: guessed from the link, then from the files
   std::string folder;         // the Mira folder it goes into
   std::vector<std::string> links;
-  std::string game_id;  // the removed game it brings back, else empty
+  std::string game_id;  // the removed game it brings back, or the store game it installs
+  // A store's install: the links are mirrors of one game, the first that works is used, and the
+  // game goes into this folder (over what's there, for an update) instead of the Mira folder.
+  std::string target;
   // queued, resolving, service, downloading, paused, retrying, extracting, password, failed, done
   std::string state;
   Error error;
@@ -72,9 +75,15 @@ class Queue {
   Result<nlohmann::json> Add(const std::string& name, const std::vector<std::string>& links,
                              const std::string& password, const std::string& folder = {},
                              const std::string& game_id = {});
+  // A store install of `game_id` from `mirrors`, links to the same game tried in order, placed in
+  // `target`.
+  Result<nlohmann::json> AddInto(const std::string& name, const std::vector<std::string>& mirrors,
+                                 const std::string& game_id, const std::filesystem::path& target);
   // The unfinished download bringing back the removed game `game_id`, started again if it failed;
   // nullopt when there's none.
   std::optional<nlohmann::json> ForGame(const std::string& game_id);
+  // One download as the API shows it, nullopt once it's gone from the list.
+  std::optional<nlohmann::json> Get(const std::string& id) const;
   Result<void> Pause(const std::string& id);
   Result<void> Resume(const std::string& id);
   // Removes it and everything it downloaded. A finished one only leaves the list.
@@ -97,6 +106,10 @@ class Queue {
   void StartNext();
   void PollFiles(Download& download, const std::vector<Result<FileStatus>>& statuses);
   void Fetch(const std::string& id);
+  // A store install's mirrors: the files of the first one that works, or the job a service took.
+  void FetchFirstMirror(const std::vector<std::string>& links, bool use_service,
+                        std::vector<QueuedFile>& files, std::vector<std::string>& jobs,
+                        Error& failure) const;
   void PollService(const std::string& id);
   void StartFiles(Download& download);
   void Finish(const std::string& id);
@@ -110,6 +123,7 @@ class Queue {
   Result<void> ExtractAndPlace(const Download& download, const std::filesystem::path& dir);
   Result<void> Place(const Download& download, const std::filesystem::path& dir,
                      const std::filesystem::path& content);
+  Result<void> PlaceInTarget(const Download& download, const std::filesystem::path& content);
   void SetState(Download& download, std::string state, Error error = {});
   // Fails it, or on a network error waits and tries again by itself, continuing what's on disk.
   void Fail(Download& download, Error error);

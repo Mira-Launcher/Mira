@@ -122,6 +122,25 @@ std::vector<std::string> ParseStrings(const std::string& text) {
   return core::JsonStrings(json::parse(text, nullptr, false));
 }
 
+// "www.mediafire.com" from "https://www.mediafire.com/file/x", without the "www.".
+std::string HostOf(const std::string& link) {
+  const auto start = link.find("://");
+  std::string host = link.substr(start == std::string::npos ? 0 : start + 3);
+  host = host.substr(0, host.find_first_of("/?#"));
+  if (host.starts_with("www.")) host.erase(0, 4);
+  return host;
+}
+
+// "a, b and c".
+std::string JoinNames(const std::vector<std::string>& names) {
+  std::string out;
+  for (std::size_t i = 0; i < names.size(); ++i) {
+    if (i > 0) out += i + 1 == names.size() ? " and " : ", ";
+    out += names[i];
+  }
+  return out;
+}
+
 }  // namespace
 
 std::vector<QueuedFile> MergeMirrors(std::vector<QueuedFile> files) {
@@ -175,6 +194,7 @@ json ToJson(const Download& download) {
               {"folder", download.folder},
               {"links", download.links},
               {"game_id", download.game_id},
+              {"target", download.target},
               {"state", download.state},
               {"files", files},
               {"total", total},
@@ -212,6 +232,7 @@ void Queue::Start() {
         download.name_guessed = item.value("name_guessed", false);
         download.folder = item.value("folder", std::string());
         download.game_id = item.value("game_id", std::string());
+        download.target = item.value("target", std::string());
         download.state = item.value("state", std::string("queued"));
         download.password = item.value("password", std::string());
         download.use_service = item.value("use_service", false);
@@ -331,6 +352,7 @@ void Queue::Fetch(const std::string& id) {
   std::vector<std::string> links;
   fs::path dir;
   bool use_service = false;
+  bool mirrors = false;
   {
     std::lock_guard lock(mutex_);
     Download* download = FindLocked(id);
@@ -338,13 +360,15 @@ void Queue::Fetch(const std::string& id) {
     links = download->links;
     dir = WorkDir(*download);
     use_service = download->use_service;
+    mirrors = !download->target.empty();
   }
   const std::unique_ptr<Service> service = ActiveService(config_);
   std::vector<QueuedFile> files;
   std::vector<std::string> jobs;
   Error failure;
   std::vector<DeadLink> dead;
-  for (const std::string& link : links) {
+  if (mirrors) FetchFirstMirror(links, use_service, files, jobs, failure);
+  for (const std::string& link : mirrors ? std::vector<std::string>() : links) {
     const bool service_only = Classify(link) == LinkKind::Torrent;
     if (service_only && service == nullptr) {
       failure = ServiceNeeded();
@@ -413,6 +437,84 @@ void Queue::Fetch(const std::string& id) {
   download->polling = true;
   SetState(*download, "service");
   work_.Post([this, id] { PollService(id); });
+}
+
+void Queue::FetchFirstMirror(const std::vector<std::string>& links, bool use_service,
+                             std::vector<QueuedFile>& files, std::vector<std::string>& jobs,
+                             Error& failure) const {
+  const std::unique_ptr<Service> service = ActiveService(config_);
+  std::vector<std::string> hosts;
+  Error last;
+  bool all_network = true;  // offline: retried later rather than failed
+  const auto note = [&](const std::string& link, const Error& error) {
+    if (!std::ranges::contains(hosts, HostOf(link))) hosts.push_back(HostOf(link));
+    all_network = all_network && IsNetworkFailure(error);
+    last = error;
+  };
+  // Through the service. A key it turns away ends the search: no other link would do better.
+  enum class Taken { kYes, kNo, kKeyRejected };
+  const auto take = [&](const std::string& link, bool only_if_cached) {
+    auto job = service->Add(link, only_if_cached);
+    if (job) {
+      jobs.push_back(*job);
+      return Taken::kYes;
+    }
+    if (job.error().code == kServiceKeyRejected) {
+      last = job.error();
+      return Taken::kKeyRejected;
+    }
+    if (job.error().code != kNotCached) note(link, job.error());
+    return Taken::kNo;
+  };
+  for (const std::string& link : links) {
+    const bool torrent = Classify(link) == LinkKind::Torrent;
+    if (service != nullptr) {
+      const Taken taken = take(link, !torrent && !use_service);
+      if (taken == Taken::kYes) return;
+      if (taken == Taken::kKeyRejected) {
+        failure = last;
+        return;
+      }
+      if (torrent || use_service) continue;
+    } else if (torrent) {
+      note(link, ServiceNeeded());
+      continue;
+    }
+    const auto resolved = Resolve(link);
+    if (resolved) {
+      for (const LinkFile& file : *resolved) {
+        files.push_back(
+            {.url = file.url,
+             .name = file.name,
+             .source = file.source,
+             .gid = "",
+             .status = {
+                 .state = "waiting", .total = file.size, .done = 0, .speed = 0, .error = ""}});
+      }
+      return;
+    }
+    note(link, resolved.error());
+    // A page Mira can't read, such as Mega: the service may still manage it.
+    if (service != nullptr) {
+      const Taken taken = take(link, false);
+      if (taken == Taken::kYes) return;
+      if (taken == Taken::kKeyRejected) {
+        failure = last;
+        return;
+      }
+    }
+  }
+  // Offline: the network's own error, so it's tried again later.
+  if (all_network && !hosts.empty()) {
+    failure = last;
+    return;
+  }
+  failure = {
+      "mirrors_failed",
+      std::format("couldn't download it from {}", hosts.empty() ? "its links" : JoinNames(hosts)),
+      service != nullptr ? ""
+                         : "A download service such as TorBox gets files from more sites. " +
+                               ServiceNeeded().hint};
 }
 
 void Queue::StartFiles(Download& download) {
@@ -728,6 +830,7 @@ void Queue::NoteOrigin(const Download& download, const fs::path& placed) {
 // A program goes straight to the library under the name the user confirmed, since they asked for it
 // to be added. A ROM or anything else goes to the Mira folder, for the usual sorting.
 Result<void> Queue::Place(const Download& download, const fs::path& dir, const fs::path& content) {
+  if (!download.target.empty()) return PlaceInTarget(download, content);
   const fs::path home = HomeOf(download);
   std::error_code ec;
   const bool program = library::IsProgram(config_, content);
@@ -768,6 +871,36 @@ Result<void> Queue::Place(const Download& download, const fs::path& dir, const f
   return {};
 }
 
+// Moves `from` over `to`: a file replaces the one there, a folder's files go into the one there,
+// and what only `to` had stays.
+static Result<void> MoveOver(const fs::path& from, const fs::path& to) {
+  std::error_code ec;
+  if (!fs::is_directory(from, ec) || !fs::is_directory(to, ec)) {
+    // symlink_status, as a dangling link counts too; a missing path is no error here.
+    if (fs::symlink_status(to, ec).type() != fs::file_type::not_found) {
+      fs::remove_all(to, ec);
+      if (ec) return Err("move_failed", ec.message(), kDiskHint);
+    }
+    return MoveToLibrary(from, to);
+  }
+  for (const auto& entry : fs::directory_iterator(from, ec)) {
+    if (auto moved = MoveOver(entry.path(), to / entry.path().filename()); !moved) return moved;
+  }
+  if (ec) return Err("move_failed", ec.message(), kDiskHint);
+  fs::remove(from, ec);
+  return {};
+}
+
+// A store's game goes into its own folder; an update goes over the version there, as unpacking it
+// by hand would.
+Result<void> Queue::PlaceInTarget(const Download& download, const fs::path& content) {
+  const fs::path target = download.target;
+  std::error_code ec;
+  if (fs::is_regular_file(content, ec)) return MoveOver(content, target / content.filename());
+  if (!fs::exists(target, ec)) return MoveToLibrary(content, target);
+  return MoveOver(content, target);
+}
+
 void Queue::Finish(const std::string& id) {
   Download copy;
   {
@@ -805,7 +938,12 @@ void Queue::Finish(const std::string& id) {
   }
   fs::remove_all(dir, ec);
   download->password.clear();
-  download->files.clear();
+  // Listed still, as what it got.
+  for (QueuedFile& file : download->files) {
+    file.gid.clear();
+    file.status.state = "complete";
+    file.status.done = file.status.total;
+  }
   SetState(*download, "done");
 }
 
@@ -904,6 +1042,34 @@ Result<nlohmann::json> Queue::Add(const std::string& name, const std::vector<std
   Save();
   StartNext();
   return ToJson(downloads_.back());
+}
+
+Result<nlohmann::json> Queue::AddInto(const std::string& name,
+                                      const std::vector<std::string>& mirrors,
+                                      const std::string& game_id, const fs::path& target) {
+  if (mirrors.empty()) return Err("invalid_links", "there are no links to download");
+  if (auto valid = OnlyWebLinks(mirrors); !valid) return std::unexpected(valid.error());
+  Download download;
+  download.id = NewId();
+  download.name = FolderName(name).empty() ? game_id : name;
+  // Downloaded beside where it goes, so placing it is a rename.
+  download.folder = target.parent_path().string();
+  download.links = mirrors;
+  download.game_id = game_id;
+  download.target = target.string();
+  download.state = "queued";
+  std::lock_guard lock(mutex_);
+  downloads_.push_back(download);
+  Announce(download);
+  Save();
+  StartNext();
+  return ToJson(downloads_.back());
+}
+
+std::optional<nlohmann::json> Queue::Get(const std::string& id) const {
+  std::lock_guard lock(mutex_);
+  const auto found = std::ranges::find(downloads_, id, &Download::id);
+  return found == downloads_.end() ? std::nullopt : std::optional(ToJson(*found));
 }
 
 Result<void> Queue::Pause(const std::string& id) {
