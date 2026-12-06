@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "config/Config.h"
 #include "store/MetadataStore.h"
@@ -22,7 +23,9 @@ class Router {
  public:
   using Handler = std::function<void(const httplib::Request&, httplib::Response&)>;
   using Gate = std::function<bool(const httplib::Request&, httplib::Response&)>;
-  Router(httplib::Server& http, Gate gate) : http_(http), gate_(std::move(gate)) {}
+  // Each route registered is added to `registered` as "METHOD pattern".
+  Router(httplib::Server& http, Gate gate, std::vector<std::string>& registered)
+      : http_(http), gate_(std::move(gate)), registered_(registered) {}
 
   void Get(const std::string& pattern, Handler handler);
   void Post(const std::string& pattern, Handler handler);
@@ -31,10 +34,12 @@ class Router {
   void Delete(const std::string& pattern, Handler handler);
 
  private:
-  Handler Gated(Handler handler) const;
+  // Records the route as "METHOD pattern" and puts `handler` behind the gate.
+  Handler Gated(const char* method, const std::string& pattern, Handler handler);
 
   httplib::Server& http_;
   Gate gate_;
+  std::vector<std::string>& registered_;
 };
 
 // Each registers one area of the API on `http`; handlers keep a reference to `s`, which outlives

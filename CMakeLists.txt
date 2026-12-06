@@ -165,6 +165,8 @@ enable_testing()
 file(GLOB MIRA_TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp tests/support/*.cpp)
 add_executable(mira_tests ${MIRA_TEST_SOURCES})
 target_include_directories(mira_tests PRIVATE tests)
+# Tests that check the tree itself (docs, house rules) read it from here.
+target_compile_definitions(mira_tests PRIVATE MIRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(mira_tests PRIVATE mira_core mira_flags_test)
 if(MIRA_PCH)
   target_precompile_headers(mira_tests PRIVATE ${MIRA_PCH_HEADERS} <doctest.h>)

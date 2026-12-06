@@ -3,6 +3,8 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "api/Services.h"
 #include "core/Result.h"
@@ -34,11 +36,15 @@ class Server {
                      const std::function<void()>& on_listening = {});
   void Stop();
 
+  // Every route served, as "METHOD pattern", in the order httplib tries them; filled by Serve.
+  const std::vector<std::string>& Routes() const { return routes_; }
+
  private:
   void RegisterRoutes();
 
   Services& s_;
   std::unique_ptr<httplib::Server> http_;
+  std::vector<std::string> routes_;
 };
 
 }  // namespace mira::api

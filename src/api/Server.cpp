@@ -138,22 +138,25 @@ void Server::RegisterRoutes() {
               res.status == 405 ? "that method isn't supported here" : "no such endpoint");
   });
   // While hidden games are locked, a request naming one is answered as if it weren't there.
-  Router router(*http_, [this](const httplib::Request& req, httplib::Response& res) {
-    if (!s_.hidden.Locked()) return false;
-    if (NamesConcealed(s_, req)) {
-      SendError(res, 404, "game_not_found", "no such game");
-      return true;
-    }
-    static const std::regex job_path(R"(^/v1/jobs/([^/]+))");
-    if (std::smatch match; std::regex_search(req.path, match, job_path)) {
-      const auto job = s_.jobs.Find(match[1].str());
-      if (job && s_.Conceals(job->value("target", std::string()))) {
-        SendError(res, 404, "job_not_found", "no such job, or it finished too long ago");
-        return true;
-      }
-    }
-    return false;
-  });
+  Router router(
+      *http_,
+      [this](const httplib::Request& req, httplib::Response& res) {
+        if (!s_.hidden.Locked()) return false;
+        if (NamesConcealed(s_, req)) {
+          SendError(res, 404, "game_not_found", "no such game");
+          return true;
+        }
+        static const std::regex job_path(R"(^/v1/jobs/([^/]+))");
+        if (std::smatch match; std::regex_search(req.path, match, job_path)) {
+          const auto job = s_.jobs.Find(match[1].str());
+          if (job && s_.Conceals(job->value("target", std::string()))) {
+            SendError(res, 404, "job_not_found", "no such job, or it finished too long ago");
+            return true;
+          }
+        }
+        return false;
+      },
+      routes_);
   // httplib tries each pattern in order, so the most requested go first: art for every tile
   // shown, then the games and job polls. No pattern of one area matches another's paths.
   RegisterMetadataRoutes(router, s_);
@@ -176,7 +179,8 @@ void Server::RegisterRoutes() {
   RegisterLogRoutes(router, s_);
 }
 
-Router::Handler Router::Gated(Handler handler) const {
+Router::Handler Router::Gated(const char* method, const std::string& pattern, Handler handler) {
+  registered_.push_back(std::string(method) + " " + pattern);
   return [gate = gate_, handler = std::move(handler)](const httplib::Request& req,
                                                       httplib::Response& res) {
     if (!gate(req, res)) handler(req, res);
@@ -184,19 +188,19 @@ Router::Handler Router::Gated(Handler handler) const {
 }
 
 void Router::Get(const std::string& pattern, Handler handler) {
-  http_.Get(pattern, Gated(std::move(handler)));
+  http_.Get(pattern, Gated("GET", pattern, std::move(handler)));
 }
 void Router::Post(const std::string& pattern, Handler handler) {
-  http_.Post(pattern, Gated(std::move(handler)));
+  http_.Post(pattern, Gated("POST", pattern, std::move(handler)));
 }
 void Router::Put(const std::string& pattern, Handler handler) {
-  http_.Put(pattern, Gated(std::move(handler)));
+  http_.Put(pattern, Gated("PUT", pattern, std::move(handler)));
 }
 void Router::Patch(const std::string& pattern, Handler handler) {
-  http_.Patch(pattern, Gated(std::move(handler)));
+  http_.Patch(pattern, Gated("PATCH", pattern, std::move(handler)));
 }
 void Router::Delete(const std::string& pattern, Handler handler) {
-  http_.Delete(pattern, Gated(std::move(handler)));
+  http_.Delete(pattern, Gated("DELETE", pattern, std::move(handler)));
 }
 
 }  // namespace mira::api

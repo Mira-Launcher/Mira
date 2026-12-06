@@ -31,6 +31,7 @@ class LiveServer {
   const config::Config& config() const { return config_; }
   config::Config& MutableConfig() { return config_; }
   api::Services& services() { return services_; }
+  const api::Server& server() const { return server_; }
 
  private:
   config::Config config_;

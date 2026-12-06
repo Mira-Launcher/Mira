@@ -20,7 +20,12 @@ namespace mira::test {
 namespace fs = std::filesystem;
 
 const fs::path& TestsRoot() {
-  static const fs::path root = fs::temp_directory_path() / std::format("mira-tests-{}", ::getpid());
+  static const fs::path root = [] {
+    // Sockets made under here must fit sun_path's 108 bytes, so a long TMPDIR is passed over.
+    fs::path base = fs::temp_directory_path();
+    if (base.native().size() > 24) base = "/tmp";
+    return base / std::format("mira-tests-{}", ::getpid());
+  }();
   return root;
 }
 
