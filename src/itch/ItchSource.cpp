@@ -10,6 +10,7 @@
 #include "itch/Butlerd.h"
 #include "itch/Itch.h"
 #include "itch/ItchInstaller.h"
+#include "itch/Updates.h"
 #include "itch/Uploads.h"
 
 namespace mira::itch {
@@ -117,6 +118,11 @@ Result<void> ItchSource::Update(config::Config& config, store::GameStore& games,
                                 api::EventBus& events, downloads::Queue& downloads,
                                 const std::string& ref) {
   return InstallTitle(config, games, events, downloads, ref);
+}
+
+void ItchSource::CheckUpdates(const config::Config& config, store::GameStore& games,
+                              api::EventBus& events) {
+  itch::CheckUpdates(config, games, events);
 }
 
 }  // namespace mira::itch

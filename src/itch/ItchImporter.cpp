@@ -9,6 +9,7 @@
 #include "core/Log.h"
 #include "itch/Butlerd.h"
 #include "itch/Itch.h"
+#include "itch/Updates.h"
 #include "library/Detector.h"
 #include "library/ImportSummary.h"
 #include "runner/RunnerRegistry.h"
@@ -112,6 +113,8 @@ Result<library::ImportSummary> ItchImporter::Import() {
                   record && record->value("for_linux", false));
   }
   summary.lists_installed = true;
+
+  CheckUpdates(config_, games_, events_);
   return summary;
 }
 

@@ -101,6 +101,10 @@ struct Game {
   // Empty to follow that order; ignored while the game doesn't have the tag.
   std::string folder_tag;
 
+  // A newer build on its store than the one installed, by the store's name for it; empty when it's
+  // up to date or the store wasn't asked (itch::FindUpdates).
+  std::string store_update;
+
   // The links it was downloaded from (downloads::Queue), so a removed game can be downloaded again.
   // Empty for one that wasn't.
   std::vector<std::string> download_links;

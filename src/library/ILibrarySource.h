@@ -65,6 +65,11 @@ class ILibrarySource {
                               api::EventBus& events, downloads::Queue& downloads,
                               const std::string& ref);
 
+  // Sets each installed game's store_update from what the store offers now. Runs after each check
+  // of the catalog, off the request; default: the source doesn't tell.
+  virtual void CheckUpdates(const config::Config& /*config*/, store::GameStore& /*games*/,
+                            api::EventBus& /*events*/) {}
+
   // Whether an install stopped partway continues where it left off when run again.
   virtual bool CanPause() const { return false; }
 

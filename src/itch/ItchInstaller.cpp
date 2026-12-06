@@ -24,18 +24,6 @@ namespace {
 namespace fs = std::filesystem;
 using nlohmann::json;
 
-// The account's purchase of a paid game, which itch.io wants to hand out a paid build's address.
-std::optional<std::int64_t> DownloadKeyId(const config::Config& config, std::int64_t profile_id,
-                                          std::int64_t game) {
-  const Result<std::vector<json>> keys =
-      FetchAllPages(config, "Fetch.ProfileOwnedKeys", {{"profileId", profile_id}});
-  if (!keys) return std::nullopt;
-  for (const json& key : *keys) {
-    if (core::JsonInt(key, "gameId") == game) return core::JsonInt(key, "id");
-  }
-  return std::nullopt;
-}
-
 std::string Title(const config::Config& config, std::int64_t game, const std::string& fallback) {
   const Result<json> fetched = Call(config, "Fetch.Game", {{"gameId", game}});
   const std::string title =
@@ -43,17 +31,35 @@ std::string Title(const config::Config& config, std::int64_t game, const std::st
   return title.empty() ? fallback : title;
 }
 
+// butler's own copy of an installed game, which an update goes over.
+std::string CaveAt(const config::Config& config, std::int64_t profile_id,
+                   const std::string& install_folder) {
+  const Result<std::vector<json>> caves =
+      FetchAllPages(config, "Fetch.Caves", {{"profileId", profile_id}});
+  if (!caves) return {};
+  for (const json& cave : *caves) {
+    if (core::JsonString(core::JsonObject(cave, "installInfo"), "installFolder") == install_folder)
+      return core::JsonString(cave, "id");
+  }
+  return {};
+}
+
 Result<void> InstallHosted(config::Config& config, api::EventBus& events, const std::string& ref,
-                           std::int64_t numeric_id, std::int64_t profile_id, const Upload& upload) {
+                           std::int64_t numeric_id, std::int64_t profile_id, const Upload& upload,
+                           const std::string& cave_id) {
   const Result<std::string> location = EnsureInstallLocation(config, ref);
   if (!location) return std::unexpected(location.error());
 
   // Install.Queue takes the build Mira picked and returns {id, stagingFolder}; Install.Perform
   // fetches it using exactly those two values back.
-  const json params = {{"game", {{"id", numeric_id}}},
-                       {"upload", upload.raw},
-                       {"profileId", profile_id},
-                       {"installLocationId", *location}};
+  json params = {{"game", {{"id", numeric_id}}},
+                 {"upload", upload.raw},
+                 {"profileId", profile_id},
+                 {"installLocationId", *location}};
+  if (!cave_id.empty()) {
+    params["caveId"] = cave_id;
+    params["reason"] = "update";
+  }
   const Result<json> queued = Call(config, "Install.Queue", params);
   if (!queued) return std::unexpected(queued.error());
 
@@ -188,6 +194,8 @@ Result<void> InstallExternal(config::Config& config, store::GameStore& games, ap
   const runner::RunnerRegistry provisioner(config);
   ItchImporter(config, games, events)
       .ImportInstall(summary, provisioner, id, ref, title, target.string(), plan.for_linux);
+  if (const auto updated = games.Update(id, [](model::Game& game) { game.store_update.clear(); }))
+    events.Publish("game.updated", model::ToJson(*updated));
   return {};
 }
 
@@ -224,8 +232,12 @@ Result<void> InstallTitle(config::Config& config, store::GameStore& games, api::
   const InstallPlan& plan = *planned;
 
   if (plan.hosted) {
+    const auto existing = games.Find("itch-" + game_id);
+    const std::string cave = existing && !games.StoreInstallOf(existing->id)
+                                 ? CaveAt(config, *profile_id, existing->install_path)
+                                 : std::string();
     if (auto installed =
-            InstallHosted(config, events, game_id, *numeric_id, *profile_id, *plan.hosted);
+            InstallHosted(config, events, game_id, *numeric_id, *profile_id, *plan.hosted, cave);
         !installed)
       return installed;
     ItchImporter importer(config, games, events);

@@ -54,6 +54,8 @@ std::string StorePage(store::GameStore& games, const model::Game& game);
 // re-checked on `lane` (once at a time per source) between library.catalog_checking and
 // library.catalog_checked {source, changed}: always when one source is asked for, and when
 // listing every source only for a list over 12 hours old. `fresh` asks every source now instead.
+// After each check that reached the source, its installed games are checked for updates on `lane`
+// (ILibrarySource::CheckUpdates).
 class CatalogCache {
  public:
   Result<std::vector<CatalogEntry>> List(const config::Config& config, store::GameStore& games,

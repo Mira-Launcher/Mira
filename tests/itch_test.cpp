@@ -8,11 +8,13 @@
 
 #include "config/Config.h"
 #include "core/Files.h"
+#include "core/Lane.h"
 #include "itch/Butlerd.h"
 #include "itch/ItchImporter.h"
 #include "itch/ItchInstaller.h"
 #include "itch/ItchSource.h"
 #include "itch/Uploads.h"
+#include "library/Catalog.h"
 #include "library/SourceRemoval.h"
 #include "runner/Exec.h"
 #include "support/TestEnv.h"
@@ -126,6 +128,8 @@ while True:
         shared = os.path.dirname(os.path.dirname(sys.argv[0]))
         with open(os.path.join(shared, "itch-queued-upload"), "w") as out:
             out.write(str(req["params"].get("upload", {}).get("id", "")))
+        with open(os.path.join(shared, "itch-queued-cave"), "w") as out:
+            out.write(req["params"].get("caveId", ""))
         queued["install-%d" % game["id"]] = (locations[req["params"]["installLocationId"]], game)
         f.write((json.dumps({"jsonrpc": "2.0", "id": rid, "result": {
             "id": "install-%d" % game["id"], "stagingFolder": "/nonexistent/staging"}}) + "\n").encode())
@@ -148,6 +152,12 @@ while True:
         with open(os.path.join(shared, "itch-caves.json"), "w") as caves:
             json.dump(items, caves)
         f.write((json.dumps({"jsonrpc": "2.0", "id": rid, "result": {}}) + "\n").encode())
+    elif method == "CheckUpdate":
+        # The updates the test wrote, as butler reports them.
+        shared = os.path.dirname(os.path.dirname(sys.argv[0]))
+        path = os.path.join(shared, "itch-updates.json")
+        updates = json.load(open(path)) if os.path.exists(path) else []
+        f.write((json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"updates": updates}}) + "\n").encode())
     else:
         f.write((json.dumps({"jsonrpc": "2.0", "id": rid, "result": {}}) + "\n").encode())
     f.flush()
@@ -301,6 +311,26 @@ TEST_CASE("An itch.io install goes into the store folder, or a folder named by i
   const auto by_id = fixture.games.Find("itch-56");
   REQUIRE(by_id);
   CHECK(fs::path(by_id->install_path).parent_path() == root / "56");
+
+  // Listing the store's games checks butler's for updates, which marks the game with the new
+  // build's name until it's up to date.
+  test::Touch(
+      fixture.dir.parent_path() / "itch-updates.json",
+      R"([{"caveId": "cave-55", "choices": [{"upload": {"displayName": "Celeste 1.4"}}]}])");
+  library::CatalogCache catalogs;
+  Lane checks("checks", 1);
+  REQUIRE(catalogs.List(fixture.config, fixture.games, fixture.events, checks, "itch", false));
+  checks.WaitIdle();
+  CHECK(fixture.games.Find("itch-55")->store_update == "Celeste 1.4");
+  CHECK(fixture.games.Find("itch-56")->store_update.empty());
+  itch::ItchImporter importer(fixture.config, fixture.games, fixture.events);
+
+  // Updating goes over butler's own copy.
+  REQUIRE(itch::InstallTitle(fixture.config, fixture.games, fixture.events, queue, "55"));
+  CHECK(files::ReadFile(fixture.dir.parent_path() / "itch-queued-cave") == "cave-55");
+  fs::remove(fixture.dir.parent_path() / "itch-updates.json");
+  REQUIRE(importer.Import());
+  CHECK(fixture.games.Find("itch-55")->store_update.empty());
 }
 
 TEST_CASE("The itch.io build that installs is the game for this system, from itch.io first") {
@@ -451,6 +481,40 @@ TEST_CASE("An itch.io game hosted on other sites installs from its first mirror 
                   .dump());
   REQUIRE(itch::InstallTitle(fixture.config, fixture.games, fixture.events, queue, "78"));
   CHECK(files::ReadFile(fixture.dir.parent_path() / "itch-queued-upload") == "81");
+
+  // A page edited without a new file (its dates changed) isn't an update.
+  const auto write_uploads = [&](const char* date) {
+    auto newer = [&](std::int64_t id, const char* storage, const char* name) {
+      auto out = upload(id, storage, name);
+      out["updatedAt"] = date;
+      return out;
+    };
+    test::Touch(fixture.dir.parent_path() / "itch-uploads.json",
+                nlohmann::json{{"77",
+                                {newer(70, "hosted", "Hollow Knight - Update patch"),
+                                 newer(71, "external", "Hollow Knight 1.5 - PC (MEGA)"),
+                                 newer(72, "external", "Hollow Knight 1.5 - PC (Pixeldrain)")}}}
+                    .dump());
+  };
+  write_uploads("2026-11-01T00:00:00Z");
+  REQUIRE(importer.Import());
+  CHECK(fixture.games.Find("itch-77")->store_update.empty());
+
+  // A new file is, by the build's name; updating puts it over the old folder.
+  test::Touch(src / "Hollow Knight" / "new_area.pak", std::string(4096, 'x'));
+  fs::remove(src / "game.zip");
+  REQUIRE(runner::RunAndWait(pack)->exit_code == 0);
+  write_uploads("2026-12-01T00:00:00Z");
+  REQUIRE(importer.Import());
+  CHECK(fixture.games.Find("itch-77")->store_update == "Hollow Knight 1.5 - PC (MEGA)");
+  REQUIRE(itch::InstallTitle(fixture.config, fixture.games, fixture.events, queue, "77"));
+  const auto updated = fixture.games.Find("itch-77");
+  CHECK(updated->install_path == game->install_path);
+  CHECK(fs::exists(fs::path(game->install_path) / "new_area.pak"));
+  CHECK(fs::exists(fs::path(game->install_path) / "hollow_knight.x86_64"));
+  CHECK(updated->store_update.empty());
+  REQUIRE(importer.Import());
+  CHECK(fixture.games.Find("itch-77")->store_update.empty());
 
   // butler has no copy to uninstall, so Mira deletes the folder itself.
   const auto installed = fixture.games.Find("itch-77");

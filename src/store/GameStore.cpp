@@ -19,7 +19,7 @@ using nlohmann::json;
 namespace fs = std::filesystem;
 
 // Each step runs once, in order; append, never edit one that has shipped.
-constexpr std::array<std::string_view, 18> kMigrations = {
+constexpr std::array<std::string_view, 19> kMigrations = {
     R"sql(
 CREATE TABLE games(
   id TEXT PRIMARY KEY,
@@ -235,6 +235,10 @@ CREATE TABLE IF NOT EXISTS store_installs(
   info TEXT NOT NULL CHECK(json_valid(info))
 ) STRICT;
 )sql",
+    R"sql(
+-- A newer build on the game's store, by its name.
+ALTER TABLE games ADD COLUMN store_update TEXT NOT NULL DEFAULT '';
+)sql",
 };
 
 // The fields a removed game keeps: what the user chose, not what a store or scan finds again.
@@ -294,11 +298,11 @@ void Restore(model::Game& game, const json& kept, const std::vector<model::Game>
   }
 }
 
-constexpr std::array<std::string_view, 17> kTextColumns = {
+constexpr std::array<std::string_view, 18> kTextColumns = {
     "id",         "install_path", "name",          "status",      "platform",
     "source",     "exe_path",     "args",          "working_dir", "runner_ref",
     "source_ref", "data_dir",     "installer_dir", "last_error",  "library_link",
-    "folder_tag", "setup"};
+    "folder_tag", "setup",        "store_update"};
 constexpr std::array<std::string_view, 4> kIntColumns = {"created_at", "updated_at", "play_seconds",
                                                          "last_session_at"};
 constexpr std::array<std::string_view, 6> kJsonColumns = {

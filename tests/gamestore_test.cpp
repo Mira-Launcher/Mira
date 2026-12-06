@@ -325,6 +325,7 @@ namespace {
 void Rewind(const fs::path& file, int version) {
   store::Database db;
   REQUIRE(db.Open(file).has_value());
+  REQUIRE(db.Exec("ALTER TABLE games DROP COLUMN store_update").has_value());
   REQUIRE(db.Exec("ALTER TABLE games DROP COLUMN download_links").has_value());
   REQUIRE(db.Exec("DROP TABLE download_origins").has_value());
   REQUIRE(db.Exec("ALTER TABLE games DROP COLUMN setup").has_value());

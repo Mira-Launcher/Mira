@@ -8,6 +8,7 @@
 
 #include "achievements/Achievements.h"
 #include "core/Json.h"
+#include "itch/Butlerd.h"
 #include "itch/Itch.h"
 #include "runner/Exec.h"
 
@@ -128,6 +129,17 @@ Result<InstallPlan> PlanFor(const config::Config& config, std::int64_t game, boo
                                    {{"gameId", game}, {"compatible", false}, {"fresh", fresh}});
   if (!listed) return std::unexpected(listed.error());
   return PlanInstall(ParseUploads(core::JsonArray(*listed, "uploads")));
+}
+
+std::optional<std::int64_t> DownloadKeyId(const config::Config& config, std::int64_t profile_id,
+                                          std::int64_t game) {
+  const Result<std::vector<json>> keys =
+      FetchAllPages(config, "Fetch.ProfileOwnedKeys", {{"profileId", profile_id}});
+  if (!keys) return std::nullopt;
+  for (const json& key : *keys) {
+    if (core::JsonInt(key, "gameId") == game) return core::JsonInt(key, "id");
+  }
+  return std::nullopt;
 }
 
 Result<std::string> ExternalLink(const config::Config& config, std::int64_t upload_id,

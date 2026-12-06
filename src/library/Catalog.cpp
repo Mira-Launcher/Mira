@@ -86,8 +86,14 @@ Result<std::vector<CatalogEntry>> CatalogCache::List(const config::Config& confi
     if (!source.empty() && name != source) continue;
     auto rows = fresh ? std::nullopt : games.Metadata().ReadCatalog(name);
     if (!rows) {
-      if (const auto changed = Check(config, games, *src); changed && *changed) {
+      const auto changed = Check(config, games, *src);
+      if (changed && *changed) {
         events.Publish("library.catalog_checked", {{"source", name}, {"changed", true}});
+      }
+      if (changed) {
+        lane.Post([&config, &games, &events, src = src.get()] {
+          src->CheckUpdates(config, games, events);
+        });
       }
       rows = games.Metadata().ReadCatalog(name);
       if (!rows) continue;
@@ -98,6 +104,7 @@ Result<std::vector<CatalogEntry>> CatalogCache::List(const config::Config& confi
         events.Publish("library.catalog_checking", {{"source", name}});
         lane.Post([this, &config, &games, &events, src = src.get(), name] {
           const auto changed = Check(config, games, *src);
+          if (changed) src->CheckUpdates(config, games, events);
           {
             std::lock_guard lock(mutex_);
             checking_.erase(name);

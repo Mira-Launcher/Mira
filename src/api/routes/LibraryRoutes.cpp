@@ -39,6 +39,7 @@
 #include "metadata/MetadataFetcher.h"
 #include "modmanagers/ModManagers.h"
 #include "runner/Exec.h"
+#include "saves/Backups.h"
 #include "steam/FriendsStatus.h"
 #include "steam/Shortcuts.h"
 #include "steam/SteamDetector.h"
@@ -854,6 +855,13 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
         req, res, is_update ? "update" : "install", source + "-" + ref,
         (is_update ? "Updating " : "Installing ") + ref,
         [&s, src, source, ref, is_update](JobRegistry::Progress&) -> Result<json> {
+          // An update writes over the game's folder, where some games keep their saves.
+          if (is_update && s.games.Contains(source + "-" + ref)) {
+            if (const auto backed = s.BackUpSaves(source + "-" + ref, saves::kBeforeUpdate);
+                !backed && backed.error().code != "saves_not_found")
+              log::Warn("couldn't back up the saves of {} before its update: {}",
+                        source + "-" + ref, backed.error().message);
+          }
           // No launch, delete, move or saves restore while the store tool writes its files.
           // A resume right after a pause waits for the paused run to let go of it.
           const auto claim = [&] {

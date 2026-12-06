@@ -51,6 +51,11 @@ Result<InstallPlan> PlanFor(const config::Config& config, std::int64_t game, boo
 // "www.".
 std::string SiteName(const std::string& host);
 
+// The account's purchase of a paid game, which itch.io wants before it hands out a paid build's
+// address; nullopt for a free one.
+std::optional<std::int64_t> DownloadKeyId(const config::Config& config, std::int64_t profile_id,
+                                          std::int64_t game);
+
 // The address itch.io sends an external build's download to, read with the account's API key.
 // `download_key_id` is the account's purchase of a paid game.
 Result<std::string> ExternalLink(const config::Config& config, std::int64_t upload_id,
