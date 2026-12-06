@@ -24,11 +24,16 @@ namespace {
 namespace fs = std::filesystem;
 using nlohmann::json;
 
-std::string Title(const config::Config& config, std::int64_t game, const std::string& fallback) {
+struct GamePage {
+  std::string title;
+  std::string url;
+};
+
+GamePage PageOf(const config::Config& config, std::int64_t game, const std::string& fallback) {
   const Result<json> fetched = Call(config, "Fetch.Game", {{"gameId", game}});
-  const std::string title =
-      fetched ? core::JsonString(core::JsonObject(*fetched, "game"), "title") : std::string();
-  return title.empty() ? fallback : title;
+  const json found = fetched ? core::JsonObject(*fetched, "game") : json::object();
+  const std::string title = core::JsonString(found, "title");
+  return {title.empty() ? fallback : title, core::JsonString(found, "url")};
 }
 
 // butler's own copy of an installed game, which an update goes over.
@@ -98,8 +103,12 @@ Result<json> WaitForDownload(downloads::Queue& downloads, api::EventBus& events,
     if (state == "done") return *download;
     if (state == "failed") {
       const json error = core::JsonObject(*download, "error");
-      return Err(core::JsonString(error, "code", "download_failed"),
-                 core::JsonString(error, "message"), core::JsonString(error, "hint"));
+      const json fix = core::JsonObject(error, "fix");
+      return std::unexpected(Error{core::JsonString(error, "code", "download_failed"),
+                                   core::JsonString(error, "message"),
+                                   core::JsonString(error, "hint"),
+                                   {core::JsonString(fix, "kind"), core::JsonString(fix, "target"),
+                                    core::JsonString(fix, "step")}});
     }
     if (ThisTaskStop().stop_requested()) {
       if (auto removed = downloads.Remove(id); !removed)
@@ -150,7 +159,8 @@ Result<void> InstallExternal(config::Config& config, store::GameStore& games, ap
 
   const std::string id = "itch-" + ref;
   const auto existing = games.Find(id);
-  const std::string title = Title(config, numeric_id, existing ? existing->name : ref);
+  const GamePage page = PageOf(config, numeric_id, existing ? existing->name : ref);
+  const std::string& title = page.title;
   fs::path target;
   if (existing && !existing->install_path.empty()) {
     target = existing->install_path;  // an update goes over it
@@ -160,7 +170,7 @@ Result<void> InstallExternal(config::Config& config, store::GameStore& games, ap
     target = library::FreeName(parent / (name.empty() ? "game-" + ref : name));
   }
 
-  const Result<json> added = downloads.AddInto(title, links, id, target);
+  const Result<json> added = downloads.AddInto(title, links, id, target, page.url);
   if (!added) return std::unexpected(added.error());
   const Result<json> done = WaitForDownload(downloads, events, ref, core::JsonString(*added, "id"));
   if (!done) return std::unexpected(done.error());

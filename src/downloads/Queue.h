@@ -44,9 +44,14 @@ struct Download {
   // A store's install: the links are mirrors of one game, the first that works is used, and the
   // game goes into this folder (over what's there, for an update) instead of the Mira folder.
   std::string target;
+  // The game's page on its store, offered when none of the links work. Empty when there's none.
+  std::string page;
   // queued, resolving, service, downloading, paused, retrying, extracting, password, failed, done
   std::string state;
   Error error;
+  // Something that will slow it down, said before it does (Pixeldrain's daily limit). Empty when
+  // nothing will.
+  Error note;
   std::vector<QueuedFile> files;
   std::string password;           // tried first; from the confirm step or the prompt
   bool use_service = false;       // a direct download failed: get everything through the service
@@ -76,9 +81,10 @@ class Queue {
                              const std::string& password, const std::string& folder = {},
                              const std::string& game_id = {});
   // A store install of `game_id` from `mirrors`, links to the same game tried in order, placed in
-  // `target`.
+  // `target`. `page` is the game's page on its store.
   Result<nlohmann::json> AddInto(const std::string& name, const std::vector<std::string>& mirrors,
-                                 const std::string& game_id, const std::filesystem::path& target);
+                                 const std::string& game_id, const std::filesystem::path& target,
+                                 const std::string& page = {});
   // The unfinished download bringing back the removed game `game_id`, started again if it failed;
   // nullopt when there's none.
   std::optional<nlohmann::json> ForGame(const std::string& game_id);
@@ -95,6 +101,8 @@ class Queue {
   Result<void> SubmitPassword(const std::string& id, const std::string& password);
   // Starts a failed one again.
   Result<void> Retry(const std::string& id);
+  // Starts it again through the download service, dropping what it downloaded directly.
+  Result<void> UseService(const std::string& id);
 
   std::vector<std::string> Passwords() const;
   Result<void> SetPasswords(const std::vector<std::string>& passwords);
@@ -107,6 +115,8 @@ class Queue {
   void PollFiles(Download& download, const std::vector<Result<FileStatus>>& statuses);
   void Fetch(const std::string& id);
   // A store install's mirrors: the files of the first one that works, or the job a service took.
+  // The download's note about how fast its files will come (Download::note).
+  Error NoteFor(const std::string& id, const std::vector<QueuedFile>& files) const;
   void FetchFirstMirror(const std::vector<std::string>& links, bool use_service,
                         std::vector<QueuedFile>& files, std::vector<std::string>& jobs,
                         Error& failure) const;

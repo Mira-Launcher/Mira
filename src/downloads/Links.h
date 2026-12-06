@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,14 @@ std::string NameFromDisposition(const std::string& header);
 std::string CleanFileName(const std::string& name, const std::string& url);
 // A game's name from a downloaded file's: "Some_Game.part1.rar" is "Some Game".
 std::string GuessGameName(std::string file);
+
+// Pixeldrain's free downloads for this connection today, in bytes; it slows them to about 1 MB/s
+// once `used` reaches `limit`. Nullopt when Pixeldrain couldn't be asked.
+struct PixeldrainAllowance {
+  std::int64_t limit = 0;
+  std::int64_t used = 0;
+};
+std::optional<PixeldrainAllowance> PixeldrainLimits();
 
 // The files a direct or host link stands for. A link that leads to a web page Mira can't read
 // fails with link_is_a_page.

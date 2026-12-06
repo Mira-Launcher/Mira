@@ -25,6 +25,12 @@ struct Fix {
   static Fix Game(std::string id, std::string step) {
     return {"game", std::move(id), std::move(step)};
   }
+  // A web page to do it on, such as a game's store page.
+  static Fix Link(std::string url) { return {"link", std::move(url), {}}; }
+  // Something to do to one of the downloads: "service" gets it through the download service.
+  static Fix Download(std::string id, std::string step) {
+    return {"download", std::move(id), std::move(step)};
+  }
 };
 
 // Errors cross every interface boundary as values, never as exceptions: a

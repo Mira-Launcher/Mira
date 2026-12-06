@@ -1812,6 +1812,16 @@ Schema::Schema() {
          .link = "https://torbox.app/settings",
          .keywords = "debrid service torrent magnet token"});
 
+  s.Add({.key = "downloads.torbox_for_hosts",
+         .label = "Route file hosters' downloads through TorBox",
+         .type = Type::Bool,
+         .default_value = false,
+         .doc = "Links to file hosts such as MediaFire, MEGA and Pixeldrain download through "
+                "TorBox first, past the hosts' speed and daily limits. Direct links and store "
+                "downloads stay direct.",
+         .keywords = "debrid pixeldrain mediafire mega limit slow",
+         .depends_on = {.key = "downloads.torbox_key", .fold = true}});
+
   s.Group("Installers");
 
   s.Add({.key = "install.folder_naming",

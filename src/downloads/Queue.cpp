@@ -188,6 +188,7 @@ json ToJson(const Download& download) {
               {"links", download.links},
               {"game_id", download.game_id},
               {"target", download.target},
+              {"page", download.page},
               {"state", download.state},
               {"files", files},
               {"total", total},
@@ -197,10 +198,8 @@ json ToJson(const Download& download) {
   if (download.state == "retrying") out["retry_at"] = download.retry_at;
   if (download.state == "service")
     out["service"] = {{"name", download.service}, {"progress", download.service_progress}};
-  if (!download.error.code.empty())
-    out["error"] = {{"code", download.error.code},
-                    {"message", download.error.message},
-                    {"hint", download.error.hint}};
+  if (!download.error.code.empty()) out["error"] = api::ErrorJson(download.error);
+  if (!download.note.code.empty()) out["note"] = api::ErrorJson(download.note);
   return out;
 }
 
@@ -226,6 +225,7 @@ void Queue::Start() {
         download.folder = item.value("folder", std::string());
         download.game_id = item.value("game_id", std::string());
         download.target = item.value("target", std::string());
+        download.page = item.value("page", std::string());
         download.state = item.value("state", std::string("queued"));
         download.password = item.value("password", std::string());
         download.use_service = item.value("use_service", false);
@@ -346,6 +346,7 @@ void Queue::Fetch(const std::string& id) {
   fs::path dir;
   bool use_service = false;
   bool mirrors = false;
+  std::string page;
   {
     std::lock_guard lock(mutex_);
     Download* download = FindLocked(id);
@@ -354,23 +355,33 @@ void Queue::Fetch(const std::string& id) {
     dir = WorkDir(*download);
     use_service = download->use_service;
     mirrors = !download->target.empty();
+    page = download->page;
   }
   const std::unique_ptr<Service> service = ActiveService(config_);
+  const bool hosts_through_service = config_.GetBool("downloads.torbox_for_hosts");
   std::vector<QueuedFile> files;
   std::vector<std::string> jobs;
   Error failure;
   std::vector<DeadLink> dead;
   if (mirrors) FetchFirstMirror(links, use_service, files, jobs, failure);
+  if (failure.code == "mirrors_failed" && !page.empty()) {
+    failure.hint = "Its page has the same links, to download it from there.";
+    failure.fix = Fix::Link(page);
+  }
   for (const std::string& link : mirrors ? std::vector<std::string>() : links) {
     const bool service_only = Classify(link) == LinkKind::Torrent;
     if (service_only && service == nullptr) {
       failure = ServiceNeeded();
       break;
     }
+    // The user's choice: a file host's link goes through the service even when it isn't ready
+    // there, and only falls back to the host when the service can't take it.
+    const bool host_first =
+        hosts_through_service && !use_service && Classify(link) == LinkKind::Host;
     if (service != nullptr) {
       // Torrents always go through it; anything else only if it's ready there, unless direct
       // already failed.
-      const auto job = service->Add(link, !service_only && !use_service);
+      const auto job = service->Add(link, !service_only && !use_service && !host_first);
       if (job) {
         jobs.push_back(*job);
         continue;
@@ -384,8 +395,9 @@ void Queue::Fetch(const std::string& id) {
     const auto resolved = Resolve(link);
     if (!resolved) {
       // A page Mira can't read, such as Mega: the service may still manage it.
-      const auto job = service != nullptr ? service->Add(link, false)
-                                          : Result<std::string>(std::unexpected(resolved.error()));
+      const auto job = service != nullptr && !host_first
+                           ? service->Add(link, false)
+                           : Result<std::string>(std::unexpected(resolved.error()));
       if (job) {
         jobs.push_back(*job);
         continue;
@@ -407,6 +419,7 @@ void Queue::Fetch(const std::string& id) {
     for (const QueuedFile& file : files) names.push_back(file.name);
     failure = FirstUnmirrored(dead, names);
   }
+  const Error note = failure.code.empty() ? NoteFor(id, files) : Error{};
   std::error_code ec;
   if (failure.code.empty()) {
     fs::create_directories(dir, ec);
@@ -423,6 +436,7 @@ void Queue::Fetch(const std::string& id) {
   if (download->state != "resolving") return;
   if (!failure.code.empty()) return Fail(*download, failure);
   download->files = std::move(files);
+  download->note = note;
   if (jobs.empty()) return StartFiles(*download);
   download->jobs = std::move(jobs);
   download->service = service->Name();
@@ -436,6 +450,7 @@ void Queue::FetchFirstMirror(const std::vector<std::string>& links, bool use_ser
                              std::vector<QueuedFile>& files, std::vector<std::string>& jobs,
                              Error& failure) const {
   const std::unique_ptr<Service> service = ActiveService(config_);
+  const bool hosts_through_service = config_.GetBool("downloads.torbox_for_hosts");
   std::vector<std::string> hosts;
   Error last;
   bool all_network = true;  // offline: retried later rather than failed
@@ -461,8 +476,10 @@ void Queue::FetchFirstMirror(const std::vector<std::string>& links, bool use_ser
   };
   for (const std::string& link : links) {
     const bool torrent = Classify(link) == LinkKind::Torrent;
+    const bool host_first =
+        hosts_through_service && !use_service && Classify(link) == LinkKind::Host;
     if (service != nullptr) {
-      const Taken taken = take(link, !torrent && !use_service);
+      const Taken taken = take(link, !torrent && !use_service && !host_first);
       if (taken == Taken::kYes) return;
       if (taken == Taken::kKeyRejected) {
         failure = last;
@@ -488,7 +505,7 @@ void Queue::FetchFirstMirror(const std::vector<std::string>& links, bool use_ser
     }
     note(link, resolved.error());
     // A page Mira can't read, such as Mega: the service may still manage it.
-    if (service != nullptr) {
+    if (service != nullptr && !host_first) {
       const Taken taken = take(link, false);
       if (taken == Taken::kYes) return;
       if (taken == Taken::kKeyRejected) {
@@ -505,9 +522,34 @@ void Queue::FetchFirstMirror(const std::vector<std::string>& links, bool use_ser
   failure = {
       "mirrors_failed",
       std::format("couldn't download it from {}", hosts.empty() ? "its links" : JoinNames(hosts)),
-      service != nullptr ? ""
-                         : "A download service such as TorBox gets files from more sites. " +
-                               ServiceNeeded().hint};
+      ""};
+}
+
+Error Queue::NoteFor(const std::string& id, const std::vector<QueuedFile>& files) const {
+  std::int64_t from_pixeldrain = 0;
+  for (const QueuedFile& file : files) {
+    if (file.source == "Pixeldrain") from_pixeldrain += file.status.total - file.status.done;
+  }
+  if (from_pixeldrain == 0) return {};
+  const std::optional<PixeldrainAllowance> allowance = PixeldrainLimits();
+  if (!allowance) return {};
+  const std::int64_t left = std::max<std::int64_t>(0, allowance->limit - allowance->used);
+  if (from_pixeldrain <= left) return {};
+  // Pixeldrain counts in decimal gigabytes ("6 GB").
+  const auto gb = [](std::int64_t bytes) {
+    return std::format("{:.1f} GB", static_cast<double>(bytes) / 1e9);
+  };
+  Error note{"host_daily_limit",
+             std::format("Pixeldrain slows free downloads to about 1 MB/s after {} a day, and {} "
+                         "of today's is left, so this one will slow down partway",
+                         gb(allowance->limit), gb(left)),
+             "Pixeldrain's limit resets the next day."};
+  // Offered only to someone with TorBox set up.
+  if (ActiveService(config_) != nullptr) {
+    note.hint = "TorBox gets it without the limit.";
+    note.fix = Fix::Download(id, "service");
+  }
+  return note;
 }
 
 void Queue::StartFiles(Download& download) {
@@ -1040,7 +1082,8 @@ Result<nlohmann::json> Queue::Add(const std::string& name, const std::vector<std
 
 Result<nlohmann::json> Queue::AddInto(const std::string& name,
                                       const std::vector<std::string>& mirrors,
-                                      const std::string& game_id, const fs::path& target) {
+                                      const std::string& game_id, const fs::path& target,
+                                      const std::string& page) {
   if (mirrors.empty()) return Err("invalid_links", "there are no links to download");
   if (auto valid = OnlyWebLinks(mirrors); !valid) return std::unexpected(valid.error());
   Download download;
@@ -1051,6 +1094,7 @@ Result<nlohmann::json> Queue::AddInto(const std::string& name,
   download.links = mirrors;
   download.game_id = game_id;
   download.target = target.string();
+  download.page = page;
   download.state = "queued";
   std::lock_guard lock(mutex_);
   downloads_.push_back(download);
@@ -1209,6 +1253,31 @@ Result<void> Queue::Retry(const std::string& id) {
   DropFiles(*download);
   download->files.clear();
   download->use_service = false;
+  download->retries = 0;
+  SetState(*download, "queued");
+  StartNext();
+  return {};
+}
+
+Result<void> Queue::UseService(const std::string& id) {
+  if (ActiveService(config_) == nullptr) {
+    return std::unexpected(Error{"service_needed", "no download service is set up",
+                                 ServiceNeeded().hint, Fix::Setting("downloads.torbox_key")});
+  }
+  std::lock_guard lock(mutex_);
+  Download* download = FindLocked(id);
+  if (download == nullptr) return Err("unknown_download", "no such download");
+  if (download->use_service || download->state == "service")
+    return Err("already_through_service", "that download already goes through the service");
+  // While resolving, the lookup under way would put its direct files back.
+  if (download->state == "resolving")
+    return Err("download_busy", "that download is looking up its files; try again in a moment");
+  if (download->state == "extracting" || download->state == "password" || download->state == "done")
+    return Err("already_downloaded", "that download has finished downloading");
+  DropFiles(*download);
+  download->files.clear();
+  download->note = {};
+  download->use_service = true;
   download->retries = 0;
   SetState(*download, "queued");
   StartNext();

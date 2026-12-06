@@ -7,6 +7,7 @@
 #include <regex>
 #include <sstream>
 
+#include "achievements/Achievements.h"
 #include "core/Strings.h"
 #include "runner/Curl.h"
 #include "runner/Exec.h"
@@ -79,16 +80,19 @@ Result<std::string> Page(const std::string& url) {
   return result->output;
 }
 
+std::string PixeldrainApi() {
+  return achievements::Endpoint("PIXELDRAIN_API", "https://pixeldrain.com/api");
+}
+
 Result<std::vector<LinkFile>> Pixeldrain(const std::string& link) {
   std::smatch match;
   if (std::regex_search(link, match, kPixeldrainList)) {
-    const auto list =
-        runner::CurlJson(std::format("https://pixeldrain.com/api/list/{}", match[1].str()));
+    const auto list = runner::CurlJson(std::format("{}/list/{}", PixeldrainApi(), match[1].str()));
     if (!list) return std::unexpected(list.error());
     std::vector<LinkFile> files;
     if (list->is_object() && list->contains("files") && (*list)["files"].is_array()) {
       for (const auto& file : (*list)["files"]) {
-        files.push_back({.url = std::format("https://pixeldrain.com/api/file/{}?download",
+        files.push_back({.url = std::format("{}/file/{}?download", PixeldrainApi(),
                                             file.value("id", std::string())),
                          .name = file.value("name", std::string()),
                          .size = file.value("size", std::int64_t{0}),
@@ -100,15 +104,14 @@ Result<std::vector<LinkFile>> Pixeldrain(const std::string& link) {
   }
   std::regex_search(link, match, kPixeldrainFile);
   const std::string id = match[1].str();
-  const auto info = runner::CurlJson(std::format("https://pixeldrain.com/api/file/{}/info", id));
+  const auto info = runner::CurlJson(std::format("{}/file/{}/info", PixeldrainApi(), id));
   if (!info) return std::unexpected(info.error());
   if (!info->is_object() || !info->contains("name"))
     return Err("link_unreadable", "Pixeldrain doesn't know that file");
-  return std::vector<LinkFile>{
-      {.url = std::format("https://pixeldrain.com/api/file/{}?download", id),
-       .name = info->value("name", std::string()),
-       .size = info->value("size", std::int64_t{0}),
-       .source = "Pixeldrain"}};
+  return std::vector<LinkFile>{{.url = std::format("{}/file/{}?download", PixeldrainApi(), id),
+                                .name = info->value("name", std::string()),
+                                .size = info->value("size", std::int64_t{0}),
+                                .source = "Pixeldrain"}};
 }
 
 Result<std::vector<LinkFile>> MediaFire(const std::string& link) {
@@ -223,6 +226,15 @@ Result<std::vector<LinkFile>> ResolveRaw(const std::string& link) {
 }
 
 }  // namespace
+
+std::optional<PixeldrainAllowance> PixeldrainLimits() {
+  const auto limits = runner::CurlJson(PixeldrainApi() + "/misc/rate_limits");
+  if (!limits || !limits->is_object()) return std::nullopt;
+  const std::int64_t limit = limits->value("transfer_limit", std::int64_t{0});
+  if (limit <= 0) return std::nullopt;
+  return PixeldrainAllowance{.limit = limit,
+                             .used = limits->value("transfer_limit_used", std::int64_t{0})};
+}
 
 Result<std::vector<LinkFile>> Resolve(const std::string& link) {
   auto files = ResolveRaw(link);
