@@ -6,6 +6,7 @@
 #include <sstream>
 
 #include "library/Detector.h"
+#include "runner/BrowserRunner.h"
 #include "runner/Exec.h"
 #include "runner/RunnerRegistry.h"
 #include "support/LiveServer.h"
@@ -192,4 +193,27 @@ TEST_CASE(
     CHECK(json::parse(launched->body)["error"]["message"].get<std::string>().find(
               "HTML games needs") != std::string::npos);
   }
+}
+
+TEST_CASE(
+    "With only Firefox's family installed, a web game offers Chromium until Firefox is chosen") {
+  test::TestEnv env("web-firefox-only");
+  const fs::path bin = env.dir / "firefox-bin";
+  test::Touch(bin / "firefox", "#!/bin/sh\n", /*executable=*/true);
+  const test::EnvVar path("PATH", bin.c_str());
+  model::Game game;
+  game.id = "online";
+  game.exe_path = "https://example.com/game/";
+  game.data_dir = (env.dir / "data").string();
+  const runner::BrowserRunner browser(env.config);
+  const model::RunnerBuild firefox{
+      .kind = "browser", .name = "firefox", .path = (bin / "firefox").string()};
+
+  const auto asked = browser.BuildCommand(game, firefox);
+  REQUIRE_FALSE(asked);
+  CHECK(asked.error().code == "chromium_suggested");
+  CHECK(asked.error().fix.target == "chromium");
+
+  REQUIRE(env.config.Set("runners.browser_firefox", true));
+  CHECK(browser.BuildCommand(game, firefox));
 }

@@ -4,6 +4,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <format>
@@ -109,11 +110,25 @@ Result<void> BrowserRunner::Provision(const model::Game& game,
 Result<Command> BrowserRunner::BuildCommand(const model::Game& game,
                                             const std::optional<model::RunnerBuild>& build) const {
   if (game.exe_path.empty()) return NoExecutable(game);
+  // Firefox only opens a plain window: with no browser of Chromium's family installed, Chromium is
+  // offered until Firefox is chosen.
+  if (build && IsFirefoxFamily(build->name) && !config_.GetBool("runners.browser_firefox") &&
+      std::ranges::all_of(Discover(config_), [](const model::RunnerBuild& found) {
+        return IsFirefoxFamily(found.name);
+      })) {
+    return Err("chromium_suggested",
+               "Web games play best in Chromium, which opens them in a window of their own",
+               "Install Chromium, or turn on \"Play web games in Firefox\".",
+               Fix{"packages", "chromium", {}});
+  }
   if (auto ready = Provision(game, build); !ready) return std::unexpected(ready.error());
+  // A game played online opens its page; a local one is served from its folder.
+  const bool online = IsOnlinePage(game.exe_path);
   const auto mira_run = ResolveSiblingBinary(OwnBinaryDir(), "mira-run");
-  if (!mira_run) return Err("mira_run_missing", "mira-run wasn't found next to mirad or on PATH");
+  if (!online && !mira_run)
+    return Err("mira_run_missing", "mira-run wasn't found next to mirad or on PATH");
   const int port = WebGamePort(game);
-  if (!PortFree(port)) {
+  if (!online && !PortFree(port)) {
     return Err("web_port_busy",
                std::format("port {}, where {} keeps its saves, is in use by another program", port,
                            game.name),
@@ -121,12 +136,16 @@ Result<Command> BrowserRunner::BuildCommand(const model::Game& game,
   }
 
   const fs::path profile = BrowserDir(game) / build->name;
-  const std::string url = std::format("http://127.0.0.1:{}/{}", port, UrlPath(game.exe_path));
+  const std::string url =
+      online ? game.exe_path : std::format("http://127.0.0.1:{}/{}", port, UrlPath(game.exe_path));
   const bool fullscreen = config::Resolver(config_, game.overrides).GetBool("web.fullscreen");
 
   Command command;
-  command.argv = {*mira_run, "--serve",  game.install_path, "--port", std::to_string(port),
-                  "--",      build->path};
+  if (online)
+    command.argv = {build->path};
+  else
+    command.argv = {*mira_run, "--serve",  game.install_path, "--port", std::to_string(port),
+                    "--",      build->path};
   if (IsFirefoxFamily(build->name)) {
     WriteFirefoxPrefs(profile);
     command.argv.insert(command.argv.end(),
@@ -138,7 +157,8 @@ Result<Command> BrowserRunner::BuildCommand(const model::Game& game,
                          "--no-default-browser-check", "--password-store=basic"});
     if (fullscreen) command.argv.push_back("--start-fullscreen");
   }
-  const fs::path page = fs::path(game.install_path) / game.exe_path;
+  const fs::path page =
+      online ? fs::path(game.data_dir) / "index" : fs::path(game.install_path) / game.exe_path;
   ApplyGameLaunch(command, game, page);
   if (IsFirefoxFamily(build->name)) command.argv.push_back(url);  // after its flags
   return command;
