@@ -2,6 +2,7 @@
 
 #include "amazon/AmazonSource.h"
 #include "epic/EpicSource.h"
+#include "freegames/FreeGamesSource.h"
 #include "gog/GogSource.h"
 #include "itch/ItchSource.h"
 #include "launchers/OfficeSource.h"
@@ -18,6 +19,7 @@ std::vector<std::unique_ptr<ILibrarySource>> BuildSources() {
   sources.push_back(std::make_unique<itch::ItchSource>());
   sources.push_back(std::make_unique<amazon::AmazonSource>());
   sources.push_back(std::make_unique<launchers::OfficeSource>());
+  sources.push_back(std::make_unique<freegames::FreeGamesSource>());
   return sources;
 }
 

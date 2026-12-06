@@ -214,6 +214,9 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
   // Before the panel and the grid, because both ask it for covers.
   artwork_ = new mira_gui::ArtworkStore(this);
   connect(artwork_, &mira_gui::ArtworkStore::CoverChanged, this, &LibraryWindow::UpdateTileCover);
+  // An animated cover's next frame: only its own tiles are drawn again.
+  connect(artwork_, &mira_gui::ArtworkStore::CoverFrame, this,
+          [this](const QString& id) { library_->Touch(id.toStdString()); });
 
   InstallErrorNavigator();
 

@@ -160,7 +160,12 @@ void ItchImporter::ImportInstall(library::ImportSummary& summary,
   // A runner of the other kind doesn't run it (one picked before the game was seen as web).
   if (existing && existing->platform != game.platform) game.runner_ref.clear();
 
-  if (model::NeedsRunnerSetup(game.platform)) {
+  if (game.exe_path.empty()) {
+    // Nothing to run (a tabletop game's PDF, an asset pack): left for the user to look at.
+    game.status = model::GameStatus::NotSetUp;
+    game.setup = model::SetupStep::Failed;
+    game.last_error = "There's nothing in it to run. Its files are in its folder.";
+  } else if (model::NeedsRunnerSetup(game.platform)) {
     library::ProvisionOnImport(game, existing, config_, games_, provisioner);
   } else {
     game.status = model::GameStatus::Ready;

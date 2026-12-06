@@ -41,7 +41,13 @@ struct CatalogEntry {
   // The site its download comes from when its store doesn't host it ("Pixeldrain"); empty when the
   // store does, or for an installed one.
   std::string host;
+  std::string category;  // the store's group for it, if it has groups
+  std::string version;   // the version the store has now, for a store that offers updates
+  bool update = false;   // installed, and the store has a newer version than its .mira-version
 };
+
+// The version a store wrote to `install_path`/.mira-version when it installed there; empty if none.
+std::string InstalledVersion(const std::string& install_path);
 
 // Steam's store page for an appid.
 std::string SteamStorePage(const std::string& appid);

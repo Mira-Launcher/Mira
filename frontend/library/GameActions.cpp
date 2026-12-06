@@ -14,7 +14,9 @@
 #include <memory>
 #include <utility>
 
+#include "../app/ErrorHelp.h"
 #include "../app/Notify.h"
+#include "../client/api/Config.h"
 #include "../client/api/Games.h"
 #include "../client/api/Library.h"
 #include "../client/api/ModManagers.h"
@@ -59,6 +61,32 @@ void NotifyFailures(QWidget* parent, const std::vector<GameFailure>& failures,
                         failures.front().error);
 }
 
+// Asked when only Firefox's family could open a web game: install Chromium, or play in Firefox
+// from now on (then it launches). True when it launches again.
+bool AskForChromium(QWidget* parent, const ApiError& error, const std::function<void()>& relaunch) {
+  constexpr int kFirefox = 2;
+  PopupDialog dialog(parent, Tone::Info, "Play web games in Chromium?");
+  dialog.SetMessage(
+      "Firefox opens web games as a plain browser window. Chromium opens each in a window of its "
+      "own, like any game. It installs from your distribution's packages.");
+  dialog.AddButton("Play in Firefox", kFirefox);
+  dialog.AddButton("Install Chromium", QDialog::Accepted, /*default_button=*/true);
+  const int answer = dialog.exec();
+  if (answer == QDialog::Accepted) {
+    if (const auto action = error_help::ActionFor(error)) action->run();
+  } else if (answer == kFirefox) {
+    api::PatchConfigAsync(parent, {ConfigEdit{"runners.browser_firefox", "a boolean", "true"}},
+                          [parent, relaunch](PatchConfigResult result) {
+                            if (!result.ok)
+                              return notify::FailedRequest(parent, "Could not save that",
+                                                           result.error);
+                            relaunch();
+                          });
+    return true;
+  }
+  return false;
+}
+
 // Launches from this app still waiting for mirad or a saves choice, by game.
 std::map<std::string, int>& LaunchesUnderWay() {
   static std::map<std::string, int> launches;
@@ -98,6 +126,17 @@ void Launch(QWidget* parent, const std::string& id, const std::string& option,
           return;
         }
         done();
+        if (!result.ok && result.error.code == "chromium_suggested") {
+          const QPointer<QWidget> alive(parent);
+          if (!AskForChromium(parent, result.error,
+                              [alive, id, option, on_launched, on_failed] {
+                                if (!alive.isNull())
+                                  Launch(alive, id, option, on_launched, on_failed);
+                              }) &&
+              on_failed)
+            on_failed();
+          return;
+        }
         if (!result.ok) {
           if (on_failed) on_failed();
           // A second click on a running game: it's already what was asked for.

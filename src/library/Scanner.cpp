@@ -22,6 +22,7 @@
 #include "library/PrefixNaming.h"
 #include "library/Relocate.h"
 #include "library/WinePrefix.h"
+#include "runner/BrowserRunner.h"
 #include "runner/RunnerRegistry.h"
 
 namespace mira::library {
@@ -706,7 +707,8 @@ bool Reprovision(const runner::RunnerRegistry& runners, store::GameStore& games,
   // One with no executable on disk failed for another reason.
   std::error_code ec;
   if (game.exe_path.empty() ||
-      !fs::is_regular_file(fs::path(game.install_path) / game.exe_path, ec))
+      (!runner::IsOnlinePage(game.exe_path) &&
+       !fs::is_regular_file(fs::path(game.install_path) / game.exe_path, ec)))
     return false;
   if (!runners.Resolve(runners.ResolveRef(game))) return false;
 

@@ -19,6 +19,8 @@ TileGrid::TileGrid(QSize tile, ArtworkStore* artwork, QWidget* parent)
   setItemDelegate(new GameTileDelegate(this, tile, artwork));
   if (artwork != nullptr)
     connect(artwork, &ArtworkStore::RequestsDropped, viewport(), qOverload<>(&QWidget::update));
+  if (artwork != nullptr)
+    connect(artwork, &ArtworkStore::CoverFrame, viewport(), qOverload<>(&QWidget::update));
   setViewMode(QListView::IconMode);
   setResizeMode(QListView::Adjust);
   setMovement(QListView::Static);

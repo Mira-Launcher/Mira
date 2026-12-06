@@ -83,6 +83,22 @@ TEST_CASE("Detector finds a native ELF binary, not an image an archive marked ex
   CHECK(result.candidates[0].kind == model::Platform::Native);
 }
 
+TEST_CASE("Detector picks the script that starts a game's binary, not a tool that names it") {
+  const fs::path dir = TempDir("starter-detect");
+  Touch(dir / "bin" / "fortress",
+        "\x7f"
+        "ELF" +
+            std::string(200000, 'x'),
+        /*executable=*/true);
+  Touch(dir / "run_game.sh",
+        "#!/bin/sh\n# runs bin/fortress\nLD_LIBRARY_PATH=lib bin/fortress \"$@\"\n");
+  Touch(dir / "make-link.sh", "#!/bin/sh\necho Exec=bin/fortress\n");
+
+  const auto result = library::Detector(DefaultSettings()).Detect(dir, "Fortress");
+  REQUIRE(!result.candidates.empty());
+  CHECK(result.candidates[0].rel_path == "run_game.sh");
+}
+
 TEST_CASE("Detector returns no candidates for an empty folder") {
   const fs::path dir = TempDir("empty-detect");
   const library::Detector detector(DefaultSettings());

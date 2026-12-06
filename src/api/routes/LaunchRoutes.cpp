@@ -49,6 +49,7 @@
 #include "runner/WindowsTheme.h"
 #include "runner/Winetricks.h"
 #include "steam/SteamDetector.h"
+#include "system/Packages.h"
 
 namespace mira::api {
 namespace {
@@ -307,6 +308,11 @@ Result<Command> PrepareCommand(Services& s, model::Game& game,
   // In the game's own arguments, so each runner quotes them the same way.
   if (!extras.args.empty()) {
     target.args += (target.args.empty() ? "" : " ") + strings::JoinArgs(extras.args);
+  }
+  // A free game's packages removed since its install would fail with a bare loader error.
+  if (game.source == "free") {
+    if (auto ready = system::RequireFeature("free:" + game.source_ref, game.name); !ready)
+      return std::unexpected(ready.error());
   }
   auto command = resolved->runner->BuildCommand(target, resolved->build);
   if (!command) return std::unexpected(command.error());

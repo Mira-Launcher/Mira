@@ -39,6 +39,9 @@ SourceCopy CopyFor(const std::string& id) {
     return {"Humble Bundle purchases, through humble-cli. Downloads land in your games folder.",
             "humble-cli", ""};
   }
+  if (id == "free") {
+    return {"Good games that are free for good, picked by Mira. Install one and play.", "", ""};
+  }
   if (id == "battlenet") {
     return {"Battle.net runs in its own Wine prefix. Games you install in it show up here.", "",
             "Import games"};

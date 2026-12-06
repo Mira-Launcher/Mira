@@ -5,6 +5,7 @@
 #include <QBuffer>
 #include <QImage>
 #include <QImageReader>
+#include <QMovie>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmapCache>
@@ -46,6 +47,7 @@ struct Decoded {
   QImage thumb;
   QImage sidebar;              // for a game the sidebar shows
   std::vector<QImage> fitted;  // the sizes asked for when the fetch started, in order
+  QByteArray animated;         // the file, when it has more than one frame
 };
 
 // Real artwork isn't always 2:3 like the tile, so it's scaled to cover and
@@ -88,11 +90,30 @@ Image FitAnyToTile(const Image& source, QSize tile, qreal device_pixel_ratio, in
       clip.addRect(QRectF(QPointF(0, 0), QSizeF(target)));
     }
     painter.setClipPath(clip);
-    const QPoint at((target.width() - filled.width()) / 2, (target.height() - filled.height()) / 2);
-    if constexpr (std::is_same_v<Image, QImage>) {
-      painter.drawImage(at, filled);
+    const auto draw = [&painter](QPoint at, const Image& image) {
+      if constexpr (std::is_same_v<Image, QImage>) {
+        painter.drawImage(at, image);
+      } else {
+        painter.drawPixmap(at, image);
+      }
+    };
+    // Far wider than the tile (itch.io's landscape covers): the whole picture over a blurred,
+    // darkened copy of itself, rather than its middle cut out.
+    const bool wide = 2 * plain.width() * target.height() > 3 * plain.height() * target.width();
+    if (wide) {
+      const Image blur =
+          filled.scaled(filled.size() / 32, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+              .scaled(filled.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+      draw(QPoint((target.width() - blur.width()) / 2, (target.height() - blur.height()) / 2),
+           blur);
+      painter.fillRect(QRect(QPoint(0, 0), target), QColor(0, 0, 0, 110));
+      const Image fitted = plain.scaled(target, Qt::KeepAspectRatio,
+                                        quick ? Qt::FastTransformation : Qt::SmoothTransformation);
+      draw(QPoint((target.width() - fitted.width()) / 2, (target.height() - fitted.height()) / 2),
+           fitted);
     } else {
-      painter.drawPixmap(at, filled);
+      draw(QPoint((target.width() - filled.width()) / 2, (target.height() - filled.height()) / 2),
+           filled);
     }
   }
   out.setDevicePixelRatio(device_pixel_ratio);
@@ -202,6 +223,7 @@ void ArtworkStore::Release() {
   sidebar_.clear();
   thumbs_.clear();
   drawn_.clear();
+  animations_.clear();
   // Asked again when next drawn. What's in flight lands and stays answered.
   answered_.intersect(queued_);
   released_kept_ = std::exchange(kept_, {});
@@ -243,6 +265,13 @@ QPixmap ArtworkStore::Draw(const QString& id, const QString& name, QSize tile,
                            qreal device_pixel_ratio, const QString& source) {
   const QString scaled_key = ScaledKey(id, tile, device_pixel_ratio);
   Touch(id);
+  if (const auto playing = animations_.find(id); playing != animations_.end()) {
+    Animation& animation = *playing->second;
+    animation.drawn_at = clock_.elapsed();
+    if (!animation.sizes.contains(std::pair{tile, device_pixel_ratio}))
+      animation.sizes.append({tile, device_pixel_ratio});
+    if (animation.movie->state() != QMovie::Running) animation.movie->setPaused(false);
+  }
   // Only what zooms is drawn quickly. The sidebar's covers keep their size and are drawn when
   // they change, so one drawn quickly in a grid's zoom would stay a stand-in.
   const bool quick = quick_ && !kept_.contains(id);
@@ -484,7 +513,8 @@ void ArtworkStore::TitleArtworkReady(const std::string& id) {
 }
 
 void ArtworkStore::InvalidateRendering(const std::string& id) {
-  // Every scaled copy, not just the current tile size.
+  // Every scaled copy, not just the current tile size. A GIF starts again when next decoded.
+  animations_.erase(QString::fromStdString(id));
   const QString prefix = QString::fromStdString(id) + '@';
   for (auto it = scaled_.begin(); it != scaled_.end();) {
     if (it.key().startsWith(prefix)) {
@@ -572,7 +602,8 @@ void ArtworkStore::Pump() {
         hash < 0 ? wanted_.value(id) : QList<std::pair<QSize, qreal>>();
     const int radius = theme::Current().radius_tile;
     const bool sidebar = kept_.contains(hash < 0 ? id : id.left(hash));
-    auto fetch = [game, slot, title, sizes, radius, sidebar] {
+    const bool hash_slot_cover = hash < 0;
+    auto fetch = [game, slot, title, sizes, radius, sidebar, hash_slot_cover] {
       const ArtworkResult result = title ? api::GetTitleArtworkBlocking(title->first, title->second)
                                          : api::GetArtworkBlocking(game, slot);
       Decoded decoded;
@@ -600,6 +631,9 @@ void ArtworkStore::Pump() {
       }
       if (decode != size) reader.setScaledSize(decode);
       if (!reader.read(&decoded.image)) return Decoded();
+      if (hash_slot_cover && reader.supportsAnimation() && reader.imageCount() > 1)
+        decoded.animated =
+            QByteArray(result.bytes.data(), static_cast<qsizetype>(result.bytes.size()));
       decoded.thumb =
           decoded.image.scaled(kThumbArt, Qt::KeepAspectRatio, Qt::SmoothTransformation);
       for (const auto& [tile, dpr] : sizes)
@@ -642,6 +676,7 @@ void ArtworkStore::Pump() {
         }
         if (hash < 0) {
           if (!same_art) InvalidateRendering(id.toStdString());
+          if (!decoded.animated.isEmpty()) Animate(id, std::move(decoded.animated));
           for (const auto& size : wanted) {
             const auto& [tile, dpr] = size;
             const qsizetype fitted = sizes.indexOf(size);
@@ -657,6 +692,7 @@ void ArtworkStore::Pump() {
         }
       } else {
         Drop(id);  // a refetch found it gone
+        animations_.erase(id);
       }
       if (had || thumbs_.contains(id)) {
         if (hash >= 0) {
@@ -681,6 +717,33 @@ void ArtworkStore::Pump() {
       Pump();
     });
   }
+}
+
+void ArtworkStore::Animate(const QString& id, QByteArray bytes) {
+  auto animation = std::make_unique<Animation>();
+  animation->bytes = std::move(bytes);
+  animation->buffer = std::make_unique<QBuffer>(&animation->bytes);
+  animation->movie = std::make_unique<QMovie>(animation->buffer.get());
+  animation->drawn_at = clock_.elapsed();
+  connect(animation->movie.get(), &QMovie::frameChanged, this, [this, id] { NextFrame(id); });
+  animation->movie->start();
+  animations_[id] = std::move(animation);
+}
+
+void ArtworkStore::NextFrame(const QString& id) {
+  const auto playing = animations_.find(id);
+  if (playing == animations_.end()) return;
+  Animation& animation = *playing->second;
+  // Out of sight a moment: paused until it's drawn again.
+  if (clock_.elapsed() - animation.drawn_at > 1000) {
+    animation.movie->setPaused(true);
+    return;
+  }
+  const QPixmap frame = animation.movie->currentPixmap();
+  if (frame.isNull()) return;
+  for (const auto& [tile, dpr] : animation.sizes)
+    KeepScaled(ScaledKey(id, tile, dpr), FitToTile(frame, tile, dpr));
+  emit CoverFrame(id);
 }
 
 }  // namespace mira_gui

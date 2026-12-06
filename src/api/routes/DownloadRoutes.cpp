@@ -3,6 +3,9 @@
 #include "api/Http.h"
 #include "api/Routes.h"
 #include "api/Services.h"
+#include "itch/Itch.h"
+#include "itch/ItchKeyless.h"
+#include "library/SourceRegistry.h"
 
 namespace mira::api {
 namespace {
@@ -16,6 +19,74 @@ void SendDone(Response& res, const Result<void>& result) {
     return SendError(res, unknown ? 404 : 409, result.error());
   }
   SendJson(res, json::object());
+}
+
+// The itch.io game pages `links` are, when every one is one: those install as games.
+std::vector<itch::PageRef> ItchPages(const std::vector<std::string>& links) {
+  std::vector<itch::PageRef> pages;
+  for (const std::string& link : links) {
+    const auto page = link.contains(".itch.io/") ? itch::ParsePageRef(link) : std::nullopt;
+    if (!page) return {};
+    pages.push_back(*page);
+  }
+  return pages;
+}
+
+// What a free itch.io game downloads: its Linux build, else its Windows one, else one for no
+// system.
+const itch::KeylessUpload* BestUpload(const itch::FreePage& page) {
+  for (const bool linux_build : {true, false}) {
+    for (const itch::KeylessUpload& upload : page.uploads)
+      if (linux_build ? upload.on_linux : upload.on_windows) return &upload;
+  }
+  // One not marked for any system often holds a build for each.
+  const auto unmarked = std::ranges::find_if(page.uploads, [](const itch::KeylessUpload& upload) {
+    return !upload.on_linux && !upload.on_windows && !upload.on_mac;
+  });
+  return unmarked == page.uploads.end() ? nullptr : &*unmarked;
+}
+
+// Free itch.io games: through the itch.io account when signed in (listed under itch.io), else
+// downloaded without one, as any link is.
+void AddItchGames(Services& s, const Request& req, Response& res,
+                  const std::vector<itch::PageRef>& pages, const std::string& name,
+                  const std::string& folder) {
+  library::ILibrarySource* source = library::FindSource("itch");
+  if (source != nullptr && itch::Status(s.config).authenticated) {
+    json added = json::array();
+    for (const itch::PageRef& page : pages) {
+      const auto game = itch::AddGameByLink(s.config, page.Url());
+      if (!game) return SendError(res, 400, game.error());
+      added.push_back(
+          {{"source", "itch"}, {"ref", std::to_string(game->id)}, {"title", game->title}});
+    }
+    // One job per game; only the last answers the request.
+    Response ignored;
+    for (std::size_t i = 0; i < added.size(); ++i) {
+      StartLibraryInstall(s, req, i + 1 == added.size() ? res : ignored, *source, "itch",
+                          added[i]["ref"].get<std::string>(), /*is_update=*/false);
+    }
+    return;
+  }
+  std::vector<std::string> links;
+  std::string title;
+  for (const itch::PageRef& page : pages) {
+    const auto free = itch::ReadFreePage(page);
+    if (!free) return SendError(res, 400, free.error());
+    const itch::KeylessUpload* upload = BestUpload(*free);
+    if (upload == nullptr) {
+      return SendError(res, 400, "itch_no_downloads",
+                       free->title + " has no Linux or Windows download" +
+                           (free->web_player.empty() ? "" : "; it plays in a browser on itch.io"));
+    }
+    const auto url = itch::KeylessDownloadUrl(page, upload->id);
+    if (!url) return SendError(res, 400, url.error());
+    links.push_back(*url);
+    if (title.empty()) title = free->title;
+  }
+  const auto added = s.downloads.Add(name.empty() ? title : name, links, {}, folder);
+  if (!added) return SendError(res, 400, added.error());
+  SendJson(res, *added, 201);
 }
 
 }  // namespace
@@ -47,6 +118,15 @@ void RegisterDownloadRoutes(Router& http, Services& s) {
     if (!body) return;
     const auto links = StringList(*body, "links");
     if (!links) return SendError(res, 400, "invalid_body", "links must be a list of strings");
+    if (const auto pages = ItchPages(*links); !pages.empty()) {
+      json files = json::array();
+      for (const itch::PageRef& page : pages) {
+        const auto free = itch::ReadFreePage(page);
+        if (!free) return SendError(res, 400, free.error());
+        files.push_back({{"name", free->title}, {"size", 0}, {"source", "itch.io"}});
+      }
+      return SendJson(res, json{{"files", files}});
+    }
     const auto checked = s.downloads.Check(*links);
     if (!checked) return SendError(res, 400, checked.error());
     SendJson(res, *checked);
@@ -58,6 +138,10 @@ void RegisterDownloadRoutes(Router& http, Services& s) {
     if (!body) return;
     const auto links = StringList(*body, "links");
     if (!links) return SendError(res, 400, "invalid_body", "links must be a list of strings");
+    if (const auto pages = ItchPages(*links); !pages.empty()) {
+      return AddItchGames(s, req, res, pages, body->value("name", std::string()),
+                          body->value("folder", std::string()));
+    }
     const auto added = s.downloads.Add(body->value("name", std::string()), *links,
                                        body->value("password", std::string()),
                                        body->value("folder", std::string()));

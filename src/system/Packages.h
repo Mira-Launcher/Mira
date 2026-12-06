@@ -40,6 +40,9 @@ struct Tool {
 // unknown feature.
 std::vector<Tool> ToolsFor(std::string_view feature = {});
 
+// Asked for a feature the table doesn't have ("free:<id>"). Its views must outlive the process.
+void SetToolProvider(std::vector<Tool> (*provider)(std::string_view feature));
+
 // The package for `tool` on `family`, alternatives separated by spaces; Ostree layers Fedora's.
 std::string_view PackageFor(const Tool& tool, Family family);
 

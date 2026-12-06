@@ -1,0 +1,13 @@
+#include <string_view>
+
+namespace mira::freegames {
+
+namespace {
+// unsigned: a UTF-8 byte above 0x7f would narrow into a plain char.
+constexpr unsigned char kBytes[] = {@MIRA_FREE_GAMES_MANIFEST@};
+}  // namespace
+
+extern const std::string_view kBundledManifest;
+const std::string_view kBundledManifest(reinterpret_cast<const char*>(kBytes), sizeof(kBytes));
+
+}  // namespace mira::freegames

@@ -20,6 +20,7 @@ const std::vector<SourceInfo>& AllSources() {
       {"itch", "itch.io", Kind::Store, QColor("#fa5c5c")},
       {"amazon", "Amazon Games", Kind::Store, QColor("#ff9900")},
       {"humble", "Humble Bundle", Kind::Store, QColor("#cc2929")},
+      {"free", "Free games", Kind::Store, QColor("#2e9d5b")},
       {"battlenet", "Battle.net", Kind::Launcher, QColor("#148eff")},
       {"ubisoft", "Ubisoft Connect", Kind::Launcher, QColor("#0070ff")},
       {"ea", "EA app", Kind::Launcher, QColor("#ff4747")},

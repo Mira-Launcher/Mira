@@ -29,7 +29,8 @@ namespace fs = std::filesystem;
 using nlohmann::json;
 
 bool IsStore(std::string_view source) {
-  return source == "epic" || source == "gog" || source == "itch" || source == "amazon";
+  return source == "epic" || source == "gog" || source == "itch" || source == "amazon" ||
+         source == "free";
 }
 
 // Only the app owns these games' files. An emulator's games are the user's own, kept when it goes.

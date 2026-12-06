@@ -16,6 +16,11 @@ inline constexpr std::string_view kBrowsers =
 // True for a browser in Firefox's family, which takes Firefox's flags.
 bool IsFirefoxFamily(std::string_view browser);
 
+// A web game played online: its exe_path is the page's https:// address.
+inline bool IsOnlinePage(std::string_view exe_path) {
+  return exe_path.starts_with("https://") || exe_path.starts_with("http://");
+}
+
 // The port a web game is served on, from its id, so the same on every launch and computer: browsers
 // keep a page's saves by its origin, which includes the port.
 int WebGamePort(const model::Game& game);

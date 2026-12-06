@@ -260,6 +260,15 @@ void SourcesPage::OpenSetup(const QString& id) {
         });
     return;
   }
+  // Nothing to set up: added at once, and its page lists the games.
+  if (id == "free") {
+    api::AddSourceAsync(this, id.toStdString(), [this, id](PatchConfigResult r) {
+      if (!r.ok) return notify::FailedRequest(this, "Could not add that source", r.error);
+      emit Imported(id);
+      emit OpenRequested(id);
+    });
+    return;
+  }
   // Owned games come from Steam's own files; the Web API key is optional, in Settings.
   if (id == "steam") {
     api::AddSourceAsync(this, id.toStdString(), [this, id](PatchConfigResult r) {

@@ -50,7 +50,8 @@ using httplib::Request;
 
 // Known sources, in default order.
 const std::vector<std::string> kSourceIds = [] {
-  std::vector<std::string> ids = {"local", "steam", "epic", "gog", "itch", "amazon", "humble"};
+  std::vector<std::string> ids = {"local", "steam",  "epic",   "gog",
+                                  "itch",  "amazon", "humble", "free"};
   for (const launchers::Launcher& launcher : launchers::All()) ids.push_back(launcher.id);
   ids.push_back("lutris");
   ids.push_back("heroic");
@@ -63,6 +64,74 @@ using httplib::Response;
 using nlohmann::json;
 
 }  // namespace
+
+void StartLibraryInstall(Services& s, const Request& req, Response& res,
+                         library::ILibrarySource& src, const std::string& source,
+                         const std::string& ref, bool is_update) {
+  s.paused_installs.Remove(source + "-" + ref);  // installing again resumes it
+  s.events.Publish("library.install.started",
+                   {{"source", source}, {"ref", ref}, {"update", is_update}});
+  s.StartJob(
+      req, res, is_update ? "update" : "install", source + "-" + ref,
+      (is_update ? "Updating " : "Installing ") + ref,
+      [&s, src = &src, source, ref, is_update](JobRegistry::Progress&) -> Result<json> {
+        // An update writes over the game's folder, where some games keep their saves.
+        if (is_update && s.games.Contains(source + "-" + ref)) {
+          if (const auto backed = s.BackUpSaves(source + "-" + ref, saves::kBeforeUpdate);
+              !backed && backed.error().code != "saves_not_found")
+            log::Warn("couldn't back up the saves of {} before its update: {}", source + "-" + ref,
+                      backed.error().message);
+        }
+        // No launch, delete, move or saves restore while the store tool writes its files.
+        // A resume right after a pause waits for the paused run to let go of it.
+        const auto claim = [&] {
+          for (int waited = 0;; ++waited) {
+            auto held = s.Claim(source + "-" + ref, is_update ? "updated" : "installed");
+            if (held || held.error().code != "game_busy" || waited >= 30 ||
+                ThisTaskStop().stop_requested())
+              return held;
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+          }
+        }();
+        if (!claim) {
+          s.events.Publish("library.install.failed",
+                           FailedEvent({{"source", source}, {"ref", ref}, {"update", is_update}},
+                                       claim.error()));
+          return std::unexpected(claim.error());
+        }
+        const Result<void> result =
+            is_update ? src->Update(s.config, s.games, s.events, s.downloads, ref)
+                      : src->Install(s.config, s.games, s.events, s.downloads, ref);
+        if (!result && s.paused_installs.Contains(source + "-" + ref)) {
+          log::Info("{} {} paused: {}", source, is_update ? "update" : "install", ref);
+          s.events.Publish("library.install.paused",
+                           {{"source", source}, {"ref", ref}, {"update", is_update}});
+          return std::unexpected(result.error());
+        }
+        if (!result) {
+          log::Error("{} {} failed ({}): {}", source, is_update ? "update" : "install", ref,
+                     result.error().message);
+          s.events.Publish("library.install.failed",
+                           FailedEvent({{"source", source}, {"ref", ref}, {"update", is_update}},
+                                       result.error()));
+          return std::unexpected(result.error());
+        }
+        s.paused_installs.Remove(source + "-" + ref);  // finished before a pause took hold
+        log::Info("{} {} finished: {}", source, is_update ? "update" : "install", ref);
+        s.SyncDesktopEntry(source + "-" + ref);
+        if (const auto game = s.games.Find(source + "-" + ref)) {
+          if (is_update) {
+            s.fetches.Enqueue(s.config, s.events, *game);
+          } else {
+            s.fetches.EnqueueNew(s.config, s.events, *game);
+          }
+        }
+        s.events.Publish("library.install.finished",
+                         {{"source", source}, {"ref", ref}, {"update", is_update}});
+        return json{{"source", source}, {"ref", ref}};
+      },
+      &s.operations);
+}
 
 void RegisterLibraryRoutes(Router& http, Services& s) {
   // --- library ------------------------------------------------------------
@@ -803,6 +872,8 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                      {"hidden", hidden}});
       if (!entry.url.empty()) out.back()["store_url"] = entry.url;
       if (!entry.host.empty() && !entry.installed) out.back()["host"] = entry.host;
+      if (!entry.category.empty()) out.back()["category"] = entry.category;
+      if (entry.update) out.back()["update"] = true;
       if (std::string tier = s.games.Metadata().ProtonDbTier(key); !tier.empty()) {
         out.back()["protondb_tier"] = std::move(tier);
       }
@@ -848,69 +919,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     }
     if (!IsSafeRef(ref)) return SendError(res, 400, "invalid_ref", "that ref isn't a store id");
 
-    s.paused_installs.Remove(source + "-" + ref);  // installing again resumes it
-    s.events.Publish("library.install.started",
-                     {{"source", source}, {"ref", ref}, {"update", is_update}});
-    s.StartJob(
-        req, res, is_update ? "update" : "install", source + "-" + ref,
-        (is_update ? "Updating " : "Installing ") + ref,
-        [&s, src, source, ref, is_update](JobRegistry::Progress&) -> Result<json> {
-          // An update writes over the game's folder, where some games keep their saves.
-          if (is_update && s.games.Contains(source + "-" + ref)) {
-            if (const auto backed = s.BackUpSaves(source + "-" + ref, saves::kBeforeUpdate);
-                !backed && backed.error().code != "saves_not_found")
-              log::Warn("couldn't back up the saves of {} before its update: {}",
-                        source + "-" + ref, backed.error().message);
-          }
-          // No launch, delete, move or saves restore while the store tool writes its files.
-          // A resume right after a pause waits for the paused run to let go of it.
-          const auto claim = [&] {
-            for (int waited = 0;; ++waited) {
-              auto held = s.Claim(source + "-" + ref, is_update ? "updated" : "installed");
-              if (held || held.error().code != "game_busy" || waited >= 30 ||
-                  ThisTaskStop().stop_requested())
-                return held;
-              std::this_thread::sleep_for(std::chrono::seconds(1));
-            }
-          }();
-          if (!claim) {
-            s.events.Publish("library.install.failed",
-                             FailedEvent({{"source", source}, {"ref", ref}, {"update", is_update}},
-                                         claim.error()));
-            return std::unexpected(claim.error());
-          }
-          const Result<void> result =
-              is_update ? src->Update(s.config, s.games, s.events, s.downloads, ref)
-                        : src->Install(s.config, s.games, s.events, s.downloads, ref);
-          if (!result && s.paused_installs.Contains(source + "-" + ref)) {
-            log::Info("{} {} paused: {}", source, is_update ? "update" : "install", ref);
-            s.events.Publish("library.install.paused",
-                             {{"source", source}, {"ref", ref}, {"update", is_update}});
-            return std::unexpected(result.error());
-          }
-          if (!result) {
-            log::Error("{} {} failed ({}): {}", source, is_update ? "update" : "install", ref,
-                       result.error().message);
-            s.events.Publish("library.install.failed",
-                             FailedEvent({{"source", source}, {"ref", ref}, {"update", is_update}},
-                                         result.error()));
-            return std::unexpected(result.error());
-          }
-          s.paused_installs.Remove(source + "-" + ref);  // finished before a pause took hold
-          log::Info("{} {} finished: {}", source, is_update ? "update" : "install", ref);
-          s.SyncDesktopEntry(source + "-" + ref);
-          if (const auto game = s.games.Find(source + "-" + ref)) {
-            if (is_update) {
-              s.fetches.Enqueue(s.config, s.events, *game);
-            } else {
-              s.fetches.EnqueueNew(s.config, s.events, *game);
-            }
-          }
-          s.events.Publish("library.install.finished",
-                           {{"source", source}, {"ref", ref}, {"update", is_update}});
-          return json{{"source", source}, {"ref", ref}};
-        },
-        &s.operations);
+    StartLibraryInstall(s, req, res, *src, source, ref, is_update);
   };
   http.Get("/v1/library/artwork", [&s](const Request& req, Response& res) {
     const std::string source = Param(req, "source");

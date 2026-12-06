@@ -37,6 +37,7 @@
 #include "../client/api/ModManagers.h"
 #include "../client/api/Stores.h"
 #include "../components/Button.h"
+#include "../components/Chip.h"
 #include "../components/Dot.h"
 #include "../components/FlatCombo.h"
 #include "../components/Format.h"
@@ -349,6 +350,13 @@ QWidget* SourcePage::BuildTopRow() {
     IsEmulator() ? PickGames() : Import();
   });
   tabs_->SetTrailing(import_button_);
+
+  if (id_ == "free") {
+    category_ = new Chip("All categories", tabs_);
+    category_->SetMenu(new QMenu(category_));
+    category_->setToolTip("Show one kind of game");
+    tabs_->SetTrailing(category_);
+  }
 
   settings_button_ = new IconButton(icons::Glyph::Settings, source_.name + " settings", tabs_);
   connect(settings_button_, &QToolButton::clicked, this, &SourcePage::OpenSettingsModal);
@@ -887,7 +895,14 @@ void SourcePage::UpdateCover(const QString& id) {
 
 void SourcePage::RefreshStatus() {
   const int request = ++status_request_;  // an older reply may predate a sign-out or install
-  if (IsStore()) {
+  if (id_ == "free") {
+    // Nothing to set up or sign in to.
+    StoreStatusResult ready;
+    ready.ok = true;
+    ready.tool_installed = true;
+    ready.authenticated = true;
+    ApplyStoreStatus(ready);
+  } else if (IsStore()) {
     api::GetStoreStatusAsync(this, id_, [this, request](StoreStatusResult s) {
       if (request == status_request_) ApplyStoreStatus(s);
     });
@@ -1077,7 +1092,7 @@ void SourcePage::ApplyStoreStatus(const StoreStatusResult& status) {
   setup_card_->ShowStore(tool_installed_, authenticated_);
 
   banner_primary_->setText("Sign out");
-  banner_primary_->setVisible(authenticated_ && id_ != "humble");
+  banner_primary_->setVisible(authenticated_ && id_ != "humble" && id_ != "free");
   if (import_button_ != nullptr) import_button_->setVisible(tool_installed_ && HasImport());
   owned_available_ = tool_installed_ && authenticated_;
   if (owned_section_ != nullptr && !owned_available_) {
@@ -1123,7 +1138,7 @@ void SourcePage::UpdateStatusLine() {
     tone = of;
     parts << text;
   };
-  if (IsStore()) {
+  if (IsStore() && id_ != "free") {  // free has no account or tool
     if (tool_updating_) {
       state(Tone::Info, "Updating " + ToolNames() + "…");
     } else if (!tool_installed_) {
@@ -1328,7 +1343,38 @@ void SourcePage::ShowOwned(const StoreLibraryResult& result) {
     return;
   }
   std::vector<StoreTitle> uninstalled;
+  if (category_ != nullptr) {
+    QMenu* menu = category_->Menu();
+    menu->clear();
+    const auto pick = [this](const QString& category) {
+      category_filter_ = category;
+      category_->setText(category.isEmpty() ? QString("All categories") : category);
+      ShowOwned(owned_result_);
+    };
+    connect(menu->addAction("All categories"), &QAction::triggered, this, [pick] { pick({}); });
+    QStringList seen;
+    for (const StoreTitle& title : result.titles) {
+      const QString category = QString::fromStdString(title.category);
+      if (category.isEmpty() || seen.contains(category)) continue;
+      seen.push_back(category);
+      connect(menu->addAction(QString(category).replace("&", "&&")), &QAction::triggered, this,
+              [pick, category] { pick(category); });
+    }
+  }
+  // The category picked narrows the games in the library too.
+  if (category_ != nullptr) {
+    std::optional<std::set<std::string>> picked;
+    if (!category_filter_.isEmpty()) {
+      picked.emplace();
+      for (const StoreTitle& title : result.titles)
+        if (QString::fromStdString(title.category) == category_filter_)
+          picked->insert(id_ + "-" + title.ref);
+    }
+    games_->SetOnly(std::move(picked));
+  }
   for (const StoreTitle& title : result.titles) {
+    if (!category_filter_.isEmpty() && QString::fromStdString(title.category) != category_filter_)
+      continue;
     downloads_->NoteTitle(source_.id, QString::fromStdString(title.ref),
                           QString::fromStdString(title.title));
     if (!title.installed && title.hidden == library_->ShowingHidden()) {

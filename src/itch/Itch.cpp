@@ -16,6 +16,7 @@
 #include "core/StoreErrors.h"
 #include "core/Strings.h"
 #include "itch/Butlerd.h"
+#include "itch/ItchKeyless.h"
 #include "runner/Exec.h"
 
 namespace mira::itch {
@@ -267,6 +268,20 @@ Result<void> RemoveCollection(config::Config& config, std::int64_t id) {
   }
   added.erase(removed.begin(), removed.end());
   return config.Set("itch.collections", added);
+}
+
+Result<AddedGame> AddGameByLink(config::Config& config, std::string_view link) {
+  const std::optional<PageRef> page = ParsePageRef(link);
+  if (!page)
+    return Err("invalid_link", "expected an itch.io game link like https://author.itch.io/game");
+  const Result<FreePage> free = ReadFreePage(*page);
+  if (!free) return std::unexpected(free.error());
+  std::vector<std::string> added = config.GetStringArray("itch.games");
+  if (const std::string key = std::to_string(free->game_id); !std::ranges::contains(added, key)) {
+    added.push_back(key);
+    if (auto saved = config.Set("itch.games", added); !saved) return std::unexpected(saved.error());
+  }
+  return AddedGame{free->game_id, free->title};
 }
 
 }  // namespace mira::itch
