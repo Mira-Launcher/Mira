@@ -245,6 +245,11 @@
     {"id": "the-supper", "title": "The Supper", "cover": "https://cdn2.steamgriddb.com/grid/b692af066c5f9fe5918dac5ca3893be2.png", "category": "Adventure & RPG", "version": "1", "page": "https://octavinavarro.itch.io/the-supper",
      "platform": "windows", "exe": "The Supper.exe", "files": [{"itch": "octavinavarro/the-supper", "upload": 15144807}]},
 
+    {"id": "celeste-classic", "title": "Celeste Classic", "cover": "https://img.itch.zone/aW1hZ2UvMzEzMTgvMTMzNjQyLmdpZg==/original/vIUIrE.gif", "category": "Action & Arcade", "version": "1", "page": "https://maddymakesgamesinc.itch.io/celesteclassic",
+     "platform": "web", "exe": "index.html",
+     "files": [
+       {"url": "https://html-classic.itch.zone/html/235259/Celeste/index.html", "size": 4487, "sha256": "8155cef7cbd97f1d8f2421d5ff103b2399ad27b263322fbacbff73a0c1e55d15"},
+       {"url": "https://html-classic.itch.zone/html/235259/Celeste/celeste.js", "size": 1278984, "sha256": "e643be593e0faac702921ba3d40acfbe256e15c3f75100218545d40b637f2fa2"}]},
     {"id": "dark-soil", "title": "DARK SOIL", "cover": "https://img.itch.zone/aW1nLzU1MjAxNDkuZ2lm/original/hCHbCF.gif", "category": "Action & Arcade", "version": "2", "page": "https://overboy.itch.io/dark-soil",
      "platform": "web", "exe": "index.html",
      "files": [
