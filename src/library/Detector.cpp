@@ -54,6 +54,54 @@ bool MightBeElf(const std::string& lower_ext) {
          lower_ext == ".bin" || lower_ext == ".run" || lower_ext == ".appimage";
 }
 
+// A script's lines, comments left out; empty for anything else.
+std::string ScriptText(const fs::path& path) {
+  std::ifstream file(path, std::ios::binary);
+  std::string text;
+  if (path.extension() != ".sh" && (file.get() != '#' || file.get() != '!')) return {};
+  file.seekg(0);
+  for (std::string line; text.size() < 16 * 1024 && std::getline(file, line);) {
+    if (line.find_first_not_of(" \t") != std::string::npos &&
+        line[line.find_first_not_of(" \t")] == '#')
+      continue;
+    text += line + '\n';
+  }
+  return text;
+}
+
+// Whether `text` names `program` as a command or a path's last part ("./game", "bin/game").
+bool RunsProgram(std::string_view text, std::string_view program) {
+  constexpr std::string_view kBefore = "/\"' \t\n", kAfter = "\"' \t\n;&|)";
+  for (std::size_t at = text.find(program); at != std::string_view::npos;
+       at = text.find(program, at + 1)) {
+    const std::size_t end = at + program.size();
+    if ((at == 0 || kBefore.contains(text[at - 1])) &&
+        (end == text.size() || kAfter.contains(text[end])))
+      return true;
+  }
+  return false;
+}
+
+// A script named as the program it runs, or as one that starts something ("run_game.sh",
+// "start.sh"), rather than a tool that only mentions it.
+bool StarterName(const fs::path& script, const fs::path& program) {
+  const auto stem = [](const fs::path& file) {
+    const std::string name = strings::ToLower(file.filename().string());
+    return name.substr(0, name.find('.'));
+  };
+  if (stem(script) == stem(program)) return true;
+  const std::string name = stem(script);
+  for (const std::string_view word : {"run", "start", "launch", "play"}) {
+    for (std::size_t at = name.find(word); at != std::string::npos; at = name.find(word, at + 1)) {
+      const std::size_t end = at + word.size();
+      if ((at == 0 || !std::isalnum(static_cast<unsigned char>(name[at - 1]))) &&
+          (end == name.size() || !std::isalpha(static_cast<unsigned char>(name[end]))))
+        return true;
+    }
+  }
+  return false;
+}
+
 bool HasExecuteBit(const fs::path& path) {
   struct stat st{};
   return ::stat(path.c_str(), &st) == 0 && (st.st_mode & S_IXUSR) != 0;
@@ -237,6 +285,26 @@ Detector::Result Rank(Found found, const std::string& cleaned_name,
       if (IsConsoleProgram(file)) scores[i] -= 1.5;
       // A name beside its own that tells it apart from the rest; engines leave theirs in.
       scores[i] += ProgramNameMatch(PeProductName(file), cleaned_name);
+    }
+  }
+
+  // A starter script that runs a program below it starts it as its makers meant (its libraries, its
+  // working folder), so it ranks just above that program.
+  if (has_rule("starters") && !folder.empty()) {
+    for (size_t s = 0; s < raw.size(); ++s) {
+      if (raw[s].kind != model::Platform::Native || raw[s].installer || denied[s] ||
+          HelperPenalty(raw[s].rel_path, cleaned_name) > 0)
+        continue;
+      const std::string text = ScriptText(folder / raw[s].rel_path);
+      if (text.empty()) continue;
+      const fs::path dir = raw[s].rel_path.parent_path();
+      for (size_t p = 0; p < raw.size(); ++p) {
+        const bool below = dir.empty() || raw[p].rel_path.string().starts_with(dir.string() + "/");
+        if (p != s && raw[p].kind == model::Platform::Native && below &&
+            StarterName(raw[s].rel_path, raw[p].rel_path) &&
+            RunsProgram(text, raw[p].rel_path.filename().string()))
+          scores[s] = std::max(scores[s], scores[p] + 0.5);
+      }
     }
   }
 

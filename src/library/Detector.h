@@ -16,9 +16,9 @@ namespace mira::library {
 // only place that has to know these come from config at all.
 struct DetectorSettings {
   int max_depth = 4;
-  std::vector<std::string> rules = {"deny_patterns", "name_similarity", "engine",
-                                    "helpers",       "depth",           "size",
-                                    "build",         "shallowest",      "program_info"};
+  std::vector<std::string> rules = {
+      "deny_patterns", "name_similarity", "engine",     "helpers",      "depth",
+      "size",          "build",           "shallowest", "program_info", "starters"};
   double name_match_bonus = 3.0;
   double depth_penalty = 0.5;
   std::vector<std::string> deny_name_patterns;
