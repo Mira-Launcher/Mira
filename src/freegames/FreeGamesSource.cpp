@@ -346,9 +346,10 @@ FreeGamesSource::FreeGamesSource() {
 
 Result<std::vector<library::CatalogEntry>> FreeGamesSource::Catalog(
     const config::Config& config, const store::GameStore& games) const {
+  std::vector<library::CatalogEntry> entries;
+  if (!games.Source("free").added) return entries;  // nothing to fetch for a source not set up
   Refresh(config);
   const auto manifest = Current();
-  std::vector<library::CatalogEntry> entries;
   for (const Game& game : manifest->games) {
     library::CatalogEntry entry;
     entry.source = "free";

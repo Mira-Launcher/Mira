@@ -7,6 +7,7 @@
 #include <regex>
 #include <set>
 
+#include "core/AtomicFile.h"
 #include "core/Files.h"
 #include "core/Log.h"
 #include "core/Paths.h"
@@ -209,8 +210,20 @@ const Game* Find(const Manifest& manifest, std::string_view id) {
 void Refresh(const config::Config& config) {
   const std::string url = config.GetString("free.manifest_url");
   if (url.empty()) return;
-  if (auto got = runner::RefreshDownload(url, CacheFile(), std::chrono::hours(24), 4 << 20); !got)
+  const fs::path file = CacheFile();
+  std::error_code ec;
+  if (const auto modified = fs::last_write_time(file, ec);
+      !ec && fs::file_time_type::clock::now() - modified < std::chrono::hours(24))
+    return;
+  // One quick try, not a download that waits out the network: a catalog check waits on it, and
+  // the built-in list stands in.
+  const Result<json> got = runner::CurlJson(url, 15);
+  if (!got) {
     log::Warn("could not download the free games list: {}", got.error().message);
+    return;
+  }
+  if (auto saved = WriteFileAtomic(file, got->dump(), "save_failed"); !saved)
+    log::Warn("could not save the free games list: {}", saved.error().message);
 }
 
 std::string Feature(const Game& game) {
