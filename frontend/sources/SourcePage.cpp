@@ -1194,7 +1194,9 @@ void SourcePage::UpdateStatusLine() {
   if (library_empty_ == nullptr) return;
   library_empty_->setVisible(library_count_ == 0);
   library_grid_->setVisible(library_count_ > 0);
-  if (IsStore() && !authenticated_) {
+  if (id_ == "free") {  // no account to sign in to
+    library_empty_->setText("Games you install from the list below show up here.");
+  } else if (IsStore() && !authenticated_) {
     library_empty_->setText("Games from " + source_.name + " show up here once you're signed in.");
   } else if (IsLauncher() && !launcher_installed_) {
     const QString item = CopyFor(id_).item;
