@@ -88,11 +88,28 @@ RunnerUpdatesResult GetRunnerUpdatesSync() {
       });
 }
 
-RunnerDownloadResult UpdateRunnerSync(const std::string& reference) {
+RunnerDownloadResult UpdateRunnerSync(const std::string& reference,
+                                      const std::vector<std::string>& also_move) {
+  json body = {{"reference", reference}};
+  if (!also_move.empty()) body["games"] = also_move;
   const transport::Reply reply =
-      transport::PostJson("/v1/runners/update", json{{"reference", reference}},
-                          {.read_timeout = std::chrono::seconds(60)});
+      transport::PostJson("/v1/runners/update", body, {.read_timeout = std::chrono::seconds(60)});
   return {reply.ok, reply.error};
+}
+
+RunnerGamesResult ListRunnerGamesSync(const std::string& reference) {
+  const std::size_t colon = reference.find(':');
+  const std::string path = "/v1/runners/" + reference.substr(0, colon) + ":" +
+                           PercentEncode(reference.substr(colon + 1)) + "/games";
+  return ReadReply<RunnerGamesResult>(
+      transport::Get(path), "GET " + path, Shape::Array,
+      [](RunnerGamesResult& result, const json& body) {
+        for (const json& entry : body) {
+          result.games.push_back({entry.value("id", std::string()),
+                                  entry.value("name", std::string()),
+                                  entry.value("picked", std::string()) == "user"});
+        }
+      });
 }
 
 RunnerToolsResult ListRunnerToolsSync() {
@@ -166,10 +183,16 @@ void GetRunnerUpdatesAsync(QObject* context, std::function<void(RunnerUpdatesRes
 }
 
 void UpdateRunnerAsync(QObject* context, const std::string& reference,
+                       const std::vector<std::string>& also_move,
                        std::function<void(RunnerDownloadResult)> callback) {
   async::Run(
-      context, [reference] { return UpdateRunnerSync(reference); }, std::move(callback),
-      async::Lane::Slow);
+      context, [reference, also_move] { return UpdateRunnerSync(reference, also_move); },
+      std::move(callback), async::Lane::Slow);
+}
+
+void ListRunnerGamesAsync(QObject* context, const std::string& reference,
+                          std::function<void(RunnerGamesResult)> callback) {
+  async::Run(context, [reference] { return ListRunnerGamesSync(reference); }, std::move(callback));
 }
 
 void ListRunnerToolsAsync(QObject* context, std::function<void(RunnerToolsResult)> callback) {

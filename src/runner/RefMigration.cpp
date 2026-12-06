@@ -20,6 +20,18 @@ int RepointRemovedBuilds(config::Config& config, store::GameStore& games,
       game_ids);
 }
 
+int MoveToUpdate(config::Config& config, store::GameStore& games, const std::string& from,
+                 const std::string& to, const std::set<std::string>& also,
+                 std::vector<std::string>* game_ids) {
+  return RepointRefs(
+      config, games,
+      [&](const std::string& ref) { return ref == from ? std::optional(to) : std::nullopt; },
+      game_ids,
+      [&also](const model::Game& game) {
+        return game.runner_config.contains(kAutoPicked) || also.contains(game.id);
+      });
+}
+
 int RepointRefs(config::Config& config, store::GameStore& games, const MovedRef& moved,
                 std::vector<std::string>* game_ids,
                 const std::function<bool(const model::Game&)>& moves_game) {

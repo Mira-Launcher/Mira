@@ -228,14 +228,16 @@ class Services {
   Result<void> UninstallThroughSteam(const model::Game& game, bool backups = false,
                                      bool metadata = false);
   // Installs a runner build as a job, publishing runners.download.* as well.
-  // With `replacing` ("kind:name"), games and the default using it move over.
+  // With `replacing` ("kind:name"), what follows it moves over (runner::MoveToUpdate), plus the
+  // games in `also_move`, whose build was picked by hand.
   void InstallRunner(const httplib::Request& req, httplib::Response& res, const std::string& kind,
                      const std::string& source, const runner::ReleaseAsset& asset,
-                     const std::string& replacing);
+                     const std::string& replacing, std::set<std::string> also_move = {});
   // InstallRunner's work: downloads and installs `asset`, publishing runners.download.*.
   Result<nlohmann::json> DownloadRunner(const std::string& kind, const std::string& source,
                                         const runner::ReleaseAsset& asset,
-                                        const std::string& replacing);
+                                        const std::string& replacing,
+                                        const std::set<std::string>& also_move);
   // With no Wine or Proton build installed (a fresh install), downloads the newest GE-Proton so
   // Windows games run.
   void EnsureWindowsRunner();

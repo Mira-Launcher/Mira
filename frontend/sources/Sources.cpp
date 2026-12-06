@@ -97,6 +97,11 @@ const SourceInfo* FindSourceInfo(const QString& id) {
   return it == sources.end() ? nullptr : &*it;
 }
 
+QString SourceName(const QString& id) {
+  const SourceInfo* info = FindSourceInfo(id);
+  return info != nullptr ? info->name : id;
+}
+
 QString KindLabel(SourceInfo::Kind kind) {
   switch (kind) {
     case SourceInfo::Kind::Store:

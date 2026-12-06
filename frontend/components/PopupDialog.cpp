@@ -25,7 +25,6 @@
 namespace mira_gui {
 namespace {
 
-constexpr int kWidth = 420;
 constexpr int kIcon = 22;
 
 std::pair<icons::Glyph, icons::Role> ToneIcon(Tone tone) {
@@ -70,7 +69,7 @@ PopupDialog::PopupDialog(QWidget* parent, Tone tone, const QString& title)
   auto* outer = new QGridLayout(this);
   outer->setContentsMargins(overlay_ ? QMargins(24, 24, 24, 24) : QMargins());
   card_ = new SheetCard(QString(), this);
-  card_->setFixedWidth(kWidth);
+  card_->SetWidth(CardWidth::Narrow);
   outer->addWidget(card_, 0, 0, Qt::AlignCenter);
 
   auto* icon = new QLabel(card_);
@@ -131,8 +130,8 @@ Switch* PopupDialog::AddSwitch(const QString& label) {
   return toggle;
 }
 
-void PopupDialog::SetWidth(int width) {
-  card_->setFixedWidth(width);
+void PopupDialog::SetWidth(CardWidth width) {
+  card_->SetWidth(width);
 }
 
 void PopupDialog::SetAction(const QString& label, const QString& url) {

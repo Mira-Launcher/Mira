@@ -21,8 +21,8 @@
 #include "../components/Format.h"
 #include "../components/Metrics.h"
 #include "../components/Scrolling.h"
+#include "../components/StateLine.h"
 #include "../components/Text.h"
-#include "../library/GamePresentation.h"
 #include "../library/TitleRatings.h"
 #include "../library/WebImage.h"
 #include "HeroBackdrop.h"
@@ -115,8 +115,7 @@ StoreInfoPage::StoreInfoPage(std::string id, QWidget* parent)
   scroll_->setWidget(content);
   layout->addWidget(scroll_);
 
-  state_ = new QLabel(content);
-  state_->setWordWrap(true);
+  state_ = new StateLine(content);
   grid_->AddHeader(state_);
   about_ = new Card("About", content);
   screenshots_ = new Card("Screenshots", content);
@@ -139,6 +138,7 @@ void StoreInfoPage::SetColumnWidth(int width) {
 
 void StoreInfoPage::Load() {
   const int request = ++request_;
+  state_->SetLoading("Reading its store info…");
   api::GetMetadataAsync(this, id_, [this, request](GameMetadataResult result) {
     if (request == request_) Show(result);
   });
@@ -150,9 +150,7 @@ void StoreInfoPage::Show(const GameMetadataResult& result) {
     card->hide();
   }
   if (!result.ok && !result.missing) {
-    state_->setText("Could not read its store info: " + error_help::Describe(result.error));
-    SetTextStyle(state_, text::kError);
-    state_->show();
+    state_->SetFailed("Could not read its store info: " + error_help::Describe(result.error));
     return;
   }
   const GameMetadata& metadata = result.metadata;
@@ -246,9 +244,11 @@ void StoreInfoPage::Show(const GameMetadataResult& result) {
     card->setVisible(!card->Rows().isEmpty());
     any = any || !card->Rows().isEmpty();
   }
-  state_->setText("No store info for this game yet.");
-  SetTextStyle(state_, text::kSubtle);
-  state_->setVisible(!any);
+  if (any) {
+    state_->Clear();
+  } else {
+    state_->SetEmpty("No store info for this game yet");
+  }
   grid_->Reflow();
 }
 

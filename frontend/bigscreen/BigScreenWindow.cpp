@@ -538,7 +538,7 @@ void BigScreenWindow::SetPrefs(const FrontendPrefs& prefs) {
   ApplyInputOptions();
   if (prefs.start_on_login != before.start_on_login &&
       !ApplyStartOnLogin(prefs.start_on_login.value_or(kStartOnLogin)))
-    Toast("Couldn't change start on login");
+    Toast("Could not change start on login");
   if (changed) api::SaveFrontendPrefsAsync(this, saved, [](PatchConfigResult) {});
   RefreshPages();
   update();
@@ -1018,7 +1018,7 @@ void BigScreenWindow::OpenSteamBigPicture() {
   api::OpenSteamBigPictureAsync(this, [this](StoreActionResult result) {
     if (result.ok) return;
     handed_off_ = false;
-    Toast("Couldn't open Steam: " + QString::fromStdString(result.error.message));
+    Toast("Could not open Steam: " + QString::fromStdString(result.error.message));
   });
 }
 
@@ -1248,21 +1248,21 @@ void BigScreenWindow::FollowDownloads() {
 
 void BigScreenWindow::Screenshot(const QString& game_name) {
   TakeScreenshot(this, game_name, [this, game_name](const QString& path, const QString& error) {
-    if (path.isEmpty()) return Tell("Couldn't take a screenshot", error);
+    if (path.isEmpty()) return Tell("Could not take a screenshot", error);
     Tell("Screenshot saved", "Pictures/Mira/" + QFileInfo(path).dir().dirName());
   });
 }
 
 void BigScreenWindow::TogglePerformanceOverlay(const std::string& id) {
   LoadQuickSettings(this, id, WhileHere([this, id](bool ok, QuickSettings settings) {
-                      if (!ok) return Toast("Couldn't read the game's settings");
+                      if (!ok) return Toast("Could not read the game's settings");
                       if (settings.overlay || settings.fps_limit > 0) {
                         // MangoHud is loaded: its own toggle, right Shift + F12.
                         ReturnToGame();
                         QTimer::singleShot(400, this, [this] {
                           QString error;
                           if (!keyboard_->Press(KEY_F12, &error, KEY_RIGHTSHIFT))
-                            Tell("Couldn't toggle the overlay", error);
+                            Tell("Could not toggle the overlay", error);
                         });
                         return;
                       }
@@ -1274,7 +1274,7 @@ void BigScreenWindow::TogglePerformanceOverlay(const std::string& id) {
 
 void BigScreenWindow::OpenQuickSettings(const std::string& id, const QString& name) {
   LoadQuickSettings(this, id, WhileHere([this, id, name](bool ok, QuickSettings settings) {
-                      if (!ok) return Toast("Couldn't read the game's settings");
+                      if (!ok) return Toast("Could not read the game's settings");
                       ShowQuickSettings(id, name, settings);
                     }));
 }
@@ -1346,7 +1346,7 @@ void BigScreenWindow::AppControl(Nav nav) {
   const auto found = kKeys.find(nav);
   if (found == kKeys.end()) return;
   QString error;
-  if (!keyboard_->Press(found->second, &error)) Tell("Couldn't control the app", error);
+  if (!keyboard_->Press(found->second, &error)) Tell("Could not control the app", error);
 }
 
 void BigScreenWindow::ApplyInputOptions() {

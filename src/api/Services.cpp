@@ -1109,19 +1109,22 @@ bool Services::CheckSteamUninstalls() {
 
 void Services::InstallRunner(const httplib::Request& req, httplib::Response& res,
                              const std::string& kind, const std::string& source,
-                             const runner::ReleaseAsset& asset, const std::string& replacing) {
+                             const runner::ReleaseAsset& asset, const std::string& replacing,
+                             std::set<std::string> also_move) {
   const std::string name = runner::ReleaseName(kind, asset);
   StartJob(
       req, res, "runner", kind + ":" + name, "Downloading " + runner::BuildLabel(kind, name),
-      [this, kind, source, asset, replacing](JobRegistry::Progress&) {
-        return DownloadRunner(kind, source, asset, replacing);
+      [this, kind, source, asset, replacing,
+       also_move = std::move(also_move)](JobRegistry::Progress&) {
+        return DownloadRunner(kind, source, asset, replacing, also_move);
       },
       &operations);
 }
 
 Result<json> Services::DownloadRunner(const std::string& kind, const std::string& source,
                                       const runner::ReleaseAsset& asset,
-                                      const std::string& replacing) {
+                                      const std::string& replacing,
+                                      const std::set<std::string>& also_move) {
   const std::string name = runner::ReleaseName(kind, asset);
   const json base = {{"kind", kind},
                      {"tag", asset.tag},
@@ -1158,8 +1161,8 @@ Result<json> Services::DownloadRunner(const std::string& kind, const std::string
   library::RetryBrokenProvisioning(config, games, events);
   json finished = base;
   if (!replacing.empty()) {
-    // The settings and the games "auto" set up move to the new build; a game whose build was
-    // chosen by hand keeps the old one, which stays installed.
+    // The settings, the games "auto" set up and those the user asked for move to the new build;
+    // any other game whose build was chosen by hand keeps the old one, which stays installed.
     const runner::RunnerRegistry registry(config);
     const std::vector<model::RunnerBuild> builds = runner::BuildsOfKind(registry, kind);
     const auto fresh = std::ranges::find_if(builds, [&](const model::RunnerBuild& build) {
@@ -1168,15 +1171,8 @@ Result<json> Services::DownloadRunner(const std::string& kind, const std::string
     });
     if (fresh != builds.end()) {
       const std::string to = fresh->Reference();
-      // Games, their own settings and every runner setting: whatever named the old build.
       std::vector<std::string> ids;
-      runner::RepointRefs(
-          config, games,
-          [&](const std::string& ref) {
-            return ref == replacing ? std::optional(to) : std::nullopt;
-          },
-          &ids,
-          [](const model::Game& game) { return game.runner_config.contains(runner::kAutoPicked); });
+      runner::MoveToUpdate(config, games, replacing, to, also_move, &ids);
       json moved = json::array();
       const RecordSettings settings = CurrentRecordSettings();
       for (const std::string& id : ids) {
@@ -1791,7 +1787,7 @@ void Services::EnsureWindowsRunner() {
     return;
   }
   log::Info("no Wine or Proton runner is installed: downloading {}", releases->front().tag);
-  (void)DownloadRunner("proton", family->id, releases->front(), "");
+  (void)DownloadRunner("proton", family->id, releases->front(), "", {});
 }
 
 void Services::EnsureEosOverlay() {

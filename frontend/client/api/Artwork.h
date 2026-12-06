@@ -43,11 +43,6 @@ void ClearGameArtThumbsAsync(QObject* context, const std::string& id);
 void RefreshMetadataAsync(QObject* context, const std::string& id, bool announce,
                           std::function<void(MetadataRefreshResult)> callback);
 
-// POST /v1/games/metadata/refresh: the same, unannounced, for many games, as
-// one job; `callback` runs once every fetch has ended.
-void RefreshMetadataManyAsync(QObject* context, const std::vector<std::string>& ids,
-                              std::function<void(MetadataBatchResult)> callback);
-
 // POST /v1/games/{id}/artwork?type=. `candidate_id` must be one of the ids
 // GetMetadataAsync's candidates listed. mirad looks it up rather
 // than accepting a URL. Returns 202; watch for

@@ -16,6 +16,7 @@
 #include "../components/Button.h"
 #include "../components/Chip.h"
 #include "../components/FlowLayout.h"
+#include "../components/FolderCompletion.h"
 #include "../components/Labels.h"
 #include "../components/Metrics.h"
 #include "../components/PathField.h"
@@ -26,12 +27,9 @@
 #include "../dialogs/LogWindow.h"
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
-#include "CardParts.h"
 
 namespace mira_gui {
 namespace {
-
-constexpr int kWidth = 520;
 
 // No catalog endpoint exists, just a shortlist of common verbs, alongside the free-text field.
 constexpr const char* kCommonVerbs[] = {
@@ -75,7 +73,7 @@ RunInPrefixCard::RunInPrefixCard(std::string game_id, std::string install_path, 
     : SheetCard(QString(), parent),
       game_id_(std::move(game_id)),
       install_path_(std::move(install_path)) {
-  setFixedWidth(kWidth);
+  SetWidth(CardWidth::Medium);
   SetProminentTitle();
   SetHeading("Run in " + name + "'s prefix");
   SetClose("Close", [this] { cards::Close(this); });
@@ -83,6 +81,7 @@ RunInPrefixCard::RunInPrefixCard(std::string game_id, std::string install_path, 
   auto* program_row = new SettingRow("Program", QString(), this);
   program_ = new QLineEdit(program_row);
   program_->setPlaceholderText("Absolute, or in its game folder");
+  CompleteInside(program_, QString::fromStdString(install_path_));
   program_row->AddWideControl(program_);
   // Choose sits inside the field, so both fields share their edges.
   QAction* choose =
@@ -146,7 +145,7 @@ void RunInPrefixCard::Run() {
 WinetricksCard::WinetricksCard(std::string game_id, const QString& name, const QString& verb,
                                QWidget* parent)
     : SheetCard(QString(), parent), game_id_(std::move(game_id)), name_(name) {
-  setFixedWidth(kWidth);
+  SetWidth(CardWidth::Medium);
   SetProminentTitle();
   SetHeading("Winetricks for " + name);
   SetClose("Close", [this] { cards::Close(this); });

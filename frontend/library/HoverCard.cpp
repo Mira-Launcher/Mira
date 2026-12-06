@@ -7,6 +7,7 @@
 #include <algorithm>
 
 #include "../client/api/Artwork.h"
+#include "../components/Badge.h"
 #include "../components/Format.h"
 #include "../components/PopupCard.h"
 #include "../components/Text.h"
@@ -58,10 +59,8 @@ HoverCard::HoverCard(QWidget* parent) : QWidget(parent != nullptr ? parent->wind
   layout->addWidget(status_);
   size_line_ = AddLine(layout, this, text::kDetail);
 
-  protondb_ = new QLabel(this);
-  // Fixed, not the layout's default: a QSS-painted pill should hug its own
-  // text, not stretch to the card's width like every other line here.
-  protondb_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+  protondb_ = new Badge(QString(), Tone::Muted, this);
+  protondb_->SetFilled(true);
   protondb_->hide();
   layout->addWidget(protondb_);
 
@@ -150,14 +149,8 @@ void HoverCard::ShowTitle(const QString& source, const QString& ref, const QStri
 void HoverCard::ShowMetadata(const GameMetadata& metadata, const std::vector<std::string>& genres) {
   const QString tier = QString::fromStdString(metadata.protondb_tier);
   if (!tier.isEmpty()) {
-    const QString label = ProtonDbTierName(ProtonDbFilterTier(metadata.protondb_tier));
-    const QColor background = ProtonDbTierColor(metadata.protondb_tier);
-    // A real QSS-painted background, not rich-text HTML: Qt's rich text
-    // engine only crudely rounds a span's background.
-    protondb_->setText(label);
-    protondb_->setStyleSheet(QString("QLabel { background-color: %1; color: %2; "
-                                     "padding: 2px 10px; border-radius: 10px; font-weight: 700; }")
-                                 .arg(background.name(), ContrastingTextColor(background).name()));
+    protondb_->SetText(ProtonDbTierName(ProtonDbFilterTier(metadata.protondb_tier)));
+    protondb_->SetColor(ProtonDbTierColor(metadata.protondb_tier));
   }
   protondb_->setVisible(!tier.isEmpty());
 

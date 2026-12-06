@@ -55,7 +55,7 @@ bool SignsIn(const std::string& provider) {
 
 ConnectRemoteCard::ConnectRemoteCard(const std::string& slot, QWidget* parent)
     : SheetCard(QString(), parent), slot_(slot) {
-  setFixedWidth(620);
+  SetWidth(CardWidth::Wide);
   SetHeading(slot == "mirror" ? "Where should saves be copied too?" : "Where should saves sync?");
   SetClose("Close", [this] { emit CloseRequested(); });
 

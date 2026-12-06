@@ -5,7 +5,6 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFontDatabase>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -19,6 +18,7 @@
 #include <array>
 #include <utility>
 
+#include "../app/ErrorHelp.h"
 #include "../app/Notify.h"
 #include "../client/JsonMapping.h"
 #include "../client/api/Games.h"
@@ -31,6 +31,7 @@
 #include "../components/LaidOutButton.h"
 #include "../components/Metrics.h"
 #include "../components/Scrolling.h"
+#include "../components/SettingRow.h"
 #include "../library/GamePresentation.h"
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
@@ -67,9 +68,7 @@ QWidget* TwoLines(QWidget* parent, const QString& top, const QString& bottom, bo
   lines->setSpacing(2);
   QLabel* first = MakeLabel(box, top);
   if (mono) {
-    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    font.setPointSizeF(first->font().pointSizeF() * 0.92);
-    first->setFont(font);
+    first->setFont(MonoFont(first->font()));
     first->setTextInteractionFlags(Qt::TextSelectableByMouse);
   }
   lines->addWidget(first);
@@ -437,7 +436,11 @@ void SavesPage::LoadSettings() {
   api::GetGameConfigAsync(this, id_, [this, request](GameConfigResult result) {
     if (request != settings_request_) return;
     settings_->ClearRows();
-    if (!result.ok) return;
+    if (!result.ok) {
+      settings_->AddRow(
+          NoteRow("Could not read its save settings: " + error_help::Describe(result.error)));
+      return;
+    }
     const auto value = [&](const std::string& key) {
       const auto found = std::ranges::find(result.entries, key, &GameConfigEntry::key);
       return found != result.entries.end() ? found->value_display : std::string();

@@ -178,9 +178,7 @@ LogWindow::LogWindow(QWidget* parent, QString channel, QString title)
   view_->setReadOnly(true);
   view_->setLineWrapMode(QPlainTextEdit::NoWrap);
   view_->setMaximumBlockCount(kKeepLines);
-  QFont font("monospace");
-  font.setStyleHint(QFont::Monospace);
-  view_->setFont(font);
+  view_->setFont(MonoFont(view_->font()));
   body_layout->addWidget(view_, 1);
 
   count_ = new QLabel(body);

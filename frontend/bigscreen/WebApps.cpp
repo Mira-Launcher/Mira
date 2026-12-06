@@ -89,7 +89,7 @@ void AddWebApp(QObject* context, const WebApp& app, std::function<void(QString)>
   QFile file(dir + "/launch.sh");
   if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
       file.write(script) != script.size()) {
-    return done("Couldn't write " + file.fileName());
+    return done("Could not write " + file.fileName());
   }
   file.setPermissions(file.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeUser);
   file.close();

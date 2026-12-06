@@ -15,14 +15,6 @@
 // card, so a game reads the same way everywhere.
 namespace mira_gui {
 
-// A finished bulk refresh, e.g. "Refreshed 180 games. 20 found nothing."
-inline QString BatchRefreshSummary(const MetadataBatchResult& result) {
-  QString text = result.refreshed == 1 ? QString("Refreshed 1 game.")
-                                       : QString("Refreshed %1 games.").arg(result.refreshed);
-  if (result.failed > 0) text += QString(" %1 found nothing.").arg(result.failed);
-  return text;
-}
-
 // A color per lifecycle state so status reads at a glance without a
 // legend. The theme owns the colors; see theme/Theme.h.
 inline QColor StatusColor(const std::string& status) {
@@ -49,14 +41,6 @@ inline QColor ProtonDbTierColor(const std::string& tier) {
   if (tier == "borked" || tier == "garbage") return QColor("#ff0000");
   if (tier == "native") return QColor("#008000");
   return QColor("#444444");  // "pending"
-}
-
-// Platinum/gold/silver are light enough that white text on them would wash
-// out; the rest are dark enough that black text would.
-inline QColor ContrastingTextColor(const QColor& background) {
-  const double luminance =
-      0.299 * background.red() + 0.587 * background.green() + 0.114 * background.blue();
-  return luminance > 140 ? QColor("#1c1f25") : QColor("#ffffff");
 }
 
 // Shared so the same game reads identically in the

@@ -113,7 +113,7 @@ class TagToggle : public QAbstractButton {
   QString Count() const { return QString::number(tag_.count); }
   QFont SmallFont() const {
     QFont small = font();
-    small.setPointSizeF(small.pointSizeF() * 0.88);
+    small.setPixelSize(theme::Current().font_size_small);
     return small;
   }
   QFontMetrics Small() const { return QFontMetrics(SmallFont()); }

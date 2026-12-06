@@ -34,6 +34,7 @@ QLabel[tone="info"] { color: @info; }
 QLabel[tone="success"] { color: @success; }
 QLabel[tone="warning"] { color: @warning; }
 QLabel[tone="danger"] { color: @error; }
+QLabel[tone="running"] { color: @running; }
 
 /* What went wrong, over a setup card's rows. */
 QLabel#problem_box {
@@ -709,11 +710,15 @@ mira_gui--Card QComboBox:!editable {
 }
 
 mira_gui--Card QComboBox:!editable::drop-down {
-  width: 14px;
+  subcontrol-origin: border;
+  subcontrol-position: center right;
+  width: 12px;
 }
 
+/* Pulled right past the drop-down's own box, so the chevron's tip ends where a switch's edge does
+ * (the glyph and the drop-down both pad it). */
 mira_gui--Card QComboBox:!editable::down-arrow {
-  margin-right: 1px;
+  margin-right: -9px;
 }
 
 mira_gui--Card QComboBox:!editable:hover,
@@ -728,13 +733,6 @@ mira_gui--Card QSpinBox,
 mira_gui--Card QDoubleSpinBox,
 mira_gui--Card QComboBox {
   background: @window;
-}
-
-/* A choice among fields, boxed as they are. */
-mira_gui--Card QComboBox[boxed="true"]:!editable {
-  background: @window;
-  border: 1px solid @border;
-  padding-right: 6px;
 }
 
 /* An unsaved change. */
@@ -1036,6 +1034,12 @@ QWidget#segmented QPushButton {
   background: transparent;
   border: none;
   padding: 5px 18px;
+}
+
+/* In a card row, as tall as the row's other controls (kControlHeight). */
+mira_gui--Card QWidget#segmented QPushButton {
+  padding-top: 3px;
+  padding-bottom: 3px;
 }
 
 QWidget#segmented QPushButton:checked {

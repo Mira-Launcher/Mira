@@ -38,7 +38,7 @@ QString Problem(const ApiError& error, const QString& wrong) {
 }  // namespace
 
 HiddenUnlockCard::HiddenUnlockCard(QWidget* parent) : SheetCard("Unlock hidden games", parent) {
-  setFixedWidth(440);
+  SetWidth(CardWidth::Narrow);
   auto* row = new SettingRow("Password", QString(), this);
   password_ = PasswordField(row);
   password_->setMinimumWidth(240);

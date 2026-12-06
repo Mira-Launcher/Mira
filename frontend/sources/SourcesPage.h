@@ -53,7 +53,6 @@ class SourcesPage : public QFrame {
 
  private:
   Segmented* views_ = nullptr;  // added or catalog
-  QLabel* hint_ = nullptr;
   QLineEdit* search_ = nullptr;
   bool hidden_mode_ = false;
   QWidget* mirror_row_ = nullptr;

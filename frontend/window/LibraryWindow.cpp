@@ -60,6 +60,7 @@
 #include "../client/api/Stores.h"
 #include "../components/Format.h"
 #include "../components/FramelessRoot.h"
+#include "../components/IconButton.h"
 #include "../components/Metrics.h"
 #include "../components/ModalOverlay.h"
 #include "../components/PopupDialog.h"
@@ -226,10 +227,7 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
     const mira_gui::GameSummary* game = FindGame(id);
     return game != nullptr ? QString::fromStdString(game->name) : QString();
   };
-  downloads_->source_name = [](const QString& id) {
-    const mira_gui::SourceInfo* source = mira_gui::FindSourceInfo(id);
-    return source != nullptr ? source->name : id;
-  };
+  downloads_->source_name = [](const QString& id) { return mira_gui::SourceName(id); };
   connect(downloads_, &mira_gui::DownloadTracker::Changed, this, &LibraryWindow::DownloadChanged);
   // A notification the desktop didn't take waits in Activity rather than interrupting.
   mira_gui::notify::SetFallback([tracker = downloads_](mira_gui::notify::Level level,
@@ -2022,10 +2020,8 @@ QWidget* LibraryWindow::BuildSettingsPage() {
   auto* header_layout = new QHBoxLayout(header);
   header_layout->setContentsMargins(0, 0, 0, 0);
   header_layout->setSpacing(6);
-  auto* back = new QToolButton(header);
-  back->setAutoRaise(true);
-  mira_gui::icons::Follow(back, mira_gui::icons::Glyph::ArrowLeft);
-  back->setToolTip("Back to the library");
+  auto* back =
+      new mira_gui::IconButton(mira_gui::icons::Glyph::ArrowLeft, "Back to the library", header);
   connect(back, &QToolButton::clicked, this, &LibraryWindow::RequestCloseSettings);
   header_layout->addWidget(back);
   auto* title = new QLabel("Settings", header);

@@ -34,6 +34,8 @@ const std::vector<SourceInfo>& AllSources();
 
 // nullptr for a source id Mira doesn't list (a scanned or manual game).
 const SourceInfo* FindSourceInfo(const QString& id);
+// Its name, or `id` itself for a source Mira doesn't list.
+QString SourceName(const QString& id);
 
 // "Store", "Launcher", "Emulator", "Mod manager" or "On this computer", for the small tag beside a
 // source's name.

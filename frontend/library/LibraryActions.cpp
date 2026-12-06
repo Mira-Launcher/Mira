@@ -28,7 +28,7 @@ void ScanLibrary(QWidget* parent) {
 void SyncDesktopEntries(QWidget* parent) {
   api::SyncDesktopEntriesAsync(parent, [parent](DesktopEntrySyncResult result) {
     if (!result.ok)
-      notify::FailedRequest(parent, "Could not regenerate desktop entries", result.error);
+      notify::FailedRequest(parent, "Could not regenerate menu entries", result.error);
   });
 }
 
@@ -37,21 +37,21 @@ void RemoveAllDesktopEntries(QWidget* parent) {
   // remove every mira-<id>.desktop entry rather than immediately rewriting
   // them (see desktop::DesktopEntries::Sync), so there's no "wipe once, stay
   // enabled" concept, so this is honest about turning the setting off too.
-  if (!notify::Confirm(parent, "Remove all desktop entries",
-                       "This turns off desktop entries and deletes every one Mira generated. "
-                       "Re-enable them any time in Settings → Desktop entries.",
+  if (!notify::Confirm(parent, "Remove all menu entries?",
+                       "This turns off menu entries and deletes every one Mira made. Turn them "
+                       "back on in Settings › Application menu.",
                        "Remove all", /*destructive=*/true)) {
     return;
   }
   const ConfigEdit edit{"desktop_entries.enabled", "a boolean", "false"};
   api::PatchConfigAsync(parent, {edit}, [parent](PatchConfigResult patch_result) {
     if (!patch_result.ok) {
-      notify::FailedRequest(parent, "Could not turn off desktop entries", patch_result.error);
+      notify::FailedRequest(parent, "Could not turn off menu entries", patch_result.error);
       return;
     }
     api::SyncDesktopEntriesAsync(parent, [parent](DesktopEntrySyncResult sync_result) {
       if (!sync_result.ok)
-        notify::FailedRequest(parent, "Could not remove the desktop entries", sync_result.error);
+        notify::FailedRequest(parent, "Could not remove the menu entries", sync_result.error);
     });
   });
 }

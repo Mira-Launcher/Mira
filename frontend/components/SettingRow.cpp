@@ -22,7 +22,6 @@
 #include "Fold.h"
 #include "Labels.h"
 #include "Metrics.h"
-#include "ToolTip.h"
 
 namespace mira_gui {
 
@@ -279,8 +278,9 @@ ExpanderRow::ExpanderRow(const QString& label, QWidget* parent) : QWidget(parent
   head_->setAttribute(Qt::WA_Hover);
   head_->setCursor(Qt::PointingHandCursor);
   head_layout_ = new QHBoxLayout(head_);
-  // As a SettingRow's line with its dot's room, so names line up with the labels around them.
-  head_layout_->setContentsMargins(kLabelInset, 8, kRowPaddingX - 6, 8);
+  // As a SettingRow's line with its dot's room, so names line up with the labels around them, and
+  // its chevron ends where the rows' switches do.
+  head_layout_->setContentsMargins(kLabelInset, 8, kFramelessEndPadding, 8);
   head_layout_->setSpacing(8);
   label_ = new QLabel(label, head_);
   label_->setMinimumHeight(kControlHeight);

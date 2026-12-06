@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <format>
+#include <set>
 
 #include "api/Http.h"
 #include "api/Routes.h"
@@ -118,21 +119,41 @@ void RegisterRunnerRoutes(Router& http, Services& s) {
   });
 
   http.Post("/v1/runners/update", [&s](const Request& req, Response& res) {
-    constexpr std::string_view kShape = R"({"reference": "kind:name"})";
+    constexpr std::string_view kShape = R"({"reference": "kind:name", "games"?: ["id"]})";
     const auto body = BodyObject(req, res, kShape);
     if (!body) return;
     const json& b = *body;
-    if (!b.contains("reference") || !b["reference"].is_string()) {
+    const bool games_ok =
+        !b.contains("games") ||
+        (b["games"].is_array() &&
+         std::ranges::all_of(b["games"], [](const json& id) { return id.is_string(); }));
+    if (!b.contains("reference") || !b["reference"].is_string() || !games_ok) {
       return SendError(res, 400, "invalid_body", std::format("expected {}", kShape));
     }
+    std::set<std::string> also_move;
+    for (const json& id : b.value("games", json::array())) also_move.insert(id.get<std::string>());
     const std::string reference = b["reference"];
     const runner::RunnerRegistry registry(s.config);
     for (const auto& update : runner::FindRunnerUpdates(s.config, registry)) {
       if (update.build.Reference() != reference) continue;
       return s.InstallRunner(req, res, update.build.kind, update.family.id, update.latest,
-                             reference);
+                             reference, std::move(also_move));
     }
     SendError(res, 409, "no_update", std::format("no newer release for \"{}\"", reference));
+  });
+
+  // The games set to a build, and whether Mira picked it for them ("auto") or the user ("user").
+  http.Get(R"(/v1/runners/([^:/]+):([^/]+)/games)", [&s](const Request& req, Response& res) {
+    const std::string reference = std::string(req.matches[1]) + ":" + std::string(req.matches[2]);
+    json out = json::array();
+    for (const model::Game& game : s.games.All()) {
+      if (game.runner_ref != reference) continue;
+      out.push_back(
+          {{"id", game.id},
+           {"name", game.name},
+           {"picked", game.runner_config.contains(runner::kAutoPicked) ? "auto" : "user"}});
+    }
+    SendJson(res, std::move(out));
   });
 
   http.Get("/v1/runners/tools", [](const Request&, Response& res) {

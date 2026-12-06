@@ -10,6 +10,8 @@ class QLabel;
 
 namespace mira_gui {
 
+class Badge;
+
 // A floating, non-modal preview shown after a short dwell over a game: name,
 // status, ProtonDB tier, platform, last played, playtime, developer/genres.
 // Install path and description are left out: this is a glance; the per-game
@@ -50,7 +52,7 @@ class HoverCard : public QWidget {
   QLabel* name_ = nullptr;
   QLabel* status_ = nullptr;
   QLabel* size_line_ = nullptr;
-  QLabel* protondb_ = nullptr;
+  Badge* protondb_ = nullptr;
   QLabel* platform_line_ = nullptr;
   QLabel* played_line_ = nullptr;
   QLabel* developer_line_ = nullptr;

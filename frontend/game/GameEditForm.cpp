@@ -35,7 +35,6 @@
 #include "../components/Card.h"
 #include "../components/ColumnGrid.h"
 #include "../components/FlatCombo.h"
-#include "../components/Labels.h"
 #include "../components/Metrics.h"
 #include "../components/PathField.h"
 #include "../components/Scrolling.h"
@@ -438,10 +437,9 @@ void GameEditForm::RevealSetting(const std::string& key) {
 void GameEditForm::Arrange(const mira_gui::GameDetail& game) {
   arranged_ = true;
   const std::vector<std::string> store_keys = StoreKeys(game.source);
-  const SourceInfo* store_info = FindSourceInfo(QString::fromStdString(game.source));
-  const QString store = store_keys.empty() || game.source == "steam" ? QString()
-                        : store_info != nullptr ? store_info->name
-                                                : QString::fromStdString(game.source);
+  const QString store = store_keys.empty() || game.source == "steam"
+                            ? QString()
+                            : SourceName(QString::fromStdString(game.source));
   const CardColumns columns = CardColumnsFor(game, store);
   runs_cards_ = columns.runs;
   game_cards_ = columns.game;
@@ -625,9 +623,8 @@ void GameEditForm::Populate(const mira_gui::GameDetail& game) {
       ShowPathStart(install_path_edit_);
       install_path_edit_->setToolTip(install_path_edit_->text());
     }
-    const SourceInfo* source = FindSourceInfo(QString::fromStdString(game.source));
     emulator_combo_->clear();
-    emulator_combo_->addItem(source != nullptr ? source->name : QString::fromStdString(game.source),
+    emulator_combo_->addItem(SourceName(QString::fromStdString(game.source)),
                              QString::fromStdString(game.source));
     emulator_combo_->setEnabled(false);
     emulator_combo_->setToolTip(QString());
@@ -1065,9 +1062,9 @@ bool GameEditForm::Save() {
     const QString suffix = QFileInfo(QString::fromStdString(*patch.exe_path)).suffix().toLower();
     const bool native = !QStringList{"exe", "msi", "bat", "cmd", "html", "htm"}.contains(suffix);
     if (native) {
-      if (!notify::Confirm(this, "Run it natively?",
-                           "This program runs without Wine or Proton, so the game's prefix is "
-                           "deleted. Its saves there are backed up first.",
+      if (!notify::Confirm(this, "Delete the game's prefix?",
+                           "This program runs without Wine or Proton, so its prefix isn't needed "
+                           "any more. Its saves there are backed up first.",
                            "Delete the prefix", /*destructive=*/true))
         return false;
       patch.drop_prefix = true;

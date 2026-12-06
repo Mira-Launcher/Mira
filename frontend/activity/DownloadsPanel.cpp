@@ -42,7 +42,7 @@ DownloadsPanel::DownloadsPanel(DownloadTracker* tracker, ArtworkStore* artwork, 
   header->addWidget(clear_);
   layout->addLayout(header);
 
-  empty_ = new QLabel("Nothing installing, downloading or running", this);
+  empty_ = new QLabel("Nothing downloading, installing or running", this);
   SetTextStyle(empty_, text::kSubtle);
   empty_->setContentsMargins(kRowPaddingX, 6, kRowPaddingX, 10);
   layout->addWidget(empty_);

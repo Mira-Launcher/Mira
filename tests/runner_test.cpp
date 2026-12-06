@@ -290,6 +290,33 @@ TEST_CASE("A game on a removed Proton build runs on the newest build of its line
   CHECK(env.config.Get("launchers.app_runner") == app_default);
 }
 
+TEST_CASE("A runner update moves what follows the old build, and hand-picked games only if asked") {
+  test::TestEnv env("runner-update-move");
+  const auto add = [&env](const std::string& id, const std::string& ref, bool auto_picked) {
+    model::Game game;
+    game.id = id;
+    game.runner_ref = ref;
+    if (auto_picked) game.runner_config[runner::kAutoPicked] = true;
+    REQUIRE(env.games.Upsert(game).has_value());
+  };
+  add("celeste", "proton:GE-Proton11-8", /*auto_picked=*/true);
+  add("hollow-knight", "proton:GE-Proton11-8", false);
+  add("balatro", "proton:GE-Proton11-8", false);
+  add("satisfactory", "proton:Kron4ek-Proton-9", true);
+  REQUIRE(env.config.Set("launchers.runner", "proton:GE-Proton11-8"));
+
+  std::vector<std::string> moved;
+  runner::MoveToUpdate(env.config, env.games, "proton:GE-Proton11-8", "proton:GE-Proton11-9",
+                       {"balatro"}, &moved);
+  std::ranges::sort(moved);
+  CHECK(moved == std::vector<std::string>{"balatro", "celeste"});
+  CHECK(env.games.Find("celeste")->runner_ref == "proton:GE-Proton11-9");
+  CHECK(env.games.Find("balatro")->runner_ref == "proton:GE-Proton11-9");
+  CHECK(env.games.Find("hollow-knight")->runner_ref == "proton:GE-Proton11-8");
+  CHECK(env.games.Find("satisfactory")->runner_ref == "proton:Kron4ek-Proton-9");
+  CHECK(env.config.GetString("launchers.runner") == "proton:GE-Proton11-9");
+}
+
 TEST_CASE("Steam's Proton is found in a library on another drive") {
   test::TestEnv env("steam-library-proton");
   const fs::path root = env.dir / "steam";

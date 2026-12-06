@@ -4,6 +4,8 @@
 #include <QLabel>
 #include <QVBoxLayout>
 
+#include "../theme/Icons.h"
+#include "IconButton.h"
 #include "Labels.h"
 
 namespace mira_gui {
@@ -15,9 +17,13 @@ PageHeader::PageHeader(const QString& title, QWidget* parent) : QWidget(parent) 
   layout_->setSpacing(10);
   auto* titles = new QVBoxLayout();
   titles->setSpacing(2);
-  auto* label = new QLabel(title, this);
-  label->setObjectName("page_title");
-  titles->addWidget(label);
+  title_row_ = new QHBoxLayout();
+  title_row_->setSpacing(12);
+  title_ = new QLabel(title, this);
+  title_->setObjectName("page_title");
+  title_row_->addWidget(title_);
+  title_row_->addStretch(1);
+  titles->addLayout(title_row_);
   subtitle_ = MakeLabel(this, QString(), text::kSubtle);
   subtitle_->hide();
   titles->addWidget(subtitle_);
@@ -25,9 +31,25 @@ PageHeader::PageHeader(const QString& title, QWidget* parent) : QWidget(parent) 
   layout_->addLayout(titles, /*stretch=*/1);
 }
 
+void PageHeader::SetTitle(const QString& title) {
+  title_->setText(title);
+}
+
+QToolButton* PageHeader::SetBack(const QString& tip, const std::function<void()>& back) {
+  auto* button = new IconButton(icons::Glyph::ArrowLeft, tip, this);
+  connect(button, &QToolButton::clicked, this, back);
+  layout_->insertWidget(0, button, 0, Qt::AlignTop);
+  return button;
+}
+
 void PageHeader::SetSubtitle(const QString& text) {
   subtitle_->setText(text);
   subtitle_->setVisible(!text.isEmpty());
+}
+
+void PageHeader::AddBesideTitle(QWidget* widget) {
+  widget->setParent(this);
+  title_row_->insertWidget(title_row_->count() - 1, widget, 0, Qt::AlignVCenter);
 }
 
 void PageHeader::AddControl(QWidget* control) {

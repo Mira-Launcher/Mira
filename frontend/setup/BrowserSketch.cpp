@@ -1,10 +1,10 @@
 #include "BrowserSketch.h"
 
-#include <QFontDatabase>
 #include <QPainter>
 #include <QPainterPath>
 #include <algorithm>
 
+#include "../components/Text.h"
 #include "../theme/Theme.h"
 
 namespace mira_gui {
@@ -14,12 +14,6 @@ constexpr int kBar = 28;  // the browser's address bar, or the app window's titl
 constexpr int kPad = 12;  // around the page
 constexpr int kGap = 8;   // between parts
 constexpr int kRadius = 8;
-
-QColor Mix(const QColor& a, const QColor& b, double t) {
-  return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * t,
-                          a.greenF() + (b.greenF() - a.greenF()) * t,
-                          a.blueF() + (b.blueF() - a.blueF()) * t);
-}
 
 // The accent outline and wash that says "this one".
 void Mark(QPainter* painter, const QRectF& rect) {
@@ -79,7 +73,7 @@ void BrowserSketch::paintEvent(QPaintEvent*) {
 
 int BrowserSketch::Layout(int width, QPainter* painter) const {
   const theme::Tokens& tokens = theme::Current();
-  const QColor page = Mix(tokens.surface, tokens.window, 0.5);
+  const QColor page = theme::Mix(tokens.surface, tokens.window, 0.5);
   QFont base = font();
   base.setPixelSize(12);
   QFont small = base;
@@ -87,7 +81,7 @@ int BrowserSketch::Layout(int width, QPainter* painter) const {
   QFont heading = base;
   heading.setPixelSize(14);
   heading.setBold(true);
-  QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+  QFont mono = MonoFont(base);
   mono.setPixelSize(11);
 
   const int inner = width - 2 * kPad;

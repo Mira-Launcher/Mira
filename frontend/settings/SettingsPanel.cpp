@@ -561,7 +561,7 @@ void SettingsPanel::Save() {
     const QKeySequence keys = shortcuts_[i].edit->Keys();
     for (std::size_t j = i + 1; j < shortcuts_.size() && !keys.isEmpty(); ++j) {
       if (shortcuts_[j].edit->Keys() != keys) continue;
-      notify::Failed(this, "Couldn't save shortcuts",
+      notify::Failed(this, "Could not save shortcuts",
                      keys.toString(QKeySequence::NativeText) +
                          " is used by two shortcuts. Change one of them.");
       emit SaveFinished(false, {});  // already said why; a close waiting on it stops waiting

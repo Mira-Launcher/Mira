@@ -39,3 +39,13 @@ TEST_CASE("Not-installed filters let a title through when each picked group hold
   filter.tiers = {"borked"};
   CHECK(filter.Matches("epic", "garbage", ""));
 }
+
+TEST_CASE("A review share alone reads in the color of the label Steam gives that share") {
+  CHECK(ReviewBucketColor(ReviewBucketOfShare(97)) ==
+        ReviewBucketColor(ReviewBucketOf("Overwhelmingly Positive")));
+  CHECK(ReviewBucketColor(ReviewBucketOfShare(72)) ==
+        ReviewBucketColor(ReviewBucketOf("Mostly Positive")));
+  CHECK(ReviewBucketColor(ReviewBucketOfShare(52)) == ReviewBucketColor(ReviewBucketOf("Mixed")));
+  CHECK(ReviewBucketColor(ReviewBucketOfShare(31)) ==
+        ReviewBucketColor(ReviewBucketOf("Mostly Negative")));
+}

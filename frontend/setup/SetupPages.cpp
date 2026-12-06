@@ -161,11 +161,6 @@ QString StoreLine(const QString& id) {
   return kLines.value(id);
 }
 
-QString StoreName(const QString& id) {
-  const SourceInfo* source = FindSourceInfo(id);
-  return source != nullptr ? source->name : id;
-}
-
 }  // namespace
 
 // --- Welcome ---------------------------------------------------------------------------------
@@ -209,18 +204,18 @@ class HeroStrip : public QWidget {
     fade.setColorAt(1, tokens.window);
     painter.fillRect(rect(), fade);
 
+    // The wordmark is the one text larger than the rest (a settled exception), grown with it.
     QFont word = font();
-    word.setPixelSize(32);
+    word.setPixelSize(theme::TextPx(32));
     word.setWeight(QFont::Bold);
+    const QFont line = font();
+    const int line_base = height() - 14;
     painter.setFont(word);
     painter.setPen(tokens.text);
-    const int base = height() - 14 - 20;
-    painter.drawText(QPoint(36, base), "Mira");
-    QFont line = font();
-    line.setPixelSize(13);
+    painter.drawText(QPoint(36, line_base - QFontMetrics(line).height() - 4), "Mira");
     painter.setFont(line);
     painter.setPen(tokens.text_muted);
-    painter.drawText(QPoint(37, height() - 14), "Your games and Windows apps, one launcher");
+    painter.drawText(QPoint(37, line_base), "Your games and Windows apps, one launcher");
   }
 
  private:
@@ -851,7 +846,7 @@ StoresPage::StoresPage(const SetupContext& context) : context_(context) {
     inside->addWidget(MakeSourceBadge(*FindSourceInfo(id), 36, tile), 0, Qt::AlignTop);
     auto* text = new QVBoxLayout();
     text->setSpacing(1);
-    text->addWidget(Bold(tile, StoreName(id)));
+    text->addWidget(Bold(tile, SourceName(id)));
     text->addWidget(MakeLabel(tile, StoreLine(id), text::kDetail));
     text->addStretch(1);
     inside->addLayout(text, /*stretch=*/1);
@@ -1022,7 +1017,7 @@ StorePage::StorePage(const SetupContext& context, const QString& store)
   });
   layout->addWidget(SetupLaterLine(
       this, QString("Not now? %1's page in the sidebar has this same sign-in, any time.")
-                .arg(StoreName(store).toHtmlEscaped())));
+                .arg(SourceName(store).toHtmlEscaped())));
   layout->addStretch(1);
 }
 
@@ -1318,9 +1313,9 @@ void DonePage::ShowSummary() {
       if (store == "steam") {
         add(Mark::Done, "Steam: the games you own are listed", {});
       } else if (signed_in_[store]) {
-        add(Mark::Done, StoreName(store) + ": signed in", {});
+        add(Mark::Done, SourceName(store) + ": signed in", {});
       } else {
-        add(Mark::Left, StoreName(store),
+        add(Mark::Left, SourceName(store),
             "Not signed in. Its page in the sidebar has the sign-in.");
       }
     }

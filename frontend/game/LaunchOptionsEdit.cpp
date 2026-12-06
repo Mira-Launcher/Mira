@@ -183,7 +183,7 @@ bool LaunchOptionsEdit::Edit(LaunchOption& option) {
       "Another program that starts the game (a mod launcher), runs beside it (a deck tracker), or "
       "opens by itself (a mod manager). {game_dir}, {game_exe} and {prefix} in its arguments are "
       "filled in.");
-  dialog.SetWidth(600);
+  dialog.SetWidth(CardWidth::Wide);
   auto* form_widget = new QWidget(&dialog);
   auto* form = new QFormLayout(form_widget);
   form->setContentsMargins(0, 0, 0, 0);

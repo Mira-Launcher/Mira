@@ -16,6 +16,8 @@ class QVBoxLayout;
 
 namespace mira_gui {
 
+class PageHeader;
+
 class ArtworkStore;
 class PickTile;
 class ZoomSettle;
@@ -52,8 +54,9 @@ class GamePicker : public QWidget {
   virtual void Apply() = 0;
 
   void SetTitle(const QString& title);
-  // Beside the title, and before Cancel in the bar.
+  // Right after the title, on its line.
   void AddHeaderWidget(QWidget* widget);
+  // Before Cancel in the bar.
   void AddBarWidget(QWidget* widget);
   // After Clear: the sections in order, then the hidden games' (`hidden` true) if any, then
   // FinishSections. `ticked` says which of `games` start ticked.
@@ -80,9 +83,7 @@ class GamePicker : public QWidget {
 
   ArtworkStore* artwork_ = nullptr;
   ZoomSettle* zoom_settle_ = nullptr;
-  QWidget* header_box_ = nullptr;
-  QHBoxLayout* header_ = nullptr;
-  QLabel* title_ = nullptr;
+  PageHeader* header_ = nullptr;
   QLineEdit* search_ = nullptr;
   QScrollArea* scroll_ = nullptr;
   QWidget* content_ = nullptr;

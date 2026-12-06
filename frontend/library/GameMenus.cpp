@@ -20,7 +20,6 @@
 #include "../theme/Icons.h"
 #include "GameActions.h"
 #include "GameLibraryModel.h"
-#include "GamePresentation.h"
 #include "PlayChoices.h"
 
 namespace mira_gui {
@@ -168,7 +167,7 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
         run_with, id, [this, run_with, id, name](EmulatorChoicesResult result) {
           // Say why there's nothing to pick rather than leave the entry greyed out.
           if (!result.ok)
-            run_with->addAction("Couldn't list the emulators")->setEnabled(false);
+            run_with->addAction("Could not list the emulators")->setEnabled(false);
           else if (result.emulators.empty())
             run_with->addAction("No other installed emulator plays this")->setEnabled(false);
           for (const EmulatorChoice& choice : result.emulators) {
