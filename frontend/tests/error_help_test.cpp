@@ -29,6 +29,7 @@ TEST_CASE("An error's fix button opens the place that fixes it, and none appears
   nav.install = [&](const std::string& id) { opened = "installer " + id; };
   nav.open_game_settings = [&](const std::string& id) { opened = "game " + id; };
   nav.open_game_saves = [&](const std::string& id) { opened = "saves " + id; };
+  nav.download_through_service = [&](const std::string& id) { opened = "through service " + id; };
   error_help::SetNavigator(nav);
 
   const auto press = [&](const ApiError& error) {
@@ -43,6 +44,10 @@ TEST_CASE("An error's fix button opens the place that fixes it, and none appears
   CHECK(press(WithFix("game", "celeste", "install")) == "installer celeste");
   CHECK(press(WithFix("game", "celeste", "saves")) == "saves celeste");
   CHECK(press(WithFix("game", "celeste", "exe")) == "game celeste");
+  CHECK(press(WithFix("download", "d1", "service")) == "through service d1");
+  // A web page has a button of its own, with nothing for the window to route.
+  CHECK(error_help::ActionFor(WithFix("link", "https://example.itch.io/celeste")));
+  CHECK_FALSE(error_help::ActionFor(WithFix("link", "")));
 
   // A source the window can't name, a route it doesn't have, and no fix at all.
   CHECK_FALSE(error_help::ActionFor(WithFix("source", "mystery")));

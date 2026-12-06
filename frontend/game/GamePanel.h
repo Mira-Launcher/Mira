@@ -35,6 +35,10 @@ class GamePanel : public QWidget {
   QLabel* Status() const { return status_; }
   QLabel* Played() const { return played_; }
   Button* Play() const { return play_; }
+  // Under Play: installs the newer build its store has. Hidden until SetUpdate gives it a label.
+  Button* Update() const { return update_; }
+  // "Update to 1.2", elided to the panel; empty hides the button.
+  void SetUpdate(const QString& label);
   // A button for each tool launch option, under Play.
   QHBoxLayout* Tools() const { return tools_; }
   QPushButton* DetailsButton() const { return details_; }
@@ -65,12 +69,15 @@ class GamePanel : public QWidget {
   void resizeEvent(QResizeEvent* event) override;
   // The saves line's two parts on one line, or the second under the first when they don't fit.
   void FitSavesLine();
+  void FitUpdate();
 
   CoverChip* cover_ = nullptr;
   QLabel* title_ = nullptr;
   QLabel* status_ = nullptr;
   QLabel* played_ = nullptr;
   Button* play_ = nullptr;
+  Button* update_ = nullptr;
+  QString update_label_;
   QHBoxLayout* tools_ = nullptr;
   QPushButton* details_ = nullptr;
   QPushButton* art_ = nullptr;

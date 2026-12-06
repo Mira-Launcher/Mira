@@ -1,5 +1,8 @@
 #include "ErrorHelp.h"
 
+#include <QDesktopServices>
+#include <QUrl>
+
 namespace mira_gui::error_help {
 namespace {
 
@@ -27,6 +30,17 @@ std::optional<Action> ActionFor(const ApiError& error) {
     return Action{"Install packages", [feature = fix.target] { Nav().install_packages(feature); }};
   }
   if (fix.kind == "runners" && nav.open_runners) return Action{"Open Runners", nav.open_runners};
+  // The only page mirad points at is a game's, where its download is.
+  if (fix.kind == "link" && !fix.target.empty()) {
+    return Action{"Open download page", [url = QString::fromStdString(fix.target)] {
+                    QDesktopServices::openUrl(QUrl(url));
+                  }};
+  }
+  // TorBox is the one download service.
+  if (fix.kind == "download" && fix.step == "service" && nav.download_through_service) {
+    return Action{"Route download through TorBox",
+                  [id = fix.target] { Nav().download_through_service(id); }};
+  }
   if (fix.kind == "source" && nav.open_source) {
     const QString name = nav.source_name ? nav.source_name(fix.target) : QString();
     if (name.isEmpty()) return std::nullopt;

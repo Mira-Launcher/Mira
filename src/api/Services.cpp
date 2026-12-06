@@ -936,6 +936,13 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
   if (game.source == "launcher" && game.install_path.empty()) files = false;
   std::vector<model::Game> others(staying.begin(), staying.end());
   std::erase_if(others, [&](const model::Game& other) { return other.id == game.id; });
+  // A game that's gone takes the prefix Mira made for it along: Mira's folders are Mira's to keep
+  // tidy, and its saves are backed up first. A prefix another game shares, or one Mira didn't
+  // make, stays.
+  const bool prefix_asked = prefix;
+  if (files && !game.data_dir.empty() &&
+      paths::IsWithin(game.data_dir, library::PrefixRoots(config)))
+    prefix = true;
   // Refused before anything is deleted, so a refusal leaves the game whole.
   if (prefix && !game.data_dir.empty()) {
     // Compared as canonical paths, since a typed one can be spelled differently.
@@ -945,7 +952,9 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
       return !other.data_dir.empty() &&
              std::filesystem::weakly_canonical(other.data_dir, ec) == prefix_path;
     });
-    if (sharer != others.end()) {
+    if (sharer != others.end() && !prefix_asked) {
+      prefix = false;
+    } else if (sharer != others.end()) {
       return Err(
           "shared_prefix",
           std::format("\"{}\" also uses {}, so it wasn't deleted", sharer->name, game.data_dir),
@@ -993,6 +1002,13 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
   }
   if (std::error_code ec;
       prefix && !game.data_dir.empty() && std::filesystem::exists(game.data_dir, ec)) {
+    // Its saves in the prefix outlive it, unless the backups go too.
+    if (!backups) {
+      CheckSaveManifest();
+      const auto taken = saves::TakeSnapshot(
+          config, game, saves::SurveyFor(config, games.Metadata(), game), saves::kBeforeDelete);
+      if (!taken && taken.error().code != "saves_not_found") return std::unexpected(taken.error());
+    }
     // Also one kept in the game's own folder (a disk with no Mira folder), when that folder is
     // the library's.
     std::vector<std::filesystem::path> roots = library::PrefixRoots(config);

@@ -14,6 +14,10 @@
 #include "model/Types.h"
 #include "store/GameStore.h"
 
+namespace mira::downloads {
+class Queue;
+}  // namespace mira::downloads
+
 namespace mira::library {
 
 // What a store adds to one launch of its game, through Mira's own runner.
@@ -36,7 +40,8 @@ struct LaunchExtras {
 //
 // Install/Update are blocking: the caller (api::Server's POST
 // /v1/library/install|update) runs them on a detached thread and reports
-// progress over EventBus. Each implementation owns its own preconditions
+// progress over EventBus. A source that downloads a game itself rather than through its tool puts
+// it in `downloads`, the download queue. Each implementation owns its own preconditions
 // (tool installed, authenticated, ...) -- the caller never special-cases
 // one source.
 class ILibrarySource {
@@ -51,12 +56,19 @@ class ILibrarySource {
                                                     const store::GameStore& games) const = 0;
 
   virtual Result<void> Install(config::Config& config, store::GameStore& games,
-                               api::EventBus& events, const std::string& ref) = 0;
+                               api::EventBus& events, downloads::Queue& downloads,
+                               const std::string& ref) = 0;
 
   // Default: not supported. Steam overrides this to report so explicitly
   // (Steam updates its own games); every other source overrides for real.
   virtual Result<void> Update(config::Config& config, store::GameStore& games,
-                              api::EventBus& events, const std::string& ref);
+                              api::EventBus& events, downloads::Queue& downloads,
+                              const std::string& ref);
+
+  // Sets each installed game's store_update from what the store offers now. Runs after each check
+  // of the catalog, off the request; default: the source doesn't tell.
+  virtual void CheckUpdates(const config::Config& /*config*/, store::GameStore& /*games*/,
+                            api::EventBus& /*events*/) {}
 
   // Whether an install stopped partway continues where it left off when run again.
   virtual bool CanPause() const { return false; }

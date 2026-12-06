@@ -63,6 +63,13 @@ GamePanel::GamePanel(ArtworkStore* artwork, QWidget* parent) : QWidget(parent) {
   play_ = new Button(QString(), ButtonKind::Primary, this);
   play_->setObjectName("game_play");
   layout->addWidget(play_);
+  update_ = new Button(QString(), ButtonKind::Secondary, this);
+  update_->setObjectName("game_update");
+  update_->setToolTip("Its saves are backed up first");
+  // As wide as the panel, whatever the build's name: the label is elided to fit.
+  update_->setSizePolicy(QSizePolicy::Ignored, update_->sizePolicy().verticalPolicy());
+  update_->hide();
+  layout->addWidget(update_);
   tools_ = new QHBoxLayout();
   tools_->setSpacing(8);
   layout->addLayout(tools_);
@@ -158,6 +165,7 @@ void GamePanel::resizeEvent(QResizeEvent* event) {
       details_->sizeHint().width() + art_->sizeHint().width() + buttons_->spacing() <= room;
   buttons_->setDirection(fit ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
   FitSavesLine();
+  FitUpdate();
 }
 
 void GamePanel::FitSavesLine() {
@@ -206,8 +214,23 @@ void GamePanel::SetSavesShown(bool shown) {
   saves_->setVisible(shown);
 }
 
+void GamePanel::SetUpdate(const QString& label) {
+  update_label_ = label;
+  update_->setVisible(!label.isEmpty());
+  FitUpdate();
+}
+
+void GamePanel::FitUpdate() {
+  if (update_label_.isEmpty()) return;
+  // The panel's width less the button's own padding.
+  const int room = qMax(0, width() - 2 * kPad - 24);
+  update_->setText(update_->fontMetrics().elidedText(update_label_, Qt::ElideRight, room));
+}
+
 void GamePanel::SetTitleOnly() {
   play_->hide();
+  update_label_.clear();
+  update_->hide();
   details_->hide();
   art_->hide();
   facts_->hide();

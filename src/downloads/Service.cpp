@@ -6,6 +6,7 @@
 #include <random>
 #include <regex>
 
+#include "achievements/Achievements.h"
 #include "core/Log.h"
 #include "core/Strings.h"
 #include "runner/Curl.h"
@@ -16,7 +17,6 @@ namespace {
 namespace fs = std::filesystem;
 using nlohmann::json;
 
-constexpr const char* kTorBoxBase = "https://api.torbox.app/v1/api";
 constexpr std::uintmax_t kMaxTorrentFile = 16 * 1024 * 1024;
 
 std::string TextOf(const json& item, const char* key) {
@@ -140,9 +140,11 @@ class TorBox : public Service {
   Result<json> Call(const std::string& route, std::vector<std::string> args) const {
     std::vector<std::string> argv = {"-sS", "--connect-timeout", "10", "--max-time", "60"};
     argv.insert(argv.end(), args.begin(), args.end());
-    const std::string secrets = runner::CurlConfigLine("header", "Authorization: Bearer " + key_) +
-                                runner::CurlConfigLine("user-agent", "Mira") +
-                                runner::CurlConfigLine("url", kTorBoxBase + route);
+    const std::string secrets =
+        runner::CurlConfigLine("header", "Authorization: Bearer " + key_) +
+        runner::CurlConfigLine("user-agent", "Mira") +
+        runner::CurlConfigLine(
+            "url", achievements::Endpoint("TORBOX_API", "https://api.torbox.app/v1/api") + route);
     const auto result = runner::RunCurlWithSecrets(argv, secrets);
     if (!result || result->exit_code != 0)
       return Err("service_unreachable", "couldn't reach TorBox", kConnectionHint);

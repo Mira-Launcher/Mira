@@ -76,6 +76,8 @@ struct GameSummary {
   std::string source;
   std::string source_ref;  // the launcher's id, for a launcher's own install
   std::string store_url;   // its page on the store it's from; empty when there's none
+  // The newer build its store has, by name; empty when it's up to date or its store isn't asked.
+  std::string store_update;
   bool running = false;
   std::vector<std::string> tools;  // names of its tool options open now
   // Slot ("cover", "hero", ...) -> version, only for slots with an image.
@@ -1358,8 +1360,8 @@ inline bool DeletesFiles(const RemovalPlan& plan) {
   return plan.kind != "external" && plan.kind != "outside";
 }
 
-// Whether removing it can also delete its prefix: one Mira made, used by no other game, and not
-// the game's own folder.
+// Whether deleting its files deletes a prefix of its own too: one Mira made, used by no other
+// game, and not the game's own folder.
 inline bool HasPrefixToDelete(const RemovalPlan& plan) {
   return !plan.prefix.empty() && plan.prefix_shared_with.empty() && !plan.folder_is_prefix;
 }
@@ -1598,6 +1600,7 @@ struct DownloadInfo {
   std::string game_id;  // the removed game it brings back, else empty
   std::string state;
   ApiError error;
+  ApiError note;  // what will slow it down, said up front; empty when nothing will
   std::vector<DownloadFile> files;
   std::int64_t total = 0;
   std::int64_t done = 0;
@@ -1683,6 +1686,7 @@ struct StoreTitle {
   std::string review_summary;  // Steam's label ("Very Positive"), empty when none is cached
   int review_percent = -1;     // share of positive Steam reviews, -1 when none is cached
   std::string store_url;       // its page on the store; empty when the store gives none
+  std::string host;            // the site an itch.io title comes from when itch.io doesn't host it
 };
 
 // GET /v1/sources/{id}/removal.

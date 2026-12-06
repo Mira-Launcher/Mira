@@ -14,7 +14,7 @@ class OfficeSource : public library::ILibrarySource {
                                                      const store::GameStore& games) const override;
 
   Result<void> Install(config::Config& config, store::GameStore& games, api::EventBus& events,
-                       const std::string& ref) override;
+                       downloads::Queue&, const std::string& ref) override;
 };
 
 }  // namespace mira::launchers

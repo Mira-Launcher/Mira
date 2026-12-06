@@ -9,6 +9,7 @@
 #include "core/Log.h"
 #include "itch/Butlerd.h"
 #include "itch/Itch.h"
+#include "itch/Updates.h"
 #include "library/Detector.h"
 #include "library/ImportSummary.h"
 #include "runner/RunnerRegistry.h"
@@ -77,7 +78,9 @@ Result<library::ImportSummary> ItchImporter::Import() {
   // Each install's row id: the game's row already at its folder keeps its id; the rest take the
   // plain itch-<game> id if it's free, else one named by the cave.
   std::map<std::string, std::string> id_of;  // cave id -> row id
+  // A game Mira downloaded itself keeps its row; butler installing it too makes a row of its own.
   std::set<std::string> taken;
+  for (const std::string& id : games_.StoreInstalls()) taken.insert(id);
   for (const Cave& cave : caves) {
     const auto at = games_.FindByInstallPath(cave.install_folder);
     if (at && at->source == "itch" && at->source_ref == cave.game_id && !taken.contains(at->id)) {
@@ -98,56 +101,72 @@ Result<library::ImportSummary> ItchImporter::Import() {
   for (const Cave& cave : caves) {
     if (cave.game_id.empty() || cave.game_id == "0") continue;
     // A game installed twice has a row per install.
-    const std::string id = id_of[cave.cave_id];
-    library::AdoptGameAt(config_, games_, events_, id, cave.install_folder);
-    const auto existing = games_.Find(id);
-
-    model::Game game = existing.value_or(model::Game{});
-    game.id = id;
-    game.source = "itch";
-    game.source_ref = cave.game_id;
-    if (!existing || game.name.empty())  // a rename stays
-      game.name = cave.title.empty() ? cave.game_id : cave.title;
-    game.install_path = cave.install_folder;
-    if (!existing || existing->platform == model::Platform::Unknown)  // one set by hand stays
-      game.platform = cave.is_linux_native ? model::Platform::Native : model::Platform::Windows;
-    game.last_error.clear();
-    game.updated_at = model::NowSeconds();
-    if (!existing) game.created_at = game.updated_at;
-
-    // butlerd's Cave doesn't say which file to run -- reuse Mira's own
-    // executable detector against the real install folder, same as a
-    // manually-scanned game. Only when exe_path isn't already set, so a
-    // user's own correction survives a re-import.
-    // A kept one gone from disk (an update renamed it) is looked for again too.
-    if (std::error_code ec;
-        !game.exe_path.empty() &&
-        !std::filesystem::exists(std::filesystem::path(cave.install_folder) / game.exe_path, ec))
-      game.exe_path.clear();
-    if (game.exe_path.empty() && !cave.install_folder.empty()) {
-      const library::Detector::Result detected =
-          library::Detector(library::SettingsFromConfig(config_))
-              .Detect(cave.install_folder, game.name);
-      if (!detected.candidates.empty()) {
-        game.exe_path = detected.candidates.front().rel_path;
-        game.candidates = detected.candidates;
-      }
-    }
-    // An HTML upload names no platform, and its page is what runs.
-    if (library::IsWebPage(game.exe_path)) game.platform = model::Platform::Web;
-    // A runner of the other kind doesn't run it (one picked before the game was seen as web).
-    if (existing && existing->platform != game.platform) game.runner_ref.clear();
-
-    if (model::NeedsRunnerSetup(game.platform)) {
-      library::ProvisionOnImport(game, existing, config_, games_, provisioner);
-    } else {
-      game.status = model::GameStatus::Ready;
-    }
-
-    library::SaveImported(summary, events_, games_, existing, game, "itch");
+    ImportInstall(summary, provisioner, id_of[cave.cave_id], cave.game_id, cave.title,
+                  cave.install_folder, cave.is_linux_native);
+  }
+  // Those Mira downloaded itself, which butler doesn't know.
+  for (const std::string& id : games_.StoreInstalls()) {
+    const auto game = games_.Find(id);
+    if (!game || game->source != "itch") continue;
+    const auto record = games_.StoreInstallOf(id);
+    ImportInstall(summary, provisioner, id, game->source_ref, game->name, game->install_path,
+                  record && record->value("for_linux", false));
   }
   summary.lists_installed = true;
+
+  CheckUpdates(config_, games_, events_);
   return summary;
+}
+
+void ItchImporter::ImportInstall(library::ImportSummary& summary,
+                                 const runner::RunnerRegistry& provisioner, const std::string& id,
+                                 const std::string& game_id, const std::string& title,
+                                 const std::string& install_folder, bool is_linux_native) {
+  library::AdoptGameAt(config_, games_, events_, id, install_folder);
+  const auto existing = games_.Find(id);
+
+  model::Game game = existing.value_or(model::Game{});
+  game.id = id;
+  game.source = "itch";
+  game.source_ref = game_id;
+  if (!existing || game.name.empty())  // a rename stays
+    game.name = title.empty() ? game_id : title;
+  game.install_path = install_folder;
+  if (!existing || existing->platform == model::Platform::Unknown)  // one set by hand stays
+    game.platform = is_linux_native ? model::Platform::Native : model::Platform::Windows;
+  game.last_error.clear();
+  game.updated_at = model::NowSeconds();
+  if (!existing) game.created_at = game.updated_at;
+
+  // butlerd's Cave doesn't say which file to run -- reuse Mira's own
+  // executable detector against the real install folder, same as a
+  // manually-scanned game. Only when exe_path isn't already set, so a
+  // user's own correction survives a re-import.
+  // A kept one gone from disk (an update renamed it) is looked for again too.
+  if (std::error_code ec;
+      !game.exe_path.empty() &&
+      !std::filesystem::exists(std::filesystem::path(install_folder) / game.exe_path, ec))
+    game.exe_path.clear();
+  if (game.exe_path.empty() && !install_folder.empty()) {
+    const library::Detector::Result detected =
+        library::Detector(library::SettingsFromConfig(config_)).Detect(install_folder, game.name);
+    if (!detected.candidates.empty()) {
+      game.exe_path = detected.candidates.front().rel_path;
+      game.candidates = detected.candidates;
+    }
+  }
+  // An HTML upload names no platform, and its page is what runs.
+  if (library::IsWebPage(game.exe_path)) game.platform = model::Platform::Web;
+  // A runner of the other kind doesn't run it (one picked before the game was seen as web).
+  if (existing && existing->platform != game.platform) game.runner_ref.clear();
+
+  if (model::NeedsRunnerSetup(game.platform)) {
+    library::ProvisionOnImport(game, existing, config_, games_, provisioner);
+  } else {
+    game.status = model::GameStatus::Ready;
+  }
+
+  library::SaveImported(summary, events_, games_, existing, game, "itch");
 }
 
 }  // namespace mira::itch

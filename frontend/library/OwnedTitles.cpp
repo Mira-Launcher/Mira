@@ -52,6 +52,7 @@ std::vector<OwnedMatch> GroupOwned(const std::vector<StoreTitle>& titles, const 
     OwnedMatch& match = matches[found->second];
     match.copies.emplace_back(QString::fromStdString(title.source),
                               QString::fromStdString(title.ref));
+    if (match.copies.size() == 1) match.host = title.host;
     if (!title.store_url.empty())
       match.store_urls.emplace_back(QString::fromStdString(title.source),
                                     QString::fromStdString(title.store_url));

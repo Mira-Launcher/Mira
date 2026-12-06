@@ -57,6 +57,9 @@ class GameTileDelegate : public QStyledItemDelegate {
     DimmedRole,
     // Optional: the ActionRole button's icons::Glyph, Download when unset.
     ActionGlyphRole,
+    // Optional: the site a title not installed comes from when its store doesn't host it, on the
+    // status line after the store's name.
+    HostRole,
   };
 
   // Where the tile's ActionRole button, a round download icon, sits inside its cell (empty without

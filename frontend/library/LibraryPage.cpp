@@ -344,13 +344,6 @@ void LibraryPage::ShowTileNote(const std::string& id, const QString& text) {
   GameTileDelegate::ShowNote(grid_, QString::fromStdString(id), text);
 }
 
-bool LibraryPage::ToggleSelected(const std::string& id) {
-  const QModelIndex tile = games_->mapFromSource(library_->IndexOf(id));
-  if (!tile.isValid()) return false;
-  grid_->selectionModel()->select(tile, QItemSelectionModel::Toggle);
-  return true;
-}
-
 bool LibraryPage::ShowGame(const std::string& id) {
   const QModelIndex tile = games_->mapFromSource(library_->IndexOf(id));
   if (!tile.isValid()) return false;
@@ -559,6 +552,7 @@ void LibraryPage::UpdateOwnedMatches() {
       stores << SourceName(store);
     }
     item->setData(QString::fromStdString(match.protondb_tier), GameTileDelegate::ProtonDbRole);
+    item->setData(QString::fromStdString(match.host), GameTileDelegate::HostRole);
     if (match.review_percent >= 0)
       item->setData(match.review_percent, GameTileDelegate::ReviewRole);
     // The tile names its first store; every store that sells it is in the tooltip and Install's

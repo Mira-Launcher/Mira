@@ -2,11 +2,9 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <format>
 #include <fstream>
 #include <map>
 #include <mutex>
-#include <thread>
 
 #include "api/EventBus.h"
 #include "config/Config.h"
@@ -19,6 +17,7 @@
 #include "store/GameStore.h"
 #include "support/LiveServer.h"
 #include "support/TestEnv.h"
+#include "support/WebServer.h"
 
 using namespace mira;
 namespace fs = std::filesystem;
@@ -193,37 +192,36 @@ TEST_CASE("Playtime syncs with Epic both ways, counting each played second once"
   std::map<std::string, std::int64_t> epic = {{"abc", 7200}};
   std::int64_t longest_piece = 0;
   int gets = 0;
-  httplib::Server service;
-  service.Get("/library/api/public/playtime/account/acct/all",
-              [&](const httplib::Request& req, httplib::Response& res) {
-                const std::lock_guard lock(mutex);
-                ++gets;
-                if (req.get_header_value("Authorization") != "Bearer token")
-                  return void(res.status = 401);
-                nlohmann::json out = nlohmann::json::array();
-                for (const auto& [app, total] : epic)
-                  out.push_back({{"accountId", "acct"}, {"artifactId", app}, {"totalTime", total}});
-                res.set_content(out.dump(), "application/json");
-              });
-  service.Put("/library/api/public/playtime/account/acct/bulk", [&](const httplib::Request& req,
-                                                                    httplib::Response& res) {
-    const std::lock_guard lock(mutex);
-    const nlohmann::json body = nlohmann::json::parse(req.body);
-    for (const nlohmann::json& piece : body["playtimeAddList"]) {
-      const auto seconds = [](const nlohmann::json& at) {
-        std::tm tm{};
-        strptime(at.get<std::string>().c_str(), "%Y-%m-%dT%H:%M:%S", &tm);
-        return static_cast<std::int64_t>(timegm(&tm));
-      };
-      const std::int64_t length = seconds(piece["endTime"]) - seconds(piece["startTime"]);
-      longest_piece = std::max(longest_piece, length);
-      epic[piece["artifactId"]] += length;
-    }
-    res.status = 204;
-  });
-  const int port = service.bind_to_any_port("127.0.0.1");
-  std::thread serving([&] { service.listen_after_bind(); });
-  const std::string service_url = std::format("http://127.0.0.1:{}", port);
+  test::WebServer server;
+  server.routes.Get(
+      "/library/api/public/playtime/account/acct/all",
+      [&](const httplib::Request& req, httplib::Response& res) {
+        const std::lock_guard lock(mutex);
+        ++gets;
+        if (req.get_header_value("Authorization") != "Bearer token") return void(res.status = 401);
+        nlohmann::json out = nlohmann::json::array();
+        for (const auto& [app, total] : epic)
+          out.push_back({{"accountId", "acct"}, {"artifactId", app}, {"totalTime", total}});
+        res.set_content(out.dump(), "application/json");
+      });
+  server.routes.Put("/library/api/public/playtime/account/acct/bulk",
+                    [&](const httplib::Request& req, httplib::Response& res) {
+                      const std::lock_guard lock(mutex);
+                      const nlohmann::json body = nlohmann::json::parse(req.body);
+                      for (const nlohmann::json& piece : body["playtimeAddList"]) {
+                        const auto seconds = [](const nlohmann::json& at) {
+                          std::tm tm{};
+                          strptime(at.get<std::string>().c_str(), "%Y-%m-%dT%H:%M:%S", &tm);
+                          return static_cast<std::int64_t>(timegm(&tm));
+                        };
+                        const std::int64_t length =
+                            seconds(piece["endTime"]) - seconds(piece["startTime"]);
+                        longest_piece = std::max(longest_piece, length);
+                        epic[piece["artifactId"]] += length;
+                      }
+                      res.status = 204;
+                    });
+  const std::string service_url = server.Start();
   const test::EnvVar endpoint("MIRA_EPIC_LIBRARY_URL", service_url.c_str());
   REQUIRE(fixture.config.Set("epic.sync_playtime", true));
   model::Game played;
@@ -300,9 +298,6 @@ TEST_CASE("Playtime syncs with Epic both ways, counting each played second once"
   const int asked = gets;
   REQUIRE(importer.Import());
   CHECK(gets == asked);
-
-  service.stop();
-  serving.join();
 }
 
 TEST_CASE("Epic's store through the API: sign-in, stored list, install, hiding and pausing") {

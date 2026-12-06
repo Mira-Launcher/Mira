@@ -45,7 +45,7 @@ jobs:
       - name: Packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build ccache lld pkg-config unzip cabextract sqlite3 p7zip-full \
+          sudo apt-get install -y --no-install-recommends ninja-build ccache lld pkg-config unzip cabextract sqlite3 p7zip-full aria2 \
             libcurl4-openssl-dev libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev libxcb-cursor0 libpulse0
 
       - uses: jurplel/install-qt-action@v4

@@ -109,13 +109,16 @@ std::string WhatGetsDeleted(const model::Game& game, std::string_view source) {
   return game.install_path;
 }
 
-Result<void> UninstallItch(const config::Config& config, const std::string& game_ref) {
+// Whether butler had a copy of the game to uninstall: one Mira downloaded from another site it
+// doesn't know.
+Result<bool> UninstallItch(const config::Config& config, const std::string& game_ref) {
   const Result<std::int64_t> profile_id = itch::CurrentProfileId(config);
   if (!profile_id) return std::unexpected(profile_id.error());
   // Every page: a game past the first was left on disk.
   const Result<std::vector<json>> caves =
       itch::FetchAllPages(config, "Fetch.Caves", {{"profileId", *profile_id}});
   if (!caves) return std::unexpected(caves.error());
+  bool found = false;
   for (const json& cave : *caves) {
     if (std::to_string(cave.value("game", json::object()).value("id", std::int64_t{0})) != game_ref)
       continue;
@@ -124,8 +127,9 @@ Result<void> UninstallItch(const config::Config& config, const std::string& game
         !done) {
       return std::unexpected(done.error());
     }
+    found = true;
   }
-  return {};
+  return found;
 }
 
 Result<void> UninstallGame(const config::Config& config, const model::Game& game,
@@ -254,8 +258,11 @@ Result<void> DeleteGameFiles(const config::Config& config, const model::Game& ga
       return std::unexpected(done.error());
     return {};
   }
-  if (game.source == "itch" && !game.source_ref.empty())
-    return UninstallItch(config, game.source_ref);
+  if (game.source == "itch" && !game.source_ref.empty()) {
+    const Result<bool> uninstalled = UninstallItch(config, game.source_ref);
+    if (!uninstalled) return std::unexpected(uninstalled.error());
+    if (*uninstalled) return {};
+  }
   if (game.install_path.empty()) return {};  // nothing on disk to delete
   const Result<OwnFiles> files = FilesToDelete(config, game, library);
   if (!files) return std::unexpected(files.error());

@@ -127,13 +127,12 @@ RemoveGamesCard::RemoveGamesCard(std::vector<GameSummary> games, std::vector<Rem
         return size.arg(Size(plan.id, false), where);
       });
     } else if (plan.kind != "outside") {
-      // A launcher's game is installed in that prefix, which the switch below can delete.
-      AddInfoRow("Its files", [plan] {
-        return HasPrefixToDelete(plan) && !plan.files_in_prefix.empty()
-                   ? QString::fromStdString(plan.files_in_prefix) + " in its prefix"
-                   : QString("Stay where they are");
-      });
+      AddInfoRow("Its files", [] { return QString("Stay where they are"); });
     }
+    // Its own prefix goes with its files: in Mira's folders always, outside them when asked.
+    if (DeletesFiles(plan) && plan.kind != "steam" && HasPrefixToDelete(plan) &&
+        plan.files_in_prefix.empty())
+      AddInfoRow("Its prefix", [this, plan] { return Size(plan.id, true); });
     if (!plan.prefix.empty() && !plan.prefix_shared_with.empty()) {
       AddInfoRow("Its prefix", [plan] {
         return "Kept, " + QString::fromStdString(plan.prefix_shared_with) + " uses it too";
@@ -145,23 +144,24 @@ RemoveGamesCard::RemoveGamesCard(std::vector<GameSummary> games, std::vector<Rem
         if (plan.kind == "steam") return QString("Uninstalled by Steam");
         if (plan.kind == "external") return QString("Files stay");
         if (plan.kind == "outside") return Size(plan.id, false) + " · outside Mira's folders";
+        const bool prefix = HasPrefixToDelete(plan) || plan.folder_is_prefix;
         const QString what = plan.kind == "store" && !plan.tool.empty()
-                                 ? "uninstalled by " + QString::fromStdString(plan.tool)
-                             : plan.folder_is_prefix ? QString("folder and prefix deleted")
-                                                     : QString("folder deleted");
+                                 ? "uninstalled by " + QString::fromStdString(plan.tool) +
+                                       (prefix ? ", prefix deleted" : "")
+                             : prefix ? QString("folder and prefix deleted")
+                                      : QString("folder deleted");
         return Size(plan.id, false) + " · " + what;
       });
     }
     if (plans_.size() > 6) SetScrollable();
   }
-  const bool rest = one && !plans_.front().files_in_prefix.empty();
+  const bool outside_prefix =
+      one && plans_.front().kind == "outside" && HasPrefixToDelete(plans_.front());
   outside_ = AddSizedSwitch(
-      one ? "Delete its files" : "Delete files outside Mira's folders",
+      !one             ? "Delete files outside Mira's folders"
+      : outside_prefix ? "Delete its files and prefix"
+                       : "Delete its files",
       [](const RemovalPlan& plan) { return plan.kind == "outside"; }, &RemovalSize::files);
-  prefix_ = AddSizedSwitch(!one   ? "Delete their prefixes"
-                           : rest ? "Delete the rest of its prefix"
-                                  : "Delete its prefix",
-                           HasPrefixToDelete, &RemovalSize::prefix);
   saves_ = AddSizedSwitch(
       one ? "Delete its save backups" : "Delete their save backups",
       [](const RemovalPlan& plan) { return !plan.saves.empty(); }, &RemovalSize::saves);
@@ -173,8 +173,7 @@ RemoveGamesCard::RemoveGamesCard(std::vector<GameSummary> games, std::vector<Rem
   const bool deletes = std::ranges::any_of(plans_, DeletesFiles);
   if (deletes) confirm->SetKind(ButtonKind::Danger);
   connect(confirm, &QPushButton::clicked, this, [this] {
-    emit Confirmed(prefix_ != nullptr && prefix_->isChecked(),
-                   saves_ != nullptr && saves_->isChecked(),
+    emit Confirmed(saves_ != nullptr && saves_->isChecked(),
                    outside_ != nullptr && outside_->isChecked());
   });
   buttons_layout->addWidget(confirm);

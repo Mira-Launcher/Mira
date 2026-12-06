@@ -47,7 +47,7 @@ Result<std::vector<library::CatalogEntry>> SteamSource::Catalog(
 }
 
 Result<void> SteamSource::Install(config::Config& config, store::GameStore&, api::EventBus&,
-                                  const std::string& ref) {
+                                  downloads::Queue&, const std::string& ref) {
   Command command;
   command.argv = SteamCommand(config);
   command.argv.push_back(std::format("steam://install/{}", ref));

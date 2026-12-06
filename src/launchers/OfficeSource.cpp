@@ -24,7 +24,8 @@ Result<std::vector<library::CatalogEntry>> OfficeSource::Catalog(
 }
 
 Result<void> OfficeSource::Install(config::Config& config, store::GameStore& games,
-                                   api::EventBus& events, const std::string& ref) {
+                                   api::EventBus& events, downloads::Queue&,
+                                   const std::string& ref) {
   const auto apps = office::Apps();
   if (std::ranges::find(apps, ref, &office::App::ref) == apps.end()) {
     return Err("unknown_app", std::format("Microsoft 365 has no app \"{}\"", ref));

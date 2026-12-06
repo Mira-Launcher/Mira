@@ -200,9 +200,8 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
   // `action` as POST /v1/games/{id}/saves/sync takes it: "sync", "upload" or "download".
   void SyncSaves(const Item& item, const std::string& action);
   void BackUpSaves(const Item& item);
-  // Asks before removing it, deleting its prefix and save backups too as chosen.
-  void ConfirmUninstall(const Item& item, const RemovalPlan& plan, bool delete_prefix,
-                        bool delete_saves);
+  // Asks before removing it, deleting its save backups too as chosen.
+  void ConfirmUninstall(const Item& item, const RemovalPlan& plan, bool delete_saves);
 
   LibraryServices services_;
   FrontendPrefs prefs_;

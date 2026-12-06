@@ -5,7 +5,6 @@
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
-#include <QCursor>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDragEnterEvent>
@@ -32,7 +31,6 @@
 #include <QStyle>
 #include <QTimer>
 #include <QToolButton>
-#include <QToolTip>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QVariantAnimation>
@@ -967,10 +965,6 @@ mira_gui::Sidebar* LibraryWindow::BuildSidebar(const mira_gui::FrontendPrefs& pr
             }
             menus_->ShowGameMenu(id, pos);
           });
-  connect(sidebar, &Sidebar::SelectionToggled, this, [this](const std::string& id) {
-    if (!grid_page_->ToggleSelected(id))
-      QToolTip::showText(QCursor::pos(), "Not shown in the grid with this filter");
-  });
   connect(sidebar, &Sidebar::HoverRequested, this,
           [this](const std::string& id, const QRect& anchor, const QString& hint) {
             if (const mira_gui::GameSummary* game = FindGame(id))
@@ -1029,11 +1023,6 @@ mira_gui::LibraryPage* LibraryWindow::BuildLibraryPage(const mira_gui::FrontendP
                                                     result.error);
                 });
           });
-  connect(page, &mira_gui::LibraryPage::SelectionChanged, this, [this, page] {
-    QSet<QString> ids;
-    for (const auto& [id, name] : page->SelectedGames()) ids.insert(QString::fromStdString(id));
-    if (sidebar_ != nullptr) sidebar_->SetSelectedGames(ids);
-  });
   connect(page, &mira_gui::LibraryPage::GameMenuRequested, this,
           [this](const std::string& id, const QPoint& pos) { menus_->ShowGameMenu(id, pos); });
   connect(page, &mira_gui::LibraryPage::BatchMenuRequested, this,
@@ -1241,6 +1230,9 @@ void LibraryWindow::InstallErrorNavigator() {
   };
   nav.install_packages = [self](const std::string& feature) {
     if (self) mira_gui::system::EnsurePackages(self, feature, "Mira", [](bool) {});
+  };
+  nav.download_through_service = [self](const std::string& id) {
+    if (self) self->link_downloads_->Act(id, "service");
   };
   nav.start_daemon = [self] {
     if (!self) return;
@@ -2137,10 +2129,9 @@ void LibraryWindow::AskRemove(const std::vector<std::string>& ids) {
     connect(card, &mira_gui::RemoveGamesCard::CloseRequested, this,
             &LibraryWindow::CloseSidebarCard);
     connect(card, &mira_gui::RemoveGamesCard::Confirmed, this,
-            [this, plans](bool delete_prefix, bool delete_saves, bool delete_outside) {
+            [this, plans](bool delete_saves, bool delete_outside) {
               CloseSidebarCard();
-              mira_gui::actions::RemoveGames(this, plans, delete_prefix, delete_saves,
-                                             delete_outside);
+              mira_gui::actions::RemoveGames(this, plans, delete_saves, delete_outside);
             });
     ShowSidebarCard(card);
     mira_gui::api::GetRemovalSizesAsync(card, measured, [card](mira_gui::RemovalSizesResult sizes) {

@@ -101,12 +101,12 @@ Result<std::vector<library::CatalogEntry>> GogSource::Catalog(const config::Conf
 }
 
 Result<void> GogSource::Install(config::Config& config, store::GameStore& games,
-                                api::EventBus& events, const std::string& ref) {
+                                api::EventBus& events, downloads::Queue&, const std::string& ref) {
   return InstallTitle(config, games, events, ref);
 }
 
 Result<void> GogSource::Update(config::Config& config, store::GameStore& games,
-                               api::EventBus& events, const std::string& ref) {
+                               api::EventBus& events, downloads::Queue&, const std::string& ref) {
   return InstallTitle(config, games, events, ref);
 }
 

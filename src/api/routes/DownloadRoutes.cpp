@@ -74,6 +74,9 @@ void RegisterDownloadRoutes(Router& http, Services& s) {
   http.Post(R"(/v1/downloads/([^/]+)/retry)", [&s](const Request& req, Response& res) {
     SendDone(res, s.downloads.Retry(req.matches[1]));
   });
+  http.Post(R"(/v1/downloads/([^/]+)/service)", [&s](const Request& req, Response& res) {
+    SendDone(res, s.downloads.UseService(req.matches[1]));
+  });
   http.Post(R"(/v1/downloads/([^/]+)/front)", [&s](const Request& req, Response& res) {
     SendDone(res, s.downloads.MoveToFront(req.matches[1]));
   });

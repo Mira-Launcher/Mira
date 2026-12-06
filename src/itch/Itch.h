@@ -27,6 +27,9 @@ Result<void> InstallButlerBinary(const config::Config& config, const runner::Rel
 // instead.
 std::filesystem::path ApiKeyFile(const config::Config& config);
 
+// The stored key, or the error that says to sign in.
+Result<std::string> ApiKey(const config::Config& config);
+
 // Where an itch.io API key is made. Keys don't expire.
 inline constexpr std::string_view kApiKeysUrl = "https://itch.io/user/settings/api-keys";
 

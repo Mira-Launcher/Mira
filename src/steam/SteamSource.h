@@ -19,7 +19,7 @@ class SteamSource : public library::ILibrarySource {
   // Fires steam://install/<ref> and returns -- Steam's own client owns the
   // download from here, same posture as steam.launch_mode "steam".
   Result<void> Install(config::Config& config, store::GameStore& games, api::EventBus& events,
-                       const std::string& ref) override;
+                       downloads::Queue&, const std::string& ref) override;
 
   // Steam updates its own games; nothing for Mira to do. Falls through to
   // ILibrarySource's default "unsupported" body.

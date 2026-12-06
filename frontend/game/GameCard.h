@@ -79,6 +79,8 @@ class GameCard : public CardBackdrop {
   // Play or Stop, as the game's state allows.
   QString Noun() const;  // "game", or "app"
   void UpdatePlay();
+  // Installs the newer build its store has (GameSummary::store_update).
+  void UpdateClicked();
   // The name and status line, from the library's copy of the game.
   void UpdateIdentity();
   // Whether a live event carries a new record of this game.

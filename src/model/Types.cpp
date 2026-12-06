@@ -121,6 +121,7 @@ json ToJson(const Game& game) {
       {"installer_dir", game.installer_dir},
       {"library_link", game.library_link},
       {"folder_tag", game.folder_tag},
+      {"store_update", game.store_update},
       {"download_links", game.download_links},
       {"runner_config", game.runner_config},
       {"overrides", game.overrides},
@@ -176,6 +177,7 @@ Game GameFromJson(const json& document) {
   game.installer_dir = document.value("installer_dir", std::string());
   game.library_link = document.value("library_link", std::string());
   game.folder_tag = document.value("folder_tag", std::string());
+  game.store_update = document.value("store_update", std::string());
   if (document.contains("runner_config") && document["runner_config"].is_object()) {
     game.runner_config = document["runner_config"];
   }

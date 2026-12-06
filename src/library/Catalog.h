@@ -38,6 +38,9 @@ struct CatalogEntry {
   std::int64_t play_seconds = 0;  // as the source reports it; 0 if it doesn't
   bool owned = true;  // false: listed (e.g. from an itch collection) but not installable
   std::string url;    // its page on the store; empty when the store gives none
+  // The site its download comes from when its store doesn't host it ("Pixeldrain"); empty when the
+  // store does, or for an installed one.
+  std::string host;
 };
 
 // Steam's store page for an appid.
@@ -51,6 +54,8 @@ std::string StorePage(store::GameStore& games, const model::Game& game);
 // re-checked on `lane` (once at a time per source) between library.catalog_checking and
 // library.catalog_checked {source, changed}: always when one source is asked for, and when
 // listing every source only for a list over 12 hours old. `fresh` asks every source now instead.
+// After each check that reached the source, its installed games are checked for updates on `lane`
+// (ILibrarySource::CheckUpdates).
 class CatalogCache {
  public:
   Result<std::vector<CatalogEntry>> List(const config::Config& config, store::GameStore& games,

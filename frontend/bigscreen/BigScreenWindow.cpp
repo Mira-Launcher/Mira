@@ -800,46 +800,38 @@ void BigScreenWindow::Uninstall(const Item& item) {
           return;
         }
         const RemovalPlan plan = plans.plans.front();
-        // The desktop card's two switches, as a choice before the question.
-        const bool prefix = HasPrefixToDelete(plan), saves = !plan.saves.empty();
-        if (!prefix && !saves) return ConfirmUninstall(item, plan, false, false);
-        const QString rest = plan.files_in_prefix.empty() ? "its prefix" : "the rest of its prefix";
+        // The desktop card's save backups switch, as a choice before the question.
+        if (plan.saves.empty()) return ConfirmUninstall(item, plan, false);
         std::vector<std::pair<QString, std::function<void()>>> entries;
-        const auto add = [&](const QString& label, bool delete_prefix, bool delete_saves) {
-          entries.push_back({label, [this, item, plan, delete_prefix, delete_saves] {
-                               ConfirmUninstall(item, plan, delete_prefix, delete_saves);
+        const auto add = [&](const QString& label, bool delete_saves) {
+          entries.push_back({label, [this, item, plan, delete_saves] {
+                               ConfirmUninstall(item, plan, delete_saves);
                              }});
         };
-        add(prefix && saves ? "Keep " + rest + " and save backups"
-            : prefix        ? "Keep " + rest
-                            : QString("Keep its save backups"),
-            false, false);
-        if (prefix) add("Delete " + rest + " too", true, false);
-        if (saves) add("Delete its save backups too", false, true);
-        if (prefix && saves) add("Delete " + rest + " and save backups too", true, true);
+        add("Keep its save backups", false);
+        add("Delete its save backups too", true);
         ShowMenu(RemoveGamesCard::ActionText({plan}).section(' ', 0, 0) + " " + item.name + "?",
                  std::move(entries));
       }));
 }
 
 void BigScreenWindow::ConfirmUninstall(const Item& item, const RemovalPlan& plan,
-                                       bool delete_prefix, bool delete_saves) {
+                                       bool delete_saves) {
   const QString action = RemoveGamesCard::ActionText({plan});
   QString text =
-      plan.kind == "steam"  ? QString("Steam asks first, then removes its files and prefix")
-      : !DeletesFiles(plan) ? delete_prefix
-                                  ? QString("Its files stay where they are. Its prefix is deleted.")
-                                  : QString("Its files stay where they are")
-      : plan.folder_is_prefix ? QString("This deletes its folder, which is also its prefix")
-      : plan.prefix.empty()   ? QString("This deletes the game's files")
-      : delete_prefix
-          ? QString("This deletes the game's files and its prefix, with saves and settings.")
-          : QString("This deletes the game's files. Its prefix, with saves and settings, is kept.");
+      plan.kind == "steam"       ? QString("Steam asks first, then removes its files and prefix")
+      : !DeletesFiles(plan)      ? QString("Its files stay where they are")
+      : plan.folder_is_prefix    ? QString("This deletes its folder, which is also its prefix")
+      : !HasPrefixToDelete(plan) ? QString("This deletes the game's files")
+      : delete_saves             ? QString("This deletes the game's files and its prefix.")
+                                 : QString(
+                                       "This deletes the game's files and its prefix, after "
+                                       "backing up its saves.");
   if (delete_saves) text += " Mira's backups of its saves are deleted too.";
   Confirm(action.section(' ', 0, 0) + " " + item.name + "?", text, action,
-          [this, item, plan, delete_prefix, delete_saves] {
+          [this, item, plan, delete_saves] {
             api::DeleteGamesAsync(
-                this, {plan.id}, DeletesFiles(plan), delete_prefix, delete_saves,
+                this, {plan.id}, DeletesFiles(plan), /*delete_prefix=*/false, delete_saves,
                 [this, item](DeleteGamesResult result) {
                   if (!result.ok || !result.failed.empty()) {
                     Toast("Could not uninstall " + item.name);

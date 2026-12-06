@@ -120,7 +120,7 @@ Result<void> Logout(const config::Config& config) {
   return {};
 }
 
-Result<std::int64_t> CurrentProfileId(const config::Config& config) {
+Result<std::string> ApiKey(const config::Config& config) {
   std::ifstream file(ApiKeyFile(config));
   if (!file) {
     std::error_code ec;
@@ -130,8 +130,14 @@ Result<std::int64_t> CurrentProfileId(const config::Config& config) {
     }
     return StoreNotSignedIn("itch", "itch.io");
   }
-  const std::string api_key((std::istreambuf_iterator<char>(file)),
-                            std::istreambuf_iterator<char>());
+  return strings::Trim(
+      std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>()));
+}
+
+Result<std::int64_t> CurrentProfileId(const config::Config& config) {
+  const Result<std::string> key = ApiKey(config);
+  if (!key) return std::unexpected(key.error());
+  const std::string& api_key = *key;
 
   // No separate persisted profile id (see this function's header comment)
   // -- re-authenticating with the stored key is how butlerd hands it back.

@@ -267,6 +267,7 @@ class SourcePage : public QWidget {
   QSet<QString> not_owned_;              // refs listed from a collection but not bought
   QHash<QString, QString> tiers_;        // ref -> ProtonDB tier
   QHash<QString, QString> store_urls_;   // ref -> its store page
+  QHash<QString, QString> hosts_;        // ref -> the site it comes from (StoreTitle::host)
   QHash<QString, QStringList> tags_;     // ref -> Steam tags, for the filter
   QHash<QString, QString> reviews_;      // ref -> Steam's review label
   QHash<QString, int> review_percents_;  // ref -> share of positive Steam reviews

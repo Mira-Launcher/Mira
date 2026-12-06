@@ -54,6 +54,8 @@ class DownloadList : public QWidget {
   QWidget* BuildRow(const DownloadTracker::Entry& entry, bool first);
   void AddLinkActions(const DownloadTracker::Entry& entry, QWidget* row, QBoxLayout* actions,
                       QVBoxLayout* text);
+  // The button for `error`'s fix, which closes the list before it runs; none when it has none.
+  void AddFixButton(const ApiError& error, QWidget* row, QBoxLayout* actions);
   void UpdateCover(const QString& id);
   // Refreshes a still-running row in place; false when it needs a Rebuild.
   bool UpdateRow(const QString& key);

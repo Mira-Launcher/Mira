@@ -30,6 +30,9 @@ std::string DesktopExecArg(std::string_view arg);
 // Shell-style glob with '*' and '?', matched against the whole string.
 bool GlobMatch(std::string_view pattern, std::string_view text);
 
+// A name as one folder name: slashes become dashes, leading dots and spaces go.
+std::string FolderName(std::string name);
+
 // Filesystem-safe identifier derived from a game name, used for prefix
 // directory names.
 std::string Slugify(std::string_view input);

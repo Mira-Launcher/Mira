@@ -14,9 +14,11 @@ class ItchSource : public library::ILibrarySource {
                                                      const store::GameStore& games) const override;
 
   Result<void> Install(config::Config& config, store::GameStore& games, api::EventBus& events,
-                       const std::string& ref) override;
+                       downloads::Queue& downloads, const std::string& ref) override;
   Result<void> Update(config::Config& config, store::GameStore& games, api::EventBus& events,
-                      const std::string& ref) override;
+                      downloads::Queue& downloads, const std::string& ref) override;
+  void CheckUpdates(const config::Config& config, store::GameStore& games,
+                    api::EventBus& events) override;
 };
 
 }  // namespace mira::itch

@@ -604,4 +604,31 @@ TEST_CASE(
   CHECK(pick("ported-too", {{"exe_path", "ported.x86_64"}})["platform"] == "native");
   CHECK(fs::is_directory(prefixes / "own"));
   CHECK(server.games().Find("ported-too")->data_dir == (prefixes / "own").string());
+
+  // Deleting a game's files takes its prefix too, once the saves in it are backed up.
+  REQUIRE(server.MutableConfig()
+              .Set("other_folders", json::array({(dir / "games").string()}))
+              .has_value());
+  model::Game gone = *server.games().Find("ported-too");
+  gone.id = "gone";
+  gone.name = "Ported";  // the save list knows its saves by this name
+  gone.install_path = (dir / "games/gone").string();
+  gone.data_dir = (prefixes / "gone").string();
+  gone.platform = model::Platform::Windows;
+  gone.exe_path = "Ported.exe";
+  gone.runner_ref = "wine:system";
+  test::Touch(dir / "games/gone/Ported.exe", "MZ");
+  test::Touch(library::WindowsUserDir(prefixes / "gone") / "AppData/Roaming/Ported/slot1.sav",
+              "progress");
+  REQUIRE(server.games().Upsert(gone).has_value());
+  REQUIRE(test::AwaitJob(saver.client,
+                         saver.client.Delete("/v1/games/gone?delete_files=true"))["state"] ==
+          "finished");
+  CHECK_FALSE(fs::exists(dir / "games/gone"));
+  CHECK_FALSE(fs::exists(prefixes / "gone"));
+  test::Touch(dir / "games/gone/Ported.exe", "MZ");
+  REQUIRE(server.games().Upsert(gone).has_value());
+  const json before_delete = GetJson(saver.client, "/v1/games/gone/saves")["snapshots"];
+  REQUIRE(before_delete.size() == 1);
+  CHECK(before_delete[0]["reason"] == "before_delete");
 }

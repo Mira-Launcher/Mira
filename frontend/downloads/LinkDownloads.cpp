@@ -112,8 +112,9 @@ void LinkDownloads::Failed(const QString& what, const ApiError& error) {
 void LinkDownloads::Act(const std::string& id, const std::string& action) {
   api::DownloadActionAsync(this, id, action, [this, action](StoreActionResult result) {
     if (!result.ok) {
-      const QString what = action == "front" ? "move the download ahead"
-                                             : QString::fromStdString(action) + " the download";
+      const QString what = action == "front"     ? QString("move the download ahead")
+                           : action == "service" ? QString("send the download through TorBox")
+                                                 : QString::fromStdString(action) + " the download";
       return Failed("Could not " + what, result.error);
     }
     if (action == "front") Load();  // the queue's new order, which has no event of its own

@@ -5,10 +5,13 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "core/Json.h"
 #include "core/Log.h"
 #include "itch/Butlerd.h"
 #include "itch/Itch.h"
 #include "itch/ItchInstaller.h"
+#include "itch/Updates.h"
+#include "itch/Uploads.h"
 
 namespace mira::itch {
 using nlohmann::json;
@@ -92,17 +95,34 @@ Result<std::vector<library::CatalogEntry>> ItchSource::Catalog(
     }
   }
 
+  // Where each title not yet installed comes from, when itch.io doesn't host it. butler keeps the
+  // builds it was told about, so only a title it hasn't seen goes to itch.io.
+  for (library::CatalogEntry& entry : entries) {
+    if (entry.installed || !entry.owned) continue;
+    const Result<std::int64_t> game = GameNumber(entry.ref);
+    if (!game) continue;
+    const Result<InstallPlan> plan = PlanFor(config, *game, /*fresh=*/false);
+    if (plan && !plan->hosted && !plan->external.empty())
+      entry.host = SiteName(plan->external.front().host);
+  }
   return entries;
 }
 
 Result<void> ItchSource::Install(config::Config& config, store::GameStore& games,
-                                 api::EventBus& events, const std::string& ref) {
-  return InstallTitle(config, games, events, ref);
+                                 api::EventBus& events, downloads::Queue& downloads,
+                                 const std::string& ref) {
+  return InstallTitle(config, games, events, downloads, ref);
 }
 
 Result<void> ItchSource::Update(config::Config& config, store::GameStore& games,
-                                api::EventBus& events, const std::string& ref) {
-  return InstallTitle(config, games, events, ref);
+                                api::EventBus& events, downloads::Queue& downloads,
+                                const std::string& ref) {
+  return InstallTitle(config, games, events, downloads, ref);
+}
+
+void ItchSource::CheckUpdates(const config::Config& config, store::GameStore& games,
+                              api::EventBus& events) {
+  itch::CheckUpdates(config, games, events);
 }
 
 }  // namespace mira::itch

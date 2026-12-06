@@ -55,6 +55,7 @@ class DownloadTracker : public QObject {
     QString link_state;            // a Link's state as mirad names it
     QString link_game;             // the removed game a Link brings back, else empty
     ApiError error;
+    ApiError note;  // a Link's: what will slow it down (DownloadInfo::note)
     QDateTime changed;
   };
 

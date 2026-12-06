@@ -17,9 +17,9 @@ class GogSource : public library::ILibrarySource {
                                                      const store::GameStore& games) const override;
 
   Result<void> Install(config::Config& config, store::GameStore& games, api::EventBus& events,
-                       const std::string& ref) override;
+                       downloads::Queue&, const std::string& ref) override;
   Result<void> Update(config::Config& config, store::GameStore& games, api::EventBus& events,
-                      const std::string& ref) override;
+                      downloads::Queue&, const std::string& ref) override;
 
   // comet, while `gog.comet` is on for the game.
   Result<library::LaunchExtras> BeforeLaunch(const config::Config& config, const model::Game& game,

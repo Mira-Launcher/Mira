@@ -1,7 +1,11 @@
 #include <doctest.h>
+#include <httplib.h>
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 #include "core/Files.h"
 #include "core/Paths.h"
@@ -12,6 +16,7 @@
 #include "library/Drives.h"
 #include "runner/Exec.h"
 #include "support/TestEnv.h"
+#include "support/WebServer.h"
 
 using namespace mira;
 using namespace mira::downloads;
@@ -279,4 +284,197 @@ TEST_CASE(
   CHECK(fs::exists(home / "Archives" / "Placed" / "placed.zip"));
   CHECK_FALSE(fs::exists(work("placed")));
   CHECK(std::distance(fs::directory_iterator(kept), fs::directory_iterator()) == 2);
+}
+
+TEST_CASE("A store install takes the first mirror that works and goes into its own folder") {
+  test::TestEnv env("downloads-into");
+  if (!test::Has(runner::FindOnPath("aria2c").has_value(), "aria2c")) return;
+  if (!test::Has(runner::FindOnPath("7z").has_value(), "7z")) return;
+  const auto pack = [](const fs::path& folder, const fs::path& archive) {
+    Command command;
+    command.argv = {"7z", "a", archive.string(), (folder / "*").string()};
+    REQUIRE(runner::RunAndWait(command)->exit_code == 0);
+  };
+  const fs::path src = TempDir("downloads-into-src");
+  test::Touch(src / "v1" / "Celeste" / "Celeste.x86_64", "one");
+  test::Touch(src / "v1" / "Celeste" / "old-only.dat", "kept");
+  pack(src / "v1", src / "v1.zip");
+  test::Touch(src / "v2" / "Celeste" / "Celeste.x86_64", "two");
+  test::Touch(src / "v2" / "Celeste" / "Content" / "farewell.bin", "new");
+  pack(src / "v2", src / "v2.zip");
+
+  test::WebServer server;
+  server.routes.Get("/page", [](const httplib::Request&, httplib::Response& res) {
+    res.set_content("<html>a host's page</html>", "text/html");
+  });
+  server.routes.Get(R"(/(v\d)\.zip)", [&](const httplib::Request& req, httplib::Response& res) {
+    res.set_content(*files::ReadFile(src / (req.matches[1].str() + ".zip")), "application/zip");
+  });
+  const std::string base = server.Start();
+
+  Queue queue(env.config, env.games, env.events);
+  queue.Start();
+  const auto finished = [&](const nlohmann::json& added) {
+    std::optional<nlohmann::json> last;
+    test::WaitUntil(
+        [&] {
+          last = queue.Get(added["id"]);
+          return last && ((*last)["state"] == "done" || (*last)["state"] == "failed");
+        },
+        std::chrono::seconds(30));
+    return last.value_or(nlohmann::json::object());
+  };
+  const fs::path target = env.dir / "Itch" / "Celeste";
+
+  // A page Mira can't read is passed over for the next link.
+  const auto first = queue.AddInto("Celeste", {base + "/page", base + "/v1.zip"}, "itch-1", target);
+  REQUIRE(first);
+  const auto done = finished(*first);
+  CHECK(done["state"] == "done");
+  // Still lists the file it got.
+  REQUIRE(done["files"].size() == 1);
+  CHECK(done["files"][0]["name"] == "v1.zip");
+  CHECK(files::ReadFile(target / "Celeste.x86_64") == "one");
+  test::Touch(target / "saves" / "slot1.save", "progress");
+
+  // An update goes over it: changed files replaced, the rest left as they were.
+  const auto update = queue.AddInto("Celeste", {base + "/v2.zip"}, "itch-1", target);
+  REQUIRE(update);
+  CHECK(finished(*update)["state"] == "done");
+  CHECK(files::ReadFile(target / "Celeste.x86_64") == "two");
+  CHECK(files::ReadFile(target / "old-only.dat") == "kept");
+  CHECK(files::ReadFile(target / "Content" / "farewell.bin") == "new");
+  CHECK(files::ReadFile(target / "saves" / "slot1.save") == "progress");
+
+  // No link works: the error names where it looked, and offers the game's page.
+  const std::string page = "https://example.itch.io/celeste";
+  const auto none =
+      queue.AddInto("Celeste", {base + "/page"}, "itch-1", env.dir / "Itch" / "Other", page);
+  REQUIRE(none);
+  const nlohmann::json failed = finished(*none);
+  CHECK(failed["state"] == "failed");
+  CHECK(failed["error"]["code"] == "mirrors_failed");
+  CHECK(failed["error"]["message"].get<std::string>().find("127.0.0.1") != std::string::npos);
+  CHECK(failed["error"]["fix"] == nlohmann::json{{"kind", "link"}, {"target", page}});
+}
+
+TEST_CASE("Pixeldrain's daily limit is said up front, and file host links can go through TorBox") {
+  using namespace std::chrono_literals;
+  test::TestEnv env("downloads-hosts");
+  if (!test::Has(runner::FindOnPath("aria2c").has_value(), "aria2c")) return;
+  if (!test::Has(runner::FindOnPath("7z").has_value(), "7z")) return;
+  const fs::path src = TempDir("downloads-hosts-src");
+  test::Touch(src / "Balatro" / "Balatro.x86_64", "game");
+  Command pack;
+  pack.argv = {"7z", "a", (src / "game.zip").string(), (src / "Balatro").string()};
+  REQUIRE(runner::RunAndWait(pack)->exit_code == 0);
+  const std::string zip = *files::ReadFile(src / "game.zip");
+
+  // Pixeldrain's API, with 10 bytes of today's allowance left, and TorBox's.
+  test::WebServer server;
+  const auto send_zip = [&](const httplib::Request&, httplib::Response& res) {
+    res.set_content(zip, "application/zip");
+  };
+  server.routes.Get("/pd/file/abc/info", [&](const httplib::Request&, httplib::Response& res) {
+    res.set_content(nlohmann::json{{"name", "game.zip"}, {"size", zip.size()}}.dump(),
+                    "application/json");
+  });
+  std::atomic<bool> hold = false;  // Pixeldrain's file waits while set, keeping it downloading
+  server.routes.Get("/pd/file/abc", [&](const httplib::Request& req, httplib::Response& res) {
+    const auto give_up = std::chrono::steady_clock::now() + 10s;
+    while (hold && std::chrono::steady_clock::now() < give_up) std::this_thread::sleep_for(10ms);
+    send_zip(req, res);
+  });
+  server.routes.Get("/pd/misc/rate_limits", [&](const httplib::Request&, httplib::Response& res) {
+    const nlohmann::json limits = {{"transfer_limit", 6000000000},
+                                   {"transfer_limit_used", 6000000000 - 10}};
+    res.set_content(limits.dump(), "application/json");
+  });
+  std::vector<std::string> torbox_asked;  // each link TorBox was asked for, "cached:" when only
+                                          // if it had it ready
+  std::string base;
+  server.routes.Post(
+      "/tb/webdl/createwebdownload", [&](const httplib::Request& req, httplib::Response& res) {
+        const bool cached_only = req.has_param("add_only_if_cached");
+        torbox_asked.push_back((cached_only ? "cached:" : "") + req.get_param_value("link"));
+        const nlohmann::json answer =
+            cached_only ? nlohmann::json{{"success", false}, {"error", "DOWNLOAD_NOT_CACHED"}}
+                        : nlohmann::json{{"success", true}, {"data", {{"webdownload_id", 5}}}};
+        res.set_content(answer.dump(), "application/json");
+      });
+  server.routes.Get("/tb/webdl/mylist", [&](const httplib::Request&, httplib::Response& res) {
+    const nlohmann::json item = {
+        {"download_finished", true},
+        {"download_present", true},
+        {"progress", 1},
+        {"files", {{{"id", 0}, {"name", "game.zip"}, {"size", zip.size()}}}}};
+    res.set_content(nlohmann::json{{"success", true}, {"data", item}}.dump(), "application/json");
+  });
+  server.routes.Get("/tb/webdl/requestdl", [&](const httplib::Request&, httplib::Response& res) {
+    res.set_content(nlohmann::json{{"success", true}, {"data", base + "/tb-file/game.zip"}}.dump(),
+                    "application/json");
+  });
+  server.routes.Get("/tb-file/game.zip", send_zip);
+  base = server.Start();
+  const test::EnvVar pixeldrain("MIRA_PIXELDRAIN_API_URL", (base + "/pd").c_str());
+  const test::EnvVar torbox("MIRA_TORBOX_API_URL", (base + "/tb").c_str());
+  const std::string link = "https://pixeldrain.com/u/abc";
+
+  Queue queue(env.config, env.games, env.events);
+  queue.Start();
+  const auto add = [&](const char* folder) -> std::string {
+    const auto added = queue.AddInto("Balatro", {link}, "itch-9", env.dir / folder);
+    REQUIRE(added);
+    return (*added)["id"];
+  };
+  const auto finish = [&](const std::string& id, const char* folder) {
+    std::optional<nlohmann::json> last;
+    test::WaitUntil(
+        [&] {
+          last = queue.Get(id);
+          return last && ((*last)["state"] == "done" || (*last)["state"] == "failed");
+        },
+        30s);
+    REQUIRE(last);
+    CHECK((*last)["state"] == "done");
+    CHECK(files::ReadFile(env.dir / folder / "Balatro.x86_64") == "game");
+    return *last;
+  };
+  const auto install = [&](const char* folder) { return finish(add(folder), folder); };
+
+  // Without TorBox the limit is said, with nothing to do about it but wait.
+  auto done = install("a");
+  CHECK(done["note"]["code"] == "host_daily_limit");
+  CHECK_FALSE(done["note"].contains("fix"));
+  CHECK(torbox_asked.empty());
+
+  // With TorBox, TorBox is only asked whether it has the file ready, and the download can be sent
+  // through it, which gets it without the limit.
+  REQUIRE(env.config.Set("downloads.torbox_key", "key"));
+  hold = true;
+  const std::string id = add("b");
+  std::optional<nlohmann::json> seen;
+  test::WaitUntil(
+      [&] {
+        seen = queue.Get(id);
+        return seen && seen->contains("note");
+      },
+      30s);
+  REQUIRE(seen);
+  REQUIRE(seen->contains("note"));
+  CHECK((*seen)["note"]["fix"] ==
+        nlohmann::json{{"kind", "download"}, {"target", id}, {"step", "service"}});
+  CHECK(torbox_asked == std::vector<std::string>{"cached:" + link});
+  REQUIRE(queue.UseService(id));
+  hold = false;
+  done = finish(id, "b");
+  CHECK_FALSE(done.contains("note"));
+  CHECK(torbox_asked.back() == link);
+  CHECK(torbox_asked.size() == 2);
+
+  // With the switch on, TorBox fetches it from the start.
+  REQUIRE(env.config.Set("downloads.torbox_for_hosts", true));
+  done = install("c");
+  CHECK_FALSE(done.contains("note"));
+  CHECK(torbox_asked.back() == link);
 }
