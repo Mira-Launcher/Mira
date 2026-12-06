@@ -83,8 +83,6 @@ class LibraryPage : public QWidget {
   std::string SelectedId() const;
   // Selects that game alone and scrolls to it; false while it's filtered out.
   bool ShowGame(const std::string& id);
-  // Adds that game to the selection, or takes it out; false while it's filtered out.
-  bool ToggleSelected(const std::string& id);
   // A few seconds of `text` over that game's tile.
   void ShowTileNote(const std::string& id, const QString& text);
 

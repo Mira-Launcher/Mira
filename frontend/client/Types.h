@@ -1360,8 +1360,8 @@ inline bool DeletesFiles(const RemovalPlan& plan) {
   return plan.kind != "external" && plan.kind != "outside";
 }
 
-// Whether removing it can also delete its prefix: one Mira made, used by no other game, and not
-// the game's own folder.
+// Whether deleting its files deletes a prefix of its own too: one Mira made, used by no other
+// game, and not the game's own folder.
 inline bool HasPrefixToDelete(const RemovalPlan& plan) {
   return !plan.prefix.empty() && plan.prefix_shared_with.empty() && !plan.folder_is_prefix;
 }

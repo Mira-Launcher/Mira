@@ -232,7 +232,7 @@ TEST_CASE("Removing Vortex from a game takes out what it deployed and puts the g
     }
   }
 
-  // Deleting a game's files clears the managers' data from the kept prefix.
+  // Deleting a game's files takes its prefix, the managers' data in it included.
   {
     const fs::path prefix = root / "prefixes/delete-files";
     fs::create_directories(prefix / "drive_c/users/steamuser");
@@ -253,9 +253,7 @@ TEST_CASE("Removing Vortex from a game takes out what it deployed and puts the g
             "finished");
     CHECK_FALSE(server.games().Find("delete-files").has_value());
     CHECK_FALSE(fs::exists(fir.data.parent_path()));
-    CHECK_FALSE(fs::exists(fir.vortex));
-    CHECK_FALSE(fs::exists(instances));
-    CHECK(fs::exists(prefix / "drive_c/users/steamuser"));
+    CHECK_FALSE(fs::exists(prefix));
   }
 
   // Deleting the prefix takes the deployment out of the kept game folder.

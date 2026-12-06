@@ -100,7 +100,9 @@ void Launch(QWidget* parent, const std::string& id, const std::string& option,
         done();
         if (!result.ok) {
           if (on_failed) on_failed();
-          notify::FailedRequest(parent, "Could not launch the game", result.error);
+          // A second click on a running game: it's already what was asked for.
+          if (result.error.code != "already_running")
+            notify::FailedRequest(parent, "Could not launch the game", result.error);
           return;
         }
         if (!result.warning.empty())
@@ -214,29 +216,28 @@ void ForgetRemovedGames(QWidget* parent, const std::vector<RemovedGame>& games,
                                });
 }
 
-void RemoveGames(QWidget* parent, const std::vector<RemovalPlan>& plans, bool delete_prefix,
-                 bool delete_saves, bool delete_outside) {
-  // Each game asks only for what its plan says can go: files where they're Mira's or a store's
-  // (or outside Mira's folders when asked), and a prefix no other game uses. Anything more is
-  // refused, and would keep the game.
-  std::map<std::pair<bool, bool>, std::vector<std::string>> groups;
+void RemoveGames(QWidget* parent, const std::vector<RemovalPlan>& plans, bool delete_saves,
+                 bool delete_outside) {
+  // Each game asks only for what its plan says can go: files where they're Mira's or a store's,
+  // or outside Mira's folders when asked; mirad takes a prefix of its own along with them.
+  // Anything more is refused, and would keep the game.
+  std::map<bool, std::vector<std::string>> groups;
   std::map<std::string, QString> names;
   for (const RemovalPlan& plan : plans) {
-    const bool files = DeletesFiles(plan) || (delete_outside && plan.kind == "outside");
-    groups[{files, delete_prefix && HasPrefixToDelete(plan)}].push_back(plan.id);
+    groups[DeletesFiles(plan) || (delete_outside && plan.kind == "outside")].push_back(plan.id);
     names[plan.id] = QString::fromStdString(plan.name);
   }
-  for (const auto& [flags, ids] : groups) {
-    const auto [files, prefix] = flags;
+  for (const auto& [files, ids] : groups) {
     // Success needs no notice: the games leave the grid, a Steam game once Steam is done.
-    api::DeleteGamesAsync(
-        parent, ids, files, prefix, delete_saves, [parent, names](DeleteGamesResult result) {
-          if (!result.ok) {
-            notify::FailedRequest(parent, "Could not remove the games", result.error);
-          } else if (!result.failed.empty()) {
-            NotifyFailures(parent, result.failed, names, "Could not remove");
-          }
-        });
+    api::DeleteGamesAsync(parent, ids, files, /*delete_prefix=*/false, delete_saves,
+                          [parent, names](DeleteGamesResult result) {
+                            if (!result.ok) {
+                              notify::FailedRequest(parent, "Could not remove the games",
+                                                    result.error);
+                            } else if (!result.failed.empty()) {
+                              NotifyFailures(parent, result.failed, names, "Could not remove");
+                            }
+                          });
   }
 }
 

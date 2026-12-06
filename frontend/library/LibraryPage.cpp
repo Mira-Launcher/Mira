@@ -344,13 +344,6 @@ void LibraryPage::ShowTileNote(const std::string& id, const QString& text) {
   GameTileDelegate::ShowNote(grid_, QString::fromStdString(id), text);
 }
 
-bool LibraryPage::ToggleSelected(const std::string& id) {
-  const QModelIndex tile = games_->mapFromSource(library_->IndexOf(id));
-  if (!tile.isValid()) return false;
-  grid_->selectionModel()->select(tile, QItemSelectionModel::Toggle);
-  return true;
-}
-
 bool LibraryPage::ShowGame(const std::string& id) {
   const QModelIndex tile = games_->mapFromSource(library_->IndexOf(id));
   if (!tile.isValid()) return false;

@@ -25,7 +25,7 @@
 
 namespace mira_gui {
 namespace {
-// A cover mostly gray, made once per cover drawn (its cache key) and bounded, so a store's long
+// A cover partly gray, made once per cover drawn (its cache key) and bounded, so a store's long
 // Not installed list costs about what scaling its covers does.
 QPixmap Faded(const QPixmap& cover) {
   static QCache<qint64, QPixmap> faded(32 * 1024);  // KiB
@@ -33,7 +33,7 @@ QPixmap Faded(const QPixmap& cover) {
   auto* made = new QPixmap(cover);
   {
     QPainter blend(made);
-    blend.setOpacity(0.65);
+    blend.setOpacity(0.45);
     blend.drawImage(0, 0, cover.toImage().convertToFormat(QImage::Format_Grayscale8));
   }
   const QPixmap result = *made;
@@ -193,7 +193,7 @@ void GameTileDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
   } else {
     if (dimmed) {
       painter->fillRect(rect, tokens.window);
-      painter->setOpacity(0.55);
+      painter->setOpacity(0.75);
       // Mid-zoom each frame's cover is a new copy: only see-through until it settles.
       const bool zooming = artwork_ != nullptr && artwork_->QuickScaling();
       painter->drawPixmap(rect, zooming ? cover : Faded(cover));

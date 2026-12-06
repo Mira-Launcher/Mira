@@ -218,8 +218,9 @@ class Services {
   // Deletes what DELETE /v1/games/{id} was asked to, before the game itself is removed. `staying`
   // are the games that remain afterwards: a folder one of them also uses isn't deleted. Fetched
   // info goes too, except a store game's (its Not installed entry shows it) and the art the user
-  // picked, unless `forget`. Its save backups only with `backups`. The caller holds the game's
-  // Claim.
+  // picked, unless `forget`. Deleting `files` deletes the prefix Mira made for it too, unless
+  // another game shares it, and a deleted prefix's saves are backed up first unless `backups`
+  // deletes its backups. Its save backups only with `backups`. The caller holds the game's Claim.
   Result<void> DeleteGameData(const model::Game& game, std::span<const model::Game> staying,
                               bool files, bool prefix, bool forget, bool backups);
   // Opens Steam's own uninstall for a Steam game. The game stays until Steam has uninstalled it,
