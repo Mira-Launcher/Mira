@@ -54,13 +54,6 @@ std::string NewId() {
   return std::format("{:08x}{:08x}", random(), random());
 }
 
-// A name as one folder name.
-std::string FolderName(std::string name) {
-  std::ranges::replace(name, '/', '-');
-  const auto first = name.find_first_not_of(". ");
-  return first == std::string::npos ? std::string() : name.substr(first);
-}
-
 bool IsLive(const std::string& state) {
   return state == "resolving" || state == "service" || state == "downloading" ||
          state == "extracting";
@@ -521,7 +514,8 @@ void Queue::StartFiles(Download& download) {
   const fs::path dir = WorkDir(download);
   download.files = MergeMirrors(std::move(download.files));
   if (download.name_guessed && !download.files.empty()) {
-    if (std::string name = GuessGameName(download.files.front().name); !FolderName(name).empty()) {
+    if (std::string name = GuessGameName(download.files.front().name);
+        !strings::FolderName(name).empty()) {
       download.name = std::move(name);
       download.name_guessed = false;
       Announce(download);
@@ -730,7 +724,7 @@ Result<void> Queue::ExtractAndPlace(const Download& download, const fs::path& di
     auto placed = Place(download, dir, extracted);
     // Back where a retry's aria2 finds them complete, instead of downloading them again.
     if (!placed) {
-      const fs::path staged = dir / "staged" / FolderName(download.name);
+      const fs::path staged = dir / "staged" / strings::FolderName(download.name);
       for (const fs::path& path : entries) {
         fs::rename(extracted / path.filename(), path, ec);
         if (ec) fs::rename(staged / path.filename(), path, ec);
@@ -792,7 +786,7 @@ Result<void> Queue::Extract(const Download& download, const fs::path& dir) {
     std::ofstream(dir / kPlaced).flush();
   }
   if (config_.GetBool("downloads.keep_archives")) {
-    const fs::path kept = HomeOf(download) / "Archives" / FolderName(download.name);
+    const fs::path kept = HomeOf(download) / "Archives" / strings::FolderName(download.name);
     std::error_code ec;
     fs::create_directories(kept, ec);
     std::vector<fs::path> archives;  // all that's left beside the placed game
@@ -843,7 +837,7 @@ Result<void> Queue::Place(const Download& download, const fs::path& dir, const f
     return {};
   };
   if (!program && is_file) return move_to_home(content, content.filename());
-  const std::string name = FolderName(download.name);
+  const std::string name = strings::FolderName(download.name);
   const fs::path staged_dir = dir / "staged";
   fs::remove_all(staged_dir, ec);
   fs::create_directories(staged_dir, ec);
@@ -1027,11 +1021,11 @@ Result<nlohmann::json> Queue::Add(const std::string& name, const std::vector<std
   // Fixed now, so a later change of the default doesn't strand what's half downloaded.
   download.folder =
       (folder.empty() ? config::DefaultMiraFolder(config_) : paths::Expand(folder)).string();
-  if (FolderName(name).empty()) {
+  if (strings::FolderName(name).empty()) {
     download.name = GuessGameName(CleanFileName("", links.front()));
     download.name_guessed = true;
   }
-  if (FolderName(download.name).empty()) download.name = "Download";
+  if (strings::FolderName(download.name).empty()) download.name = "Download";
   download.links = links;
   download.game_id = game_id;
   download.state = "queued";
@@ -1051,7 +1045,7 @@ Result<nlohmann::json> Queue::AddInto(const std::string& name,
   if (auto valid = OnlyWebLinks(mirrors); !valid) return std::unexpected(valid.error());
   Download download;
   download.id = NewId();
-  download.name = FolderName(name).empty() ? game_id : name;
+  download.name = strings::FolderName(name).empty() ? game_id : name;
   // Downloaded beside where it goes, so placing it is a rename.
   download.folder = target.parent_path().string();
   download.links = mirrors;

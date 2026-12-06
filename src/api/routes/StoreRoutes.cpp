@@ -14,6 +14,7 @@
 #include "core/LogHub.h"
 #include "humble/Humble.h"
 #include "itch/Itch.h"
+#include "itch/ItchInstaller.h"
 #include "library/Stores.h"
 #include "runner/Downloader.h"
 
@@ -266,6 +267,12 @@ void RegisterStoreRoutes(Router& http, Services& s) {
       return SendError(res, 400, "invalid_id", "that collection id is out of range");
     }
     SendResult(res, itch::RemoveCollection(s.config, id));
+  });
+
+  http.Get(R"(/v1/stores/itch/games/(\d+)/install)", [&s](const Request& req, Response& res) {
+    auto described = itch::DescribeInstall(s.config, req.matches[1].str());
+    if (!described) return SendError(res, 400, described.error());
+    SendJson(res, std::move(*described));
   });
 
   // --- humble bundles -----------------------------------------------------

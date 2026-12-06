@@ -26,6 +26,7 @@
 #include "core/Log.h"
 #include "core/StoreErrors.h"
 #include "itch/Itch.h"
+#include "itch/Uploads.h"
 
 namespace mira::itch {
 namespace {
@@ -189,15 +190,12 @@ Result<void> SendLine(int fd, const json& message) {
   return {};
 }
 
-// The index of the upload to install: a Linux build first, then Windows,
-// then whatever butlerd listed first.
+// The index of the upload to install, chosen as Mira chooses one itself (PlanInstall).
 int PickUpload(const json& uploads) {
-  if (!uploads.is_array() || uploads.empty()) return 0;
-  for (const char* platform : {"linux", "windows"}) {
-    for (size_t i = 0; i < uploads.size(); ++i) {
-      const json platforms = core::JsonObject(uploads[i], "platforms");
-      if (platforms.is_object() && platforms.contains(platform)) return static_cast<int>(i);
-    }
+  const InstallPlan plan = PlanInstall(ParseUploads(uploads));
+  if (!plan.hosted || !uploads.is_array()) return 0;
+  for (size_t i = 0; i < uploads.size(); ++i) {
+    if (core::JsonInt(uploads[i], "id") == plan.hosted->id) return static_cast<int>(i);
   }
   return 0;
 }
@@ -213,7 +211,8 @@ void AnswerServerRequest(int fd, const json& request, std::mutex* write_mutex = 
   } else if (method == "AcceptLicense") {
     reply["result"] = {{"accept", true}};
   } else if (method == "ExternalUploadsAreBad") {
-    reply["result"] = {{"whatever", true}};
+    // butler can't download from other sites; Mira's own downloads do (InstallTitle).
+    reply["result"] = {{"whatever", false}};
   } else {
     log::Warn("butlerd asked something Mira doesn't answer: {}", method);
     reply["error"] = {{"code", -32601}, {"message", "not handled by Mira: " + method}};

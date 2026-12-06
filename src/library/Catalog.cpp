@@ -54,7 +54,8 @@ std::optional<bool> CatalogCache::Check(const config::Config& config, store::Gam
   std::vector<store::MetadataStore::CatalogRow> rows;
   rows.reserve(listed->size());
   for (const CatalogEntry& entry : *listed)
-    rows.push_back({entry.ref, entry.title, entry.play_seconds, entry.owned, entry.url});
+    rows.push_back(
+        {entry.ref, entry.title, entry.play_seconds, entry.owned, entry.url, entry.host});
   // Held through the write so a sign-out can't land between the check and it.
   std::lock_guard lock(mutex_);
   if (generations_[source.Name()] != generation) return std::nullopt;
@@ -114,6 +115,7 @@ Result<std::vector<CatalogEntry>> CatalogCache::List(const config::Config& confi
       entry.play_seconds = row.play_seconds;
       entry.owned = row.owned;
       entry.url = row.url;
+      entry.host = row.host;
       MarkTracked(games, entry);
       entries.push_back(std::move(entry));
     }

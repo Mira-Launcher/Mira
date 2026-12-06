@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string>
 #include <vector>
 
 #include "api/EventBus.h"
@@ -7,6 +8,7 @@
 #include "core/Result.h"
 #include "library/ImportSummary.h"
 #include "model/Types.h"
+#include "runner/RunnerRegistry.h"
 #include "store/GameStore.h"
 
 namespace mira::itch {
@@ -21,6 +23,11 @@ class ItchImporter {
   ItchImporter(config::Config& config, store::GameStore& games, api::EventBus& events);
 
   Result<library::ImportSummary> Import();
+
+  // Adds or updates the game `id` for the itch.io game `game_id` installed in `install_folder`.
+  void ImportInstall(library::ImportSummary& summary, const runner::RunnerRegistry& provisioner,
+                     const std::string& id, const std::string& game_id, const std::string& title,
+                     const std::string& install_folder, bool is_linux_native);
 
  private:
   config::Config& config_;

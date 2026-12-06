@@ -78,7 +78,8 @@ class MetadataStore {
     std::string title;
     std::int64_t play_seconds = 0;
     bool owned = true;
-    std::string url{};  // its store page; empty when the store gives none
+    std::string url{};   // its store page; empty when the store gives none
+    std::string host{};  // CatalogEntry::host
     bool operator==(const CatalogRow&) const = default;
   };
   // Null when `source` was never listed (or was signed out of) since; an empty list is a store

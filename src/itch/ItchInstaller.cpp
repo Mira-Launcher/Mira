@@ -1,39 +1,59 @@
 #include "itch/ItchInstaller.h"
 
-#include <charconv>
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <json.hpp>
+#include <thread>
 
 #include "core/Json.h"
+#include "core/Lane.h"
+#include "core/Log.h"
 #include "core/StoreErrors.h"
+#include "core/Strings.h"
+#include "downloads/Links.h"
 #include "itch/Butlerd.h"
 #include "itch/Itch.h"
 #include "itch/ItchImporter.h"
+#include "itch/Uploads.h"
+#include "library/ArchiveExtractor.h"
+#include "runner/RunnerRegistry.h"
 
 namespace mira::itch {
+namespace {
+namespace fs = std::filesystem;
 using nlohmann::json;
 
-Result<void> InstallTitle(config::Config& config, store::GameStore& games, api::EventBus& events,
-                          const std::string& game_id) {
-  if (auto ready = CheckReady(config); !ready) return ready;
-  std::int64_t numeric_id = 0;
-  const auto [end, parsed] =
-      std::from_chars(game_id.data(), game_id.data() + game_id.size(), numeric_id);
-  if (parsed != std::errc() || end != game_id.data() + game_id.size() || numeric_id <= 0) {
-    return Err("invalid_ref", "an itch.io game id is a number");
+// The account's purchase of a paid game, which itch.io wants to hand out a paid build's address.
+std::optional<std::int64_t> DownloadKeyId(const config::Config& config, std::int64_t profile_id,
+                                          std::int64_t game) {
+  const Result<std::vector<json>> keys =
+      FetchAllPages(config, "Fetch.ProfileOwnedKeys", {{"profileId", profile_id}});
+  if (!keys) return std::nullopt;
+  for (const json& key : *keys) {
+    if (core::JsonInt(key, "gameId") == game) return core::JsonInt(key, "id");
   }
+  return std::nullopt;
+}
 
-  const Result<std::int64_t> profile_id = CurrentProfileId(config);
-  if (!profile_id) return std::unexpected(profile_id.error());
-  const Result<std::string> location = EnsureInstallLocation(config, game_id);
+std::string Title(const config::Config& config, std::int64_t game, const std::string& fallback) {
+  const Result<json> fetched = Call(config, "Fetch.Game", {{"gameId", game}});
+  const std::string title =
+      fetched ? core::JsonString(core::JsonObject(*fetched, "game"), "title") : std::string();
+  return title.empty() ? fallback : title;
+}
+
+Result<void> InstallHosted(config::Config& config, api::EventBus& events, const std::string& ref,
+                           std::int64_t numeric_id, std::int64_t profile_id, const Upload& upload) {
+  const Result<std::string> location = EnsureInstallLocation(config, ref);
   if (!location) return std::unexpected(location.error());
 
-  // Per butlerd's spec, Install.Queue
-  // picks an upload and returns {id, stagingFolder}; Install.Perform
+  // Install.Queue takes the build Mira picked and returns {id, stagingFolder}; Install.Perform
   // fetches it using exactly those two values back.
-  const json params = {
-      {"game", {{"id", numeric_id}}}, {"profileId", *profile_id}, {"installLocationId", *location}};
+  const json params = {{"game", {{"id", numeric_id}}},
+                       {"upload", upload.raw},
+                       {"profileId", profile_id},
+                       {"installLocationId", *location}};
   const Result<json> queued = Call(config, "Install.Queue", params);
   if (!queued) return std::unexpected(queued.error());
 
@@ -51,21 +71,170 @@ Result<void> InstallTitle(config::Config& config, store::GameStore& games, api::
     if (now - last_sent < std::chrono::seconds(1)) return;
     last_sent = now;
     events.Publish("library.install.progress", {{"source", "itch"},
-                                                {"ref", game_id},
+                                                {"ref", ref},
                                                 {"progress", core::JsonDouble(params, "progress")},
                                                 {"eta", core::JsonDouble(params, "eta")},
                                                 {"bps", core::JsonDouble(params, "bps")}});
   };
-  if (auto performed =
-          CallLong(config, "Install.Perform",
-                   {{"id", install_id}, {"stagingFolder", staging_folder}}, on_notification);
-      !performed) {
-    return std::unexpected(performed.error());
+  return CallLong(config, "Install.Perform",
+                  {{"id", install_id}, {"stagingFolder", staging_folder}}, on_notification)
+      .transform([](const json&) {});
+}
+
+// Waits for the download queue to install it, passing its progress on. Cancelling the install
+// removes the download.
+Result<json> WaitForDownload(downloads::Queue& downloads, api::EventBus& events,
+                             const std::string& ref, const std::string& id) {
+  while (true) {
+    const std::optional<json> download = downloads.Get(id);
+    if (!download) return Err("cancelled", "The download was removed.");
+    const std::string state = core::JsonString(*download, "state");
+    if (state == "done") return *download;
+    if (state == "failed") {
+      const json error = core::JsonObject(*download, "error");
+      return Err(core::JsonString(error, "code", "download_failed"),
+                 core::JsonString(error, "message"), core::JsonString(error, "hint"));
+    }
+    if (ThisTaskStop().stop_requested()) {
+      if (auto removed = downloads.Remove(id); !removed)
+        log::Warn("couldn't remove the download of itch.io game {}: {}", ref,
+                  removed.error().message);
+      return Err("cancelled", "The install was cancelled.");
+    }
+    const std::int64_t total = core::JsonInt(*download, "total");
+    const std::int64_t done = core::JsonInt(*download, "done");
+    const std::int64_t speed = core::JsonInt(*download, "speed");
+    double progress = total > 0 ? static_cast<double>(done) / static_cast<double>(total) : 0;
+    if (state == "service")
+      progress = core::JsonDouble(core::JsonObject(*download, "service"), "progress");
+    events.Publish("library.install.progress",
+                   {{"source", "itch"},
+                    {"ref", ref},
+                    {"progress", progress},
+                    {"eta", speed > 0 ? static_cast<double>(total - done) / speed : -1.0},
+                    {"bps", speed},
+                    {"downloaded", done},
+                    {"total", total > 0 ? total : -1}});
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+  }
+}
+
+// A game whose builds are on another site: Mira's download queue gets it, from the first of its
+// mirrors that works, and Mira keeps what butler would have.
+Result<void> InstallExternal(config::Config& config, store::GameStore& games, api::EventBus& events,
+                             downloads::Queue& downloads, const std::string& ref,
+                             std::int64_t numeric_id, std::int64_t profile_id,
+                             const InstallPlan& plan) {
+  const std::optional<std::int64_t> key_id = DownloadKeyId(config, profile_id, numeric_id);
+  std::vector<std::string> links;
+  Error last;
+  for (const Upload& upload : plan.external) {
+    Result<std::string> link = ExternalLink(config, upload.id, key_id);
+    if (link) {
+      links.push_back(*link);
+    } else {
+      last = link.error();
+    }
+  }
+  if (links.empty()) return std::unexpected(last);
+  // The sites Mira reads itself go first; the rest may need the download service.
+  std::ranges::stable_partition(links, [](const std::string& link) {
+    return downloads::Classify(link) == downloads::LinkKind::Host;
+  });
+
+  const std::string id = "itch-" + ref;
+  const auto existing = games.Find(id);
+  const std::string title = Title(config, numeric_id, existing ? existing->name : ref);
+  fs::path target;
+  if (existing && !existing->install_path.empty()) {
+    target = existing->install_path;  // an update goes over it
+  } else {
+    const fs::path parent = config::InstallParent(config, config.GetPath("itch.install_root"), ref);
+    const std::string name = strings::FolderName(title);
+    target = library::FreeName(parent / (name.empty() ? "game-" + ref : name));
   }
 
-  ItchImporter importer(config, games, events);
-  if (auto imported = importer.Import(); !imported) return std::unexpected(imported.error());
+  const Result<json> added = downloads.AddInto(title, links, id, target);
+  if (!added) return std::unexpected(added.error());
+  const Result<json> done = WaitForDownload(downloads, events, ref, core::JsonString(*added, "id"));
+  if (!done) return std::unexpected(done.error());
+
+  // What the update check compares against: the builds as they were, and the file it got.
+  json builds = json::array();
+  for (const Upload& upload : plan.external)
+    builds.push_back({{"id", upload.id}, {"updated_at", upload.updated_at}});
+  const json files = core::JsonArray(*done, "files");
+  json record = {{"for_linux", plan.for_linux},
+                 {"version", plan.external.front().display_name},
+                 {"builds", builds}};
+  if (!files.empty()) {
+    record["file"] = {{"name", core::JsonString(files.front(), "name")},
+                      {"size", core::JsonInt(files.front(), "total")}};
+  }
+  if (!existing) {
+    model::Game game;
+    game.id = id;
+    game.source = "itch";
+    game.source_ref = ref;
+    game.name = title;
+    game.install_path = target.string();
+    // Added now: the import only dates a record it creates.
+    game.created_at = game.updated_at = model::NowSeconds();
+    if (auto saved = games.Upsert(game); !saved) return saved;
+  }
+  if (auto kept = games.SetStoreInstall(id, record); !kept) return kept;
+
+  library::ImportSummary summary;
+  const runner::RunnerRegistry provisioner(config);
+  ItchImporter(config, games, events)
+      .ImportInstall(summary, provisioner, id, ref, title, target.string(), plan.for_linux);
   return {};
+}
+
+}  // namespace
+
+Result<json> DescribeInstall(const config::Config& config, const std::string& game_id) {
+  if (auto ready = CheckReady(config); !ready) return std::unexpected(ready.error());
+  const Result<std::int64_t> numeric_id = GameNumber(game_id);
+  if (!numeric_id) return std::unexpected(numeric_id.error());
+  const Result<InstallPlan> plan = PlanFor(config, *numeric_id, /*fresh=*/true);
+  if (!plan) return std::unexpected(plan.error());
+  json builds = json::array();
+  const auto add = [&](const Upload& upload) {
+    builds.push_back({{"name", upload.display_name},
+                      {"site", upload.host.empty() ? "itch.io" : SiteName(upload.host)}});
+  };
+  if (plan->hosted) add(*plan->hosted);
+  std::ranges::for_each(plan->external, add);
+  return json{{"from", plan->hosted     ? "itch"
+                       : builds.empty() ? "none"
+                                        : "elsewhere"},
+              {"builds", builds}};
+}
+
+Result<void> InstallTitle(config::Config& config, store::GameStore& games, api::EventBus& events,
+                          downloads::Queue& downloads, const std::string& game_id) {
+  if (auto ready = CheckReady(config); !ready) return ready;
+  const Result<std::int64_t> numeric_id = GameNumber(game_id);
+  if (!numeric_id) return std::unexpected(numeric_id.error());
+  const Result<std::int64_t> profile_id = CurrentProfileId(config);
+  if (!profile_id) return std::unexpected(profile_id.error());
+  const Result<InstallPlan> planned = PlanFor(config, *numeric_id, /*fresh=*/true);
+  if (!planned) return std::unexpected(planned.error());
+  const InstallPlan& plan = *planned;
+
+  if (plan.hosted) {
+    if (auto installed =
+            InstallHosted(config, events, game_id, *numeric_id, *profile_id, *plan.hosted);
+        !installed)
+      return installed;
+    ItchImporter importer(config, games, events);
+    if (auto imported = importer.Import(); !imported) return std::unexpected(imported.error());
+    return {};
+  }
+  if (plan.external.empty())
+    return Err("itch_no_build", "itch.io has no Linux or Windows build of this game");
+  return InstallExternal(config, games, events, downloads, game_id, *numeric_id, *profile_id, plan);
 }
 
 }  // namespace mira::itch

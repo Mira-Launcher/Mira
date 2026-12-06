@@ -38,6 +38,9 @@ struct CatalogEntry {
   std::int64_t play_seconds = 0;  // as the source reports it; 0 if it doesn't
   bool owned = true;  // false: listed (e.g. from an itch collection) but not installable
   std::string url;    // its page on the store; empty when the store gives none
+  // The site its download comes from when its store doesn't host it ("Pixeldrain"); empty when the
+  // store does, or for an installed one.
+  std::string host;
 };
 
 // Steam's store page for an appid.

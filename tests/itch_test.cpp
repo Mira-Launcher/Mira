@@ -1,15 +1,22 @@
 #include "itch/Itch.h"
 
 #include <doctest.h>
+#include <httplib.h>
 
 #include <filesystem>
 #include <fstream>
 
 #include "config/Config.h"
+#include "core/Files.h"
 #include "itch/Butlerd.h"
 #include "itch/ItchImporter.h"
 #include "itch/ItchInstaller.h"
+#include "itch/ItchSource.h"
+#include "itch/Uploads.h"
+#include "library/SourceRemoval.h"
+#include "runner/Exec.h"
 #include "support/TestEnv.h"
+#include "support/WebServer.h"
 
 using namespace mira;
 namespace fs = std::filesystem;
@@ -101,8 +108,24 @@ while True:
         # butler saves a location over the one with the same id.
         locations[req["params"]["id"]] = req["params"]["path"]
         f.write((json.dumps({"jsonrpc": "2.0", "id": rid, "result": {}}) + "\n").encode())
+    elif method == "Fetch.GameUploads":
+        # A game's builds: those the test wrote for it, else one Linux build on itch.io.
+        shared = os.path.dirname(os.path.dirname(sys.argv[0]))
+        path = os.path.join(shared, "itch-uploads.json")
+        listed = json.load(open(path)) if os.path.exists(path) else {}
+        uploads = listed.get(str(req["params"]["gameId"]), [
+            {"id": 900, "storage": "hosted", "type": "default", "displayName": "Game",
+             "filename": "game.zip", "platforms": {"linux": "all"}}])
+        f.write((json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"uploads": uploads}}) + "\n").encode())
+    elif method == "Fetch.Game":
+        f.write((json.dumps({"jsonrpc": "2.0", "id": rid, "result": {
+            "game": {"id": req["params"]["gameId"], "title": "Game %d" % req["params"]["gameId"]}}}) + "\n").encode())
     elif method == "Install.Queue":
         game = req["params"]["game"]
+        # Which build Mira asked for, for the test to read.
+        shared = os.path.dirname(os.path.dirname(sys.argv[0]))
+        with open(os.path.join(shared, "itch-queued-upload"), "w") as out:
+            out.write(str(req["params"].get("upload", {}).get("id", "")))
         queued["install-%d" % game["id"]] = (locations[req["params"]["installLocationId"]], game)
         f.write((json.dumps({"jsonrpc": "2.0", "id": rid, "result": {
             "id": "install-%d" % game["id"], "stagingFolder": "/nonexistent/staging"}}) + "\n").encode())
@@ -266,15 +289,171 @@ TEST_CASE("An itch.io install goes into the store folder, or a folder named by i
   test::Touch(fixture.dir.parent_path() / "itch-caves.json", "[]");
   REQUIRE(itch::Login(fixture.config, "good-key"));
   const fs::path root = fixture.config.GetPath("itch.install_root");
+  downloads::Queue queue(fixture.config, fixture.games, fixture.events);
 
-  REQUIRE(itch::InstallTitle(fixture.config, fixture.games, fixture.events, "55"));
+  REQUIRE(itch::InstallTitle(fixture.config, fixture.games, fixture.events, queue, "55"));
   const auto by_title = fixture.games.Find("itch-55");
   REQUIRE(by_title);
   CHECK(fs::path(by_title->install_path).parent_path() == root);
 
   REQUIRE(fixture.config.Set("install.folder_naming", "id"));
-  REQUIRE(itch::InstallTitle(fixture.config, fixture.games, fixture.events, "56"));
+  REQUIRE(itch::InstallTitle(fixture.config, fixture.games, fixture.events, queue, "56"));
   const auto by_id = fixture.games.Find("itch-56");
   REQUIRE(by_id);
   CHECK(fs::path(by_id->install_path).parent_path() == root / "56");
+}
+
+TEST_CASE("The itch.io build that installs is the game for this system, from itch.io first") {
+  const auto upload = [](std::int64_t id, const char* storage, const char* name,
+                         nlohmann::json platforms, const char* type = "default") {
+    return nlohmann::json{{"id", id},
+                          {"storage", storage},
+                          {"type", type},
+                          {"displayName", name},
+                          {"filename", "file.zip"},
+                          {"platforms", platforms}};
+  };
+  const nlohmann::json linux = {{"linux", "all"}};
+  const nlohmann::json windows = {{"windows", "all"}};
+  const nlohmann::json both = {{"linux", "all"}, {"windows", "all"}};
+  const auto plan = [](nlohmann::json uploads) {
+    return itch::PlanInstall(itch::ParseUploads(uploads));
+  };
+
+  // A Windows build on itch.io beats a Linux one elsewhere; Linux beats Windows; a patch, a
+  // translation and a soundtrack are never the game.
+  auto chosen = plan({upload(1, "external", "Celeste - PC (Pixeldrain)", both),
+                      upload(2, "hosted", "Celeste - Update patch (1.0 to 1.1)", both),
+                      upload(3, "hosted", "Celeste - French translation", both),
+                      upload(4, "hosted", "Celeste OST", both, "soundtrack"),
+                      upload(5, "hosted", "Celeste - Windows", windows),
+                      upload(6, "hosted", "Celeste - Linux", linux)});
+  REQUIRE(chosen.hosted);
+  CHECK(chosen.hosted->id == 6);
+  CHECK(chosen.for_linux);
+  chosen =
+      plan({upload(1, "external", "Celeste - PC", linux), upload(5, "hosted", "Win", windows)});
+  REQUIRE(chosen.hosted);
+  CHECK(chosen.hosted->id == 5);
+  CHECK_FALSE(chosen.for_linux);
+
+  // The full game before its demo; an HTML game when that's all there is.
+  auto demo = upload(7, "hosted", "Celeste demo", linux);
+  demo["demo"] = true;
+  chosen = plan({demo, upload(8, "hosted", "Celeste", linux)});
+  CHECK(chosen.hosted->id == 8);
+  chosen = plan({upload(9, "hosted", "Play in browser", nlohmann::json::object(), "html")});
+  REQUIRE(chosen.hosted);
+  CHECK(chosen.hosted->id == 9);
+
+  // Only on other sites: every mirror of the system's build, in itch.io's order.
+  chosen = plan({upload(10, "external", "Balatro - PC (MEGA)", windows),
+                 upload(11, "hosted", "Balatro - patch", both),
+                 upload(12, "external", "Balatro - Mac", {{"osx", "all"}}),
+                 upload(13, "external", "Balatro - PC (Pixeldrain)", windows)});
+  CHECK_FALSE(chosen.hosted);
+  REQUIRE(chosen.external.size() == 2);
+  CHECK(chosen.external[0].id == 10);
+  CHECK(chosen.external[1].id == 13);
+  CHECK(plan({upload(12, "external", "Mac", {{"osx", "all"}})}).external.empty());
+}
+
+TEST_CASE("An itch.io game hosted on other sites installs from its first mirror that works") {
+  Fixture fixture("itch-external");
+  if (!test::Has(runner::FindOnPath("aria2c").has_value(), "aria2c")) return;
+  if (!test::Has(runner::FindOnPath("7z").has_value(), "7z")) return;
+  fixture.UseFakeButler();
+  test::Touch(fixture.dir.parent_path() / "itch-caves.json", "[]");
+  REQUIRE(itch::Login(fixture.config, "good-key"));
+
+  const fs::path src = fixture.dir / "src";
+  test::Touch(src / "Hollow Knight" / "hollow_knight.x86_64", "", /*executable=*/true);
+  Command pack;
+  pack.argv = {"7z", "a", (src / "game.zip").string(), (src / "Hollow Knight").string()};
+  REQUIRE(runner::RunAndWait(pack)->exit_code == 0);
+
+  // itch.io's API sends a build's download to its site; the first site is only a web page.
+  test::WebServer server;
+  std::string base;
+  server.routes.Get(R"(/uploads/(\d+)/download)",
+                    [&](const httplib::Request& req, httplib::Response& res) {
+                      if (req.get_header_value("Authorization") != "Bearer good-key")
+                        return void(res.status = 401);
+                      res.set_redirect(base + (req.matches[1] == "71" ? "/page" : "/game.zip"));
+                    });
+  server.routes.Get("/page", [](const httplib::Request&, httplib::Response& res) {
+    res.set_content("<html>a host's page</html>", "text/html");
+  });
+  server.routes.Get("/game.zip", [&](const httplib::Request&, httplib::Response& res) {
+    res.set_content(*files::ReadFile(src / "game.zip"), "application/zip");
+  });
+  base = server.Start();
+  const test::EnvVar api("MIRA_ITCH_API_URL", base.c_str());
+
+  const auto upload = [](std::int64_t id, const char* storage, const char* name,
+                         const char* host = "example.com") {
+    return nlohmann::json{{"id", id},
+                          {"storage", storage},
+                          {"host", host},
+                          {"type", "default"},
+                          {"displayName", name},
+                          {"filename", "file"},
+                          {"updatedAt", "2026-10-01T00:00:00Z"},
+                          {"platforms", {{"linux", "all"}, {"windows", "all"}}}};
+  };
+  test::Touch(fixture.dir.parent_path() / "itch-uploads.json",
+              nlohmann::json{{"77",
+                              {upload(70, "hosted", "Hollow Knight - Update patch"),
+                               upload(71, "external", "Hollow Knight - PC (MEGA)"),
+                               upload(72, "external", "Hollow Knight - PC (Pixeldrain)")}},
+                             {"42", {upload(81, "external", "Celeste - PC", "www.pixeldrain.com")}}}
+                  .dump());
+
+  // Before installing, its title in the store's list names the site it comes from.
+  const auto listed = itch::ItchSource().Catalog(fixture.config, fixture.games);
+  REQUIRE(listed);
+  const auto owned = std::ranges::find(*listed, "42", &library::CatalogEntry::ref);
+  REQUIRE(owned != listed->end());
+  CHECK(owned->host == "Pixeldrain");
+  // So does the install's description.
+  const auto described = itch::DescribeInstall(fixture.config, "77");
+  REQUIRE(described);
+  CHECK((*described)["from"] == "elsewhere");
+  CHECK((*described)["builds"].size() == 2);
+  CHECK((*described)["builds"][1]["site"] == "example.com");
+  fs::remove(fixture.dir.parent_path() / "itch-queued-upload");
+  downloads::Queue queue(fixture.config, fixture.games, fixture.events);
+  queue.Start();
+  REQUIRE(itch::InstallTitle(fixture.config, fixture.games, fixture.events, queue, "77"));
+  const auto game = fixture.games.Find("itch-77");
+  REQUIRE(game);
+  CHECK(game->source == "itch");
+  CHECK(fs::path(game->install_path).parent_path() == fixture.config.GetPath("itch.install_root"));
+  CHECK(game->exe_path == "hollow_knight.x86_64");
+  CHECK(game->platform == model::Platform::Native);
+  CHECK(game->status == model::GameStatus::Ready);
+  CHECK(game->created_at > 0);  // sorts as just added
+  // Never through butler, so not its patch either.
+  CHECK_FALSE(fs::exists(fixture.dir.parent_path() / "itch-queued-upload"));
+
+  // butler doesn't list it, and an import keeps it.
+  itch::ItchImporter importer(fixture.config, fixture.games, fixture.events);
+  const auto imported = importer.Import();
+  REQUIRE(imported);
+  CHECK(imported->listed.contains("itch-77"));
+  CHECK(fixture.games.Find("itch-77")->install_path == game->install_path);
+
+  // A game with a build on itch.io goes to butler with the build Mira chose.
+  test::Touch(fixture.dir.parent_path() / "itch-uploads.json",
+              nlohmann::json{{"78",
+                              {upload(80, "external", "Celeste - PC (MEGA)"),
+                               upload(81, "hosted", "Celeste - Linux")}}}
+                  .dump());
+  REQUIRE(itch::InstallTitle(fixture.config, fixture.games, fixture.events, queue, "78"));
+  CHECK(files::ReadFile(fixture.dir.parent_path() / "itch-queued-upload") == "81");
+
+  // butler has no copy to uninstall, so Mira deletes the folder itself.
+  const auto installed = fixture.games.Find("itch-77");
+  REQUIRE(library::DeleteGameFiles(fixture.config, *installed, fixture.games.All()));
+  CHECK_FALSE(fs::exists(installed->install_path));
 }

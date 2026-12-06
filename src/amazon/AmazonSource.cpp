@@ -70,12 +70,14 @@ Result<std::vector<library::CatalogEntry>> AmazonSource::Catalog(
 }
 
 Result<void> AmazonSource::Install(config::Config& config, store::GameStore& games,
-                                   api::EventBus& events, const std::string& ref) {
+                                   api::EventBus& events, downloads::Queue&,
+                                   const std::string& ref) {
   return Download(config, games, events, "install", ref);
 }
 
 Result<void> AmazonSource::Update(config::Config& config, store::GameStore& games,
-                                  api::EventBus& events, const std::string& ref) {
+                                  api::EventBus& events, downloads::Queue&,
+                                  const std::string& ref) {
   return Download(config, games, events, "update", ref);
 }
 

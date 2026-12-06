@@ -19,7 +19,7 @@ using nlohmann::json;
 namespace fs = std::filesystem;
 
 // Each step runs once, in order; append, never edit one that has shipped.
-constexpr std::array<std::string_view, 17> kMigrations = {
+constexpr std::array<std::string_view, 18> kMigrations = {
     R"sql(
 CREATE TABLE games(
   id TEXT PRIMARY KEY,
@@ -226,6 +226,13 @@ CREATE TABLE IF NOT EXISTS download_origins(
   path TEXT PRIMARY KEY,
   links TEXT NOT NULL CHECK(json_valid(links)),
   game_id TEXT NOT NULL
+) STRICT;
+)sql", R"sql(
+-- A store game Mira downloaded itself, not through the store's tool (an itch.io game hosted on
+-- another site): which build it is and what was downloaded, for its update checks.
+CREATE TABLE IF NOT EXISTS store_installs(
+  game_id TEXT PRIMARY KEY,
+  info TEXT NOT NULL CHECK(json_valid(info))
 ) STRICT;
 )sql",
 };
@@ -517,6 +524,36 @@ Result<void> GameStore::SetStorePlaytime(const std::string& id, const StorePlayt
   return upsert->Bind(1, id).Bind(2, state.seen).Bind(3, state.sent_through).Run();
 }
 
+std::optional<nlohmann::json> GameStore::StoreInstallOf(const std::string& id) const {
+  std::lock_guard lock(mutex_);
+  auto select = db_.Prepare("SELECT info FROM store_installs WHERE game_id = ?");
+  if (!select) return std::nullopt;
+  select->Bind(1, id);
+  auto row = select->Step();
+  if (!row || !*row) return std::nullopt;
+  nlohmann::json info = nlohmann::json::parse(select->Text(0), nullptr, false);
+  return info.is_object() ? std::optional(std::move(info)) : std::nullopt;
+}
+
+std::vector<std::string> GameStore::StoreInstalls() const {
+  std::lock_guard lock(mutex_);
+  std::vector<std::string> ids;
+  auto select = db_.Prepare("SELECT game_id FROM store_installs");
+  if (!select) return ids;
+  while (true) {
+    auto row = select->Step();
+    if (!row || !*row) break;
+    ids.push_back(select->Text(0));
+  }
+  return ids;
+}
+
+Result<void> GameStore::SetStoreInstall(const std::string& id, const nlohmann::json& info) {
+  std::lock_guard lock(mutex_);
+  return db_.Run("INSERT OR REPLACE INTO store_installs(game_id, info) VALUES(?, ?)", id,
+                 info.dump());
+}
+
 std::optional<RemoteSync> GameStore::RemoteSyncOf(const std::string& id,
                                                   const std::string& slot) const {
   std::lock_guard lock(mutex_);
@@ -742,6 +779,8 @@ Result<void> GameStore::Write(model::Game& game) {
 
 Result<void> GameStore::Delete(const std::string& id) {
   if (auto done = db_.Run("DELETE FROM games WHERE id = ?", id); !done) return done;
+  // Found again, it's a new install.
+  if (auto done = db_.Run("DELETE FROM store_installs WHERE game_id = ?", id); !done) return done;
   // Its sessions stay; one still open is never counted now.
   return db_.Run("UPDATE sessions SET counted = 1 WHERE game_id = ? AND counted = 0", id);
 }
@@ -1314,7 +1353,8 @@ Result<void> GameStore::Rekey(const std::string& from, const std::string& to) {
     for (const char* sql : {"UPDATE OR IGNORE sessions SET game_id = ? WHERE game_id = ?",
                             "UPDATE OR IGNORE cloud_sync SET game_id = ? WHERE game_id = ?",
                             "UPDATE OR IGNORE remote_sync SET game_id = ? WHERE game_id = ?",
-                            "UPDATE OR IGNORE store_playtime SET game_id = ? WHERE game_id = ?"}) {
+                            "UPDATE OR IGNORE store_playtime SET game_id = ? WHERE game_id = ?",
+                            "UPDATE OR IGNORE store_installs SET game_id = ? WHERE game_id = ?"}) {
       if (auto done = db_.Run(sql, to, from); !done) return done;
     }
     // Settings kept from an earlier removal of `to` give way to the game's own now, rather than

@@ -801,6 +801,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                      {"owned", entry.owned},
                      {"hidden", hidden}});
       if (!entry.url.empty()) out.back()["store_url"] = entry.url;
+      if (!entry.host.empty() && !entry.installed) out.back()["host"] = entry.host;
       if (std::string tier = s.games.Metadata().ProtonDbTier(key); !tier.empty()) {
         out.back()["protondb_tier"] = std::move(tier);
       }
@@ -870,8 +871,9 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                                          claim.error()));
             return std::unexpected(claim.error());
           }
-          const Result<void> result = is_update ? src->Update(s.config, s.games, s.events, ref)
-                                                : src->Install(s.config, s.games, s.events, ref);
+          const Result<void> result =
+              is_update ? src->Update(s.config, s.games, s.events, s.downloads, ref)
+                        : src->Install(s.config, s.games, s.events, s.downloads, ref);
           if (!result && s.paused_installs.Contains(source + "-" + ref)) {
             log::Info("{} {} paused: {}", source, is_update ? "update" : "install", ref);
             s.events.Publish("library.install.paused",

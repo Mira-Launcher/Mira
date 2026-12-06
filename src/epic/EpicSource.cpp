@@ -43,13 +43,13 @@ Result<std::vector<library::CatalogEntry>> EpicSource::Catalog(
 }
 
 Result<void> EpicSource::Install(config::Config& config, store::GameStore& games,
-                                 api::EventBus& events, const std::string& ref) {
+                                 api::EventBus& events, downloads::Queue&, const std::string& ref) {
   if (auto ready = CheckReady(config); !ready) return ready;
   return InstallTitle(config, games, events, "install", ref);
 }
 
 Result<void> EpicSource::Update(config::Config& config, store::GameStore& games,
-                                api::EventBus& events, const std::string& ref) {
+                                api::EventBus& events, downloads::Queue&, const std::string& ref) {
   if (auto ready = CheckReady(config); !ready) return ready;
   return InstallTitle(config, games, events, "update", ref);
 }

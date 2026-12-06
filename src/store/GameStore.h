@@ -242,6 +242,12 @@ class GameStore {
   Result<void> SetStorePlaytime(const std::string& id, const StorePlaytime& state);
 
   // Remote save state per slot, kept on a plain removal and dropped with `forget`.
+  // What Mira keeps on a store game it downloaded itself rather than through the store's tool:
+  // itch::ExternalInstall's fields. Dropped with the game.
+  std::optional<nlohmann::json> StoreInstallOf(const std::string& id) const;
+  std::vector<std::string> StoreInstalls() const;
+  Result<void> SetStoreInstall(const std::string& id, const nlohmann::json& info);
+
   std::optional<RemoteSync> RemoteSyncOf(const std::string& id, const std::string& slot) const;
   Result<void> SetRemoteSync(const std::string& id, const RemoteSync& state);
   // Game ids with an upload pending in `slot`, ordered by id.

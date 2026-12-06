@@ -77,7 +77,8 @@ Result<void> DeleteInside(const std::string& target,
                           const std::vector<std::filesystem::path>& roots);
 
 // Deletes one game's installed files the way its source does: through
-// legendary, nile or butler for Epic, Amazon and itch.io, else the install
+// legendary, nile or butler for Epic, Amazon and itch.io (an itch.io game butler has no copy of
+// is Mira's own), else the install
 // folder when it's inside a Mira folder (a library root, a store's install
 // root, or the game's own prefix). A game run from an AppImage in a shared
 // folder loses just the AppImage, and a program the game only runs (see

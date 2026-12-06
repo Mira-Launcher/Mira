@@ -189,6 +189,12 @@ bool GlobMatch(std::string_view pattern, std::string_view text) {
   return p == pattern.size();
 }
 
+std::string FolderName(std::string name) {
+  std::ranges::replace(name, '/', '-');
+  const auto first = name.find_first_not_of(". ");
+  return first == std::string::npos ? std::string() : name.substr(first);
+}
+
 std::string Slugify(std::string_view input) {
   std::string out;
   out.reserve(input.size());
