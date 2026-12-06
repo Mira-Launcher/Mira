@@ -1,14 +1,18 @@
 #pragma once
 
+#include <QBuffer>
 #include <QColor>
 #include <QElapsedTimer>
 #include <QHash>
+#include <QMovie>
 #include <QObject>
 #include <QPixmap>
 #include <QQueue>
 #include <QSet>
 #include <QSize>
 #include <QString>
+#include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -139,6 +143,8 @@ class ArtworkStore : public QObject {
   qint64 Clock() const { return clock_.elapsed(); }
 
  signals:
+  // An animated cover moved to its next frame: drawn again at the sizes it's shown at.
+  void CoverFrame(const QString& id);
   // Real artwork arrived (or was dropped) for this id; whatever is drawing
   // it should ask for the cover again.
   void CoverChanged(const QString& id);
@@ -205,6 +211,17 @@ class ArtworkStore : public QObject {
   QHash<QString, qint64> drawn_;  // covers drawn at tile size, by when last drawn (clock_ ms)
   QHash<int, int> held_widths_;   // cover width -> views drawing at it
   QElapsedTimer clock_;
+  // An animated cover (a GIF) plays while it's drawn, at the sizes it's drawn at.
+  struct Animation {
+    QByteArray bytes;
+    std::unique_ptr<QBuffer> buffer;
+    std::unique_ptr<QMovie> movie;
+    QList<std::pair<QSize, qreal>> sizes;
+    qint64 drawn_at = 0;
+  };
+  std::map<QString, std::unique_ptr<Animation>> animations_;
+  void Animate(const QString& id, QByteArray bytes);
+  void NextFrame(const QString& id);
   bool trim_queued_ = false;
   bool drop_signal_queued_ = false;
   int in_flight_ = 0;
