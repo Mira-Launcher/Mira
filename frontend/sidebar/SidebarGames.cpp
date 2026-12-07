@@ -217,10 +217,16 @@ void DrawArt(QPainter* painter, const QRectF& target, const QPixmap& art, const 
   painter->restore();
 }
 
-QPixmap CoverArtOf(const std::string& id, ArtworkStore* artwork) {
-  const QPixmap art = artwork->RawArtwork(id);
-  if (art.isNull()) artwork->EnsureRequested(id);
+QPixmap CoverArtOf(const PreviewGame& game, ArtworkStore* artwork) {
+  if (game.example) return game.cover;
+  const QPixmap art = artwork->RawArtwork(game.id);
+  if (art.isNull()) artwork->EnsureRequested(game.id);
   return art;
+}
+
+QPixmap HeroArtOf(const PreviewGame& game, ArtworkStore* artwork) {
+  const QPixmap art = game.example ? game.hero : artwork->SlotArt(game.id, "hero");
+  return art.isNull() ? CoverArtOf(game, artwork) : art;
 }
 
 void PaintRealPreview(QPainter* painter, const QRect& rect, Style style,
@@ -240,7 +246,7 @@ void PaintRealPreview(QPainter* painter, const QRect& rect, Style style,
         const int thumb_height = row - 4;
         DrawArt(painter,
                 QRectF(line.left() + 2, line.top() + 2, thumb_height * 2 / 3, thumb_height),
-                CoverArtOf(game.id, artwork), game.id, 2);
+                CoverArtOf(game, artwork), game.id, 2);
         QRect text = line.adjusted(thumb_height * 2 / 3 + 8, 0, -2, 0);
         if (!game.trailing.isEmpty()) {
           painter->setFont(trailing_font);
@@ -261,9 +267,7 @@ void PaintRealPreview(QPainter* painter, const QRect& rect, Style style,
       for (int i = 0; i < rows; ++i) {
         const PreviewGame& game = games[i];
         const QRectF banner(rect.left(), rect.top() + i * row + 1, rect.width(), row - 3);
-        QPixmap art = artwork->SlotArt(game.id, "hero");
-        if (art.isNull()) art = CoverArtOf(game.id, artwork);
-        DrawArt(painter, banner, art, game.id, 3);
+        DrawArt(painter, banner, HeroArtOf(game, artwork), game.id, 3);
         QLinearGradient scrim(banner.topLeft(), banner.topRight());
         scrim.setColorAt(0.0, QColor(0, 0, 0, 185));
         scrim.setColorAt(0.6, QColor(0, 0, 0, 105));
@@ -301,7 +305,7 @@ void PaintRealPreview(QPainter* painter, const QRect& rect, Style style,
       const qreal top = rect.top() + (rect.height() - height) / 2;
       for (int i = 0; i < shown; ++i) {
         const QRectF cover(left + i * (width + gap), top, width, height);
-        DrawArt(painter, cover, CoverArtOf(games[i].id, artwork), games[i].id, 3);
+        DrawArt(painter, cover, CoverArtOf(games[i], artwork), games[i].id, 3);
         painter->save();
         QPainterPath clip;
         clip.addRoundedRect(cover, 3, 3);
@@ -318,64 +322,10 @@ void PaintRealPreview(QPainter* painter, const QRect& rect, Style style,
 
 void PaintStylePreview(QPainter* painter, const QRect& rect, Style style,
                        const std::vector<PreviewGame>& games, ArtworkStore* artwork) {
-  if (!games.empty() && artwork != nullptr) {
-    painter->save();
-    painter->setRenderHint(QPainter::Antialiasing);
-    painter->setRenderHint(QPainter::SmoothPixmapTransform);
-    PaintRealPreview(painter, rect, style, games, artwork);
-    painter->restore();
-    return;
-  }
-  // Nothing in the section yet: a sketch of the style instead.
-  const theme::Tokens& tokens = theme::Current();
-  const std::array<QColor, 4> art = theme::SampleArt(tokens);
   painter->save();
   painter->setRenderHint(QPainter::Antialiasing);
-  painter->setPen(Qt::NoPen);
-  const QColor line = tokens.text_muted;
-  switch (style) {
-    case Style::Covers: {
-      const int row = rect.height() / 3;
-      for (int i = 0; i < 3; ++i) {
-        const int y = rect.top() + i * row;
-        painter->setBrush(art[i]);
-        painter->drawRoundedRect(QRectF(rect.left() + 4, y + 2, row * 2 / 3 - 1, row - 4), 2, 2);
-        painter->setBrush(line);
-        painter->drawRoundedRect(QRectF(rect.left() + 4 + row * 2 / 3 + 6, y + row / 2 - 2,
-                                        rect.width() * (0.55 - 0.08 * i), 4),
-                                 2, 2);
-      }
-      break;
-    }
-    case Style::Hero: {
-      const int row = rect.height() / 3;
-      for (int i = 0; i < 3; ++i) {
-        const QRectF banner(rect.left(), rect.top() + i * row + 1, rect.width(), row - 3);
-        QLinearGradient fill(banner.topLeft(), banner.topRight());
-        fill.setColorAt(0.0, art[i].darker(220));
-        fill.setColorAt(1.0, art[i]);
-        painter->setBrush(fill);
-        painter->drawRoundedRect(banner, 3, 3);
-        painter->setBrush(QColor(255, 255, 255, 220));
-        painter->drawRoundedRect(QRectF(banner.left() + 7, banner.center().y() - 2,
-                                        banner.width() * (0.42 - 0.06 * i), 4),
-                                 2, 2);
-      }
-      break;
-    }
-    case Style::Shelf: {
-      const int gap = 5;
-      const qreal width = (rect.width() - 3 * gap) / 4.0;
-      const qreal height = std::min<qreal>(width * 1.5, rect.height());
-      for (int i = 0; i < 4; ++i) {
-        painter->setBrush(art[i]);
-        painter->drawRoundedRect(QRectF(rect.left() + i * (width + gap),
-                                        rect.top() + (rect.height() - height) / 2, width, height),
-                                 3, 3);
-      }
-      break;
-    }
-  }
+  painter->setRenderHint(QPainter::SmoothPixmapTransform);
+  PaintRealPreview(painter, rect, style, games, artwork);
   painter->restore();
 }
 
@@ -526,55 +476,6 @@ Shelf::Shelf(QWidget* parent) : QWidget(parent) {
   QSizePolicy policy(QSizePolicy::Preferred, QSizePolicy::Preferred);
   policy.setHeightForWidth(true);
   setSizePolicy(policy);
-}
-
-PlaceholderRow::PlaceholderRow(Style style, int index, QWidget* parent)
-    : QWidget(parent), style_(style), index_(index) {
-  setAttribute(Qt::WA_TransparentForMouseEvents);
-  setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-}
-
-QSize PlaceholderRow::sizeHint() const {
-  return QSize(200, style_ == Style::Hero ? kHeroHeight : kThumb.height() + 8);
-}
-
-void PlaceholderRow::paintEvent(QPaintEvent*) {
-  const theme::Tokens& tokens = theme::Current();
-  const QColor art = theme::SampleArt(tokens)[index_ % 4];
-  QPainter painter(this);
-  painter.setRenderHint(QPainter::Antialiasing);
-  painter.setPen(Qt::NoPen);
-  painter.setOpacity(0.35);
-  // Name bars shorten down the list, as in the sketch.
-  const qreal bar = 0.55 - 0.08 * (index_ % 4);
-  switch (style_) {
-    case Style::Covers: {
-      // Where MakeCoverRow puts its thumbnail and name.
-      const QRectF thumb(8, (height() - kThumb.height()) / 2.0, kThumb.width(), kThumb.height());
-      painter.setBrush(art);
-      painter.drawRoundedRect(thumb, 3, 3);
-      painter.setBrush(tokens.text_muted);
-      painter.drawRoundedRect(
-          QRectF(thumb.right() + 10, height() / 2.0 - 3, (width() - thumb.right() - 20) * bar, 6),
-          3, 3);
-      break;
-    }
-    case Style::Hero: {
-      QLinearGradient fill(0, 0, width(), 0);
-      fill.setColorAt(0.0, art.darker(220));
-      fill.setColorAt(1.0, art);
-      painter.setBrush(fill);
-      painter.drawRoundedRect(QRectF(rect()), tokens.radius_control, tokens.radius_control);
-      painter.setBrush(QColor(255, 255, 255, 220));
-      painter.drawRoundedRect(QRectF(12, height() / 2.0 - 3, width() * (bar - 0.13), 6), 3, 3);
-      break;
-    }
-    case Style::Shelf:
-      painter.setBrush(art);
-      painter.drawRoundedRect(QRectF(rect()), std::min(tokens.radius_tile, 4),
-                              std::min(tokens.radius_tile, 4));
-      break;
-  }
 }
 
 void Shelf::Add(QWidget* cover) {

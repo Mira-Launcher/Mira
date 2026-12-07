@@ -9,43 +9,16 @@
 #include <functional>
 #include <vector>
 
+#include "../library/DemoArt.h"
 #include "SetupWindow.h"
 
 class QButtonGroup;
 class QLabel;
-class QNetworkAccessManager;
 
 namespace mira_gui {
 
 class Segmented;
 class Switch;
-
-// Three example games' covers and heroes from Steam's CDN, for previews before the user has games
-// of their own. Held in memory only, gone when the setup window closes.
-class DemoArt : public QObject {
-  Q_OBJECT
-
- public:
-  struct Game {
-    QString appid;
-    QString name;
-    int days_ago = 0;  // when it was last played, for the sidebar preview
-  };
-  static const std::vector<Game>& Games();
-
-  explicit DemoArt(QObject* parent);
-  // Null until fetched, or when offline.
-  QPixmap Cover(int index) const { return covers_.value(index); }
-  QPixmap Hero(int index) const { return heroes_.value(index); }
-
- signals:
-  void Loaded();
-
- private:
-  QNetworkAccessManager* network_ = nullptr;
-  QHash<int, QPixmap> covers_;
-  QHash<int, QPixmap> heroes_;
-};
 
 // One game or app as a preview draws it: its art when there is some, else its color and letter.
 struct Picture {

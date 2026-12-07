@@ -2,12 +2,9 @@
 
 #include <QAbstractButton>
 #include <QButtonGroup>
-#include <QDateTime>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
@@ -516,37 +513,6 @@ class SidebarPreview : public QWidget {
 
 }  // namespace
 
-// --- Example art -----------------------------------------------------------------------------
-
-const std::vector<DemoArt::Game>& DemoArt::Games() {
-  static const std::vector<Game> kGames = {
-      {"367520", "Hollow Knight", 0},
-      {"2379780", "Balatro", 1},
-      {"1569580", "Blue Prince", 3},
-  };
-  return kGames;
-}
-
-DemoArt::DemoArt(QObject* parent) : QObject(parent), network_(new QNetworkAccessManager(this)) {
-  for (int i = 0; i < static_cast<int>(Games().size()); ++i) {
-    for (const bool hero : {false, true}) {
-      const QUrl url(QString("https://cdn.cloudflare.steamstatic.com/steam/apps/%1/%2")
-                         .arg(Games()[i].appid, hero ? "library_hero.jpg" : "library_600x900.jpg"));
-      QNetworkReply* reply = network_->get(QNetworkRequest(url));
-      connect(reply, &QNetworkReply::finished, this, [this, reply, i, hero] {
-        reply->deleteLater();
-        QPixmap art;
-        if (reply->error() != QNetworkReply::NoError || !art.loadFromData(reply->readAll())) return;
-        // Kept no bigger than the previews draw it.
-        art = art.scaled(hero ? QSize(960, 310) : QSize(240, 360), Qt::KeepAspectRatioByExpanding,
-                         Qt::SmoothTransformation);
-        (hero ? heroes_ : covers_).insert(i, art);
-        emit Loaded();
-      });
-    }
-  }
-}
-
 // --- What previews show ----------------------------------------------------------------------
 
 std::vector<Picture> PreviewGames(const SetupContext& context, int count, bool heroes) {
@@ -564,8 +530,7 @@ std::vector<Picture> PreviewGames(const SetupContext& context, int count, bool h
   if (games.empty()) {
     for (int i = 0; i < static_cast<int>(DemoArt::Games().size()) && i < count; ++i) {
       const DemoArt::Game& game = DemoArt::Games()[i];
-      const std::optional<std::int64_t> played =
-          QDateTime::currentSecsSinceEpoch() - game.days_ago * std::int64_t{86400};
+      const std::optional<std::int64_t> played = game.PlayedAt();
       pictures.push_back({.cover = context.art->Cover(i),
                           .hero = context.art->Hero(i),
                           .name = game.name,

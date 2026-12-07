@@ -41,9 +41,13 @@ struct PreviewGame {
   QString name;
   QString trailing;        // "Yesterday", "Playing", or empty
   QString short_trailing;  // the same for a shelf cover: "1d ago"
+  // An example game (DemoArt) brings its own art, null until fetched; a real game's comes from
+  // ArtworkStore.
+  bool example = false;
+  QPixmap cover;
+  QPixmap hero;
 };
-// A miniature of a section in `style`, drawn with `games` and their art;
-// with none, a sketch in the theme's colors instead.
+// A miniature of a section in `style`, drawn with `games` and their art.
 void PaintStylePreview(QPainter* painter, const QRect& rect, Style style,
                        const std::vector<PreviewGame>& games, ArtworkStore* artwork);
 
@@ -104,22 +108,7 @@ class ShelfCover : public QPushButton {
   ArtworkStore* artwork_;
 };
 
-// An empty place in a section, drawn like the customize card's sketch of
-// `style`: faded sample art and a bar where the name would be. `index` varies them.
-class PlaceholderRow : public QWidget {
- public:
-  PlaceholderRow(Style style, int index, QWidget* parent);
-  QSize sizeHint() const override;
-
- protected:
-  void paintEvent(QPaintEvent* event) override;
-
- private:
-  Style style_;
-  int index_;
-};
-
-// Lays its covers (ShelfCovers or Shelf PlaceholderRows) out ShelfColumns
+// Lays its covers (ShelfCovers) out ShelfColumns
 // across at the sidebar's width, so fewer games get bigger covers; the height follows.
 class Shelf : public QWidget {
  public:

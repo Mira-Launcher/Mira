@@ -257,7 +257,7 @@ Settings takes over the window body, its nav column in the sidebar's place: the 
 | `source_imported_at` | When each source last imported. |
 | `sidebar_recent_count`, `sidebar_source_counts` | How many recently played games to list (0 hides them), and whether source rows show counts. |
 | `sidebar_source_covers` | Fanned covers on two-line source rows; off shows one line with a colored dot instead. |
-| `sidebar_pinned_style`, `sidebar_recent_style`, `sidebar_recent_when` | How PINNED and RECENTLY PLAYED draw their games (`covers`, the default, `hero` or `shelf`), and whether recent rows say when each was played. |
+| `sidebar_pinned_style`, `sidebar_recent_style`, `sidebar_recent_when` | How PINNED and RECENTLY PLAYED draw their games (`covers`, the default, `hero` or `shelf`), and whether recent rows say when each was played. A section is only as tall as its games; the style tiles that pick these preview a section with no games of its own with three example games' art (`library/DemoArt`, fetched from Steam's CDN while shown). |
 | `library_filter_tabs`, `library_continue_row`, `library_continue_count` | The library's tabs and its Continue playing cards. |
 | `tile_status`, `tile_source_mark` | What a tile's status line shows: the status, and the game's source. |
 

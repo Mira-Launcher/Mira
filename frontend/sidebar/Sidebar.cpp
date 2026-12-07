@@ -1024,16 +1024,15 @@ void Sidebar::RefreshGames() {
   }
   artwork_->Keep(kept);
   FillSection(pinned_heading_, pinned_layout_, pinned, style_.pinned, /*recent=*/false,
-              /*places=*/0, "Nothing currently pinned", pinned_signature_);
-  FillSection(recent_heading_, recent_layout_, recent, style_.recent,
-              /*recent=*/true, style_.recent_count,
+              "Nothing currently pinned", pinned_signature_);
+  FillSection(recent_heading_, recent_layout_, recent, style_.recent, /*recent=*/true,
               style_.recent_count > 0 ? QString("Nothing played recently") : QString(),
               recent_signature_);
 }
 
 void Sidebar::FillSection(QWidget* heading, QVBoxLayout* layout,
                           const std::vector<const GameSummary*>& games, sidebar::Style style,
-                          bool recent, int places, const QString& empty_text, QString& signature) {
+                          bool recent, const QString& empty_text, QString& signature) {
   // Most refreshes (every game.updated) change nothing shown here; rebuilding
   // anyway makes the rows flicker.
   // A shelf cover is too narrow for "Yesterday": it gets "1d ago".
@@ -1044,13 +1043,7 @@ void Sidebar::FillSection(QWidget* heading, QVBoxLayout* layout,
     if (!recent || !style_.recent_when) return QString();
     return shelf ? FormatPlayedAgoShort(game.last_played_at) : FormatPlayedAgo(game.last_played_at);
   };
-  // Empty places up to `places` show as faded sketches, so the section keeps its size while it
-  // fills; with nothing in it, its empty text says so instead.
-  const int placeholders = games.empty() && !empty_text.isEmpty()
-                               ? 0
-                               : std::max(0, places - static_cast<int>(games.size()));
-  QString wanted =
-      theme::Current().running.name() + sidebar::StyleKey(style) + QString::number(placeholders);
+  QString wanted = theme::Current().running.name() + sidebar::StyleKey(style);
   for (const GameSummary* game : games) {
     wanted += QString("\n%1\t%2\t%3\t%4\t%5\t%6")
                   .arg(QString::fromStdString(game->id), QString::fromStdString(game->name),
@@ -1077,8 +1070,8 @@ void Sidebar::FillSection(QWidget* heading, QVBoxLayout* layout,
     }
     delete item;
   }
-  heading->setVisible(!games.empty() || placeholders > 0 || !empty_text.isEmpty());
-  if (games.empty() && placeholders == 0 && !empty_text.isEmpty()) {
+  heading->setVisible(!games.empty() || !empty_text.isEmpty());
+  if (games.empty() && !empty_text.isEmpty()) {
     QLabel* empty = MakeLabel(parent, empty_text, text::kDetail);
     empty->setContentsMargins(8, 2, 8, 2);
     layout->addWidget(empty);
@@ -1089,11 +1082,7 @@ void Sidebar::FillSection(QWidget* heading, QVBoxLayout* layout,
       WireGame(cover, *game);
       shelf_widget->Add(cover);
     }
-    for (int i = 0; i < placeholders; ++i) {
-      shelf_widget->Add(
-          new sidebar::PlaceholderRow(style, static_cast<int>(games.size()) + i, shelf_widget));
-    }
-    if (!games.empty() || placeholders > 0) {
+    if (!games.empty()) {
       layout->addWidget(shelf_widget);
     } else {
       shelf_widget->deleteLater();
@@ -1105,10 +1094,6 @@ void Sidebar::FillSection(QWidget* heading, QVBoxLayout* layout,
                              : sidebar::MakeCoverRow(*game, artwork_, trailing(*game), parent);
       WireGame(row, *game);
       layout->addWidget(row);
-    }
-    for (int i = 0; i < placeholders; ++i) {
-      layout->addWidget(
-          new sidebar::PlaceholderRow(style, static_cast<int>(games.size()) + i, parent));
     }
   }
   // Rows added to a shown parent only show on a later event, so one frame would lay out the

@@ -131,11 +131,11 @@ class Sidebar : public QWidget {
   // Both sections, if what they'd show changed.
   void RefreshGames();
   // Rebuilds one section's rows in `style`, only if what they'd show differs
-  // from `signature`. `recent` rows say when each was last played. Placeholders
-  // fill the section up to `places`; with no games and none, `empty_text` shows.
+  // from `signature`. `recent` rows say when each was last played. With no games, `empty_text`
+  // shows; the section is only as tall as its games.
   void FillSection(QWidget* heading, QVBoxLayout* layout,
                    const std::vector<const GameSummary*>& games, sidebar::Style style, bool recent,
-                   int places, const QString& empty_text, QString& signature);
+                   const QString& empty_text, QString& signature);
   // A row or cover's click, menu and hover card.
   void WireGame(QPushButton* row, const GameSummary& game);
   // A game row is drawn from this game's art.
