@@ -31,7 +31,7 @@ std::filesystem::path NamedDir(const config::Config& config, const model::Game& 
 }
 
 bool NeedsProvisioning(const std::optional<model::Game>& existing) {
-  return !existing || existing->runner_ref.empty() || existing->data_dir.empty() ||
+  return !existing || existing->data_dir.empty() ||
          existing->status == model::GameStatus::NotSetUp ||
          existing->status == model::GameStatus::SettingUp;
 }

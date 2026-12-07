@@ -2336,7 +2336,7 @@ TEST_CASE(
   // Not waiting for what else runs in the prefix.
   CHECK(logged == game.data_dir + "|run|" + setup + " /lang=en /x");
   const auto stored = server.games().Find("celeste");
-  CHECK(stored->runner_ref == "wine:wine-9.0-amd64");
+  CHECK(stored->runner_ref.empty());  // the default isn't pinned
   CHECK(stored->exe_path == "Celeste.exe");  // running something else doesn't change the game
   CHECK(nlohmann::json::parse(client.Get("/v1/games/celeste")->body)["running"] == false);
 

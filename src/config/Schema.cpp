@@ -812,9 +812,10 @@ Schema::Schema() {
          .label = "Installer runner",
          .type = Type::String,
          .default_value = "",
-         .doc = "The runner that runs installers, for example \"proton:GE-Proton11-7\" or "
-                "\"wine:latest\". Empty uses the default Wine/Proton runner. The game keeps this "
-                "runner afterward, because its prefix was created with it.",
+         .doc =
+             "The runner that runs installers, for example \"proton:GE-Proton11-7\" or "
+             "\"wine:latest\". Empty uses the default Wine/Proton runner. The game itself stays on "
+             "the default afterward unless a runner is set for it.",
          .constraint = OptionalRunnerRef(),
          .is_runner_ref = true});
 

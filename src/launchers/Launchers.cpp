@@ -614,7 +614,7 @@ Result<model::Game> InstallInto(config::Config& config, store::GameStore& games,
   std::error_code ec;
   // Provisioning an existing prefix waits on anything running in it, such
   // as the launcher itself.
-  if (game.runner_ref.empty() || !fs::exists(fs::path(game.data_dir) / "drive_c", ec)) {
+  if (!fs::exists(fs::path(game.data_dir) / "drive_c", ec)) {
     Say(launcher, "Creating the Wine prefix (the first run downloads and sets up the runtime)");
     // An install mirad stopped part way leaves its Wine processes behind, and provisioning would
     // wait on them.

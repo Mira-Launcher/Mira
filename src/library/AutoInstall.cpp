@@ -300,7 +300,8 @@ Result<model::Game> RunInstaller(config::Config& config, const model::Game& game
                "couldn't set up a Wine prefix for the installer: " + provisioned.last_error,
                "The runner may be broken. Try a different one.", Fix::Runners());
   }
-  const Result<runner::RunnerRegistry::Resolved> resolved = runners.Resolve(provisioned.runner_ref);
+  const Result<runner::RunnerRegistry::Resolved> resolved =
+      runners.Resolve(runners.ResolveRef(provisioned), &provisioned);
   if (!resolved) return std::unexpected(resolved.error());
 
   model::Game run_as = provisioned;
@@ -1065,7 +1066,9 @@ static Result<model::Game> InstallImpl(config::Config& config, store::GameStore&
       AdoptInstallFolder(stored, done->install_path, done->exe_path, done->data_dir);
       stored.exe_path = done->exe_path;
       stored.candidates = done->candidates;
-      runner::TakeRunner(stored, *done);
+      // Pinned only when set on the game, or when it needs .NET's runner.
+      if (!stored.runner_ref.empty() || done->runner_ref == runner::kDotnetRunner)
+        runner::TakeRunner(stored, *done);
       stored.data_dir = done->data_dir;
       stored.status = done->status;
       stored.setup = done->setup;
