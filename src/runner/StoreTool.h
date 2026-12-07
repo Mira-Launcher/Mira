@@ -46,9 +46,9 @@ ToolStatus DetectTool(const config::Config& config, const StoreTool& tool);
 Result<void> CheckStoreReady(const StoreTool& tool, const AuthStatus& status);
 
 // Runs the tool with `leading` then `args` and returns its combined output: Err("<binary>_missing")
-// when it isn't there and Err("<binary>_failed") on a nonzero exit.
+// when it isn't there and Err("<binary>_failed") on a nonzero exit. `timeout_s` 0 waits for good.
 Result<std::string> RunTool(const config::Config& config, const StoreTool& tool,
                             const std::vector<std::string>& args, const OutputFn& on_output = {},
-                            const std::vector<std::string>& leading = {});
+                            const std::vector<std::string>& leading = {}, int timeout_s = 0);
 
 }  // namespace mira::runner

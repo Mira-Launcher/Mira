@@ -14,6 +14,7 @@
 
 #include "core/Json.h"
 #include "core/StoreErrors.h"
+#include "core/Strings.h"
 #include "runner/Exec.h"
 
 namespace mira::amazon {
@@ -68,7 +69,9 @@ static Result<runner::AuthStatus> ReadStatus(const config::Config& config) {
   runner::AuthStatus status;
   status.tool = DetectNile(config);
   if (!status.tool.installed) return status;
-  const Result<std::string> output = RunNile(config, {"auth", "--status"});
+  // A stalled network can't hold the status (and the page asking) forever.
+  const Result<std::string> output =
+      runner::RunTool(config, kTool, {"auth", "--status"}, {}, {}, /*timeout_s=*/30);
   if (!output) return std::unexpected(output.error());
   const json parsed = core::ParseJsonTail(*output);
   if (!parsed.is_object())
@@ -108,7 +111,7 @@ Result<std::string> BeginLogin(const config::Config& config) {
 }
 
 std::optional<std::string> FindCode(std::string_view text) {
-  static const std::regex code(R"(openid\.oa2\.authorization_code=([^&\s]+))");
+  static const std::regex code(R"(openid\.oa2\.authorization_code=([^&\s"']+))");
   std::match_results<std::string_view::const_iterator> match;
   if (!std::regex_search(text.begin(), text.end(), match, code)) return std::nullopt;
   return match[1].str();
@@ -124,7 +127,8 @@ Result<void> FinishLogin(const config::Config& config, const std::string& redire
     }
     pending = *pending_login;
   }
-  const std::string code = FindCode(redirect).value_or(redirect);
+  const std::string code =
+      FindCode(strings::TrimPasted(redirect)).value_or(strings::TrimPasted(redirect));
   // Owner-only from the first write: nile's user.json holds the tokens.
   const mode_t old_umask = umask(0077);
   auto registered = RunNile(

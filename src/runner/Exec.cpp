@@ -518,6 +518,15 @@ std::string ToolVersion(const std::string& path) {
 std::string CurlConfigLine(std::string_view name, std::string_view value) {
   std::string line = std::string(name) + " = \"";
   for (const char c : value) {
+    // A raw newline would end the line: curl reads \n and \r inside quotes as escapes.
+    if (c == '\n') {
+      line += "\\n";
+      continue;
+    }
+    if (c == '\r') {
+      line += "\\r";
+      continue;
+    }
     if (c == '\\' || c == '"') line += '\\';
     line += c;
   }

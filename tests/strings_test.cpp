@@ -127,3 +127,10 @@ TEST_CASE("EscapeUrl encodes what curl refuses and leaves a valid URL alone") {
         "https://example.com/a%20b?x=1&y=2#top");
   CHECK(EscapeUrl("https://example.com/caf\xc3\xa9") == "https://example.com/caf%C3%A9");
 }
+
+TEST_CASE("TrimPasted drops the quotes a pasted code was copied with") {
+  using mira::strings::TrimPasted;
+  CHECK(TrimPasted(" \"abc123\"\n") == "abc123");
+  CHECK(TrimPasted("'https://x/?code=1'") == "https://x/?code=1");
+  CHECK(TrimPasted("{\"authorizationCode\": \"a\"}") == "{\"authorizationCode\": \"a\"}");
+}

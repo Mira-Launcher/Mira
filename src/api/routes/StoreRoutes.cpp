@@ -180,7 +180,9 @@ void RegisterStoreRoutes(Router& http, Services& s) {
         !logged_in) {
       return SendError(res, 400, logged_in.error());
     }
-    // A different account may have been signed in before; its titles go.
+    // A different account may have been signed in before; its titles go, and a list of them still
+    // being fetched isn't kept.
+    s.catalogs.SignedOut(store->id);
     s.games.Metadata().DropCatalog(store->id);
     s.games.MarkSourceAdded(store->id, false);
     s.events.Publish("sources.changed", json::object());

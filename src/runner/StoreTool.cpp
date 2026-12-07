@@ -21,8 +21,9 @@ ToolStatus DetectTool(const config::Config& config, const StoreTool& tool) {
     return ToolStatus{
         .installed = true, .source = source, .path = path, .version = ToolVersion(path)};
   };
-  const std::string override_path = config.GetString(tool.override_key);
-  if (!override_path.empty() && fs::exists(override_path)) return found("override", override_path);
+  const fs::path override_path = config.GetPath(tool.override_key);  // `~/bin/legendary` too
+  if (!override_path.empty() && fs::exists(override_path))
+    return found("override", override_path.string());
   const fs::path managed = tool.managed_path(config);
   if (fs::exists(managed)) {
     // The release Mira downloaded names the version; `--version` output is free-form
@@ -50,7 +51,7 @@ Result<void> CheckStoreReady(const StoreTool& tool, const AuthStatus& status) {
 
 Result<std::string> RunTool(const config::Config& config, const StoreTool& tool,
                             const std::vector<std::string>& args, const OutputFn& on_output,
-                            const std::vector<std::string>& leading) {
+                            const std::vector<std::string>& leading, int timeout_s) {
   const ToolStatus status = DetectTool(config, tool);
   if (!status.installed) return StoreToolMissing(tool.store, tool.store_name, tool.binary);
 
@@ -58,6 +59,7 @@ Result<std::string> RunTool(const config::Config& config, const StoreTool& tool,
   command.argv = {status.path};
   command.argv.insert(command.argv.end(), leading.begin(), leading.end());
   command.argv.insert(command.argv.end(), args.begin(), args.end());
+  command.timeout_s = timeout_s;
   const Result<ExecResult> result = RunAndWait(command, on_output);
   if (!result) return std::unexpected(result.error());
   if (result->exit_code != 0) {

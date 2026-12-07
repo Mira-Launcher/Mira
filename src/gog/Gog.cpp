@@ -12,6 +12,7 @@
 #include <ranges>
 #include <regex>
 
+#include "core/Json.h"
 #include "core/Log.h"
 #include "core/StoreErrors.h"
 #include "core/Strings.h"
@@ -93,14 +94,15 @@ Result<void> CheckReady(const config::Config& config) {
 }
 
 std::optional<std::string> FindCode(std::string_view text) {
-  static const std::regex code(R"([?&]code=([^&\s]+))");
+  static const std::regex code(R"([?&]code=([^&\s"']+))");
   std::match_results<std::string_view::const_iterator> match;
   if (!std::regex_search(text.begin(), text.end(), match, code)) return std::nullopt;
   return match[1].str();
 }
 
 Result<void> Login(const config::Config& config, const std::string& pasted) {
-  const std::string code = FindCode(pasted).value_or(strings::Trim(pasted));
+  const std::string code =
+      FindCode(strings::TrimPasted(pasted)).value_or(strings::TrimPasted(pasted));
   if (code.empty()) return Err("invalid_code", "no code entered");
   // Same posture as epic::Login: verify by re-reading what gogdl actually
   // wrote, not by trusting a nonzero/zero exit code: gogdl's own `auth`
@@ -110,7 +112,8 @@ Result<void> Login(const config::Config& config, const std::string& pasted) {
   const auto output = RunGogdl(config, {"auth", "--code", code});
   umask(old_umask);
   if (!output) return std::unexpected(output.error());
-  if (const runner::AuthStatus status = Status(config); !status.authenticated) {
+  // An account already signed in still reads as signed in after a refused code.
+  if (core::JsonBool(core::ParseJsonTail(*output), "error") || !Status(config).authenticated) {
     return Err("login_failed",
                "gogdl didn't accept that code. It may be wrong, expired, or already used");
   }
