@@ -57,7 +57,7 @@ Result<library::ImportSummary> EpicImporter::Import() {
 
   for (const InstalledTitle& title : ParseInstalled(*installed_json)) {
     const std::string id = "epic-" + title.app_name;
-    library::AdoptGameAt(config_, games_, events_, id, title.install_path);
+    if (!library::AdoptGameAt(config_, games_, events_, id, title.install_path)) continue;
     const auto existing = games_.Find(id);
 
     // Preserve anything the user already configured across a re-import,

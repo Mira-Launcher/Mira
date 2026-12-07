@@ -671,10 +671,27 @@ void Services::ReconcileSessions() {
   if (!idle.empty()) events.Publish("games.updated", {{"games", std::move(idle)}});
 }
 
+JobRegistry::Work Services::OneImportAtATime(const std::string& target, JobRegistry::Work work) {
+  std::shared_ptr<std::mutex> lock;
+  {
+    const std::lock_guard guard(import_locks_mutex_);
+    auto& slot = import_locks_[target];
+    if (!slot) slot = std::make_shared<std::mutex>();
+    lock = slot;
+  }
+  return [lock, work = std::move(work)](JobRegistry::Progress& progress) {
+    const std::lock_guard held(*lock);
+    // Cancelled while the one before it ran.
+    if (ThisTaskStop().stop_requested()) return Result<json>(Err("cancelled", "Cancelled"));
+    return work(progress);
+  };
+}
+
 void Services::StartJob(const httplib::Request& req, httplib::Response& res,
                         const std::string& kind, const std::string& target,
                         const std::string& label, JobRegistry::Work work, Lane* lane,
                         std::function<void()> cancelled) {
+  if (kind == "import") work = OneImportAtATime(target, std::move(work));
   const std::string id = jobs.Start(kind, target, label, std::move(work),
                                     req.get_param_value("job"), lane, std::move(cancelled));
   SendJson(res, {{"status", "running"}, {"job", id}}, 202);
@@ -745,7 +762,7 @@ void Services::ScanSteamLater() {
     return;
   }
   jobs.Start("import", "steam", "Importing from Steam",
-             [this](JobRegistry::Progress&) { return ScanSteam(); });
+             OneImportAtATime("steam", [this](JobRegistry::Progress&) { return ScanSteam(); }));
 }
 
 void Services::ProvisionLater(const model::Game& game) {

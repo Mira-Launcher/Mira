@@ -98,6 +98,7 @@ Result<std::vector<CatalogEntry>> CatalogCache::List(const config::Config& confi
   for (const auto& src : AllSources()) {
     const std::string name = src->Name();
     if (!source.empty() && name != source) continue;
+    if (!games.SourceEnabled(name)) continue;  // removed: its titles go with it
     auto rows = fresh ? std::nullopt : games.Metadata().ReadCatalog(name);
     if (!rows) {
       const auto changed = Check(config, games, *src);

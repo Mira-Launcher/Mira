@@ -51,7 +51,7 @@ Result<library::ImportSummary> SteamScanner::Scan() {
 
   for (const SteamApp& app : ListApps(*root)) {
     const std::string id = "steam-" + app.appid;
-    library::AdoptGameAt(config_, games_, events_, id, app.install_dir.string());
+    if (!library::AdoptGameAt(config_, games_, events_, id, app.install_dir.string())) continue;
     const auto existing = games_.Find(id);
 
     // Preserve anything the user already configured across a rescan

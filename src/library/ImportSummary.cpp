@@ -26,25 +26,26 @@ void RecordImported(ImportSummary& summary, api::EventBus& events, const model::
   }
 }
 
-void AdoptGameAt(const config::Config& config, store::GameStore& games, api::EventBus& events,
+bool AdoptGameAt(const config::Config& config, store::GameStore& games, api::EventBus& events,
                  const std::string& id, const std::string& install_path) {
-  if (install_path.empty() || games.Contains(id)) return;
+  if (install_path.empty() || games.Contains(id)) return true;
   const auto at_path = games.FindByInstallPath(install_path);
-  if (!at_path || (at_path->source != "scan" && at_path->source != "manual")) return;
+  if (!at_path || (at_path->source != "scan" && at_path->source != "manual")) return true;
   if (auto done = games.Rekey(at_path->id, id); !done) {
     log::Warn("couldn't merge {} into {}: {}", at_path->id, id, done.error().message);
-    return;
+    return false;
   }
   events.Publish("game.removed", {{"id", at_path->id}});
   // Its save backups follow it, in every folder they were made in.
   if (saves::GameBackups(config, at_path->id).empty() || saves::GameBackups(config, id).empty())
-    return;
+    return true;
   for (const fs::path& root : saves::BackupRoots(config)) {
     std::error_code ec;
     if (!fs::exists(root / at_path->id, ec) || fs::exists(root / id, ec)) continue;
     fs::rename(root / at_path->id, root / id, ec);
     if (ec) log::Warn("couldn't move the save backups of {}: {}", at_path->id, ec.message());
   }
+  return true;
 }
 
 bool SaveImported(ImportSummary& summary, api::EventBus& events, store::GameStore& games,

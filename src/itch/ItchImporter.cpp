@@ -122,7 +122,7 @@ void ItchImporter::ImportInstall(library::ImportSummary& summary,
                                  const runner::RunnerRegistry& provisioner, const std::string& id,
                                  const std::string& game_id, const std::string& title,
                                  const std::string& install_folder, bool is_linux_native) {
-  library::AdoptGameAt(config_, games_, events_, id, install_folder);
+  if (!library::AdoptGameAt(config_, games_, events_, id, install_folder)) return;
   const auto existing = games_.Find(id);
 
   model::Game game = existing.value_or(model::Game{});

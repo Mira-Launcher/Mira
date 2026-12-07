@@ -208,8 +208,9 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
         strings::Slugify(launcher.id == "ea" ? item.dir.filename().string() : item.ref);
     std::string id = std::format("{}-{}", launcher.id, slug);
     // A scanned or hand-added row for its folder becomes this one, unless apps share the folder.
-    if (std::ranges::count(found, item.dir, &Found::dir) == 1)
-      library::AdoptGameAt(config, games, events, id, item.dir.string());
+    if (std::ranges::count(found, item.dir, &Found::dir) == 1 &&
+        !library::AdoptGameAt(config, games, events, id, item.dir.string()))
+      continue;
     // Its id, or one given beside a game of another source that had it (<id>-2).
     std::optional<model::Game> existing = games.Find(id);
     const bool adopted = existing && (existing->source == "scan" || existing->source == "manual") &&

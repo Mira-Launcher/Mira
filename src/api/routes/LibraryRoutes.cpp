@@ -665,6 +665,12 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     // Checked now, so an unknown source is a 404 rather than a failed job.
     const auto plan = library::PlanRemoval(s.config, s.games, source);
     if (!plan) return SendError(res, 404, plan.error());
+    // An import or setup still running would add games back after they're gone.
+    if (s.jobs.RunningFor(source))
+      return SendError(
+          res, 409, "source_busy",
+          std::format("{} is still busy (importing or setting up); remove it once that's done",
+                      source));
     // A mod manager's games are purged, so none may be open in it, running or busy meanwhile.
     auto held = std::make_shared<std::vector<proc::ProcessSupervisor::Reservation>>();
     if (const modmanagers::ModManager* manager = modmanagers::Find(source)) {
@@ -770,6 +776,16 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     }
     const auto body = BodyObject(req, res, R"({"in_library": true, "in_sidebar": true})");
     if (!body) return;
+    // Added back while it's still being removed, the removal's end would undo it.
+    if (const auto added = body->find("added");
+        added != body->end() && added->is_boolean() && added->get<bool>()) {
+      if (const auto running = s.jobs.RunningFor(id)) {
+        const auto job = s.jobs.Find(*running);
+        if (job && job->value("kind", "") == "remove_source")
+          return SendError(res, 409, "source_busy",
+                           std::format("{} is still being removed; add it once that's done", id));
+      }
+    }
     // A change made in hidden mode gives it a list of its own, from then on apart from in_sidebar.
     const auto hidden = body->find("in_hidden_sidebar");
     const bool hidden_change = hidden != body->end() && hidden->is_boolean();

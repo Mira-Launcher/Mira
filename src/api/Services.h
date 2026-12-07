@@ -8,6 +8,7 @@
 #include <future>
 #include <json.hpp>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -421,6 +422,11 @@ class Services {
   bool mira_shortcut_redo_ = false;
   Result<steam::ShortcutChange> WriteMiraShortcutLocked();
   bool RedoMiraShortcut();  // true while still waiting for Steam to exit
+
+  // One import of a source at a time: two at once would each add the same new games.
+  std::mutex import_locks_mutex_;
+  std::map<std::string, std::shared_ptr<std::mutex>> import_locks_;
+  JobRegistry::Work OneImportAtATime(const std::string& target, JobRegistry::Work work);
 
   // Steam games handed to Steam's own uninstall, by id, with when to stop waiting for it.
   std::mutex steam_uninstalls_mutex_;

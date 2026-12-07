@@ -562,6 +562,7 @@ Result<RemovalResult> RemoveSource(config::Config& config, store::GameStore& gam
   state.added = false;
   state.enabled = false;  // else Steam's next change scans it back in
   games.SaveSource(state);
+  games.Metadata().DropCatalog(std::string(source));  // its owned titles aren't listed after it
   log::Info("removed source {}: {} game(s), {} problem(s)", source, result.removed,
             result.problems.size());
   return result;

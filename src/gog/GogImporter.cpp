@@ -62,7 +62,8 @@ Result<model::Game> GogImporter::ImportPath(const std::string& id,
                                             const std::filesystem::path& path, bool refresh) {
   const std::string game_id = "gog-" + id;
   const fs::path game_dir = ResolveGameDir(path);
-  library::AdoptGameAt(config_, games_, events_, game_id, game_dir.string());
+  if (!library::AdoptGameAt(config_, games_, events_, game_id, game_dir.string()))
+    return Err("game_running", "the game in that folder is running; it's imported once it stops");
   const auto existing = games_.Find(game_id);
 
   // gogdl's own `import <path>` output only confirms the install and
