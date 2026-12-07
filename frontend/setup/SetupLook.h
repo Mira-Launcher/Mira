@@ -14,6 +14,7 @@
 
 class QButtonGroup;
 class QLabel;
+class QSpinBox;
 
 namespace mira_gui {
 
@@ -99,6 +100,7 @@ class SidebarPage : public SetupStep {
   Segmented* pinned_ = nullptr;
   Segmented* recent_ = nullptr;
   QWidget* games_rows_ = nullptr;
+  QSpinBox* recent_count_ = nullptr;
   Switch* when_ = nullptr;
   Switch* covers_ = nullptr;
   QLabel* hint_ = nullptr;
