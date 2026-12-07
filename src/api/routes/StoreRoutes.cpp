@@ -12,9 +12,11 @@
 #include "core/Json.h"
 #include "core/Log.h"
 #include "core/LogHub.h"
+#include "core/Strings.h"
 #include "humble/Humble.h"
 #include "itch/Itch.h"
 #include "itch/ItchInstaller.h"
+#include "library/StoreBrowse.h"
 #include "library/Stores.h"
 #include "runner/Downloader.h"
 
@@ -51,6 +53,37 @@ const library::Store* FindStoreOr404(const Request& req, Response& res) {
   const library::Store* store = library::FindStore(req.matches[1].str());
   if (store == nullptr) SendError(res, 404, "store_not_found", "no such store");
   return store;
+}
+
+// Store items, each marked when the library already has it.
+json StoreItemsJson(const Services& s, const std::string& store,
+                    const std::vector<library::StoreItem>& items) {
+  json out = json::array();
+  for (const library::StoreItem& item : items) {
+    json entry = {{"id", item.id},
+                  {"title", item.title},
+                  {"store_url", item.store_url},
+                  {"free", item.free},
+                  {"discount", item.discount}};
+    // Epic offers and itch sale pages aren't keyed like library games.
+    if (store != "epic" && !item.id.starts_with("http"))
+      entry["in_library"] = s.games.Find(store + "-" + item.id).has_value();
+    const auto add = [&](const char* key, const std::string& value) {
+      if (!value.empty()) entry[key] = value;
+    };
+    add("image_url", item.image_url);
+    add("claim_url", item.claim_url);
+    add("price", item.price);
+    add("full_price", item.full_price);
+    add("ends", item.ends);
+    out.push_back(std::move(entry));
+  }
+  return out;
+}
+
+int StoreBrowseStatus(const Error& error) {
+  if (error.code == "not_searchable" || error.code == "no_free_list") return 404;
+  return error.code == "store_unavailable" ? 502 : 400;
 }
 
 std::mutex& SetupMutex(const std::string& store) {
@@ -237,6 +270,24 @@ void RegisterStoreRoutes(Router& http, Services& s) {
                  if (!summary) return std::unexpected(summary.error());
                  return s.FinishImport(store->id, *summary);
                });
+  });
+
+  // --- store shelves ------------------------------------------------------
+
+  http.Get(R"(/v1/stores/([a-z0-9-]+)/search)", [&s](const Request& req, Response& res) {
+    const std::string store = req.matches[1].str();
+    const std::string query = strings::Trim(Param(req, "q"));
+    if (query.empty()) return SendError(res, 400, "invalid_query", "expected ?q=<words>");
+    auto found = library::SearchStore(s.config, store, query, BoolParam(req, "free"));
+    if (!found) return SendError(res, StoreBrowseStatus(found.error()), found.error());
+    SendJson(res, {{"items", StoreItemsJson(s, store, *found)}});
+  });
+
+  http.Get(R"(/v1/stores/([a-z0-9-]+)/free-now)", [&s](const Request& req, Response& res) {
+    const std::string store = req.matches[1].str();
+    auto found = library::FreeNow(s.config, store);
+    if (!found) return SendError(res, StoreBrowseStatus(found.error()), found.error());
+    SendJson(res, {{"items", StoreItemsJson(s, store, *found)}});
   });
 
   // --- itch collections ---------------------------------------------------
