@@ -143,7 +143,7 @@ Sidebar::Sidebar(GameLibraryModel* library, ArtworkStore* artwork, UpdateChecker
   sources_heading_layout->addWidget(RowHeading(sources_heading_, "SOURCES"), /*stretch=*/1);
   manage_sources_button_ = new QToolButton(sources_heading_);
   manage_sources_button_->setAutoRaise(true);
-  manage_sources_button_->setToolTip("Manage sources");
+  manage_sources_button_->setToolTip("Add or manage sources");
   connect(manage_sources_button_, &QToolButton::clicked, this, &Sidebar::ManageSourcesRequested);
   sources_heading_layout->addWidget(manage_sources_button_, 0, Qt::AlignVCenter);
   nav_layout->addWidget(sources_heading_);
@@ -274,6 +274,7 @@ void Sidebar::ApplyPrefs(const FrontendPrefs& prefs) {
   style_.recent = sidebar::ParseStyle(prefs.sidebar_recent_style.value_or("covers"));
   style_.recent_count = prefs.sidebar_recent_count.value_or(0);
   style_.recent_when = prefs.sidebar_recent_when.value_or(true);
+  ApplyIcons();
   UpdateSources();
   RefreshGames();
 }
@@ -404,9 +405,15 @@ void Sidebar::ApplyIcons() {
   add_games_->setIcon(icons::For(Glyph::Plus, tokens.on_accent));
   tags_->setIcon(icons::For(Glyph::Tag));
   downloads_->setIcon(icons::For(Glyph::Download));
-  for (QToolButton* button : {manage_sources_button_, pinned_customize_, recent_customize_}) {
-    button->setIcon(icons::For(Glyph::Sliders, tokens.text_muted));
-  }
+  manage_sources_button_->setIcon(icons::For(Glyph::Plus, tokens.text_muted));
+  // Each section's customize button is a small picture of the look it has now.
+  const auto look = [](sidebar::Style style) {
+    return style == sidebar::Style::Hero    ? Glyph::Banners
+           : style == sidebar::Style::Shelf ? Glyph::Shelf
+                                            : Glyph::CoverRows;
+  };
+  pinned_customize_->setIcon(icons::For(look(style_.pinned), tokens.text_muted));
+  recent_customize_->setIcon(icons::For(look(style_.recent), tokens.text_muted));
 }
 
 bool Sidebar::eventFilter(QObject* watched, QEvent* event) {
@@ -999,6 +1006,7 @@ SidebarStyleCard::Choices Sidebar::StyleChoices() const {
 
 void Sidebar::SetStyleChoices(const SidebarStyleCard::Choices& choices) {
   style_ = choices;
+  ApplyIcons();
   RefreshGames();
   FrontendPrefs prefs;
   prefs.sidebar_pinned_style = sidebar::StyleKey(style_.pinned);
