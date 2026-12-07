@@ -55,8 +55,9 @@ class GameCard : public CardBackdrop {
   void RequestClose();
   // A new cover for `id`, which may be another game's.
   void UpdateCover(const std::string& id);
-  // The panel's width, the cards' column width, and whether the panel shows the cover.
-  void SetLayout(int panel_width, int column_width, bool cover);
+  // The panel's width, the cards' column width, whether the panel shows the cover, and whether it's
+  // the compact panel with a smaller cover.
+  void SetLayout(int panel_width, int column_width, bool cover, bool compact);
 
  signals:
   void CloseRequested();

@@ -31,6 +31,9 @@ namespace {
 constexpr int kPad = kCardInset + 4;
 // A jump row's height, as the sidebar's rows.
 constexpr int kJumpRow = 28;
+// The cover, and its smaller size in the compact panel.
+constexpr QSize kCover(132, 198);
+constexpr QSize kCompactCover(112, 168);
 
 }  // namespace
 
@@ -41,7 +44,7 @@ GamePanel::GamePanel(ArtworkStore* artwork, QWidget* parent) : QWidget(parent) {
   layout->setSpacing(12);
 
   cover_ = new CoverChip(artwork, this);
-  cover_->setFixedSize(132, 198);
+  cover_->setFixedSize(kCover);
   layout->addWidget(cover_);
 
   title_ = new QLabel(this);
@@ -238,6 +241,10 @@ void GamePanel::SetTitleOnly() {
 
 void GamePanel::SetCoverShown(bool shown) {
   cover_->setVisible(shown);
+}
+
+void GamePanel::SetCompact(bool compact) {
+  cover_->setFixedSize(compact ? kCompactCover : kCover);
 }
 
 void GamePanel::SetJumps(const std::vector<GameEditForm::JumpGroup>& groups, QScrollArea* scroll) {

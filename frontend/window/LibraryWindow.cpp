@@ -2226,13 +2226,15 @@ bool LibraryWindow::SidebarCardOpen() const {
 }
 
 // The panel and two columns of cards, centered on the whole window with the sidebar dimmed under
-// it like the rest. A narrower panel and columns on smaller windows, one column when even those
-// don't fit, and no cover when the card is too short for it. Follows the window's resizes.
+// it like the rest. A narrower panel and columns on smaller windows, then a compact panel with a
+// smaller cover, one column when even that doesn't fit, and no cover when the card is too short for
+// it. Follows the window's resizes.
 void LibraryWindow::SizeGameEditCard(QWidget* card) {
   if (card == nullptr) return;
   constexpr int kMargin = 24;
   constexpr int kWidePanel = 340;
   constexpr int kNarrowPanel = 268;
+  constexpr int kCompactPanel = 220;  // keeps two columns on a 1280 px window (1920 at 150%)
   constexpr int kNarrowColumn = 468;  // at the default text size; grows with it like kCardColumn
   constexpr int kCoverHeight = 860;   // shorter cards leave the cover out
   // The divider, the card's border, the cards' insets and room for the scroll bar.
@@ -2249,12 +2251,15 @@ void LibraryWindow::SizeGameEditCard(QWidget* card) {
   if (needs(panel, column, 2) > room) {
     panel = kNarrowPanel;
     column = narrow_column;
-    if (needs(panel, column, 2) > room) columns = 1;
+    if (needs(kCompactPanel, column, 2) <= room)
+      panel = kCompactPanel;
+    else if (needs(panel, column, 2) > room)
+      columns = 1;
   }
   const int card_height = qRound(height() * 0.88);
   card->setFixedSize(std::min(room, needs(panel, column, columns)), card_height);
   if (auto* game = qobject_cast<mira_gui::GameCard*>(card))
-    game->SetLayout(panel, column, card_height >= kCoverHeight);
+    game->SetLayout(panel, column, card_height >= kCoverHeight, panel == kCompactPanel);
 }
 
 bool LibraryWindow::LeaveOverlays() {

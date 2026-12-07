@@ -51,6 +51,8 @@ class GamePanel : public QWidget {
   void SetTitleOnly();
   // Leaves the cover out, for a card too short for it.
   void SetCoverShown(bool shown);
+  // A narrow panel, so two columns of cards still fit beside it: a smaller cover.
+  void SetCompact(bool compact);
 
   // The jump list: a row per card under its heading, jumping to it in `scroll` and following it.
   void SetJumps(const std::vector<GameEditForm::JumpGroup>& groups, QScrollArea* scroll);
