@@ -1,6 +1,5 @@
 #!/bin/bash
-# Inside the container: builds one source tree for measuring. RelWithDebInfo, so it runs at release speed
-# and callgrind can still name functions. Usage: build.sh SRC_DIR BUILD_DIR
+# Inside the container: builds one source tree for measuring, at release speed. Usage: build.sh SRC_DIR BUILD_DIR
 set -euo pipefail
 # Trees build from different folders (main's copy, each checkout); paths relative to the build dir let
 # them share cached objects. Natively that's every absolute path, as checkouts can sit anywhere.

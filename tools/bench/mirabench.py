@@ -1,5 +1,5 @@
 """What the fixture builder and the scenarios share: a client for mirad's socket, starting mirad in a
-fixture HOME (plainly or under a valgrind tool), and reading its memory and threads from /proc."""
+fixture HOME, and reading its memory from /proc."""
 
 import http.client
 import json
@@ -64,15 +64,12 @@ class Client:
 
 
 class Mirad:
-    """One mirad in `home`, optionally under valgrind (`tool` = callgrind, massif, ...)."""
+    """One mirad in `home`."""
 
-    def __init__(self, binary, home, tool=None, out_dir=None, extra_valgrind=()):
+    def __init__(self, binary, home):
         self.binary = Path(binary)
         self.home = Path(home)
         self.sock = self.home / "run" / "mirad.sock"
-        self.tool = tool
-        self.out_dir = Path(out_dir) if out_dir else self.home
-        self.extra_valgrind = list(extra_valgrind)
         self.proc = None
         self.log = None
 
@@ -98,10 +95,6 @@ class Mirad:
         if self.sock.exists():
             self.sock.unlink()
         argv = [str(self.binary), "--socket", str(self.sock)]
-        if self.tool:
-            self.out_file = self.out_dir / f"{self.tool}.out"
-            argv = ["valgrind", f"--tool={self.tool}", f"--{self.tool}-out-file={self.out_file}"
-                    if self.tool in ("callgrind", "massif") else f"--log-file={self.out_file}"] + self.extra_valgrind + argv
         self.log = open(self.home / "mirad.log", "w")
         self.started = time.monotonic()
         self.proc = subprocess.Popen(argv, env=self.env(), stdout=self.log, stderr=subprocess.STDOUT,
@@ -140,19 +133,11 @@ class Mirad:
         return Client(self.sock)
 
     def pid(self):
-        """mirad's own pid, under valgrind too (valgrind execs the tool in the same process)."""
+        """mirad's own pid."""
         return self.proc.pid
 
     def proc_status(self):
         return proc_status(self.pid())
-
-    def callgrind(self, command):
-        """callgrind_control on this mirad: "zero", "dump", "instr on" ... (needs tool=callgrind)."""
-        args = {"zero": ["-z"], "dump": ["-d"], "on": ["-i", "on"], "off": ["-i", "off"]}[command]
-        # valgrind's control pipes are in mirad's TMPDIR, so callgrind_control looks there too.
-        done = subprocess.run(["callgrind_control", *args, str(self.pid())], env=self.env(), capture_output=True, text=True)
-        if done.returncode != 0 or "Error" in done.stdout:
-            raise RuntimeError(f"callgrind_control {command}: {done.stdout.strip()}")
 
     def stop(self, timeout=60):
         if self.proc is None or self.proc.poll() is not None:
@@ -167,7 +152,7 @@ class Mirad:
 
 
 def proc_status(pid):
-    """A process's threads, resident memory and its own (anonymous) memory."""
+    """A process's resident memory and its own (anonymous) memory."""
     fields = {}
     for line in Path(f"/proc/{pid}/status").read_text().splitlines():
         key, _, value = line.partition(":")
@@ -177,7 +162,6 @@ def proc_status(pid):
         key, _, value = line.partition(":")
         rollup[key] = value.strip()
     return {
-        "threads": int(fields["Threads"]),
         "rss_kb": int(fields["VmRSS"].split()[0]),
         "pss_anon_kb": int(rollup.get("Pss_Anon", "0 kB").split()[0]),
     }
@@ -203,10 +187,3 @@ def unpack(fixture_tar, dest=HOME):
         raise SystemExit(f"{fixture_tar} was built with MIRA_BENCH_HOME={built_in}, not {dest}: build and run it in one HOME")
     return dest
 
-
-def callgrind_total(path):
-    """Instructions executed (Ir) in one callgrind dump: its totals line (summary is 0 after a zero)."""
-    for line in Path(path).read_text(errors="replace").splitlines():
-        if line.startswith("totals:"):
-            return int(line.split()[1])
-    return 0

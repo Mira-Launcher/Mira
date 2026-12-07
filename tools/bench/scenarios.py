@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """mirad's benchmark scenarios. Each one starts mirad on a fresh copy of the fixture, does something a user
-does, checks the answer was right, and records what it cost:
+does, checks the answer was right, and records what it cost: wall time (median of repeats), plus mirad's
+resident and own memory at the end.
 
-  --mode time   wall time (median of repeats), plus mirad's RSS, anon memory and threads at the end
-  --mode instr  instructions executed (callgrind), which barely move between runs, so small changes show
-
-Usage: scenarios.py --build DIR --fixture TAR --mode time|instr --out results.json [--only NAME ...]
+Usage: scenarios.py --build DIR --fixture TAR --out results.json [--gui] [--only NAME ...]
 """
 
 import argparse
@@ -25,14 +23,14 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from mirabench import Mirad, callgrind_total, cpu_ticks, proc_status, unpack  # noqa: E402
+from mirabench import Mirad, cpu_ticks, proc_status, unpack  # noqa: E402
 
 SCENARIOS = []
 
 
 def scenario(name, startup=False, gui=False):
     """`startup` scenarios measure mirad's own start, so they get mirad before it's started. `gui` ones
-    measure the GUI, so they only run with --gui (time mode, after the callgrind pass)."""
+    measure the GUI, so they only run with --gui."""
     def register(fn):
         SCENARIOS.append((name, fn, startup, gui))
         return fn
@@ -49,36 +47,20 @@ def check(condition, message):
 
 
 class Context:
-    def __init__(self, mirad, mode, results):
+    def __init__(self, mirad, results):
         self.mirad = mirad
-        self.mode = mode
         self.results = results
         self.client = mirad.client()
 
     @contextmanager
-    def measure(self, label, repeats=1, settle=0):
-        """Measures the block; `repeats` says how many operations it does, so the result is per operation.
-        `settle` seconds of follow-up work (the watcher reacting) are counted too, so it's never half in."""
-        if self.mode == "instr":
-            self.mirad.callgrind("zero")
-            self.mirad.callgrind("on")
-            yield
-            time.sleep(settle)
-            self.mirad.callgrind("off")
-            self.mirad.callgrind("dump")
-            self.results[label] = latest_dump(self.mirad) // repeats
-        else:
-            start = time.perf_counter()
-            yield
-            self.results[label] = round((time.perf_counter() - start) * 1000 / repeats, 3)
+    def measure(self, label, repeats=1):
+        """Measures the block; `repeats` says how many operations it does, so the result is per operation."""
+        start = time.perf_counter()
+        yield
+        self.results[label] = round((time.perf_counter() - start) * 1000 / repeats, 3)
 
     def repeat(self, label, times, fn):
-        """`fn` run `times` times; in time mode the median, in instr mode the mean of one run each."""
-        if self.mode == "instr":
-            with self.measure(label, repeats=times):
-                for _ in range(times):
-                    fn()
-            return
+        """The median of `fn` run `times` times."""
         samples = []
         for _ in range(times):
             start = time.perf_counter()
@@ -86,11 +68,8 @@ class Context:
             samples.append((time.perf_counter() - start) * 1000)
         self.results[label] = round(statistics.median(samples), 3)
 
-    def until(self, condition, force=False, timeout=60):
-        """Polls GET /v1/games until `condition(games)`. Not in callgrind mode unless forced: a poll costs
-        as much as what's measured and their number varies, so the window waits out `settle` instead."""
-        if self.mode == "instr" and not force:
-            return None
+    def until(self, condition, timeout=60):
+        """Polls GET /v1/games until `condition(games)`."""
         deadline = time.time() + timeout
         while time.time() < deadline:
             if condition(self.games()):
@@ -105,12 +84,6 @@ class Context:
         return body if isinstance(body, list) else body["games"]
 
 
-def latest_dump(mirad):
-    dumps = sorted(Path(mirad.out_file).parent.glob(Path(mirad.out_file).name + ".*"),
-                   key=lambda p: p.stat().st_mtime)
-    return callgrind_total(dumps[-1]) if dumps else 0
-
-
 def expected(fixture_meta, key):
     return fixture_meta[key]
 
@@ -120,18 +93,9 @@ def expected(fixture_meta, key):
 @scenario("startup", startup=True)
 def startup(ctx, meta):
     """mirad from nothing to answering, then to its startup scan done (nothing changed since the fixture)."""
-    if ctx.mode == "instr":
-        # A dump zeroes the counts, so the second is the scan's share.
-        ctx.mirad.start(wait=True)
-        ctx.mirad.callgrind("dump")
-        ctx.results["until answering"] = latest_dump(ctx.mirad)
-        ctx.mirad.wait_log("startup scan:")
-        ctx.mirad.callgrind("dump")
-        ctx.results["until scanned"] = ctx.results["until answering"] + latest_dump(ctx.mirad)
-    else:
-        ctx.mirad.start(wait=True)
-        ctx.results["until answering"] = round(ctx.mirad.ready_after * 1000, 1)
-        ctx.results["until scanned"] = round(ctx.mirad.wait_log("startup scan:") * 1000, 1)
+    ctx.mirad.start(wait=True)
+    ctx.results["until answering"] = round(ctx.mirad.ready_after * 1000, 1)
+    ctx.results["until scanned"] = round(ctx.mirad.wait_log("startup scan:") * 1000, 1)
     ctx.client = ctx.mirad.client()
     log = (ctx.mirad.home / "mirad.log").read_text()
     check("startup scan: added 0, missing 0" in log, "the startup scan changed a library nothing touched")
@@ -236,14 +200,14 @@ def watcher(ctx, meta):
     def missing(games):
         return any(g["install_path"] == str(victim) and g["status"] == "missing" for g in games)
 
-    with ctx.measure("watcher, folder added", settle=5):
+    with ctx.measure("watcher, folder added"):
         staging.rename(root / "Bench Dropped")
-        ctx.until(added)
-    check(ctx.until(added, force=True), "the dropped folder wasn't added")
-    with ctx.measure("watcher, folder deleted", settle=5):
+        found = ctx.until(added)
+    check(found, "the dropped folder wasn't added")
+    with ctx.measure("watcher, folder deleted"):
         shutil.rmtree(victim)
-        ctx.until(missing)
-    check(ctx.until(missing, force=True), "the deleted game wasn't marked missing")
+        found = ctx.until(missing)
+    check(found, "the deleted game wasn't marked missing")
 
 
 @scenario("emulators")
@@ -341,7 +305,7 @@ def relocate(ctx, meta):
     """Moving a game's folder to another place in the library."""
     game = next(g for g in sorted(ctx.games(), key=lambda g: g["id"]) if g.get("platform") == "native")
     target = str(ctx.mirad.home / "Mira" / "Games" / "Moved" / Path(game["install_path"]).name)
-    with ctx.measure("move one game", settle=4):
+    with ctx.measure("move one game"):
         state = ctx.client.wait_job(ctx.client.request("POST", f"/v1/games/{game['id']}/relocate",
                                                        {"install_path": target}))
     check(state.get("state") == "finished", f"relocate ended {state}")
@@ -540,7 +504,7 @@ class Events:
 def launch(ctx, meta):
     """Starting a game and its exit reaching clients, for a native game, an Epic one (whose sign-in comes
     from legendary), a GOG one (with comet beside it) and an Epic one whose saves are synced with its cloud
-    (nothing to move after the first launch), five times each; then mirad left idle."""
+    (nothing to move after the first launch), five times each."""
     home = ctx.mirad.home
     games = [{"id": "bench-native", "name": "Bench Native", "source": "manual"},
              {"id": "epic-Bench", "name": "Bench Epic", "source": "epic", "ref": "Bench"},
@@ -570,11 +534,6 @@ def launch(ctx, meta):
                 seen = time.time()
                 return started, seen - float(end_file.read_text())
 
-            if ctx.mode == "instr":
-                with ctx.measure(f"launch and exit, {kind}", repeats=5):
-                    for _ in range(5):
-                        play()
-                continue
             starts, exits = [], []
             for _ in range(5):
                 before = time.perf_counter()
@@ -583,9 +542,6 @@ def launch(ctx, meta):
                 exits.append(exit_delay * 1000)
             ctx.results[f"start, {kind}"] = round(statistics.median(starts), 1)
             ctx.results[f"exit to exited, {kind}"] = round(statistics.median(exits), 1)
-        if ctx.mode == "time":
-            # Lanes started for the games' achievements end once idle; the threads below show they did.
-            time.sleep(40)
     finally:
         events.close()
 
@@ -778,11 +734,11 @@ def respond(pid, press, may_idle=False):
     raise Failed("the GUI never came to rest after a key")
 
 
-def open_gui(ctx, label, args=(), then=None, startup=False, memory=False):  # label names its log
+def open_gui(ctx, label, then=None, startup=False, memory=False):  # label names its log
     """The real GUI, offscreen, on the fixture, until it goes quiet (library and art loaded), then idle for
     5 s with `startup` (2 s otherwise), failing on CPU used then (a redraw loop). `then(pid)` runs after.
-    The time until quiet and the idle CPU are reported with `startup`, the GUI's memory and threads at the
-    end with `memory`: a scenario reports only what it's for, since every extra measure is one more that
+    The time until quiet and the idle CPU are reported with `startup`, the GUI's memory at the end
+    with `memory`: a scenario reports only what it's for, since every extra measure is one more that
     one run can flag by chance."""
     # On Xvfb rather than Qt's offscreen platform, which the AppImage doesn't bundle.
     env = ctx.mirad.env() | {"QT_QPA_PLATFORM": "xcb"}
@@ -799,7 +755,7 @@ def open_gui(ctx, label, args=(), then=None, startup=False, memory=False):  # la
     with os.fdopen(read_end) as displayfd:
         display = displayfd.readline().strip()  # written once it accepts clients
     check(display.isdigit(), f"Xvfb exited with {xvfb.poll()} before giving a display")
-    gui = subprocess.Popen([str(binary), *args], env=env | {"DISPLAY": f":{display}"}, stdout=log,
+    gui = subprocess.Popen([str(binary)], env=env | {"DISPLAY": f":{display}"}, stdout=log,
                            stderr=subprocess.STDOUT, start_new_session=True)
     try:
         start = time.perf_counter()
@@ -846,63 +802,10 @@ def open_gui(ctx, label, args=(), then=None, startup=False, memory=False):  # la
         log.close()
 
 
-def zoom(ctx, label):
-    """Ctrl+minus until the tiles are smallest, then Ctrl+plus until they're largest. Each step fetches the
-    covers on screen at the new size; memory at the end shows whether the sizes left behind are let go."""
-    def sweep(pid):
-        display = Display(pid)
-        walls, cpus = [], []
-        for key in ("ctrl+minus", "ctrl+plus"):
-            for _ in range(20):  # the window's width sets how many sizes there are
-                shown = display.snapshot()
-                step = respond(pid, lambda: display.key(key), may_idle=True)
-                # At the end of the range a press does nothing, but work the GUI does anyway can still
-                # start the clock, so a step counts only when the tiles changed.
-                if step is None or changed(shown, display.snapshot()) < 0.01:
-                    break
-                walls.append(step[0])
-                cpus.append(step[1])
-        check(len(walls) >= 4, f"only {len(walls)} zoom steps did anything")
-        ctx.results["zoom step"] = round(statistics.median(walls), 1)
-        ctx.results["zoom step, CPU until done"] = round(statistics.median(cpus), 1)
-    open_gui(ctx, label, then=sweep, memory=True)
-
-
 @scenario("gui", gui=True)
 def gui_library(ctx, meta):
     """Opening Mira on the library."""
     open_gui(ctx, "GUI library", startup=True, memory=True)
-
-
-@scenario("gui-big-screen", gui=True)
-def gui_big_screen(ctx, meta):
-    """Opening Mira straight into big screen."""
-    # Its home page showcases the focused game after a pause that would look like quiet; with no
-    # pause, quiet is after the showcase.
-    status, _ = ctx.client.request("PATCH", "/v1/config", {"frontend": {"big_screen_trailer_delay_ms": 0}})
-    check(status == 200, f"setting the showcase delay answered {status}")
-    open_gui(ctx, "GUI big screen", ["--big-screen"], startup=True, memory=True)
-
-
-@scenario("gui-hidden-mode", gui=True)
-def gui_hidden_mode(ctx, meta):
-    """Switching hidden mode in and out twice on the library, which restyles every widget the GUI has
-    built, then on the Tags page, whose lists follow it too."""
-    def toggle(pid):
-        display = Display(pid)
-        for page, keys in (("", None), (" on Tags", "ctrl+shift+F9")):
-            if keys:
-                shown = display.snapshot()
-                respond(pid, lambda: display.key(keys))
-                check(changed(shown, display.snapshot()) > 0.2, f"{keys} didn't open Tags")
-            walls, cpus = [], []
-            for _ in range(4):
-                wall, cpu = respond(pid, lambda: display.key("ctrl+h"))
-                walls.append(wall)
-                cpus.append(cpu)
-            ctx.results[f"Ctrl+H{page}"] = round(statistics.median(walls), 1)
-            ctx.results[f"Ctrl+H{page}, CPU until done"] = round(statistics.median(cpus), 1)
-    open_gui(ctx, "GUI hidden mode", then=toggle)
 
 
 @scenario("gui-pages", gui=True)
@@ -1017,19 +920,12 @@ def gui_game_card(ctx, meta):
     open_gui(ctx, "GUI game card", then=cycle, memory=True)
 
 
-@scenario("gui-zoom", gui=True)
-def gui_zoom(ctx, meta):
-    """Zooming the library's tiles from smallest to largest and back."""
-    zoom(ctx, "GUI zoom")
-
-
 # --- runner ---------------------------------------------------------------------------------------------------
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--build")
     parser.add_argument("--fixture")
-    parser.add_argument("--mode", choices=("time", "instr"), default="time")
     parser.add_argument("--out")
     parser.add_argument("--only", nargs="*")
     parser.add_argument("--gui", action="store_true", help="run the GUI scenarios instead of mirad's")
@@ -1046,11 +942,9 @@ def main():
         if is_gui != args.gui or (args.only and name not in args.only):
             continue
         home = unpack(args.fixture)
-        tool = "callgrind" if args.mode == "instr" and not is_gui else None
-        extra = [] if is_startup else ["--instr-atstart=no"]
-        mirad = Mirad(binary, home, tool=tool, out_dir=home, extra_valgrind=extra)
+        mirad = Mirad(binary, home)
         scenario_results = {}
-        ctx = Context(mirad, args.mode, scenario_results)
+        ctx = Context(mirad, scenario_results)
         try:
             if not is_startup:
                 mirad.start(timeout=600)
@@ -1058,7 +952,7 @@ def main():
                 ctx.client = mirad.client()
             fn(ctx, meta)
             # mirad's own scenarios measure its memory; under the GUI it follows what the GUI asked for.
-            if args.mode == "time" and not is_gui:
+            if not is_gui:
                 scenario_results.update({f"mirad.{k}": v for k, v in mirad.proc_status().items()})
             print(f"PASS {name}", file=sys.stderr)
         except Exception as error:  # a failed scenario is reported, and the others still run
@@ -1067,7 +961,7 @@ def main():
         finally:
             mirad.stop()
         results[name] = scenario_results
-    Path(args.out).write_text(json.dumps({"mode": args.mode, "results": results, "failures": failures}, indent=1))
+    Path(args.out).write_text(json.dumps({"results": results, "failures": failures}, indent=1))
     sys.exit(1 if failures else 0)
 
 

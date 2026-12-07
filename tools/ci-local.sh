@@ -47,6 +47,6 @@ QT_QPA_PLATFORM=offscreen ./build/ci/frontend/mira_gui_tests
 if [ "$bench" = 1 ]; then
   step "Benchmark against $base"
   env -u DBUS_SESSION_BUS_ADDRESS -u DISPLAY -u WAYLAND_DISPLAY unshare -rn \
-    env MIRA_BENCH_NATIVE=1 tools/bench/run.sh "$base" 3 1
+    env MIRA_BENCH_NATIVE=1 tools/bench/run.sh "$base" 3 3
   ls -t build/bench/out/*.md | head -1
 fi

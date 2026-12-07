@@ -145,10 +145,10 @@ Run the suite under the `tsan` preset for changes to anything shared across thre
 
 Every pull request is benchmarked against main ([`tools/bench`](tools/bench)) on a library of 150 games and 1,200 store titles:
 
-| | Instructions | `mirad` memory |
+| | Time | `mirad` memory |
 |---|---:|---:|
-| Start and scan the library | 177M | 12.6 MB |
-| List the whole library | 40M | 13.2 MB |
+| Start and scan the library | 62 ms | 18.6 MB |
+| List the whole library | 6 ms | 20.0 MB |
 | Idle | none | 13 MB |
 
 ## Your data

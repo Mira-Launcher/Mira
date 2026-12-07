@@ -9,7 +9,6 @@
 
 namespace mira {
 namespace {
-constexpr auto kIdleExit = std::chrono::seconds(30);
 thread_local std::stop_token current_stop;
 thread_local std::stop_token current_cancel;
 }  // namespace
@@ -45,7 +44,8 @@ void RunCancellable(std::stop_token cancel, const std::function<void()>& body) {
   body();
 }
 
-Lane::Lane(std::string name, int workers) : name_(std::move(name)), max_workers_(workers) {}
+Lane::Lane(std::string name, int workers, std::chrono::milliseconds idle_exit)
+    : name_(std::move(name)), max_workers_(workers), idle_exit_(idle_exit) {}
 
 Lane::~Lane() {
   Stop();
@@ -74,7 +74,7 @@ void Lane::Work(std::stop_token stop, Worker* self) {
   current_stop = stop;
   std::unique_lock lock(mutex_);
   while (true) {
-    if (!wake_.wait_for(lock, stop, kIdleExit, [this] { return !queue_.empty(); })) {
+    if (!wake_.wait_for(lock, stop, idle_exit_, [this] { return !queue_.empty(); })) {
       if (stop.stop_requested()) return;
       self->done = true;
       --live_;
@@ -110,6 +110,11 @@ void Lane::Stop() {
   }
   for (Worker& worker : workers) worker.thread.request_stop();
   workers.clear();  // joins
+}
+
+int Lane::Workers() {
+  std::lock_guard lock(mutex_);
+  return live_;
 }
 
 void Lane::WaitIdle() {

@@ -8,6 +8,8 @@
 #include <string>
 #include <thread>
 
+#include "support/TestEnv.h"
+
 using namespace mira;
 
 TEST_CASE("a lane runs tasks in order on one worker and never exceeds its worker count") {
@@ -33,6 +35,28 @@ TEST_CASE("a lane runs tasks in order on one worker and never exceeds its worker
   }
   two.WaitIdle();
   CHECK(peak <= 2);
+}
+
+TEST_CASE("an idle lane's threads exit, and the lane starts new ones for later work") {
+  using namespace std::chrono_literals;
+  Lane lane("test-idle", 3, 100ms);
+  std::atomic<int> waiting = 0;
+  std::atomic<bool> release = false;
+  for (int i = 0; i < 3; ++i) {
+    lane.Post([&] {
+      ++waiting;
+      while (!release) std::this_thread::sleep_for(1ms);
+    });
+  }
+  REQUIRE(test::WaitUntil([&] { return waiting == 3; }));
+  CHECK(lane.Workers() == 3);
+  release = true;
+  lane.WaitIdle();
+  CHECK(test::WaitUntil([&] { return lane.Workers() == 0; }));
+
+  std::atomic<bool> ran = false;
+  lane.Post([&] { ran = true; });
+  CHECK(test::WaitUntil([&] { return ran.load(); }));
 }
 
 TEST_CASE(
