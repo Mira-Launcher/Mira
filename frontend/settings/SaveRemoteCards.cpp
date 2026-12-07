@@ -387,20 +387,9 @@ void SaveRemoteCard::OpenConnect(const std::string& slot) {
     close();
     Load();
   });
-  // Follows the window, and goes with this card.
-  class Follow : public QObject {
-   public:
-    explicit Follow(QWidget* overlay) : QObject(overlay), overlay_(overlay) {}
-    bool eventFilter(QObject* watched, QEvent* event) override {
-      if (event->type() == QEvent::Resize)
-        overlay_->setGeometry(static_cast<QWidget*>(watched)->rect());
-      return false;
-    }
-    QWidget* overlay_;
-  };
-  host->installEventFilter(new Follow(overlay_));
+  // Goes with this card.
   connect(this, &QObject::destroyed, overlay_, &QObject::deleteLater);
-  overlay_->setGeometry(host->rect());
+  overlay_->CoverWindow(host);
   overlay_->show();
   overlay_->raise();
 }

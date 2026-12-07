@@ -239,6 +239,7 @@ bool SourcePage::eventFilter(QObject* watched, QEvent* event) {
       SettingsModalOpen()) {
     QMetaObject::invokeMethod(this, &SourcePage::FitSettingsModal, Qt::QueuedConnection);
   }
+  if (watched == settings_overlay_ && event->type() == QEvent::Resize) FitSettingsModal();
   if (watched == content_ && event->type() == QEvent::MouseButtonPress) {
     for (TileGrid* grid : {library_grid_, owned_grid_}) {
       if (grid == nullptr) continue;
@@ -432,7 +433,10 @@ void SourcePage::OpenCollectionsModal() {
 
 void SourcePage::ShowModal(mira_gui::Card* card) {
   if (settings_overlay_ == nullptr) {
-    settings_overlay_ = new ModalOverlay(this);
+    // Over the whole window, as every card is, and gone with the page.
+    settings_overlay_ = new ModalOverlay(window());
+    connect(this, &QObject::destroyed, settings_overlay_, &QObject::deleteLater);
+    settings_overlay_->installEventFilter(this);  // its size fits the card
     settings_overlay_->setFocusPolicy(Qt::StrongFocus);
     settings_overlay_->on_backdrop_clicked = [this] { CloseSettingsModal(); };
     auto* scroll = new QScrollArea(settings_overlay_);
@@ -461,7 +465,7 @@ void SourcePage::ShowModal(mira_gui::Card* card) {
     card->installEventFilter(this);
   }
   modal_card_ = card;
-  settings_overlay_->setGeometry(rect());
+  settings_overlay_->CoverWindow(window());
   FitSettingsModal();
   settings_overlay_->show();
   settings_overlay_->raise();
@@ -496,20 +500,18 @@ void SourcePage::CloseSettingsModal() {
 void SourcePage::FitSettingsModal() {
   if (settings_scroll_ == nullptr || modal_card_ == nullptr) return;
   constexpr int kMargin = 32;
-  const int width = std::min(560, std::max(280, this->width() - 2 * kMargin));
+  const int width = std::min(560, std::max(280, settings_overlay_->width() - 2 * kMargin));
   modal_card_->setFixedWidth(width);
   const int wanted = modal_card_->heightForWidth(width) > 0 ? modal_card_->heightForWidth(width)
                                                             : modal_card_->sizeHint().height();
   settings_scroll_->setFixedWidth(width);
-  settings_scroll_->setFixedHeight(std::min(wanted, std::max(120, height() - 2 * kMargin)));
+  settings_scroll_->setFixedHeight(
+      std::min(wanted, std::max(120, settings_overlay_->height() - 2 * kMargin)));
 }
 
-void SourcePage::resizeEvent(QResizeEvent* event) {
-  QWidget::resizeEvent(event);
-  if (settings_overlay_ != nullptr) {
-    settings_overlay_->setGeometry(rect());
-    FitSettingsModal();
-  }
+void SourcePage::hideEvent(QHideEvent* event) {
+  QWidget::hideEvent(event);
+  if (settings_overlay_ != nullptr) settings_overlay_->hide();  // it isn't the page's child
 }
 
 void SourcePage::FillMoreMenu(QMenu* menu) {

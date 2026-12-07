@@ -118,8 +118,8 @@ class SourcePage : public QWidget {
 
  protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
-  void resizeEvent(QResizeEvent* event) override;
   void showEvent(QShowEvent* event) override;
+  void hideEvent(QHideEvent* event) override;
 
  private:
   bool IsStore() const { return source_.kind == SourceInfo::Kind::Store; }

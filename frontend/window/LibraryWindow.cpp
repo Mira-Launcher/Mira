@@ -2105,16 +2105,10 @@ QWidget* LibraryWindow::BuildGameEditOverlay() {
 
 QWidget* LibraryWindow::BuildSidebarCardOverlay() {
   auto* overlay = new mira_gui::ModalOverlay(nullptr);
-  // The sidebar stays bright: it is the preview.
-  overlay->clear = [this, overlay] {
-    QWidget* sidebar = splitter_->widget(0);
-    return QRect(sidebar->mapTo(overlay->window(), QPoint(0, 0)) -
-                     overlay->mapTo(overlay->window(), QPoint(0, 0)),
-                 sidebar->size());
-  };
   overlay->hide();
   overlay->on_backdrop_clicked = [this] { CloseSidebarCard(); };
   sidebar_card_layout_ = new QGridLayout(overlay);
+  sidebar_card_layout_->setContentsMargins(24, 24, 24, 24);  // centered on the window
   return overlay;
 }
 
@@ -2125,9 +2119,6 @@ void LibraryWindow::ShowSidebarCard(QWidget* card) {
   }
   if (sidebar_card_ != nullptr) sidebar_card_->deleteLater();
   sidebar_card_ = card;
-  // Centred over the content, beside the sidebar it changes.
-  sidebar_card_layout_->setContentsMargins(
-      splitter_->widget(0)->width() + mira_gui::kResizeMargin + 24, 24, 24, 24);
   sidebar_card_layout_->addWidget(card, 0, 0, Qt::AlignCenter);
   SetGridControlsEnabled(false);
   root_stack_->setCurrentWidget(sidebar_card_overlay_);

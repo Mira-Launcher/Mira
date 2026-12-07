@@ -12,24 +12,6 @@ namespace {
 
 constexpr char kOverlayProperty[] = "mira_card_overlay";
 
-// Keeps the overlay over the whole window as it resizes.
-class FollowWindow : public QObject {
- public:
-  FollowWindow(QWidget* window, QWidget* overlay) : QObject(overlay), overlay_(overlay) {
-    window->installEventFilter(this);
-  }
-
- protected:
-  bool eventFilter(QObject* watched, QEvent* event) override {
-    if (event->type() == QEvent::Resize)
-      overlay_->setGeometry(static_cast<QWidget*>(watched)->rect());
-    return false;
-  }
-
- private:
-  QWidget* overlay_;
-};
-
 }  // namespace
 
 void Show(QWidget* from, QWidget* card) {
@@ -43,8 +25,7 @@ void Show(QWidget* from, QWidget* card) {
     return;
   }
   auto* overlay = new ModalOverlay(window);
-  overlay->setGeometry(window->rect());
-  new FollowWindow(window, overlay);
+  overlay->CoverWindow(window);
   QPointer<QWidget> guarded(card);
   overlay->on_backdrop_clicked = [guarded] {
     if (guarded != nullptr) Close(guarded);
