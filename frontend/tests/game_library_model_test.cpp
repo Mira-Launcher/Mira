@@ -2,6 +2,7 @@
 
 #include <QAbstractItemModelTester>
 #include <QPersistentModelIndex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -100,6 +101,37 @@ TEST_CASE("Hidden mode shows only hidden games under every filter, and launchers
   CHECK(Shown(proxy) == std::vector<std::string>{"u"});
   library.SetShowingHidden(false);
   CHECK(Shown(proxy) == std::vector<std::string>{"a"});
+}
+
+TEST_CASE("A search lists its matches outside the page's filters apart, within the same page") {
+  GameLibraryModel library;
+  library.Replace({Game("c", "Celeste", {"Platformer"}), Game("h", "Hollow Knight"),
+                   Game("cs", "Celeste Classic", {}, "itch"), Game("b", "Balatro")});
+  GameFilterProxy page(&library);
+  GameFilterProxy outside(&library);
+  outside.SetOutsideOf(&page);
+  page.SetTags({"Platformer"});
+
+  // No search, nothing outside.
+  CHECK(Shown(outside).empty());
+  page.SetSearch("celeste");
+  outside.SetSearch("celeste");
+  CHECK(Shown(page) == std::vector<std::string>{"c"});
+  CHECK(Shown(outside) == std::vector<std::string>{"cs"});
+  // A filter dropped puts the game back in the page and takes it out of the other list.
+  page.SetTags({});
+  CHECK(Shown(outside).empty());
+
+  // A source page's other list stays within its source.
+  GameFilterProxy itch(&library);
+  GameFilterProxy itch_outside(&library);
+  itch.SetSource("itch");
+  itch_outside.SetSource("itch");
+  itch_outside.SetOutsideOf(&itch);
+  itch.SetOnly(std::set<std::string>{});  // a category with nothing in it
+  itch.SetSearch("celeste");
+  itch_outside.SetSearch("celeste");
+  CHECK(Shown(itch_outside) == std::vector<std::string>{"cs"});
 }
 
 TEST_CASE("A source kept off the library page still shows its games on its own page") {

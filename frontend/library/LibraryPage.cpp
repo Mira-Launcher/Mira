@@ -91,6 +91,7 @@ LibraryPage::LibraryPage(GameLibraryModel* library, ArtworkStore* artwork,
   games_->SetSort(sort_key, sort_descending);
   zoom_settle_ = new ZoomSettle(this, artwork_, GameTileDelegate::CoverWidth(tile_width_), [this] {
     grid_->viewport()->update();
+    outside_grid_->viewport()->update();
     owned_grid_->viewport()->update();
   });
 
@@ -152,6 +153,7 @@ LibraryPage::LibraryPage(GameLibraryModel* library, ArtworkStore* artwork,
   SetTextStyle(empty_hint_, text::kDetail);
   empty_hint_->setVisible(false);
   content_layout->addWidget(empty_hint_);
+  content_layout->addWidget(BuildOutsideSection(sort_key, sort_descending));
   content_layout->addWidget(BuildOwnedSection());
   content_layout->addStretch(
       0);  // takes the spare height while the grid fits its tiles; see FitGrid
@@ -208,6 +210,7 @@ QWidget* LibraryPage::BuildHeader(const std::string& sort_key, bool sort_descend
   });
   connect(pill_, &FilterSortPill::SortChanged, this, [this] {
     games_->SetSort(pill_->SortKey(), pill_->SortDescending());
+    outside_games_->SetSort(pill_->SortKey(), pill_->SortDescending());
     grid_->scrollToTop();
     emit SortChanged();
   });
@@ -254,6 +257,7 @@ void LibraryPage::ApplyPrefs(const FrontendPrefs& prefs) {
   const std::string shown = prefs.library_apps_shown.value_or("all");
   apps_ = shown == "search" ? AppsIn::Search : shown == "tab" ? AppsIn::AppsTab : AppsIn::All;
   games_->SetAppsIn(apps_);
+  outside_games_->SetAppsIn(apps_);
   tabs_->SetTabOffered("apps", apps_ != AppsIn::Search);
   pill_->SetFilterOffered("apps", apps_ != AppsIn::Search);
   if (apps_ == AppsIn::Search && FilterKey() == "apps") SetFilterKey("all");
@@ -368,6 +372,7 @@ void LibraryPage::SetTileWidth(int width) {
   zoom_settle_->Step(GameTileDelegate::CoverWidth(width));
   delegate_->SetTileSize(TileSize());
   grid_->setGridSize(TileSize());
+  outside_grid_->SetTileSize(TileSize());
   owned_grid_->SetTileSize(TileSize());
   FitGrid();
   // So the not-installed titles move with the covers above them in the same frame.
@@ -378,11 +383,13 @@ void LibraryPage::PrefetchTileWidth(int width) {
   const QSize tile(width, TileHeight(width, zoom_by_rows_ ? Row() : TileRow{}));
   zoom_settle_->Prefetched(GameTileDelegate::CoverWidth(width));
   GameTileDelegate::PrefetchShown(grid_, artwork_, tile);
+  GameTileDelegate::PrefetchShown(outside_grid_, artwork_, tile);
   GameTileDelegate::PrefetchShown(owned_grid_, artwork_, tile);
 }
 
 TileRow LibraryPage::Row() const {
-  if (zoom_by_rows_ && (grid_->isVisible() || owned_grid_->isVisible())) {
+  if (zoom_by_rows_ &&
+      (grid_->isVisible() || outside_grid_->isVisible() || owned_grid_->isVisible())) {
     // The grid's own height while it scrolls itself, else the page's, which then scrolls; less the
     // grid's padding either way. Not its viewport's: that grows when TileView trims the padding.
     const bool own = grid_->isVisible() && !grid_->page_scrolls;
@@ -391,6 +398,7 @@ TileRow LibraryPage::Row() const {
     return {height - 2 * padding, 0, true};
   }
   if (grid_->isVisible()) return grid_->Row();
+  if (outside_grid_->isVisible()) return outside_grid_->Row();
   if (owned_grid_->isVisible()) return owned_grid_->Row();
   return {};
 }
@@ -455,6 +463,62 @@ QRect LibraryPage::CoverArea() const {
   return QRect(0, top, width(), height() - top);
 }
 
+QWidget* LibraryPage::BuildOutsideSection(const std::string& sort_key, bool sort_descending) {
+  outside_section_ = new QWidget(this);
+  outside_section_->setVisible(false);
+  auto* layout = new QVBoxLayout(outside_section_);
+  const int margin = theme::Current().grid_margin;
+  layout->setContentsMargins(margin, 8, margin, margin);
+  layout->setSpacing(6);
+  outside_heading_ = new QLabel(outside_section_);
+  SetTextStyle(outside_heading_, text::kHeading);
+  layout->addWidget(outside_heading_);
+
+  outside_games_ = new GameFilterProxy(library_, this);
+  outside_games_->SetSort(sort_key, sort_descending);
+  outside_games_->SetOutsideOf(games_);
+  outside_grid_ = new TileGrid(TileSize(), artwork_, outside_section_);
+  outside_grid_->setModel(outside_games_);
+  outside_grid_->setSelectionMode(QAbstractItemView::NoSelection);
+  outside_grid_->on_ctrl_wheel = [this](int steps) { emit ZoomStepped(steps); };
+  outside_grid_->on_hover = [this](const QModelIndex& index) {
+    const GameSummary* game = outside_games_->GameAt(index);
+    if (game == nullptr) {
+      emit HoverEnded();
+      return;
+    }
+    const QRect tile = outside_grid_->visualRect(index);
+    emit HoverRequested(game->id,
+                        QRect(outside_grid_->viewport()->mapToGlobal(tile.topLeft()), tile.size()));
+  };
+  outside_grid_->setContextMenuPolicy(Qt::CustomContextMenu);
+  connect(outside_grid_, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+    if (const GameSummary* game = outside_games_->GameAt(outside_grid_->indexAt(pos)))
+      emit GameMenuRequested(game->id, outside_grid_->viewport()->mapToGlobal(pos));
+  });
+  connect(outside_grid_, &QAbstractItemView::doubleClicked, this, [this](const QModelIndex& index) {
+    if (const GameSummary* game = outside_games_->GameAt(index)) emit GameActivated(game->id);
+  });
+  layout->addWidget(outside_grid_);
+  OnRowsChanged(outside_games_, this, [this] { UpdateOutside(); });
+  // Shown only while the filters hide every match, so the main results changing counts too.
+  OnRowsChanged(games_, this, [this] { UpdateOutside(); });
+  return outside_section_;
+}
+
+void LibraryPage::UpdateOutside() {
+  const int count = outside_games_->rowCount();
+  outside_heading_->setText(QString("Outside your filters  %1").arg(count));
+  // Only when the filters leave nothing: a search that finds something here needs no fallback.
+  const bool shown =
+      count > 0 && !not_installed_ && games_->rowCount() == 0 && owned_matches_.empty();
+  if (shown != outside_section_->isVisible()) {
+    outside_section_->setVisible(shown);
+    FitGrid();
+  }
+  if (shown) outside_grid_->FitHeight();
+}
+
 QWidget* LibraryPage::BuildOwnedSection() {
   owned_section_ = new QWidget(this);
   owned_section_->setVisible(false);
@@ -506,6 +570,7 @@ void LibraryPage::SetNotInstalled(bool on) {
   // Answered from what mirad stored, and it re-checks each store behind that.
   if (on && owned_titles_ != nullptr) owned_titles_->Refresh();
   ApplyFilter();
+  UpdateOutside();
 }
 
 void LibraryPage::UpdateOwnedMatches() {
@@ -577,6 +642,7 @@ void LibraryPage::UpdateOwnedMatches() {
   owned_section_->setVisible(!owned_matches_.empty());
   tabs_->SetCount(kNotInstalled, static_cast<int>(GroupOwned(titles, QString()).size()));
   UpdateEmptyState();
+  UpdateOutside();
   FitGrid();
 }
 
@@ -654,7 +720,8 @@ void LibraryPage::ShowTitleMenu(const QModelIndex& index, const QPoint& global_p
 }
 
 void LibraryPage::FitGrid() {
-  const bool page_scrolls = owned_section_->isVisible() || not_installed_;
+  const bool page_scrolls =
+      owned_section_->isVisible() || outside_section_->isVisible() || not_installed_;
   grid_->page_scrolls = page_scrolls;
   // The grid fills the page, or the results sit at the top with the space left below them.
   content_layout_->setStretchFactor(grid_, page_scrolls ? 0 : 1);
@@ -692,6 +759,7 @@ void LibraryPage::ApplyFilter() {
   // Rows the proxy drops leave the selection; nothing else moves.
   games_->SetFilterKey(FilterKey());
   games_->SetSearch(search_->text());
+  outside_games_->SetSearch(search_->text());
   games_->SetTags(pill_->PickedTags());
   grid_->scrollToTop();  // a new filter or search starts at the top
   scroll_->verticalScrollBar()->setValue(0);

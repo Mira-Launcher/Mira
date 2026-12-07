@@ -89,6 +89,10 @@ class SourcePage : public QWidget {
   void CloseSettingsModal();
   // A mod manager's game picker shows in the page's place.
   bool PickerOpen() const;
+  // Ctrl+F: the page's own filter field.
+  void FocusFilter();
+  // Esc: empties the filter field; false when it was empty already.
+  bool ClearFilter();
   void ClosePicker();
   // Files dropped on the window while an emulator's page shows: its games. False on any other page.
   bool TakesDroppedFiles() const { return IsEmulator(); }
@@ -134,6 +138,9 @@ class SourcePage : public QWidget {
   QWidget* BuildTopRow();
   QWidget* BuildLibrarySection();
   QWidget* BuildOwnedSection();
+  // A filter's matches that the category or rating chips leave out, under their own heading.
+  QWidget* BuildOutsideSection();
+  void UpdateOutside();
 
   void OpenCollectionsModal();
   // Shows `card` alone over the page, in place of whichever card was there.
@@ -180,8 +187,8 @@ class SourcePage : public QWidget {
   void StartInstall(const QString& ref, bool update);
   void Install(const QString& ref, bool update, const std::string& library);
   void ApplyFilter();
-  void ShowLibraryMenu(const QPoint& pos);
-  void ShowOwnedMenu(const QPoint& pos);
+  void ShowLibraryMenu(TileGrid* grid, const QPoint& pos);
+  void ShowOwnedMenu(TileGrid* grid, const QPoint& pos);
   // nullptr hides it.
   void ShowHoverCard(TileGrid* grid, const QModelIndex& index);
   // A not-installed title's size for its hover card, asked of mirad the first time it's needed;
@@ -267,7 +274,13 @@ class SourcePage : public QWidget {
   QPushButton* art_key_ = nullptr;  // covers need a SteamGridDB key
   QString art_key_setting_;         // that failure's fix target
   TileGrid* owned_grid_ = nullptr;
-  TileGrid* dragging_grid_ = nullptr;  // a drag-select pressed on the page's background
+  QWidget* outside_section_ = nullptr;
+  QLabel* outside_count_ = nullptr;
+  GameFilterProxy* outside_games_ = nullptr;  // this source's games the category leaves out
+  TileGrid* outside_library_grid_ = nullptr;
+  TileGrid* outside_owned_grid_ = nullptr;  // owned_model_'s rows the filters leave out
+  std::set<QString> off_category_;          // refs of not-installed titles outside the category
+  TileGrid* dragging_grid_ = nullptr;       // a drag-select pressed on the page's background
 
   // The last lists, kept so a switch of hidden mode shows the other part at once.
   StoreLibraryResult owned_result_;

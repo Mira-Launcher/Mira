@@ -471,8 +471,21 @@ const GameSummary* GameFilterProxy::GameAt(const QModelIndex& index) const {
              : nullptr;
 }
 
+void GameFilterProxy::SetOutsideOf(const GameFilterProxy* filtered) {
+  if (outside_of_ != nullptr) disconnect(outside_of_, nullptr, this, nullptr);
+  ChangeFilter([&] { outside_of_ = filtered; });
+  if (filtered == nullptr) return;
+  // Whatever changes what the other lists changes what this one does.
+  OnRowsChanged(filtered, this, [this] { ChangeFilter([] {}); });
+}
+
 bool GameFilterProxy::filterAcceptsRow(int source_row, const QModelIndex&) const {
   const GameSummary& game = library_->Games()[source_row];
+  if (outside_of_ == nullptr) return Accepts(game);
+  return !search_.isEmpty() && Accepts(game) && !outside_of_->Accepts(game);
+}
+
+bool GameFilterProxy::Accepts(const GameSummary& game) const {
   if (!library_->Shown(game)) return false;
   if (only_ && !only_->contains(game.id)) return false;
   if (!search_.isEmpty() && !MatchesSearch(game, search_)) return false;
@@ -487,6 +500,14 @@ bool GameFilterProxy::filterAcceptsRow(int source_row, const QModelIndex&) const
 bool GameFilterProxy::lessThan(const QModelIndex& left, const QModelIndex& right) const {
   const auto& games = library_->Games();
   return GameLess(games[left.row()], games[right.row()], sort_key_, descending_);
+}
+
+void OnRowsChanged(const QAbstractItemModel* model, QObject* context,
+                   std::function<void()> changed) {
+  for (const auto signal : {&QAbstractItemModel::rowsInserted, &QAbstractItemModel::rowsRemoved})
+    QObject::connect(model, signal, context, changed);
+  QObject::connect(model, &QAbstractItemModel::modelReset, context, changed);
+  QObject::connect(model, &QAbstractItemModel::layoutChanged, context, changed);
 }
 
 }  // namespace mira_gui

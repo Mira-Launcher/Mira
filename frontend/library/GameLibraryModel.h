@@ -155,6 +155,12 @@ class GameFilterProxy : public QSortFilterProxyModel {
   void SetOnly(std::optional<std::set<std::string>> ids);
   // The sidebar's sort.
   void SetSort(const std::string& key, bool descending);
+  // Lists only what `filtered` leaves out of a search that this proxy's own filters let through:
+  // a search's matches outside a page's filters. Nothing while the search is empty; null lists as
+  // usual.
+  void SetOutsideOf(const GameFilterProxy* filtered);
+  // Whether `game` passes this proxy's filters.
+  bool Accepts(const GameSummary& game) const;
 
   const GameSummary* GameAt(const QModelIndex& index) const;
 
@@ -173,8 +179,13 @@ class GameFilterProxy : public QSortFilterProxyModel {
   AppsIn apps_ = AppsIn::All;
   std::string source_;
   std::optional<std::set<std::string>> only_;
+  const GameFilterProxy* outside_of_ = nullptr;
   std::string sort_key_ = "name";
   bool descending_ = false;
 };
+
+// Calls `changed` whenever `model`'s rows come, go, reset or reorder, while `context` lives.
+void OnRowsChanged(const QAbstractItemModel* model, QObject* context,
+                   std::function<void()> changed);
 
 }  // namespace mira_gui

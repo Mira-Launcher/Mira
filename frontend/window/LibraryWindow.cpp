@@ -456,7 +456,13 @@ void LibraryWindow::BuildShortcuts() {
   };
 
   add_action(this, "focus_search", "Focus the search box", QKeySequence(QKeySequence::Find), {},
-             [this] { grid_page_->FocusSearch(); });
+             [this] {
+               if (SourcePageShown()) {
+                 source_page_->FocusFilter();
+               } else {
+                 grid_page_->FocusSearch();
+               }
+             });
 
   // One key, three jobs, in the order a user expects to undo them: leave
   // settings first, then clear the search, then clear the selection.
@@ -494,6 +500,7 @@ void LibraryWindow::BuildShortcuts() {
                  source_page_->ClosePicker();
                  return;
                }
+               if (SourcePageShown() && source_page_->ClearFilter()) return;
                grid_page_->ClearSearchOrSelection();
              });
 
