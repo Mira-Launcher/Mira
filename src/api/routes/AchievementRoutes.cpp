@@ -9,7 +9,9 @@
 #include "api/Http.h"
 #include "api/Routes.h"
 #include "api/Services.h"
+#include "core/Json.h"
 #include "metadata/ImageFit.h"
+#include "steam/Achievements.h"
 
 namespace mira::api {
 namespace {
@@ -47,7 +49,8 @@ void RegisterAchievementRoutes(Router& http, Services& s) {
     const auto game = AchievementsGame(s, req, res);
     if (!game) return;
     const json cached = s.games.Metadata().ReadAchievements(game->id);
-    if (cached.is_null())
+    if (cached.is_null() || (game->source == "steam" && core::JsonString(cached, "account") !=
+                                                            steam::AchievementsAccount(s.config)))
       return SendError(res, 404, "no_achievements", "no achievements cached for this game yet");
     SendJson(res, achievements::ApiJson(achievements::FromJson(cached)));
   });

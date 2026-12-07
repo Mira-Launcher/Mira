@@ -171,7 +171,9 @@ void GameCard::Build(const GameSummary* title) {
                 events::ParseGameId(data) == id_)
               LoadAchievements(/*refresh=*/false);
             if (live && form_ != nullptr && type == "config.changed" &&
-                std::ranges::contains(events::ParseChangedKeys(data), "achievements.enabled"))
+                std::ranges::any_of(events::ParseChangedKeys(data), [](const std::string& key) {
+                  return key == "achievements.enabled" || key == "steam.steamid64";
+                }))
               LoadAchievements(/*refresh=*/true);
           });
 
@@ -515,6 +517,12 @@ void GameCard::LoadAchievements(bool refresh) {
       achievements_button_->setToolTip(error_help::Describe(result.error));
       achievements_button_->setEnabled(false);
       return;
+    }
+    // None read yet (or for another account): nothing shown until they are.
+    if (result.missing) {
+      achievements_.reset();
+      CloseAchievements();
+      achievements_button_->hide();
     }
     if (result.ok) {
       achievements_ = result;

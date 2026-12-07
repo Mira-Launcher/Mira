@@ -48,6 +48,7 @@
 #include "saves/Match.h"
 #include "saves/remote/Apply.h"
 #include "saves/remote/RemoteConfig.h"
+#include "steam/Achievements.h"
 #include "steam/AccountFolders.h"
 #include "steam/FriendsStatus.h"
 #include "steam/GridArt.h"
@@ -1306,9 +1307,10 @@ Result<json> Services::RefreshAchievements(const std::string& id) {
   }
   const bool changed =
       before.is_null() || !achievements::SameContent(achievements::FromJson(before), *fetched);
-  if (auto written =
-          cache.WriteAchievements(id, fetched->fetched_at, achievements::ToJson(*fetched));
-      !written)
+  json value = achievements::ToJson(*fetched);
+  // A Steam account picked later reads its own.
+  if (game->source == "steam") value["account"] = steam::AchievementsAccount(config);
+  if (auto written = cache.WriteAchievements(id, fetched->fetched_at, value); !written)
     return std::unexpected(written.error());
   achievements::PruneIcons(cache.ArtworkDir(id) / "achievements", *fetched);
   const json counts = achievements::ApiJson(*fetched);
