@@ -68,8 +68,8 @@ bool IsArchiveName(const fs::path& name) {
   for (std::string_view ext : {".zip", ".7z", ".rar", ".tar", ".tgz", ".tar.gz", ".tar.xz",
                                ".tar.bz2", ".tar.zst", ".txz", ".tbz2"})
     if (lower.ends_with(ext)) return true;
-  // NSIS installers are archives 7-Zip opens.
-  return lower.ends_with(".exe") && lower.contains("installer");
+  // NSIS installers 7-Zip opens, and Inno Setup ones innoextract does.
+  return lower.ends_with(".exe") && (lower.contains("installer") || lower.contains("setup"));
 }
 
 // install.progress for the whole game, from the bytes on disk, once a second.

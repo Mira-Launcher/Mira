@@ -261,6 +261,11 @@
        {"url": "https://html-classic.itch.zone/html/864239/TemplateData/webgl-logo.png", "into": "TemplateData", "size": 3587, "sha256": "f02bcd2abdd299a100ab8e2a339b3f414727816901ecda211d68cb7ba0705da0"},
        {"url": "https://html-classic.itch.zone/html/864239/index.html", "size": 1045, "sha256": "0812f610b4b30a5be9f9ae45011303234c63809905dfbc6d95efbf07e7c706e3"}
      ]},
+    {"id": "tmnf", "title": "TrackMania Nations Forever", "cover": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/11020/library_600x900_2x.jpg", "category": "Action & Arcade", "version": "2.11.26", "page": "https://www.trackmania.com/",
+     "platform": "windows", "exe": "app/TmForever.exe",
+     "packages": [{"binary": "innoextract", "package": "innoextract"}],
+     "files": [{"url": "https://nadeo-download.cdn.ubi.com/trackmaniaforever/tmnationsforever_setup.exe", "size": 530600781,
+                "sha256": "2f659138ed4409da404970841e18f03d29921beaf6a424824c8312ddb20f6355"}]},
     {"id": "horse-magnifier", "title": "Horse Magnifier: Jam Edition", "cover": "https://img.itch.zone/aW1nLzI2MzQ2MTUzLnBuZw==/original/7NLohW.png", "category": "Story & Puzzle", "version": "2", "page": "https://sketbordcat.itch.io/horse-magnifier",
      "platform": "web", "exe": "index.html",
      "files": [
