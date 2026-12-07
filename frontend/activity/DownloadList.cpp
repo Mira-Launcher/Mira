@@ -36,7 +36,12 @@ QString RunningText(const DownloadTracker::Entry& entry) {
       return entry.bytes > 0 ? "Installing… " + SizeText(entry.bytes) + " written"
                              : QString("Installing…");
     case Kind::Title: {
-      if (entry.source == "steam" && !entry.update) return "Handing to Steam…";
+      // Followed while Steam downloads it, once Mira handed it over without Steam's dialog.
+      if (entry.source == "steam" && !entry.update) {
+        const QString progress = DownloadTracker::ProgressText(entry);
+        return entry.progress < 0 ? QString("Handing to Steam…")
+                                  : "Downloading in Steam… " + progress;
+      }
       const QString verb = entry.update ? "Updating…" : "Installing…";
       const QString progress = DownloadTracker::ProgressText(entry);
       return progress.isEmpty() ? verb : verb + " " + progress;
@@ -64,7 +69,8 @@ QString FinishedText(const DownloadTracker::Entry& entry) {
       return "Installed";
     case Kind::Title:
       if (entry.update) return "Updated";
-      return entry.source == "steam" ? "Sent to Steam" : "Installed";
+      // Steam's dialog took one over without Mira seeing its download.
+      return entry.source == "steam" && entry.progress < 0 ? "Sent to Steam" : "Installed";
     case Kind::Job:
       return "Done";
     default:

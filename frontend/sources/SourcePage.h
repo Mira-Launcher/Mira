@@ -143,8 +143,9 @@ class SourcePage : public QWidget {
   // "gogdl", or "gogdl and comet" for a store whose setup downloads both.
   QString ToolNames() const;
 
-  void PollSteamLater();        // Steam's state looked at again in a few seconds
-  bool steam_unasked_ = false;  // its last status request failed; the card says so
+  void PollSteamLater();          // Steam's state looked at again in a few seconds
+  bool steam_unasked_ = false;    // its last status request failed; the card says so
+  QSet<QString> steam_followed_;  // Steam installs whose download Mira follows
   void RefreshStatus();
   void ApplyStoreStatus(const StoreStatusResult& status);
   void ApplyLauncher(const LauncherInfo& launcher);

@@ -60,6 +60,7 @@ Result<void> SteamSource::Install(config::Config& config, store::GameStore&, api
   std::int64_t last_bytes = -1;
   double bps = -1;
   const auto progress = [&](std::int64_t downloaded, std::int64_t total) {
+    if (downloaded == last_bytes) return;  // nothing new: no event, and no zero-speed sample
     const auto now = std::chrono::steady_clock::now();
     const double seconds = std::chrono::duration<double>(now - last_at).count();
     if (last_bytes >= 0 && downloaded >= last_bytes && seconds > 0) {
@@ -74,7 +75,9 @@ Result<void> SteamSource::Install(config::Config& config, store::GameStore&, api
         {{"source", "steam"},
          {"ref", ref},
          {"progress", known ? std::min(1.0, static_cast<double>(downloaded) / total) : 0.0},
-         {"eta", known && bps > 0 ? static_cast<std::int64_t>((total - downloaded) / bps) : -1},
+         {"eta", known && bps > 0 && downloaded <= total
+                     ? static_cast<std::int64_t>((total - downloaded) / bps)
+                     : -1},
          {"bps", bps},
          {"downloaded", downloaded},
          {"total", total}});

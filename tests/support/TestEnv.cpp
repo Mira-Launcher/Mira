@@ -227,11 +227,11 @@ SteamStandIn::SteamStandIn(const std::filesystem::path& dir) {
     ::_exit(127);
   }
   // Named "steam" once it has exec'd.
-  WaitUntil([this] {
+  REQUIRE(WaitUntil([this] {
     std::ifstream comm(std::format("/proc/{}/comm", pid_));
     std::string name;
     return comm >> name && name == "steam";
-  });
+  }));
 }
 
 SteamStandIn::~SteamStandIn() {

@@ -1650,7 +1650,8 @@ void SourcePage::ShowCategories(const std::vector<StoreTitle>& titles) {
 
 void SourcePage::StartInstall(const QString& ref, bool update) {
   if (id_ == "steam" && !update) {
-    PickSteamLibrary(this, [this, ref](std::string library) { Install(ref, false, library); });
+    PickSteamLibrary(this, ref.toStdString(),
+                     [this, ref](std::string library) { Install(ref, false, library); });
     return;
   }
   Install(ref, update, {});
@@ -1999,13 +2000,20 @@ void SourcePage::HandleEvent(const std::string& type, const std::string& data) {
   }
 
   const QString ref = QString::fromStdString(event.ref);
+  // Steam's download, followed when Mira installs without Steam's dialog.
+  if (event.state == "progress") {
+    if (id_ == "steam") steam_followed_.insert(ref);
+    return;
+  }
   if (event.state == "failed") {
+    steam_followed_.remove(ref);
     owned_state_.remove(ref);
     if (event.error.code != "cancelled") {
       ShowError(owned_note_ != nullptr ? owned_note_ : import_result_, "It failed", event.error);
     }
   } else if (event.state == "finished") {
-    if (id_ == "steam") {
+    // Steam's dialog took it over: it's in the library once Steam has installed it.
+    if (id_ == "steam" && !steam_followed_.remove(ref)) {
       owned_state_.insert(ref, "Sent to Steam");
     } else {
       // Now a tracked game: it moves to "In your library" on the next relist.

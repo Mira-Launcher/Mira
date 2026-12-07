@@ -578,8 +578,10 @@ void DownloadTracker::NoteTitle(const QString& source, const QString& ref, const
 
 QString DownloadTracker::GameIdFor(const Entry& entry) {
   if (entry.kind == Kind::Game) return entry.ref;
-  // Steam hands the install to its own client; the game is scanned in later.
-  if (entry.kind == Kind::Title && entry.source != "steam") return entry.source + "-" + entry.ref;
+  // Steam's dialog takes the install over, and the game is scanned in later; one Mira followed
+  // to the end is there.
+  if (entry.kind == Kind::Title && (entry.source != "steam" || entry.progress >= 0))
+    return entry.source + "-" + entry.ref;
   return QString();
 }
 

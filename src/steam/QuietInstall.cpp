@@ -131,9 +131,14 @@ std::int64_t Number(const VdfValue* value) {
 // Follows Steam's download of the game through its manifest until it's installed.
 Result<std::string> Follow(const config::Config& config, const fs::path& manifest,
                            const SteamProgress& progress) {
+  constexpr auto kClosedFor = 60s;
+  const fs::path pid_file = SteamPidFile(config);
+  auto steam_seen = std::chrono::steady_clock::now();
   for (;;) {
     if (ThisTaskStop().stop_requested()) {
-      if (!ThisTaskCancelled()) return std::string("quiet");  // mirad stopping; Steam goes on
+      if (!ThisTaskCancelled())
+        return Err("shutting_down", "Mira closed while Steam was downloading it.",
+                   "Steam goes on with it; the game shows up once Steam has installed it.");
       // Steam has no way to be told: its Downloads page can cancel it.
       Command downloads;
       downloads.argv = SteamCommand(config);
@@ -148,10 +153,19 @@ Result<std::string> Follow(const config::Config& config, const fs::path& manifes
                  "It was cancelled or uninstalled in Steam.");
     if (const auto parsed = ParseVdf(*text); parsed) {
       const std::int64_t flags = Number(parsed->Get({"appstate", "stateflags"}));
-      // Fully installed (4), with no update required (2) or running (1024).
-      if (flags >= 0 && (flags & 4) != 0 && (flags & (2 | 1024)) == 0) return std::string("quiet");
+      // Fully installed (4) with nothing else going on (an update, validating, committing...);
+      // running (64) aside.
+      if (flags >= 0 && (flags & 4) != 0 && (flags & ~std::int64_t{4 | 64}) == 0)
+        return std::string("quiet");
       progress(Number(parsed->Get({"appstate", "bytesdownloaded"})),
                Number(parsed->Get({"appstate", "bytestodownload"})));
+    }
+    // Closed meanwhile, Steam goes on when it starts again; Mira stops waiting.
+    if (SteamRunning(pid_file)) {
+      steam_seen = std::chrono::steady_clock::now();
+    } else if (std::chrono::steady_clock::now() - steam_seen > kClosedFor) {
+      return Err("steam_closed", "Steam was closed before it finished downloading the game.",
+                 "Start Steam to finish it; the game shows up once Steam has installed it.");
     }
     std::this_thread::sleep_for(2s);
   }
@@ -166,6 +180,8 @@ Result<std::string> Start(const config::Config& config, const std::string& appid
   if (appid.empty() || appid.find_first_not_of("0123456789") != std::string::npos)
     return Err("invalid_appid", std::format("\"{}\" isn't a Steam app id", appid));
   const auto root = FindSteamRoot(config);
+  if (!root && !runner::FindOnPath("steam"))
+    return Err("steam_not_found", "Steam isn't installed.", "Set up Steam from its source page.");
   if (!root) return OpenDialog(config, appid, "Steam's folder wasn't found");
 
   const std::vector<InstallLibrary> libraries = InstallLibraries(config);

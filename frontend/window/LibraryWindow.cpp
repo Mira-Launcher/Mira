@@ -1030,7 +1030,7 @@ mira_gui::LibraryPage* LibraryWindow::BuildLibraryPage(const mira_gui::FrontendP
                   library);
             };
             if (source == "steam")
-              mira_gui::PickSteamLibrary(this, install);
+              mira_gui::PickSteamLibrary(this, ref.toStdString(), install);
             else
               install({});
           });
