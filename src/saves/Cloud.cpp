@@ -69,6 +69,7 @@ std::map<std::string, std::string> LocalMd5(const fs::path& folder,
 struct Look {
   CloudLocation location;
   fs::path folder;
+  bool reachable = false;  // what holds the folder (its prefix, the game's folder, home) is there
   std::vector<SaveFile> files{};
   std::string marker{};
   CloudListing cloud{};
@@ -96,6 +97,9 @@ std::string Classify(const Look& look) {
     return std::llabs(newest - look.cloud.newest_ns) <= kSameAgeNs ? std::string(kSynced)
                                                                    : std::string(kConflict);
   }
+  // Saves gone from here are never sent over the cloud's: got back, unless what held them is gone
+  // too (a drive not mounted, a prefix moved).
+  if (!local) return cloud && look.reachable ? std::string(kCloudNewer) : std::string(kSynced);
   const bool local_changed = look.marker != look.row->local_marker;
   const bool cloud_changed = look.cloud.newest_ns > look.row->synced_at;
   if (local_changed && cloud_changed) return std::string(kConflict);
@@ -177,6 +181,20 @@ std::string LocalMarker(const fs::path& folder, const std::vector<SaveFile>& fil
   return strings::StableHash(text);
 }
 
+// Whether the prefix, game folder or home folder `folder` is under is there.
+bool Reachable(const fs::path& folder, const Roots& roots) {
+  if (folder.empty()) return false;
+  std::error_code ec;
+  // A Windows game's saves are in its prefix: one moved away isn't there, whatever else is.
+  const fs::path drive_c = roots.prefix.empty() ? fs::path() : roots.prefix / "drive_c";
+  for (const fs::path& base : {drive_c, roots.install, roots.steam, roots.steam_library,
+                               roots.windows ? fs::path() : roots.home}) {
+    if (!base.empty() && paths::IsWithin(folder, {base}, true) && fs::is_directory(base, ec))
+      return true;
+  }
+  return false;
+}
+
 fs::path CloudFolder(const CloudLocation& location, const Roots& roots) {
   if (Find(location.pattern, roots).problem == "too_broad") return {};
   fs::path first;
@@ -237,6 +255,7 @@ json CloudOverview(const config::Config& config, const store::MetadataStore& cac
   std::vector<std::string> states;
   for (const CloudLocation& location : info.locations) {
     Look look{.location = location, .folder = CloudFolder(location, roots)};
+    look.reachable = Reachable(look.folder, roots);
     const auto row = std::ranges::find(rows, location.name, &store::CloudSync::location);
     look.state = kUnknown;
     look.files = FilesIn(location, look.folder, roots);
@@ -249,7 +268,8 @@ json CloudOverview(const config::Config& config, const store::MetadataStore& cac
     if (row != rows.end()) {
       look.state = row->state;
       // Played since the check: the local side has changed too.
-      if (row->synced_at > 0 && LocalMarker(look.folder, look.files) != row->local_marker) {
+      if (row->synced_at > 0 && !look.files.empty() &&
+          LocalMarker(look.folder, look.files) != row->local_marker) {
         if (look.state == kSynced) look.state = kLocalNewer;
         if (look.state == kCloudNewer) look.state = kConflict;
       }
@@ -283,6 +303,7 @@ Result<json> RunCloud(const config::Config& config, store::MetadataStore& cache,
   std::vector<Look> looks;
   for (const CloudLocation& location : info->locations) {
     Look look{.location = location, .folder = CloudFolder(location, roots)};
+    look.reachable = Reachable(look.folder, roots);
     if (look.folder.empty())
       return Err("cloud_unsupported",
                  std::format("Mira can't tell where {}'s cloud saves \"{}\" go on this computer "
