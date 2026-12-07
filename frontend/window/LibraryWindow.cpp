@@ -2620,18 +2620,34 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
   // Doesn't consume it: the toasts below still want installs.
   downloads_->HandleEvent(type, data);
 
-  // A store install started from a search has nothing else on screen to say it
-  // failed; a source page shows its own.
   if (mira_gui::StoreEvent store; live && type == "library.install.failed" &&
                                   mira_gui::events::ParseStoreEvent(type, data, &store) &&
-                                  store.error.code != "cancelled" && !SourcePageShown()) {
+                                  store.error.code != "cancelled") {
     const mira_gui::DownloadTracker::Entry* entry =
         downloads_->Find(mira_gui::DownloadTracker::KeyFor(mira_gui::DownloadTracker::Kind::Title,
                                                            QString::fromStdString(store.source),
                                                            QString::fromStdString(store.ref)));
     const QString name =
         entry != nullptr ? downloads_->NameFor(*entry) : QString::fromStdString(store.ref);
-    mira_gui::notify::FailedRequest(this, "Could not install " + name + ".", store.error);
+    const QString key = QString::fromStdString(store.source + "-" + store.ref);
+    if (store.error.fix.kind == "packages" && !package_retries_.remove(key)) {
+      // Missing system packages: asked for right away, then it installs again, once.
+      package_retries_.insert(key);
+      mira_gui::system::EnsurePackages(
+          this, store.error.fix.target, name, [self = QPointer(this), store, name](bool ready) {
+            if (!ready || !self) return;
+            mira_gui::api::InstallStoreTitleAsync(self, store.source, store.ref, store.update,
+                                                  [self, name](mira_gui::StoreActionResult result) {
+                                                    if (!result.ok && self)
+                                                      mira_gui::notify::FailedRequest(
+                                                          self, "Could not install " + name + ".",
+                                                          result.error);
+                                                  });
+          });
+    } else if (!SourcePageShown()) {
+      // From a search, nothing else on screen says it failed; a source page shows its own.
+      mira_gui::notify::FailedRequest(this, "Could not install " + name + ".", store.error);
+    }
   }
 
   if (mira_gui::StoreEvent art; mira_gui::events::ParseTitleArtworkEvent(type, data, &art)) {

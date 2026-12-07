@@ -3,6 +3,7 @@
 #include <QElapsedTimer>
 #include <QMainWindow>
 #include <QPointer>
+#include <QSet>
 #include <QString>
 #include <deque>
 #include <functional>
@@ -372,6 +373,7 @@ class LibraryWindow : public QMainWindow,
   mira_gui::GameLibraryModel* library_ = nullptr;
   mira_gui::GameMenus* menus_ = nullptr;
   mira_gui::DownloadTracker* downloads_ = nullptr;
+  QSet<QString> package_retries_;  // store titles reinstalled after a package prompt
   mira_gui::OwnedTitles* owned_titles_ = nullptr;    // what a library search finds in the stores
   mira_gui::RemovedGames* removed_games_ = nullptr;  // Local's page and the sidebar's count
   mira_gui::DaemonSupervisor* daemon_supervisor_ = nullptr;  // "Start mirad" from a failure

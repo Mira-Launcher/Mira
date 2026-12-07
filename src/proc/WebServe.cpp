@@ -22,6 +22,17 @@ int ServeWhileRunning(const std::filesystem::path& dir, int port,
   server.set_file_extension_and_mimetype_mapping("pck", "application/octet-stream");
   server.set_file_extension_and_mimetype_mapping("data", "application/octet-stream");
   server.set_file_extension_and_mimetype_mapping("unityweb", "application/octet-stream");
+  // Text as UTF-8, as web hosts send it: a page that doesn't name its charset is read as Latin-1.
+  for (const auto& [extension, type] : {std::pair{"html", "text/html"},
+                                        {"htm", "text/html"},
+                                        {"js", "text/javascript"},
+                                        {"mjs", "text/javascript"},
+                                        {"css", "text/css"},
+                                        {"json", "application/json"},
+                                        {"txt", "text/plain"},
+                                        {"svg", "image/svg+xml"}})
+    server.set_file_extension_and_mimetype_mapping(extension,
+                                                   std::string(type) + "; charset=utf-8");
   if (!server.set_mount_point("/", dir.string())) {
     std::cerr << "mira-run: " << dir << " isn't a folder to serve\n";
     return 1;

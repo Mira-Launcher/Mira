@@ -68,8 +68,8 @@ bool IsArchiveName(const fs::path& name) {
   for (std::string_view ext : {".zip", ".7z", ".rar", ".tar", ".tgz", ".tar.gz", ".tar.xz",
                                ".tar.bz2", ".tar.zst", ".txz", ".tbz2"})
     if (lower.ends_with(ext)) return true;
-  // NSIS installers are archives 7-Zip opens.
-  return lower.ends_with(".exe") && lower.contains("installer");
+  // NSIS installers 7-Zip opens, and Inno Setup ones innoextract does.
+  return lower.ends_with(".exe") && (lower.contains("installer") || lower.contains("setup"));
 }
 
 // install.progress for the whole game, from the bytes on disk, once a second.
@@ -241,6 +241,7 @@ Result<void> InstallFiles(const Game& game, const fs::path& dir, api::EventBus& 
       return got;
     }
     if (const auto size = fs::file_size(saved, ec); !ec) done += static_cast<std::int64_t>(size);
+    progress.Publish(done);  // a file done in under the watcher's second counts too
     const fs::path into = staging / file.into;
     fs::create_directories(into, ec);
     if (file.extract && (IsArchiveName(saved) || runner::IsTarball(saved))) {

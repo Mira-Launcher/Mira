@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "core/Lane.h"
+#include "core/Paths.h"
 #include "core/Strings.h"
 #include "system/Packages.h"
 
@@ -553,12 +554,49 @@ bool IsTarball(const std::filesystem::path& archive) {
          name.find(".tar.") != std::string::npos || name.find(".tar_.") != std::string::npos;
 }
 
+// innoextract, for an Inno Setup installer 7-Zip can't open, when it's installed and knows it.
+std::optional<std::string> InnoExtract(const std::filesystem::path& archive) {
+  if (strings::ToLower(archive.extension().string()) != ".exe") return std::nullopt;
+  std::optional<std::string> tool = FindOnPath("innoextract");
+  if (!tool) return std::nullopt;
+  Command probe;
+  probe.argv = {*tool, "--list", "--silent", archive.string()};
+  const Result<ExecResult> listed = RunAndWait(probe);
+  return listed && listed->exit_code == 0 ? tool : std::nullopt;
+}
+
+// An installer 7-Zip unwrapped into one Inno Setup installer (Name.exe, Name-1.bin...) that
+// innoextract can open; nothing when out_dir holds anything else but hidden entries.
+std::optional<std::filesystem::path> WrappedInno(const std::filesystem::path& out_dir) {
+  std::optional<std::filesystem::path> exe;
+  std::vector<std::filesystem::path> rest;
+  for (const std::filesystem::path& entry : paths::ListDir(out_dir)) {
+    if (entry.filename().string().starts_with(".")) continue;
+    if (strings::ToLower(entry.extension().string()) == ".exe") {
+      if (exe) return std::nullopt;
+      exe = entry;
+    } else {
+      rest.push_back(entry);
+    }
+  }
+  if (!exe) return std::nullopt;
+  const std::string stem = exe->stem().string() + "-";
+  for (const std::filesystem::path& part : rest)
+    if (!part.filename().string().starts_with(stem) || part.extension() != ".bin")
+      return std::nullopt;
+  return exe;
+}
+
 Result<void> Extract(const std::filesystem::path& archive, const std::filesystem::path& out_dir,
                      const std::string& password,
                      const std::function<void(int percent)>& on_progress) {
   Command command;
   if (IsTarball(archive)) {
     command.argv = {"tar", "-xf", archive.string(), "-C", out_dir.string()};
+  } else if (const std::optional<std::string> inno = InnoExtract(archive)) {
+    // The program's own files land in out_dir/app, as the installer would put them.
+    command.argv = {*inno, "--silent",       "--include",     "app",
+                    "-d",  out_dir.string(), archive.string()};
   } else {
     const std::optional<std::string> seven_zip = SevenZip();
     if (!seven_zip) {
@@ -595,7 +633,20 @@ Result<void> Extract(const std::filesystem::path& archive, const std::filesystem
     return Err("extract_failed",
                std::format("{} exited {}: {}", command.argv[0], result->exit_code, result->output));
   }
-  return {};
+  if (strings::ToLower(archive.extension().string()) != ".exe") return {};
+  const std::optional<std::filesystem::path> inner = WrappedInno(out_dir);
+  if (!inner || !InnoExtract(*inner)) return {};
+  const std::filesystem::path wrapper = out_dir / ".wrapper";
+  std::error_code ec;
+  std::filesystem::create_directory(wrapper, ec);
+  for (const std::filesystem::path& entry : paths::ListDir(out_dir))
+    if (!entry.filename().string().starts_with("."))
+      std::filesystem::rename(entry, wrapper / entry.filename(), ec);
+  if (ec)
+    return Err("io_error", std::format("couldn't unwrap {}: {}", archive.string(), ec.message()));
+  Result<void> unwrapped = Extract(wrapper / inner->filename(), out_dir, password, on_progress);
+  std::filesystem::remove_all(wrapper, ec);
+  return unwrapped;
 }
 
 }  // namespace mira::runner

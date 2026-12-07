@@ -8,6 +8,7 @@
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QHash>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
@@ -40,6 +41,7 @@
 #include "../components/Chip.h"
 #include "../components/Dot.h"
 #include "../components/FlatCombo.h"
+#include "../components/FlowLayout.h"
 #include "../components/Format.h"
 #include "../components/IconButton.h"
 #include "../components/Labels.h"
@@ -113,6 +115,12 @@ SourcePage::SourcePage(const SourceInfo& source, GameLibraryModel* library, Artw
   content_layout_->setContentsMargins(22, 14, 22, 16);
   content_layout_->setSpacing(14);
   content_layout_->addWidget(BuildTopRow());
+  if (id_ == "free") {
+    categories_ = new QWidget(content);
+    new FlowLayout(categories_, 6);
+    categories_->hide();  // until the list says what groups there are
+    content_layout_->addWidget(categories_);
+  }
   setup_card_ = new SourceSetupCard(source_, this);
   connect(setup_card_, &SourceSetupCard::StatusChanged, this, &SourcePage::RefreshStatus);
   connect(setup_card_, &SourceSetupCard::LauncherInstallStarted, this, [this] {
@@ -350,13 +358,6 @@ QWidget* SourcePage::BuildTopRow() {
     IsEmulator() ? PickGames() : Import();
   });
   tabs_->SetTrailing(import_button_);
-
-  if (id_ == "free") {
-    category_ = new Chip("All categories", tabs_);
-    category_->SetMenu(new QMenu(category_));
-    category_->setToolTip("Show one kind of game");
-    tabs_->SetTrailing(category_);
-  }
 
   settings_button_ = new IconButton(icons::Glyph::Settings, source_.name + " settings", tabs_);
   connect(settings_button_, &QToolButton::clicked, this, &SourcePage::OpenSettingsModal);
@@ -1191,7 +1192,9 @@ void SourcePage::UpdateStatusLine() {
   if (library_empty_ == nullptr) return;
   library_empty_->setVisible(library_count_ == 0);
   library_grid_->setVisible(library_count_ > 0);
-  if (IsStore() && !authenticated_) {
+  if (id_ == "free") {  // no account to sign in to
+    library_empty_->setText("Games you install from the list below show up here.");
+  } else if (IsStore() && !authenticated_) {
     library_empty_->setText("Games from " + source_.name + " show up here once you're signed in.");
   } else if (IsLauncher() && !launcher_installed_) {
     const QString item = CopyFor(id_).item;
@@ -1343,26 +1346,9 @@ void SourcePage::ShowOwned(const StoreLibraryResult& result) {
     return;
   }
   std::vector<StoreTitle> uninstalled;
-  if (category_ != nullptr) {
-    QMenu* menu = category_->Menu();
-    menu->clear();
-    const auto pick = [this](const QString& category) {
-      category_filter_ = category;
-      category_->setText(category.isEmpty() ? QString("All categories") : category);
-      ShowOwned(owned_result_);
-    };
-    connect(menu->addAction("All categories"), &QAction::triggered, this, [pick] { pick({}); });
-    QStringList seen;
-    for (const StoreTitle& title : result.titles) {
-      const QString category = QString::fromStdString(title.category);
-      if (category.isEmpty() || seen.contains(category)) continue;
-      seen.push_back(category);
-      connect(menu->addAction(QString(category).replace("&", "&&")), &QAction::triggered, this,
-              [pick, category] { pick(category); });
-    }
-  }
+  if (categories_ != nullptr) ShowCategories(result.titles);
   // The category picked narrows the games in the library too.
-  if (category_ != nullptr) {
+  if (categories_ != nullptr) {
     std::optional<std::set<std::string>> picked;
     if (!category_filter_.isEmpty()) {
       picked.emplace();
@@ -1561,6 +1547,39 @@ void SourcePage::RebuildOwnedTiles() {
     chips_->setVisible(!owned_.empty());
   }
   ApplyFilter();
+}
+
+// "All" and a chip per group, in the list's order, each with how many games it has.
+void SourcePage::ShowCategories(const std::vector<StoreTitle>& titles) {
+  QStringList names;
+  QHash<QString, int> counts;
+  for (const StoreTitle& title : titles) {
+    const QString category = QString::fromStdString(title.category);
+    if (category.isEmpty()) continue;
+    if (!names.contains(category)) names.push_back(category);
+    ++counts[category];
+  }
+  if (!names.contains(category_filter_)) category_filter_.clear();  // its group is gone
+  if (names != category_names_) {
+    category_names_ = names;
+    qDeleteAll(categories_->findChildren<Chip*>(Qt::FindDirectChildrenOnly));
+    for (const QString& name : QStringList{QString()} + names) {
+      auto* chip = new Chip(name.isEmpty() ? QString("All") : name, categories_);
+      chip->setCheckable(true);
+      chip->setProperty("category", name);
+      categories_->layout()->addWidget(chip);
+      connect(chip, &Chip::clicked, this, [this, name] {
+        category_filter_ = name;
+        ShowOwned(owned_result_);
+      });
+    }
+  }
+  for (Chip* chip : categories_->findChildren<Chip*>(Qt::FindDirectChildrenOnly)) {
+    const QString name = chip->property("category").toString();
+    chip->setChecked(name == category_filter_);
+    chip->SetCount(name.isEmpty() ? static_cast<int>(titles.size()) : counts.value(name));
+  }
+  categories_->setVisible(!names.isEmpty());
 }
 
 void SourcePage::StartInstall(const QString& ref, bool update) {

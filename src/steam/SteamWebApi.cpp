@@ -4,6 +4,7 @@
 
 #include "core/Json.h"
 #include "runner/Exec.h"
+#include "steam/SteamDetector.h"
 
 namespace mira::steam {
 namespace {
@@ -22,7 +23,12 @@ Result<std::vector<OwnedGame>> ListOwnedGames(const config::Config& config) {
         "no_steam_web_api_key", "listing the games a Steam account owns needs a Steam Web API key",
         "Add a free key from steamcommunity.com/dev/apikey.", Fix::Setting("steam.web_api_key"));
   }
-  const std::string steamid = config.GetString("steam.steamid64");
+  // Unset, it's the account the Steam client here signed in last.
+  std::string steamid = config.GetString("steam.steamid64");
+  if (const auto root = FindSteamRoot(config); steamid.empty() && root) {
+    const std::vector<SteamAccount> accounts = Accounts(*root);
+    if (!accounts.empty()) steamid = accounts.front().steamid64;
+  }
   if (steamid.empty()) {
     return Err("no_steamid64", "listing the games a Steam account owns needs its Steam ID",
                "Add the account's 64-bit Steam ID.", Fix::Setting("steam.steamid64"));

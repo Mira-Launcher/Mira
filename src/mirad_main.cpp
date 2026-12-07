@@ -34,6 +34,7 @@
 #include "migrate/Metadata.h"
 #include "runner/AntiCheat.h"
 #include "runner/UmuDatabase.h"
+#include "steam/SteamDetector.h"
 #include "store/GameStore.h"
 #include "updates/Updates.h"
 
@@ -211,6 +212,8 @@ int main(int argc, char** argv) {
       [&services](const std::string& id) { return services.supervisor.IsRunning(id); });
   services.on_roots_changed = [&watcher] { watcher.ReloadRoots(); };
   std::thread watcher_thread([&] { watcher.Run(); });
+  // Games Steam installed or removed while Mira wasn't running.
+  if (games.Source("steam").added && mira::steam::FindSteamRoot(config)) services.ScanSteamLater();
 
   std::atomic<bool> serve_failed{false};
   std::thread server_thread([&] {
