@@ -32,6 +32,17 @@ struct AppSize {
 std::optional<AppSize> AppSizeFromAppCache(const std::filesystem::path& steam_root,
                                            const std::string& appid);
 
+// What Steam names `appid` and the folder it installs it to, from the app cache.
+struct AppInstallInfo {
+  std::string name;
+  std::string installdir;
+};
+std::optional<AppInstallInfo> InstallInfoFromAppCache(const std::filesystem::path& steam_root,
+                                                      const std::string& appid);
+
+// Whether the app cache lists `appid` in a package of the account's.
+bool OwnedInAppCache(const std::filesystem::path& steam_root, const std::string& appid);
+
 // Those of `appids` the app cache types as something other than a game, application, demo or
 // mod (a tool, a config, DLC, a soundtrack). Ones it doesn't list aren't among them.
 std::set<std::string> NotPlayableInAppCache(const std::filesystem::path& steam_root,

@@ -1902,6 +1902,17 @@ struct SteamAccountsResult {
   std::string selected;                // the steamid64 owned games are read for
 };
 
+// GET /v1/steam/libraries: where a Steam game can be installed, Steam's own first.
+struct SteamLibrary {
+  std::string path;
+  std::int64_t free_bytes = -1;  // -1: unknown
+};
+struct SteamLibrariesResult {
+  bool ok = false;
+  ApiError error;
+  std::vector<SteamLibrary> libraries;
+};
+
 // GET /v1/steam/installed: what a Steam import would add, most recently played first.
 struct SteamInstalledGame {
   std::string appid;

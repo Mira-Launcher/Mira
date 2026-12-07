@@ -1,0 +1,39 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "config/Config.h"
+#include "core/Result.h"
+
+namespace mira::steam {
+
+struct InstallLibrary {
+  std::filesystem::path path;
+  std::int64_t free_bytes = -1;  // -1: unknown
+};
+
+// The Steam libraries a game can be installed to, Steam's own first.
+std::vector<InstallLibrary> InstallLibraries(const config::Config& config);
+
+// The library the user picked for `appid`'s next install, kept until that install takes it.
+void PickLibrary(const std::string& appid, const std::filesystem::path& library);
+std::filesystem::path TakePickedLibrary(const std::string& appid);
+
+// Bytes Steam has downloaded of the game, and of how many (-1 when it doesn't say yet).
+using SteamProgress = std::function<void(std::int64_t downloaded, std::int64_t total)>;
+
+// Installs `appid` with the account Steam is signed in as, without Steam's install dialog: writes
+// its app manifest into `library` and restarts Steam, which then downloads it. Anything that makes
+// that unsure (not owned, already known to Steam, a Steam game running, several libraries and none
+// picked, no download starting) opens Steam's own install dialog instead, leaving nothing behind.
+// With `progress`, follows Steam's download until the game is installed. Returns "quiet" or
+// "dialog".
+Result<std::string> InstallWithoutDialog(const config::Config& config, const std::string& appid,
+                                         const std::filesystem::path& library = {},
+                                         const SteamProgress& progress = {});
+
+}  // namespace mira::steam

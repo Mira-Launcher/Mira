@@ -1,6 +1,7 @@
 #include "steam/AppCache.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -142,6 +143,28 @@ std::vector<OwnedGame> OwnedFromAppCache(const fs::path& steam_root) {
       });
   SortLikeSteam(games, steam_root);
   return games;
+}
+
+std::optional<AppInstallInfo> InstallInfoFromAppCache(const fs::path& steam_root,
+                                                      const std::string& appid) {
+  std::uint32_t wanted = 0;
+  if (std::from_chars(appid.data(), appid.data() + appid.size(), wanted).ec != std::errc())
+    return std::nullopt;
+  std::optional<AppInstallInfo> info;
+  ForEachApp(
+      steam_root, [wanted](std::uint32_t id) { return id == wanted; },
+      [&info](std::uint32_t, Node& app) {
+        AppInstallInfo found{.name = Text(app.Child("common"), "name"),
+                             .installdir = Text(app.Child("config"), "installdir")};
+        if (!found.name.empty() && !found.installdir.empty()) info = std::move(found);
+      });
+  return info;
+}
+
+bool OwnedInAppCache(const fs::path& steam_root, const std::string& appid) {
+  std::uint32_t wanted = 0;
+  return std::from_chars(appid.data(), appid.data() + appid.size(), wanted).ec == std::errc() &&
+         OwnedAppIds(steam_root).contains(wanted);
 }
 
 std::set<std::string> NotPlayableInAppCache(const fs::path& steam_root,

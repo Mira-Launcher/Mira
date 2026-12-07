@@ -176,6 +176,7 @@ class SourcePage : public QWidget {
   std::optional<DownloadTracker::TileProgress> RedownloadProgress(const QString& id, bool* failed);
   void RebuildOwnedTiles();
   void StartInstall(const QString& ref, bool update);
+  void Install(const QString& ref, bool update, const std::string& library);
   void ApplyFilter();
   void ShowLibraryMenu(const QPoint& pos);
   void ShowOwnedMenu(const QPoint& pos);

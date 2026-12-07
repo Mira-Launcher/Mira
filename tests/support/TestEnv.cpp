@@ -1,7 +1,9 @@
 #include "support/TestEnv.h"
 
 #include <doctest.h>
+#include <signal.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -212,6 +214,30 @@ TestEnv::TestEnv(std::string_view name)
   config.Load();
   games.Load();
   Isolate(config);
+}
+
+SteamStandIn::SteamStandIn(const std::filesystem::path& dir) {
+  const std::filesystem::path steam = dir / "steam-stand-in" / "steam";
+  std::filesystem::create_directories(steam.parent_path());
+  std::filesystem::copy_file("/bin/sleep", steam,
+                             std::filesystem::copy_options::overwrite_existing);
+  pid_ = ::fork();
+  if (pid_ == 0) {
+    ::execl(steam.c_str(), "steam", "600", static_cast<char*>(nullptr));
+    ::_exit(127);
+  }
+  // Named "steam" once it has exec'd.
+  WaitUntil([this] {
+    std::ifstream comm(std::format("/proc/{}/comm", pid_));
+    std::string name;
+    return comm >> name && name == "steam";
+  });
+}
+
+SteamStandIn::~SteamStandIn() {
+  if (pid_ <= 0) return;
+  ::kill(pid_, SIGKILL);
+  ::waitpid(pid_, nullptr, 0);
 }
 
 }  // namespace mira::test

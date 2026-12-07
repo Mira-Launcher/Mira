@@ -372,17 +372,17 @@ Each source's owned titles are stored in cache.db as it last listed them, so the
 Body `{"source": "epic", "refs": ["..."], "hidden": true}`. Hides or shows owned titles. An installed title's game gets or loses the `hidden` tag (publishing `game.updated`); any other title is kept hidden in mira.db, so its game is tagged `hidden` when it's installed, and removing a hidden game keeps its title hidden. Answers and publishes `library.hidden_changed` with the body.
 
 ### `POST /v1/library/install`
-Body `{"source": "...", "ref": "..."}`. Installs an owned title as a job (kind `install`, target `<source>-<ref>`). Answers 409 `already_installing` while one for that title runs.
+Body `{"source": "...", "ref": "...", "library"?: "..."}`. Installs an owned title as a job (kind `install`, target `<source>-<ref>`). Answers 409 `already_installing` while one for that title runs.
 
 - `epic`: `legendary install` into `epic.install_root`.
 - `gog`: `gogdl download` into `gog.install_root/<id>`.
 - `itch`: Mira picks the build (see [itch.io](#itchio)); one on itch.io goes through butler's install sequence, builds on other sites through Mira's own [downloads](#downloads).
 - `amazon`: `nile install` into `amazon.install_root`.
-- `steam`: opens `steam://install/<appid>`. The game appears once Steam has installed it (see [`POST /v1/steam/scan`](#post-v1steamscan)).
+- `steam`: with the account Steam is signed in as, without Steam's install dialog: Mira writes the game's `appmanifest_<appid>.acf` into the library in `library` (one of [`GET /v1/steam/libraries`](#get-v1steamlibraries); optional when there's only one) and restarts Steam, which then downloads it. Steam's own dialog opens instead when that's unsure: the app cache doesn't list the game as owned, Steam already has a manifest or folder for it, several libraries and none picked, a Steam game is running (the restart would end it), Steam doesn't close, or no download starts within 3 minutes; Mira's manifest is taken back then. Without the dialog, the job follows Steam's download (`library.install.progress`, from the manifest's `BytesDownloaded` and `BytesToDownload`) and finishes once Steam has installed the game; it fails with `steam_install_stopped` if the download is cancelled or the game uninstalled in Steam. Cancelling the job stops Mira following it, not Steam's download: Steam's Downloads page opens to cancel it there. Through the dialog, the job finishes once the dialog opens. `not_enough_space` when the library has less free space than the game takes, `unknown_library` for a folder that isn't one of Steam's. The game appears once Steam has installed it (see [`POST /v1/steam/scan`](#post-v1steamscan)).
 - `office`: the Office Deployment Tool adds the app to Microsoft 365's prefix.
 - `free`: the free games list (below) downloads the game into `free.install_root/<ref>`.
 
-A missing tool or login fails the install with `library.install.failed`, whose `code`, `hint` and `fix` say what's needed. Afterwards the title is imported and provisioned. Events: `library.install.started`/`finished`/`failed` and `library.install.progress` (`progress` 0..1, `eta` seconds, `bps`, `downloaded` and `total` bytes of the download, `total` from the tool's own count or else [the size](#get-v1librarysizesourceref) asked before; -1 when not reported) for Epic, GOG, Amazon and itch.
+A missing tool or login fails the install with `library.install.failed`, whose `code`, `hint` and `fix` say what's needed. Afterwards the title is imported and provisioned. Events: `library.install.started`/`finished`/`failed` and `library.install.progress` (`progress` 0..1, `eta` seconds, `bps`, `downloaded` and `total` bytes of the download, `total` from the tool's own count or else [the size](#get-v1librarysizesourceref) asked before; -1 when not reported) for Epic, GOG, Amazon, itch and Steam (without its dialog).
 
 Installing a title again while it's paused resumes it: the store tool continues from the files it left.
 
@@ -537,6 +537,9 @@ Reads Steam's `libraryfolders.vdf`, `appmanifest_*.acf` and `compatdata/<id>/con
 
 ### `GET /v1/steam/accounts`
 Whether Steam is installed, and the accounts that have signed in to it on this computer, from `config/loginusers.vdf`: `{"installed", "found", "accounts": [{"steamid64", "account_name", "persona_name", "most_recent"}], "selected"}`. The one Steam flags as most recent comes first, then the newest sign-ins. `selected` is `steam.steamid64`, or the first account while that's empty, which is the account owned games and playtime are read for. Without Steam, `found` is false, `accounts` is empty and `selected` is the `steam.steamid64` setting. `installed` says whether Steam's program is there, so it's also true for a Steam installed but never started, which has no folder yet, and false for a folder a removed Steam left behind.
+
+### `GET /v1/steam/libraries`
+The Steam libraries a game can be installed to, Steam's own first, leaving out one on a drive that isn't there: `[{"path", "free_bytes"}]` (`free_bytes` -1 when unknown).
 
 ### `GET /v1/steam/installed`
 The games Steam has installed here, read the same way as `POST /v1/steam/scan` but without adding them: `{"found", "games": [{"appid", "name", "last_played_at"}]}`, the most recently played first (from the `selected` account's `localconfig.vdf`). `last_played_at` is left out for a game never played. Without Steam, `found` is false and `games` is empty.

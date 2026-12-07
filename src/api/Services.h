@@ -91,8 +91,9 @@ class Services {
   Lane tricks{"tricks", 1};  // one at a time: winetricks runs overlap badly in one prefix
   Lane artwork_selects{"artwork-select", 2};
   Lane artwork_thumbs{"artwork-thumbs", 4};
-  Lane operations{"operations", 4};  // installs and downloads
-  Lane installs{"installs", 1};      // installers a scan runs on its own
+  Lane operations{"operations", 4};          // installs and downloads
+  Lane steam_installs{"steam-installs", 8};  // each waits on Steam's own download
+  Lane installs{"installs", 1};              // installers a scan runs on its own
   Lane achievements{"achievements", 2};
   Lane achievement_icons{"achievement-icons", 4};
   Lane playtime_sends{"playtime-sends", 1};  // a store's playtime, after a session

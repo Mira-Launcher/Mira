@@ -37,7 +37,8 @@ TEST_CASE("Setting the Steam status asks a running Steam, and never starts one")
   const fs::path pid_file = dir / "steam.pid";
 
   SUBCASE("Steam running") {
-    test::Touch(pid_file, std::to_string(::getpid()));  // any live pid stands in for Steam
+    const test::SteamStandIn steam(dir);
+    test::Touch(pid_file, std::to_string(steam.pid()));
     REQUIRE(steam::SetFriendsStatus("invisible", pid_file));
     CHECK(WaitForCall(log) == "steam://friends/status/invisible\n");
   }
@@ -46,7 +47,8 @@ TEST_CASE("Setting the Steam status asks a running Steam, and never starts one")
     REQUIRE_FALSE(set);
     CHECK(set.error().code == "steam_not_running");
     // Once Steam runs, its call is the only one that arrives.
-    test::Touch(pid_file, std::to_string(::getpid()));
+    const test::SteamStandIn steam(dir);
+    test::Touch(pid_file, std::to_string(steam.pid()));
     REQUIRE(steam::SetFriendsStatus("invisible", pid_file));
     CHECK(WaitForCall(log) == "steam://friends/status/invisible\n");
   }

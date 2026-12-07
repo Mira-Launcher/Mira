@@ -75,6 +75,7 @@
 #include "SourceSettingsCard.h"
 #include "SourceSetupCard.h"
 #include "SourceText.h"
+#include "SteamLibraryPick.h"
 
 namespace mira_gui {
 
@@ -1648,17 +1649,27 @@ void SourcePage::ShowCategories(const std::vector<StoreTitle>& titles) {
 }
 
 void SourcePage::StartInstall(const QString& ref, bool update) {
+  if (id_ == "steam" && !update) {
+    PickSteamLibrary(this, [this, ref](std::string library) { Install(ref, false, library); });
+    return;
+  }
+  Install(ref, update, {});
+}
+
+void SourcePage::Install(const QString& ref, bool update, const std::string& library) {
   owned_state_.insert(ref, update ? "Updating…" : "Installing…");
   if (owned_grid_ != nullptr) RebuildOwnedTiles();
   api::InstallStoreTitleAsync(
-      this, id_, ref.toStdString(), update, [this, ref, update](StoreActionResult r) {
+      this, id_, ref.toStdString(), update,
+      [this, ref, update](StoreActionResult r) {
         if (r.ok) return;  // events report the rest
         owned_state_.remove(ref);
         if (owned_grid_ != nullptr) RebuildOwnedTiles();
         // An update starts from "In your library", an install from below.
         ShowError(update || owned_note_ == nullptr ? import_result_ : owned_note_,
                   "Could not start it", r.error);
-      });
+      },
+      library);
 }
 
 void SourcePage::ApplyFilter() {

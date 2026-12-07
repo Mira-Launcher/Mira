@@ -56,9 +56,10 @@ TEST_CASE(
   test::Touch(state / "steam", "online\n");
   test::Touch(state / "profile", "power-saver\n");
   const test::PathPrepend path(dir / "bin");
-  // Steam counts as running by its pid file, which any live pid stands in for.
+  // Steam counts as running by its pid file.
   const test::EnvVar home("HOME", dir.c_str());
-  test::Touch(dir / ".steam" / "steam.pid", std::to_string(::getpid()));
+  const test::SteamStandIn steam(dir);
+  test::Touch(dir / ".steam" / "steam.pid", std::to_string(steam.pid()));
 
   test::LiveServer server(dir / "server");
   // The game notes what it finds while it runs.

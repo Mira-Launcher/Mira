@@ -3,7 +3,9 @@
 #include <cstdint>
 #include <string>
 
+#include "core/Files.h"
 #include "steam/AppCache.h"
+#include "steam/QuietInstall.h"
 #include "support/TestEnv.h"
 
 using namespace mira;
@@ -157,4 +159,55 @@ TEST_CASE("A Steam title's size comes from the depots Steam would install") {
 
   CHECK_FALSE(steam::AppSizeFromAppCache(root, "300").has_value());
   CHECK_FALSE(steam::AppSizeFromAppCache(root, "400").has_value());
+}
+
+TEST_CASE("A Steam game installs without Steam's dialog when that's sure, else through it") {
+  test::TestEnv env("steam-quiet-install");
+  const test::EnvVar home("HOME", env.dir.c_str());  // never the real Steam's pid file
+  const fs::path root = env.dir / "steam";
+  fs::create_directories(root / "steamapps");
+  test::Touch(root / "appcache" / "packageinfo.vdf",
+              Le(0x06565528, 4) + Le(1, 4) + Le(5, 4) + std::string(24, '\0') + Le(0, 8) +
+                  Key('\0', "5") + Key('\0', "appids") + IntField("0", 20) + kEnd + kEnd + kEnd +
+                  Le(0xFFFFFFFF, 4));
+  const auto with_folder = [](const std::string& name) {
+    return Common(name) + Key('\0', "config") + TextField("installdir", name + " Game") + kEnd;
+  };
+  WriteAppInfo(root, {{20, with_folder("Owned")}, {30, with_folder("Other")}});
+  // Steam: logs what it's asked, and once started downloads the game, rewriting its manifest as it
+  // goes, as Steam does (what Mira wrote is kept aside to check).
+  const fs::path log = env.dir / "steam.log";
+  const fs::path manifest = root / "steamapps" / "appmanifest_20.acf";
+  const fs::path seen = env.dir / "seen.acf";
+  test::Touch(env.dir / "bin" / "steam",
+              "#!/bin/sh\necho \"$@\" >> '" + log.string() + "'\n" +
+                  "[ \"$1\" = -silent ] || exit 0\n" + "cp '" + manifest.string() + "' '" +
+                  seen.string() + "'\n" +
+                  "printf '\"AppState\"\\n{\\n\"appid\" \"20\"\\n\"StateFlags\" \"4\"\\n"
+                  "\"BytesDownloaded\" \"10\"\\n\"BytesToDownload\" \"10\"\\n}\\n' > '" +
+                  manifest.string() + "'\n",
+              true);
+  const test::PathPrepend path(env.dir / "bin");
+  const auto logged = [&](const std::string& text) {
+    return test::WaitUntil([&] {
+      const auto content = files::ReadFile(log);
+      return content && content->find(text) != std::string::npos;
+    });
+  };
+
+  // Followed until Steam has it installed.
+  const auto quiet = steam::InstallWithoutDialog(env.config, "20", {}, [](auto, auto) {});
+  REQUIRE(quiet.has_value());
+  CHECK(*quiet == "quiet");
+  CHECK(logged("-silent"));
+  const std::string written = files::ReadFile(seen).value_or("");
+  CHECK(written.find("\"StateFlags\"\t\t\"1026\"") != std::string::npos);
+  CHECK(written.find("\"installdir\"\t\t\"Owned Game\"") != std::string::npos);
+
+  // Not the account's, or already Steam's: its own dialog, and no manifest of Mira's.
+  CHECK(steam::InstallWithoutDialog(env.config, "30").value_or("") == "dialog");
+  CHECK(logged("steam://install/30"));
+  CHECK_FALSE(fs::exists(root / "steamapps" / "appmanifest_30.acf"));
+  CHECK(steam::InstallWithoutDialog(env.config, "20").value_or("") == "dialog");
+  CHECK(logged("steam://install/20"));
 }

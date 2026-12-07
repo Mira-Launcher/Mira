@@ -57,8 +57,11 @@ void ImportStoreAsync(QObject* context, const std::string& source,
 void GetStoreLibraryAsync(QObject* context, const std::string& source, bool fresh,
                           std::function<void(StoreLibraryResult)> callback);
 
+// `library`: for a Steam install, the library from GetSteamLibrariesAsync to install into.
 void InstallStoreTitleAsync(QObject* context, const std::string& source, const std::string& ref,
-                            bool update, std::function<void(StoreActionResult)> callback);
+                            bool update, std::function<void(StoreActionResult)> callback,
+                            const std::string& library = {});
+void GetSteamLibrariesAsync(QObject* context, std::function<void(SteamLibrariesResult)> callback);
 
 // GET /v1/library/size: asks the store tool, so it can take a few seconds.
 void GetInstallSizeAsync(QObject* context, const std::string& source, const std::string& ref,

@@ -4,6 +4,7 @@
 
 #include <format>
 #include <fstream>
+#include <string>
 
 #include "core/Command.h"
 #include "runner/Exec.h"
@@ -13,7 +14,11 @@ namespace mira::steam {
 bool SteamRunning(const std::filesystem::path& pid_file) {
   std::ifstream file(pid_file);
   pid_t pid = 0;
-  return file >> pid && pid > 0 && ::kill(pid, 0) == 0;
+  if (!(file >> pid) || pid <= 0 || ::kill(pid, 0) != 0) return false;
+  // A pid file Steam left behind when it crashed may name another program by now.
+  std::ifstream comm(std::format("/proc/{}/comm", pid));
+  std::string name;
+  return !(comm >> name) || name.find("steam") != std::string::npos;
 }
 
 Result<void> SetFriendsStatus(std::string_view status, const std::filesystem::path& pid_file,

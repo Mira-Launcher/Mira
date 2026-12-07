@@ -3,6 +3,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
 
 #include "core/Paths.h"
@@ -97,9 +98,11 @@ TEST_CASE("Turning off Add Mira to Steam takes the shortcut out, keeping the use
 
   // Written while Steam runs: Steam's rewrite as it exits drops it, so it's written again after.
   const fs::path pid = paths::Home() / ".steam" / "steam.pid";
-  test::Touch(pid, std::to_string(::getpid()));
+  auto running = std::make_optional<test::SteamStandIn>(pid.parent_path());
+  test::Touch(pid, std::to_string(running->pid()));
   REQUIRE(client.Post("/v1/steam/shortcut", add.dump(), "application/json")->status == 200);
   REQUIRE(steam::RemoveShortcut(steam, steam::kMiraShortcut));
+  running.reset();  // Steam exits
   fs::remove(pid);
   CHECK(
       test::WaitUntil([&] { return Read(file).find("/opt/Mira.AppImage") != std::string::npos; }));

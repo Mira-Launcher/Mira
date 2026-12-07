@@ -41,6 +41,7 @@
 #include "runner/Exec.h"
 #include "saves/Backups.h"
 #include "steam/FriendsStatus.h"
+#include "steam/QuietInstall.h"
 #include "steam/Shortcuts.h"
 #include "steam/SteamDetector.h"
 
@@ -68,8 +69,9 @@ using nlohmann::json;
 void StartLibraryInstall(Services& s, const Request& req, Response& res,
                          library::ILibrarySource& src, const std::string& source,
                          const std::string& ref, bool is_update) {
-  // A second one would wait on the first's hold on the game, then fail its row.
-  if (s.jobs.RunningFor(source + "-" + ref))
+  // A second one would wait on the first's hold on the game, then fail its row. A paused one still
+  // stopping can be resumed: the new job waits for its hold.
+  if (s.jobs.RunningFor(source + "-" + ref) && !s.paused_installs.Contains(source + "-" + ref))
     return SendError(res, 409, "already_installing", "that game is already installing");
   s.paused_installs.Remove(source + "-" + ref);  // installing again resumes it
   s.events.Publish("library.install.started",
@@ -133,7 +135,7 @@ void StartLibraryInstall(Services& s, const Request& req, Response& res,
                          {{"source", source}, {"ref", ref}, {"update", is_update}});
         return json{{"source", source}, {"ref", ref}};
       },
-      &s.operations);
+      source == "steam" && !is_update ? &s.steam_installs : &s.operations);
 }
 
 void RegisterLibraryRoutes(Router& http, Services& s) {
@@ -524,6 +526,13 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                    {"found", root.has_value()},
                    {"accounts", accounts},
                    {"selected", selected}});
+  });
+
+  http.Get("/v1/steam/libraries", [&s](const Request&, Response& res) {
+    json libraries = json::array();
+    for (const steam::InstallLibrary& library : steam::InstallLibraries(s.config))
+      libraries.push_back({{"path", library.path.string()}, {"free_bytes", library.free_bytes}});
+    SendJson(res, libraries);
   });
 
   http.Post("/v1/steam/open", [&s](const Request&, Response& res) {
@@ -953,6 +962,11 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                        std::format("no installable source named \"{}\"", source));
     }
     if (!IsSafeRef(ref)) return SendError(res, 400, "invalid_ref", "that ref isn't a store id");
+    // A Steam game goes into the library picked from GET /v1/steam/libraries.
+    if (source == "steam" && !is_update && !s.jobs.RunningFor(source + "-" + ref))
+      steam::PickLibrary(ref, b.contains("library") && b["library"].is_string()
+                                  ? b["library"].get<std::string>()
+                                  : std::string());
 
     StartLibraryInstall(s, req, res, *src, source, ref, is_update);
   };
