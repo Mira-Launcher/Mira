@@ -871,6 +871,12 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
         if (resolver.GetBool("steam.launch_silent")) command.argv.push_back("-silent");
         command.argv.insert(command.argv.end(), {"-applaunch", appid});
         if (auto spawned = runner::SpawnReaped(command); !spawned) {
+          if (track && !post_script.empty()) {  // nothing else will undo the pre-script
+            Command post;
+            post.argv = {"sh", "-c", post_script};
+            post.timeout_s = static_cast<int>(post_timeout_s);
+            [[maybe_unused]] auto undone = runner::RunAndWait(post);
+          }
           return SendError(res, 500, spawned.error());
         }
         [[maybe_unused]] auto _ = s.games.Update(

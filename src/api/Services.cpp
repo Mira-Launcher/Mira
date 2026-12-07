@@ -48,10 +48,11 @@
 #include "saves/Match.h"
 #include "saves/remote/Apply.h"
 #include "saves/remote/RemoteConfig.h"
-#include "steam/Achievements.h"
 #include "steam/AccountFolders.h"
+#include "steam/Achievements.h"
 #include "steam/FriendsStatus.h"
 #include "steam/GridArt.h"
+#include "steam/QuietInstall.h"
 #include "steam/Shortcuts.h"
 #include "steam/SteamDetector.h"
 #include "steam/SteamScanner.h"
@@ -970,7 +971,7 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
   // A desktop-entry import only links to another app's own files; a prefix Mira made for it is
   // Mira's.
   if (game.source == "desktop-entry") files = false;
-  // Steam's own uninstall takes its games out (UninstallThroughSteam), compatdata and all.
+  // Steam games go with Steam's own files (UninstallThroughSteam), compatdata and all.
   if (game.source == "steam") files = prefix = false;
   // A game whose folder is its prefix (an old import's) goes as the prefix, under its rules.
   if (std::error_code ec; files && !game.data_dir.empty() &&
@@ -1087,18 +1088,28 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
   return {};
 }
 
-Result<void> Services::UninstallThroughSteam(const model::Game& game, bool backups, bool metadata) {
-  if (game.source != "steam" || !game.runner_ref.starts_with("steam:"))
-    return Err("not_steam", std::format("\"{}\" isn't a Steam game", game.name));
-  Command command;
-  command.argv = steam::SteamCommand(config);
-  command.argv.push_back(std::format("steam://uninstall/{}", game.runner_ref.substr(6)));
-  if (auto spawned = runner::SpawnReaped(command); !spawned)
-    return std::unexpected(spawned.error());
-  // Long enough to answer Steam's dialog; a cancelled uninstall leaves the game as it was.
-  const std::lock_guard lock(steam_uninstalls_mutex_);
-  steam_uninstalls_[game.id] = {std::chrono::steady_clock::now() + std::chrono::minutes(30),
-                                backups, metadata};
+Result<void> Services::UninstallThroughSteam(std::span<const model::Game> steam_games, bool backups,
+                                             bool metadata) {
+  std::vector<std::string> appids;
+  for (const model::Game& game : steam_games) {
+    if (game.source != "steam" || !game.runner_ref.starts_with("steam:"))
+      return Err("not_steam", std::format("\"{}\" isn't a Steam game", game.name));
+    appids.push_back(game.runner_ref.substr(6));
+  }
+  // Kept for the scan that sees them gone: long enough to answer Steam's prompt, when it asks, and
+  // a cancelled uninstall leaves the game as it was.
+  {
+    const std::lock_guard lock(steam_uninstalls_mutex_);
+    for (const model::Game& game : steam_games)
+      steam_uninstalls_[game.id] = {std::chrono::steady_clock::now() + std::chrono::minutes(30),
+                                    backups, metadata};
+  }
+  auto removed = steam::UninstallWithoutDialog(config, appids);
+  if (!removed) {
+    const std::lock_guard lock(steam_uninstalls_mutex_);
+    for (const model::Game& game : steam_games) steam_uninstalls_.erase(game.id);
+    return std::unexpected(removed.error());
+  }
   return {};
 }
 

@@ -230,10 +230,10 @@ class Services {
   // deletes its backups. Its save backups only with `backups`. The caller holds the game's Claim.
   Result<void> DeleteGameData(const model::Game& game, std::span<const model::Game> staying,
                               bool files, bool prefix, bool forget, bool backups);
-  // Opens Steam's own uninstall for a Steam game. The game stays until Steam has uninstalled it,
-  // then leaves the library keeping its record, as if a Steam import found it gone.
-  // `backups` and `metadata` are carried out once Steam has removed it.
-  Result<void> UninstallThroughSteam(const model::Game& game, bool backups = false,
+  // Uninstalls Steam games from Steam (steam::UninstallWithoutDialog, in one restart). Each stays
+  // until Steam's files are gone, then leaves the library keeping its record, as if a Steam import
+  // found it gone. `backups` and `metadata` are carried out then.
+  Result<void> UninstallThroughSteam(std::span<const model::Game> steam_games, bool backups = false,
                                      bool metadata = false);
   // Installs a runner build as a job, publishing runners.download.* as well.
   // With `replacing` ("kind:name"), what follows it moves over (runner::MoveToUpdate), plus the

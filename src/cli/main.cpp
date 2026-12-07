@@ -519,7 +519,11 @@ int CmdLaunch(int argc, char** argv) {
                    argv[0], argv[0], argv[0]);
     return 1;
   }
-  std::puts("running");
+  const json reply = json::parse(res->body, nullptr, false);
+  const std::string status = reply.is_object() ? reply.value("status", "running") : "running";
+  const std::string warning = reply.is_object() ? reply.value("warning", "") : "";
+  if (!warning.empty()) std::fprintf(stderr, "mira: %s\n", warning.c_str());
+  std::puts(status.c_str());
   return 0;
 }
 
@@ -1173,13 +1177,14 @@ int CmdLibraryList(int argc, char** argv) {
 }
 
 int CmdLibraryInstallOrUpdate(int argc, char** argv, bool is_update) {
-  if (argc < 2) {
-    std::fprintf(stderr, "usage: mira library %s <source> <ref>\n",
-                 is_update ? "update" : "install");
+  if (argc < 2 || argc > 3 || (is_update && argc > 2)) {
+    std::fprintf(stderr, "usage: mira library %s <source> <ref>%s\n",
+                 is_update ? "update" : "install", is_update ? "" : " [<library>]");
     return 2;
   }
   auto client = Connect();
   json body = {{"source", argv[0]}, {"ref", argv[1]}};
+  if (argc == 3) body["library"] = argv[2];  // which Steam library
   if (!Reply(client.Post(is_update ? "/v1/library/update" : "/v1/library/install", body.dump(),
                          "application/json")))
     return 1;

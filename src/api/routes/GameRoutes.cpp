@@ -415,7 +415,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
           req, res, "delete", game->id, "Uninstalling " + game->name,
           [&s, game = *game, backups,
            metadata = flag("delete_metadata")](JobRegistry::Progress&) -> Result<json> {
-            if (auto handed = s.UninstallThroughSteam(game, backups, metadata); !handed)
+            if (auto handed = s.UninstallThroughSteam({&game, 1}, backups, metadata); !handed)
               return std::unexpected(handed.error());
             return json{{"handed_to", "steam"}};
           });
@@ -711,17 +711,14 @@ void RegisterGameRoutes(Router& http, Services& s) {
           std::vector<model::Game> staying = s.games.All();
           std::erase_if(staying, [&](const model::Game& game) { return claims.contains(game.id); });
           int done = 0;
+          std::vector<model::Game> steam_games;  // uninstalled together, in one Steam restart
           for (const std::string& id : ids) {
             progress.Report(done++, static_cast<int>(ids.size()));
             if (!claims.contains(id)) continue;
             const auto game = s.games.Find(id);
             if (!game) continue;
             if (files && game->source == "steam") {
-              if (auto handed = s.UninstallThroughSteam(*game, backups, metadata); !handed) {
-                failed.push_back(BatchFailure(id, handed.error()));
-              } else {
-                handed_to_steam.push_back(id);
-              }
+              steam_games.push_back(*game);
               continue;
             }
             if (auto deleted = s.DeleteGameData(*game, staying, files, prefix, metadata, backups);
@@ -734,6 +731,14 @@ void RegisterGameRoutes(Router& http, Services& s) {
           }
           auto removed = s.games.RemoveMany(deletable, metadata);
           folders_lock.unlock();
+          if (!steam_games.empty()) {
+            if (auto handed = s.UninstallThroughSteam(steam_games, backups, metadata); !handed) {
+              for (const model::Game& game : steam_games)
+                failed.push_back(BatchFailure(game.id, handed.error()));
+            } else {
+              for (const model::Game& game : steam_games) handed_to_steam.push_back(game.id);
+            }
+          }
           if (!removed) return std::unexpected(removed.error());
           if (!removed->empty()) {
             for (const std::string& removed_id : *removed) s.SyncDesktopEntry(removed_id);

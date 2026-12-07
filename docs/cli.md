@@ -79,7 +79,7 @@ mira set celeste --tag hidden
 `POST /v1/games/manual`. Adds a game from anywhere on disk. With `--installer` it is stored `not_set_up`, waiting on its installer.
 
 ### `mira remove <id> [--delete-files] [--delete-prefix] [--delete-metadata] [--purge]`
-`DELETE /v1/games/{id}`. Removes the game, keeping what you set on it for when it's added again. As in the app, a game in Mira's folders or a store's is deleted with it, so the next scan doesn't add it back (a Steam game opens Steam's own uninstall); `--delete-files` also deletes a game's own folder outside Mira's folders. `--delete-metadata` forgets the game entirely. `--purge` does all three. Files are deleted when they are inside a library root or `prefix_root`, or when they are the game's own folder outside them (see `DELETE /v1/games/{id}` in api.md); another app's files, such as a Heroic or Lutris game's, are never deleted.
+`DELETE /v1/games/{id}`. Removes the game, keeping what you set on it for when it's added again. As in the app, a game in Mira's folders or a store's is deleted with it, so the next scan doesn't add it back (a Steam game is uninstalled from Steam, which restarts if it's open); `--delete-files` also deletes a game's own folder outside Mira's folders. `--delete-metadata` forgets the game entirely. `--purge` does all three. Files are deleted when they are inside a library root or `prefix_root`, or when they are the game's own folder outside them (see `DELETE /v1/games/{id}` in api.md); another app's files, such as a Heroic or Lutris game's, are never deleted.
 
 ### `mira relocate <id>` / `mira library relocate`
 `POST /v1/games/{id}/relocate` / `POST /v1/library/relocate`. Moves a game's files and prefix into Mira's layout, named per `prefix_naming`.
@@ -125,8 +125,8 @@ A source that isn't set up lists nothing. Steam needs `steam.web_api_key` and `s
 ### `mira library hide|unhide <source> <ref>...`
 `POST /v1/library/hidden`. Hides or shows owned titles. An installed one's game gets or loses the `hidden` tag; one not installed stays hidden once it is.
 
-### `mira library install <source> <ref>` / `mira library update <source> <ref>`
-`POST /v1/library/install` / `update`. `<ref>` is the id `mira library` prints. The download runs in the background; watch for `library.install.finished`. A Steam install skips Steam's dialog when it safely can, with the account Steam is signed in as (Steam restarts), and finishes once Steam has installed the game; otherwise Steam's own dialog opens and the game shows up once Steam has finished. Steam updates its own games.
+### `mira library install <source> <ref> [<library>]` / `mira library update <source> <ref>`
+`POST /v1/library/install` / `update`. `<ref>` is the id `mira library` prints. The download runs in the background; watch for `library.install.finished`. `<library>` picks the Steam library to install into (one of `GET /v1/steam/libraries`); with several and none given, Steam's dialog asks. A Steam install skips Steam's dialog when it safely can, with the account Steam is signed in as (Steam restarts), and finishes once Steam has installed the game; otherwise Steam's own dialog opens and the game shows up once Steam has finished. Steam updates its own games.
 
 ### `mira steam scan`
 `POST /v1/steam/scan`. Adds or updates installed Steam games and prints `added: N  updated: N`.

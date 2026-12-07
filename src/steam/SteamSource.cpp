@@ -82,8 +82,11 @@ Result<void> SteamSource::Install(config::Config& config, store::GameStore&, api
          {"downloaded", downloaded},
          {"total", total}});
   };
-  if (auto done = InstallWithoutDialog(config, ref, TakePickedLibrary(ref), progress); !done)
-    return std::unexpected(done.error());
+  auto done = InstallWithoutDialog(config, ref, TakePickedLibrary(ref), progress);
+  if (!done) return std::unexpected(done.error());
+  // Steam was closed or its download stalled: Steam finishes it, and Mira stops following.
+  if (*done == "handed")
+    events.Publish("library.install.handed", {{"source", "steam"}, {"ref", ref}});
   return {};
 }
 

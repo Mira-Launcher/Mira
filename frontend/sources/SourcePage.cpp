@@ -910,8 +910,14 @@ void SourcePage::PollSteamLater() {
   if (std::exchange(steam_poll_, true)) return;  // one at a time, however many replies come in
   QTimer::singleShot(5000, this, [this] {
     steam_poll_ = false;
-    RefreshStatus();
+    if (isVisible()) RefreshStatus();  // showEvent looks again when it's shown
   });
+}
+
+void SourcePage::showEvent(QShowEvent* event) {
+  QWidget::showEvent(event);
+  if (id_ == "steam" && steam_ && !(steam_->installed && !steam_->accounts.empty()))
+    RefreshStatus();
 }
 
 void SourcePage::RefreshStatus() {
@@ -2003,6 +2009,10 @@ void SourcePage::HandleEvent(const std::string& type, const std::string& data) {
   // Steam's download, followed when Mira installs without Steam's dialog.
   if (event.state == "progress") {
     if (id_ == "steam") steam_followed_.insert(ref);
+    return;
+  }
+  if (event.state == "handed") {  // left to Steam to finish
+    steam_followed_.remove(ref);
     return;
   }
   if (event.state == "failed") {

@@ -36,6 +36,13 @@ Result<std::string> InstallWithoutDialog(const config::Config& config, const std
                                          const std::filesystem::path& library = {},
                                          const SteamProgress& progress = {});
 
+// Uninstalls Steam games without Steam's prompt: their files, manifests, prefixes, shader caches
+// and Workshop items are removed while Steam is closed, in one restart, and Steam is started again
+// as it was (not at all when it wasn't running). Steam's own uninstall prompt opens instead when
+// closing it isn't safe now. Returns "quiet", or "prompt" when any went to the prompt.
+Result<std::string> UninstallWithoutDialog(const config::Config& config,
+                                           const std::vector<std::string>& appids);
+
 // Starts Steam again as it was when mirad stopped while Steam was closed for an install, and takes
 // the install's manifest back. Run as mirad starts.
 void RecoverSteamRestart(const config::Config& config);

@@ -108,15 +108,10 @@ TEST_CASE(
     const json handed = AwaitJob(client, client.Delete("/v1/games/steam-400?delete_files=true"));
     REQUIRE(handed["state"] == "finished");
     CHECK(handed["result"]["handed_to"] == "steam");
-    CHECK(test::WaitUntil(
-        [&] { return ReadText(bin / "steam.args").contains("steam://uninstall/400"); }));
-    // Steam asks first, so nothing has gone yet.
-    CHECK(server.games().Find("steam-400").has_value());
-    CHECK(fs::exists(steam / "steamapps" / "common" / "Portal" / "game"));
-
-    // Steam uninstalls it.
-    fs::remove(steam / "steamapps" / "appmanifest_400.acf");
-    fs::remove_all(steam / "steamapps" / "common" / "Portal");
+    // Steam isn't running: its files go straight away, without its prompt.
+    CHECK_FALSE(ReadText(bin / "steam.args").contains("steam://uninstall"));
+    CHECK_FALSE(fs::exists(steam / "steamapps" / "appmanifest_400.acf"));
+    CHECK_FALSE(fs::exists(steam / "steamapps" / "common" / "Portal"));
     CHECK(test::WaitUntil([&] { return !server.games().Find("steam-400"); },
                           std::chrono::seconds(20)));
 
