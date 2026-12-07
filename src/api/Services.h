@@ -116,9 +116,14 @@ class Services {
       std::lock_guard lock(mutex_);
       installs_[target] = std::move(install);
     }
-    bool Remove(const std::string& target) {
+    bool Remove(const std::string& target) { return Take(target).has_value(); }
+    std::optional<nlohmann::json> Take(const std::string& target) {
       std::lock_guard lock(mutex_);
-      return installs_.erase(target) > 0;
+      const auto it = installs_.find(target);
+      if (it == installs_.end()) return std::nullopt;
+      nlohmann::json install = std::move(it->second);
+      installs_.erase(it);
+      return install;
     }
     bool Contains(const std::string& target) const {
       std::lock_guard lock(mutex_);

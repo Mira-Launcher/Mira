@@ -2071,6 +2071,17 @@ Schema::Schema() {
          .doc = "Mira looks for newer releases of itself and of the emulators, store tools and "
                 "runners it downloaded."});
 
+  s.Section("Advanced", "Updates");
+
+  s.Add({.key = "updates.every_commit",
+         .label = "Update to every commit",
+         .type = Type::Bool,
+         .default_value = false,
+         .doc = "Not recommended. Mira updates to the build of each change made to it, not only to "
+                "releases. These builds are untested and can break your library, so use them only "
+                "to try a fix before it's released.",
+         .keywords = "dev nightly unstable beta channel"});
+
   s.Section("Advanced", "Prefixes");
 
   s.Add({.key = "prefix_naming",

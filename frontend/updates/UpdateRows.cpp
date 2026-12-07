@@ -1,13 +1,24 @@
 #include "UpdateRows.h"
 
+#include <QRegularExpression>
 #include <algorithm>
 
 namespace mira_gui {
 namespace {
 
+// A build named by its commit ("build-d264e2f19ff8...") as git shows it short.
+QString ShortVersion(const std::string& version) {
+  static const QRegularExpression kCommit("[0-9a-f]{12,}");
+  QString text = QString::fromStdString(version);
+  QRegularExpressionMatch match = kCommit.match(text);
+  if (match.hasMatch())
+    text.replace(match.capturedStart(), match.capturedLength(), match.captured().left(7));
+  return text;
+}
+
 QString Detail(const UpdateInfo& update) {
-  const QString installed = QString::fromStdString(update.installed);
-  const QString latest = QString::fromStdString(update.latest);
+  const QString installed = ShortVersion(update.installed);
+  const QString latest = ShortVersion(update.latest);
   // A release that keeps its tag, such as DuckStation's "latest".
   if (installed == latest) return "A newer build of " + latest;
   if (installed.isEmpty()) return "Adds " + latest;

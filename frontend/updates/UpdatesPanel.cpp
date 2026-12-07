@@ -335,7 +335,10 @@ QWidget* UpdatesPanel::BuildRow(const UpdateRow& update, bool first) {
   title->setToolTip(update.name);
   text->addWidget(title);
   const bool updating = Updating(update);
-  text->addWidget(MakeLabel(row, updating ? QString("Updating…") : update.detail, text::kDetail));
+  // Wraps, and never widens the row past the panel, so the button stays in view.
+  QLabel* detail = MakeLabel(row, updating ? QString("Updating…") : update.detail, text::kDetail);
+  detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  text->addWidget(detail);
   layout->addLayout(text, /*stretch=*/1);
 
   if (!updating) {

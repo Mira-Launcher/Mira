@@ -29,10 +29,11 @@ void RegisterUpdateRoutes(Router& http, Services& s) {
 
   http.Post("/v1/updates/mira", [&s](const httplib::Request& req, httplib::Response& res) {
     s.StartJob(req, res, "mira_update", "mira", "Updating Mira",
-               [](JobRegistry::Progress& progress) -> Result<nlohmann::json> {
-                 return updates::DownloadMira([&progress](int percent, const std::string& message) {
-                   progress.Report(percent, 100, message);
-                 });
+               [&s](JobRegistry::Progress& progress) -> Result<nlohmann::json> {
+                 return updates::DownloadMira(s.config.GetBool("updates.every_commit"),
+                                              [&progress](int percent, const std::string& message) {
+                                                progress.Report(percent, 100, message);
+                                              });
                });
   });
 

@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Keeps the "dev" prerelease on main's latest commit, for Mira's "Update to every commit" setting:
+# its packages are this build's, and its notes name the commit, which Mira compares with its own.
+# Edited in place rather than made again, so watchers aren't told of a release for every push.
+set -euo pipefail
+
+if ! gh release view dev >/dev/null 2>&1; then
+  gh release create dev --prerelease --latest=false --target "$GITHUB_SHA" --title "Mira dev build" \
+    --notes "Not a release."
+fi
+# Notes without a commit while packages change: Mira offers nothing until they're all this build's,
+# even if the upload fails or the run is cancelled.
+gh release edit dev --notes "Being updated."
+git push --force origin "$GITHUB_SHA:refs/tags/dev"
+gh release upload dev out/* --clobber
+# Last, so Mira only offers the build once its packages are in place.
+gh release edit dev --prerelease --latest=false --title "Mira dev build (${GITHUB_SHA:0:7})" \
+  --notes "Built from every change to main, untested. Not a release: Mira offers it only with \"Update to every commit\" on. Commit: $GITHUB_SHA"

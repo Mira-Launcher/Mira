@@ -1106,12 +1106,12 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
   http.Delete("/v1/library/install/paused", [&s](const Request& req, Response& res) {
     const std::string source = Param(req, "source");
     const std::string ref = Param(req, "ref");
-    if (!s.paused_installs.Remove(source + "-" + ref)) {
-      return SendError(res, 404, "not_paused", "no paused install of that title");
-    }
-    s.events.Publish("library.install.failed",
-                     FailedEvent({{"source", source}, {"ref", ref}, {"update", false}},
-                                 Error{"cancelled", "Cancelled", "", {}}));
+    const auto paused = s.paused_installs.Take(source + "-" + ref);
+    if (!paused) return SendError(res, 404, "not_paused", "no paused install of that title");
+    s.events.Publish(
+        "library.install.failed",
+        FailedEvent({{"source", source}, {"ref", ref}, {"update", paused->value("update", false)}},
+                    Error{"cancelled", "Cancelled", "", {}}));
     SendJson(res, json{{"status", "cancelled"}});
   });
 
