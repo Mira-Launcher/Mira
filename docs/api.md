@@ -372,7 +372,7 @@ Each source's owned titles are stored in cache.db as it last listed them, so the
 Body `{"source": "epic", "refs": ["..."], "hidden": true}`. Hides or shows owned titles. An installed title's game gets or loses the `hidden` tag (publishing `game.updated`); any other title is kept hidden in mira.db, so its game is tagged `hidden` when it's installed, and removing a hidden game keeps its title hidden. Answers and publishes `library.hidden_changed` with the body.
 
 ### `POST /v1/library/install`
-Body `{"source": "...", "ref": "..."}`. Installs an owned title as a job (kind `install`, target `<source>-<ref>`).
+Body `{"source": "...", "ref": "..."}`. Installs an owned title as a job (kind `install`, target `<source>-<ref>`). Answers 409 `already_installing` while one for that title runs.
 
 - `epic`: `legendary install` into `epic.install_root`.
 - `gog`: `gogdl download` into `gog.install_root/<id>`.

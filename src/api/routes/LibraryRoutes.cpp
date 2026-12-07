@@ -68,6 +68,9 @@ using nlohmann::json;
 void StartLibraryInstall(Services& s, const Request& req, Response& res,
                          library::ILibrarySource& src, const std::string& source,
                          const std::string& ref, bool is_update) {
+  // A second one would wait on the first's hold on the game, then fail its row.
+  if (s.jobs.RunningFor(source + "-" + ref))
+    return SendError(res, 409, "already_installing", "that game is already installing");
   s.paused_installs.Remove(source + "-" + ref);  // installing again resumes it
   s.events.Publish("library.install.started",
                    {{"source", source}, {"ref", ref}, {"update", is_update}});

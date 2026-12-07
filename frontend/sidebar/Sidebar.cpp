@@ -539,8 +539,10 @@ void Sidebar::RefreshSources() {
   for (const SourceInfo& source : AllSources()) {
     if (source.kind != SourceInfo::Kind::Store) continue;
     const QString id = source.id;
-    api::GetStoreStatusAsync(this, id.toStdString(), [this, id](StoreStatusResult status) {
-      if (!status.ok) return;  // a failed request says nothing about the account
+    api::GetStoreStatusAsync(this, id.toStdString(), [this, id, request](StoreStatusResult status) {
+      // A failed request says nothing about the account; an older one may be from before a
+      // sign-out.
+      if (!status.ok || request != sources_request_) return;
       source_ready_[id] = status.authenticated;
       source_account_[id] = QString::fromStdString(status.account);
       UpdateSources();

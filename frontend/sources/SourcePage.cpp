@@ -184,6 +184,10 @@ SourcePage::SourcePage(const SourceInfo& source, GameLibraryModel* library, Artw
           [this](const std::string& type, const std::string& data, bool live) {
             if (live) HandleEvent(type, data);
           });
+  // What ended while mirad was away (an install, a sign-in) is asked again.
+  connect(EventHub::Instance(), &EventHub::ConnectionChanged, this, [this](bool connected) {
+    if (connected) RefreshStatus();
+  });
   connect(downloads_, &DownloadTracker::Changed, this, [this](const QString& key) {
     if (owned_grid_ != nullptr && (key.isEmpty() || key.startsWith(source_.id + ":") ||
                                    (id_ == "local" && key.startsWith("link:"))))
@@ -585,11 +589,8 @@ void SourcePage::UpdateTool() {
   tool_updating_ = true;
   UpdateStatusLine();
   api::SetupStoreToolAsync(this, id_, [this](StoreActionResult result) {
-    if (result.ok) {  // the job runs on; its setup event clears tool_updating_
-      RefreshStatus();
-      return;
-    }
-    tool_updating_ = false;
+    tool_updating_ = false;  // the reply comes when the job has ended
+    if (result.ok) return RefreshStatus();
     UpdateStatusLine();
     setup_card_->ShowError("Could not update " + ToolNames() + ".", result.error);
   });
@@ -1935,6 +1936,8 @@ void SourcePage::HandleEvent(const std::string& type, const std::string& data) {
   if ((IsEmulator() || IsModManager() || IsStore() || IsLauncher() || id_ == "steam") &&
       type == "sources.changed")
     return RefreshStatus();
+  // A failed mod manager install publishes no sources.changed: its "Installing…" ends here.
+  if (IsModManager() && type == "job.failed") return RefreshStatus();
   if (StoreEvent art; events::ParseTitleArtworkEvent(type, data, &art)) {
     // "ready" is LibraryWindow's: it has to land while this page is closed too.
     if (art.source == id_ && art.state == "failed" && art.error.code == "no_steamgriddb_key" &&
@@ -1997,6 +2000,9 @@ void SourcePage::HandleEvent(const std::string& type, const std::string& data) {
       // Now a tracked game: it moves to "In your library" on the next relist.
       owned_state_.remove(ref);
       std::erase_if(owned_, [&ref](const auto& entry) { return entry.first == ref; });
+      // The kept list too, which a chip or the hidden toggle shows again.
+      for (StoreTitle& title : owned_result_.titles)
+        if (QString::fromStdString(title.ref) == ref) title.installed = true;
     }
   } else {
     return;
