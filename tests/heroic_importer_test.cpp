@@ -66,7 +66,7 @@ struct HeroicFixture {
     test::Touch(heroic / "nile_config" / "nile" / "installed.json",
                 std::format(R"([{{"id": "amzn1.lost", "path": "{}/Lost"}}])", games.string()));
     test::Touch(heroic / "nile_config" / "nile" / "library.json",
-                R"([{"id": "amzn1.lost", "product": {"title": "Lost Lands"}}])");
+                R"([{"id": "ent-1", "product": {"id": "amzn1.lost", "title": "Lost Lands"}}])");
     // No GamesConfig for the Amazon game: Heroic hasn't made its prefix yet.
 
     test::Touch(games / "Sided" / "Sided.sh", "", true);

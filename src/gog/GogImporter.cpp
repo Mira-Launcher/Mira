@@ -100,8 +100,8 @@ Result<model::Game> GogImporter::ImportPath(const std::string& id,
   game.id = game_id;
   game.source = "gog";
   game.source_ref = id;
-  // gogdl failing keeps the name it had, rather than the bare GOG id.
-  if (!title.empty() && !existing) {
+  // gogdl failing keeps the name it had; the bare GOG id it fell back to is replaced later.
+  if (!title.empty() && (!existing || existing->name.empty() || existing->name == id)) {
     game.name = title;
   } else if (game.name.empty()) {
     game.name = id;

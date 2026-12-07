@@ -126,8 +126,12 @@ void ReadAmazon(const fs::path& dir, std::vector<Installed>& out, HeroicImportSu
   std::map<std::string, std::string> titles;
   const json library = ReadJson(nile / "library.json");
   for (const json& game : library.is_array() ? library : json::array()) {
-    if (game.is_object() && game.contains("product"))
-      titles[core::JsonString(game, "id")] = core::JsonString(game["product"], "title");
+    if (game.is_object() && game.contains("product")) {
+      // installed.json names the product's id; the entry's own is the entitlement's.
+      const std::string title = core::JsonString(game["product"], "title");
+      titles.try_emplace(core::JsonString(game["product"], "id"), title);
+      titles.try_emplace(core::JsonString(game, "id"), title);
+    }
   }
   for (const json& entry : installed) {
     const std::string app = core::JsonString(entry, "id");
@@ -137,8 +141,9 @@ void ReadAmazon(const fs::path& dir, std::vector<Installed>& out, HeroicImportSu
       continue;
     }
     const json fuel = ReadJson(install_path / "fuel.json");
-    const json main = fuel.is_object() ? fuel.value("Main", json::object()) : json::object();
-    const std::string command = core::JsonString(main, "Command");
+    const json main = core::JsonObject(fuel, "Main");
+    std::string command = core::JsonString(main, "Command");
+    std::ranges::replace(command, '\\', '/');  // fuel.json's paths are Windows ones
     if (app.empty() || command.empty()) {
       ++summary.incomplete;
       continue;
@@ -264,6 +269,12 @@ Result<HeroicImportSummary> HeroicImporter::Import() {
     if (program.empty() || *program.begin() == "..") {
       folder = found.exe.parent_path();
       program = found.exe.filename();
+    }
+    // A program loose in a prefix's C: drive: deleting the game would delete the drive.
+    if (!found.native && folder.filename() == "drive_c") {
+      log::Warn("skipping heroic game {}: its folder is a prefix's whole drive_c", found.title);
+      ++summary.incomplete;
+      continue;
     }
     const std::string install_path = folder.string();
     const std::string exe_path = program.string();
