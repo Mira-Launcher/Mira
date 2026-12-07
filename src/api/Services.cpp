@@ -682,7 +682,7 @@ JobRegistry::Work Services::OneImportAtATime(const std::string& target, JobRegis
   return [lock, work = std::move(work)](JobRegistry::Progress& progress) {
     const std::lock_guard held(*lock);
     // Cancelled while the one before it ran.
-    if (ThisTaskStop().stop_requested()) return Result<json>(Err("cancelled", "Cancelled"));
+    if (ThisTaskCancelled()) return Result<json>(Err("cancelled", "Cancelled"));
     return work(progress);
   };
 }

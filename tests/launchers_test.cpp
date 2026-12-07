@@ -99,6 +99,15 @@ TEST_CASE("launchers: games are matched by their folder as Wine shows it") {
   CHECK(launchers::WindowsDir(game) == "c:/program files (x86)/hearthstone");
   game.install_path = "/mnt/Games/Trackmania/";
   CHECK(launchers::WindowsDir(game) == "z:/mnt/games/trackmania");
+
+  // On a drive the prefix maps as D:, by that letter.
+  const fs::path prefix = test::TempDir("launcher-drives");
+  fs::create_directories(prefix / "dosdevices");
+  fs::create_directories(prefix / "disk" / "Games" / "Anno");
+  fs::create_directory_symlink(prefix / "disk", prefix / "dosdevices" / "d:");
+  game.data_dir = prefix.string();
+  game.install_path = (prefix / "disk" / "Games" / "Anno").string();
+  CHECK(launchers::WindowsDir(game) == "d:/games/anno");
 }
 
 TEST_CASE(

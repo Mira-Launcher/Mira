@@ -265,7 +265,10 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
     if (fs::is_directory(game.install_path, ec) &&
         (game.exe_path.empty() || fs::exists(fs::path(game.install_path) / game.exe_path, ec)))
       continue;
-    if (config.GetBool("library.remove_missing")) {
+    // A prefix whose own folder is gone is on a drive that isn't mounted: marked missing, not
+    // removed. A prefix deleted by hand still removes its games.
+    const bool reachable = fs::is_directory(prefix.parent_path(), ec);
+    if (config.GetBool("library.remove_missing") && reachable) {
       if (games.Remove(game.id)) events.Publish("game.removed", {{"id", game.id}});
       continue;
     }
