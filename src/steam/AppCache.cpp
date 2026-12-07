@@ -144,6 +144,21 @@ std::vector<OwnedGame> OwnedFromAppCache(const fs::path& steam_root) {
   return games;
 }
 
+std::set<std::string> NotPlayableInAppCache(const fs::path& steam_root,
+                                            const std::set<std::string>& appids) {
+  std::set<std::string> others;
+  if (appids.empty()) return others;
+  ForEachApp(
+      steam_root, [&appids](std::uint32_t id) { return appids.contains(std::to_string(id)); },
+      [&others](std::uint32_t id, Node& app) {
+        const std::string type = strings::ToLower(Text(app.Child("common"), "type"));
+        if (!type.empty() && type != "game" && type != "application" && type != "demo" &&
+            type != "mod")
+          others.insert(std::to_string(id));
+      });
+  return others;
+}
+
 void SortLikeSteam(std::vector<OwnedGame>& games, const std::optional<fs::path>& steam_root) {
   std::map<std::string, std::string> keys;
   for (const OwnedGame& game : games) keys[game.appid] = strings::ToLower(game.name);

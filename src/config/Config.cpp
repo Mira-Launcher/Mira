@@ -529,7 +529,8 @@ Result<void> Config::ChangeAndSaveHeld(const std::function<void()>& change) {
 Result<void> Config::SaveFrontendFile() {
   std::lock_guard lock(mutex_);  // frontend_ is also written by Patch and SetFrontendSettings
   if (keep_frontend_file_) return KeptFileError(frontend_file_);
-  return WriteFileAtomic(frontend_file_, tomljson::ToTomlText(frontend_), "config_write_failed");
+  return WriteFileAtomic(frontend_file_, tomljson::ToTomlText(frontend_), "config_write_failed",
+                         true);
 }
 
 std::string Config::LoadedText() const {

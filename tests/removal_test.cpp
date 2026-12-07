@@ -30,8 +30,9 @@ std::string ReadText(const fs::path& file) {
 
 void InstallSteamApp(const fs::path& steam, const std::string& appid, const std::string& name) {
   Touch(steam / "steamapps" / std::format("appmanifest_{}.acf", appid),
-        std::format(R"("AppState" {{ "appid" "{0}" "name" "{1}" "installdir" "{1}" }})", appid,
-                    name));
+        std::format(
+            R"("AppState" {{ "appid" "{0}" "name" "{1}" "installdir" "{1}" "StateFlags" "4" }})",
+            appid, name));
   Touch(steam / "steamapps" / "common" / name / "game", "", /*executable=*/true);
 }
 

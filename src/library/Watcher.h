@@ -105,6 +105,7 @@ class Watcher {
   // Drops every root watch and adds the library folders, each added emulator's games folder and
   // each Mira folder afresh. Run()'s thread only.
   void WatchRoots();
+  void Rewatch();  // WatchRoots, keeping the copies still under way
   // Watches `dir` for changes in `root`, and the sorting folders inside it (FolderTags.h).
   void WatchFolder(const std::filesystem::path& root, const std::filesystem::path& dir);
   // Drops the watches on `dir` and the sorting folders inside it, never a root's.
@@ -134,6 +135,9 @@ class Watcher {
   std::set<std::filesystem::path> missing_roots_;  // library roots not there, retried each tick
   std::int64_t steam_changed_ms_ = 0;  // when Steam last wrote a manifest; 0 once scanned
   bool steam_missing_ = false;         // no Steam yet: looked for every kSteamLookMs
+  std::vector<std::filesystem::path> steam_unwatched_;  // libraries' steamapps on disks not there
+  std::int64_t steam_look_every_ms_ = 0;                // grows while what's looked for stays away
+  bool steam_rewatch_ = false;                          // Steam's library list changed
   std::int64_t steam_looked_ms_ = 0;
 
   struct Watched {

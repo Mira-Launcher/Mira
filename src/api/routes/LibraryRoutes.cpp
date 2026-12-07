@@ -514,7 +514,21 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
       }
     }
     if (selected.empty() && !accounts.empty()) selected = accounts.front()["steamid64"];
-    SendJson(res, {{"found", root.has_value()}, {"accounts", accounts}, {"selected", selected}});
+    // Its program, not its folder: one left behind by a removed Steam stays, and one installed but
+    // never started has none yet.
+    const bool installed = runner::FindOnPath(steam::SteamCommand(s.config).front()).has_value();
+    SendJson(res, {{"installed", installed},
+                   {"found", root.has_value()},
+                   {"accounts", accounts},
+                   {"selected", selected}});
+  });
+
+  http.Post("/v1/steam/open", [&s](const Request&, Response& res) {
+    Command command;
+    command.argv = steam::SteamCommand(s.config);
+    if (auto spawned = runner::SpawnReaped(command); !spawned)
+      return SendError(res, 500, spawned.error());
+    SendJson(res, {{"status", "opened"}});
   });
 
   http.Get("/v1/steam/installed", [&s](const Request&, Response& res) {

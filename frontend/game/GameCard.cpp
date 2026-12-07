@@ -489,6 +489,7 @@ void GameCard::UpdateIdentity() {
   const QString source = info != nullptr ? info->name : StatusLabel(game->source);
   QStringList facts;
   if (!source.isEmpty()) facts << source;
+  if (game->owned_by_other_account) facts << "Owned by another account";
   if (!game->platform.empty()) facts << PlatformLabel(game->platform);
   const bool played = game->play_seconds > 0 && !IsApp(*game);
   panel_->Played()->setText(played ? FormatPlaytime(game->play_seconds) + " played" : QString());

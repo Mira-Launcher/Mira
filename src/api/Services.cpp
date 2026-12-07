@@ -48,6 +48,7 @@
 #include "saves/Match.h"
 #include "saves/remote/Apply.h"
 #include "saves/remote/RemoteConfig.h"
+#include "steam/AccountFolders.h"
 #include "steam/FriendsStatus.h"
 #include "steam/GridArt.h"
 #include "steam/Shortcuts.h"
@@ -346,6 +347,11 @@ void Services::SettingsChanged(const std::vector<std::string>& keys) {
         fetches.Enqueue(config, events, game, /*force=*/true, /*announce=*/false);
     }
   }
+  // Another Steam folder: its libraries are watched and its games imported, not the old one's.
+  if (std::ranges::contains(keys, std::string("steam.root"))) {
+    if (on_roots_changed) on_roots_changed();
+    if (games.Source("steam").enabled && steam::FindSteamRoot(config)) ScanSteamLater();
+  }
   if (std::ranges::contains(keys, std::string("steam.sync_art"))) {
     if (config.GetBool("steam.sync_art")) {
       for (const model::Game& game : games.All()) SyncSteamArt(game.id);
@@ -512,6 +518,10 @@ void Services::AddRecordFields(json& record, const model::Game& game,
   if (std::string page = library::StorePage(games, game); !page.empty())
     record["store_url"] = std::move(page);
   AddSorting(record, settings.rules, game);
+  if (game.source == "steam") {
+    const std::lock_guard lock(steam_others_mutex_);
+    if (steam_others_.contains(game.id)) record["owned_by_other_account"] = true;
+  }
 }
 
 // Picks up games started outside Mira (the Steam client, a running launcher) so
@@ -708,14 +718,32 @@ Result<json> Services::RefreshMetadata(std::vector<model::Game> games,
 }
 
 Result<json> Services::ScanSteam() {
-  steam::SteamScanner scanner(config, games, events);
-  auto summary = scanner.Scan();
-  if (!summary) return std::unexpected(summary.error());
-  return FinishImport("steam", *summary);
+  for (;;) {
+    steam_rescan_ = false;
+    // Uninstalls Mira handed to Steam first, so they go with the choices made for them.
+    CheckSteamUninstalls();
+    steam::SteamScanner scanner(config, games, events);
+    auto summary = scanner.Scan();
+    if (!summary) return std::unexpected(summary.error());
+    if (const auto root = steam::FindSteamRoot(config)) {
+      std::set<std::string> others;
+      for (const std::string& appid :
+           steam::OwnedByOthers(*root, config.GetString("steam.steamid64")))
+        others.insert("steam-" + appid);
+      const std::lock_guard lock(steam_others_mutex_);
+      steam_others_ = std::move(others);
+    }
+    auto finished = FinishImport("steam", *summary);
+    // A change seen while this one ran may have come after Steam's folders were read.
+    if (!steam_rescan_) return finished;
+  }
 }
 
 void Services::ScanSteamLater() {
-  if (jobs.RunningFor("steam")) return;
+  if (jobs.RunningFor("steam")) {
+    steam_rescan_ = true;
+    return;
+  }
   jobs.Start("import", "steam", "Importing from Steam",
              [this](JobRegistry::Progress&) { return ScanSteam(); });
 }
@@ -1065,7 +1093,9 @@ Result<steam::ShortcutChange> Services::WriteMiraShortcutLocked() {
                     ? steam::EnsureShortcut(*root, steam::kMiraShortcut, mira_shortcut_->first,
                                             mira_shortcut_->second)
                     : steam::RemoveShortcut(*root, steam::kMiraShortcut);
-  mira_shortcut_redo_ = change && steam::SteamRunning(steam::SteamPidFile(config));
+  // Steam rewrites the file as it closes; and with no account yet, it's written once one signs in.
+  mira_shortcut_redo_ = change && (steam::SteamRunning(steam::SteamPidFile(config)) ||
+                                   (mira_shortcut_ && steam::AccountFolders(*root).empty()));
   return change;
 }
 
@@ -1092,11 +1122,23 @@ bool Services::CheckSteamUninstalls() {
   if (waiting.empty()) return false;
   const auto root = steam::FindSteamRoot(config);
   if (!root) return true;
-  std::set<std::string> installed;
-  for (const steam::SteamApp& app : steam::ListApps(*root)) installed.insert("steam-" + app.appid);
+  const std::vector<std::filesystem::path> libraries = steam::LibraryFolders(*root);
   std::vector<std::string> gone;
   for (const auto& [id, uninstall] : waiting) {
-    if (!installed.contains(id)) gone.push_back(id);
+    // Gone once Steam has no manifest for it anywhere: one updating or not fully installed still
+    // has one.
+    const std::string manifest = std::format("appmanifest_{}.acf", id.substr(6));
+    std::error_code ec;
+    if (std::ranges::any_of(libraries, [&](const std::filesystem::path& library) {
+          return std::filesystem::exists(library / "steamapps" / manifest, ec);
+        }))
+      continue;
+    // Not on a library drive that's gone meanwhile: its manifest can't be seen either.
+    const auto game = games.Find(id);
+    if (game && !game->install_path.empty() &&
+        !std::filesystem::is_directory(std::filesystem::path(game->install_path).parent_path(), ec))
+      continue;
+    gone.push_back(id);
   }
   if (gone.empty()) return true;
   {

@@ -1,8 +1,11 @@
 #include "steam/SteamDetector.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <climits>
+#include <map>
+#include <set>
 
 #include "core/Files.h"
 #include "core/Paths.h"
@@ -15,9 +18,11 @@ namespace mira::steam {
 namespace {
 namespace fs = std::filesystem;
 
-// Fixed across every Steam installation: Valve's own redistributable
-// bundler, not a game.
+// Steamworks Common Redistributables: Valve's redistributable bundler, not a game.
 constexpr std::string_view kRedistAppId = "228980";
+// The anti-cheat runtimes Proton games pull in.
+constexpr std::array<std::string_view, 2> kToolDirs = {"Proton EasyAntiCheat Runtime",
+                                                       "Proton BattlEye Runtime"};
 
 // A VDF leaf as a number; 0 when missing or not one.
 std::int64_t ParseInt64(const VdfValue* value) {
@@ -179,6 +184,22 @@ std::optional<ProtonCompatInfo> ResolveProtonCompatInfo(const fs::path& compat_d
 
 std::vector<SteamApp> ListApps(const fs::path& steam_root) {
   std::vector<SteamApp> apps;
+  std::map<std::string, std::int64_t> updated_at;  // appid -> its kept manifest's LastUpdated
+  // The Proton picked per game in Steam's settings, by appid.
+  std::set<std::string> picked_proton;
+  if (const auto text = files::ReadFile(steam_root / "config" / "config.vdf")) {
+    const auto parsed = ParseVdf(*text);
+    const VdfValue* mapping =
+        parsed
+            ? parsed->Get({"InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping"})
+            : nullptr;
+    if (mapping != nullptr) {
+      for (const auto& [appid, entry] : mapping->children) {
+        const VdfValue* name = entry.Get({"name"});
+        if (name != nullptr && name->scalar && !name->scalar->empty()) picked_proton.insert(appid);
+      }
+    }
+  }
 
   for (const fs::path& library : LibraryFolders(steam_root)) {
     const fs::path steamapps = library / "steamapps";
@@ -202,14 +223,14 @@ std::vector<SteamApp> ListApps(const fs::path& steam_root) {
       const VdfValue* installdir = state->Get({"installdir"});
       if (appid == nullptr || !appid->scalar || installdir == nullptr || !installdir->scalar)
         continue;
-      if (*appid->scalar == kRedistAppId) continue;
+      if (*appid->scalar == kRedistAppId || std::ranges::contains(kToolDirs, *installdir->scalar))
+        continue;
       // Still downloading or never finished: Steam sets bit 4 (fully installed) once it's whole.
-      if (const VdfValue* flags = state->Get({"StateFlags"}); flags != nullptr && flags->scalar) {
-        int value = 0;
-        std::from_chars(flags->scalar->data(), flags->scalar->data() + flags->scalar->size(),
-                        value);
-        if ((value & 4) == 0) continue;
-      }
+      const VdfValue* flags = state->Get({"StateFlags"});
+      if (flags == nullptr || !flags->scalar) continue;
+      int value = 0;
+      std::from_chars(flags->scalar->data(), flags->scalar->data() + flags->scalar->size(), value);
+      if ((value & 4) == 0) continue;
       if (name && name->scalar && name->scalar->starts_with("Steam Linux Runtime")) continue;
       const fs::path install_rel = fs::path(*installdir->scalar).lexically_normal();
       if (install_rel.is_absolute() || install_rel.empty() || install_rel == "." ||
@@ -234,16 +255,55 @@ std::vector<SteamApp> ListApps(const fs::path& steam_root) {
                       !fs::exists(app.compat_data_dir / "version", ec);
       if (app.is_native) {
         // Never launched, so no prefix yet: a game Valve maps to a Proton still runs through it.
-        if (ValveProtonFor(steam_root, app.appid)) app.is_native = false;
+        if (picked_proton.contains(app.appid) || ValveProtonFor(steam_root, app.appid))
+          app.is_native = false;
       } else if (auto info = ResolveProtonCompatInfo(app.compat_data_dir)) {
         app.proton_path = info->proton_path;
         app.client_install_path = info->client_install_path;
       }
 
+      // The same game in two libraries: the manifest Steam wrote last is the live one.
+      const std::int64_t stamp = ParseInt64(state->Get({"LastUpdated"}));
+      const auto kept = updated_at.find(app.appid);
+      if (kept != updated_at.end()) {
+        if (stamp <= kept->second) continue;
+        std::erase_if(apps, [&app](const SteamApp& other) { return other.appid == app.appid; });
+      }
+      updated_at[app.appid] = stamp;
       apps.push_back(std::move(app));
     }
   }
+  // Steam's helpers with manifests of their own (a publisher's launcher service, a runtime) aren't
+  // games: its app cache says what each is.
+  std::set<std::string> ids;
+  for (const SteamApp& app : apps) ids.insert(app.appid);
+  const std::set<std::string> others = NotPlayableInAppCache(steam_root, ids);
+  std::erase_if(apps, [&others](const SteamApp& app) { return others.contains(app.appid); });
   return apps;
+}
+
+std::set<std::string> OwnedByOthers(const fs::path& steam_root, std::string_view steamid64) {
+  std::set<std::string> others;
+  const std::string account = steamid64.empty() ? LastSignedIn(steam_root) : std::string(steamid64);
+  if (account.empty()) return others;
+  for (const fs::path& library : LibraryFolders(steam_root)) {
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(
+             library / "steamapps", fs::directory_options::skip_permission_denied, ec)) {
+      const std::string filename = entry.path().filename().string();
+      if (!filename.starts_with("appmanifest_") || !filename.ends_with(".acf")) continue;
+      const auto text = files::ReadFile(entry.path());
+      const auto parsed = text ? ParseVdf(*text) : Result<VdfValue>(std::unexpected(Error{}));
+      if (!parsed) continue;
+      const VdfValue* appid = parsed->Get({"appstate", "appid"});
+      const VdfValue* owner = parsed->Get({"appstate", "LastOwner"});
+      // "0" while a download hasn't been tied to an account yet.
+      if (appid != nullptr && appid->scalar && owner != nullptr && owner->scalar &&
+          *owner->scalar != "0" && !owner->scalar->empty() && *owner->scalar != account)
+        others.insert(*appid->scalar);
+    }
+  }
+  return others;
 }
 
 std::map<std::string, AppActivity> ReadAppActivity(const fs::path& steam_root,

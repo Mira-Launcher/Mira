@@ -24,6 +24,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <memory>
+#include <utility>
 
 #include "../activity/DownloadTracker.h"
 #include "../activity/InstallActions.h"
@@ -307,6 +308,13 @@ QWidget* SourcePage::BuildTopRow() {
       });
       return;
     }
+    if (id_ == "steam") {
+      api::OpenSteamAsync(this, [this](StoreActionResult result) {
+        banner_primary_->setEnabled(true);
+        if (!result.ok) setup_card_->ShowError("Could not open Steam.", result.error);
+      });
+      return;
+    }
     if (IsLauncher()) {
       api::OpenLauncherAsync(this, id_, [this](StoreActionResult result) {
         banner_primary_->setEnabled(true);
@@ -342,6 +350,8 @@ QWidget* SourcePage::BuildTopRow() {
         });
       });
       tabs_->SetTrailing(button);
+      button->setVisible(false);  // once Steam is set up (ApplySteam)
+      steam_buttons_.push_back(button);
     };
     status_button("Go online", icons::Glyph::Dot, &theme::Tokens::running, "online");
     status_button("Go invisible", icons::Glyph::EyeSlash, &theme::Tokens::text, "invisible");
@@ -894,6 +904,14 @@ void SourcePage::UpdateCover(const QString& id) {
   });
 }
 
+void SourcePage::PollSteamLater() {
+  if (std::exchange(steam_poll_, true)) return;  // one at a time, however many replies come in
+  QTimer::singleShot(5000, this, [this] {
+    steam_poll_ = false;
+    RefreshStatus();
+  });
+}
+
 void SourcePage::RefreshStatus() {
   const int request = ++status_request_;  // an older reply may predate a sign-out or install
   if (id_ == "free") {
@@ -928,6 +946,17 @@ void SourcePage::RefreshStatus() {
       for (const EmulatorInfo& emulator : result.emulators) {
         if (emulator.id == id_) ApplyEmulator(emulator);
       }
+    });
+  } else if (id_ == "steam") {
+    api::GetSteamAccountsAsync(this, [this, request](SteamAccountsResult result) {
+      if (request != status_request_) return;
+      if (!result.ok) {
+        setup_card_->ShowError("Could not ask mirad about Steam.", result.error);
+        steam_unasked_ = true;
+        return PollSteamLater();  // mirad restarting, say: asked again
+      }
+      if (std::exchange(steam_unasked_, false)) setup_card_->ClearError();
+      ApplySteam(result);
     });
   } else if (IsModManager()) {
     api::GetModManagersAsync(this, [this](ModManagersResult result) {
@@ -1132,6 +1161,27 @@ void SourcePage::ApplyLauncher(const LauncherInfo& launcher) {
   UpdateStatusLine();
 }
 
+void SourcePage::ApplySteam(const SteamAccountsResult& steam) {
+  const bool was_ready = steam_ && steam_->installed && !steam_->accounts.empty();
+  steam_ = steam;
+  const bool ready = steam.installed && !steam.accounts.empty();
+  setup_card_->ShowSteam(steam);
+  // Until it's set up, the setup card is all there is to do.
+  banner_primary_->setText("Open Steam");
+  banner_primary_->setVisible(ready);
+  import_button_->setVisible(ready);
+  for (QPushButton* button : steam_buttons_) button->setVisible(ready);
+  if (owned_section_ != nullptr) owned_section_->setVisible(ready);
+  if (divider_ != nullptr) divider_->setVisible(ready);
+  // Installing or signing in happens outside Mira: looked at again until it has.
+  if (!ready) {
+    PollSteamLater();
+  } else if (!was_ready && owned_section_ != nullptr) {
+    RefreshOwned();
+  }
+  UpdateStatusLine();
+}
+
 void SourcePage::UpdateStatusLine() {
   std::optional<Tone> tone;
   QStringList parts;
@@ -1149,6 +1199,18 @@ void SourcePage::UpdateStatusLine() {
     } else {
       state(Tone::Success, account_.empty() ? QString("Signed in")
                                             : "Signed in as " + QString::fromStdString(account_));
+    }
+  } else if (id_ == "steam" && steam_) {
+    const auto account =
+        std::ranges::find(steam_->accounts, steam_->selected, &SteamAccount::steamid64);
+    if (!steam_->installed) {
+      state(Tone::Warning, "Not installed");
+    } else if (account == steam_->accounts.end()) {
+      state(Tone::Warning, "Not signed in");
+    } else {
+      state(Tone::Success, "Signed in as " + QString::fromStdString(account->persona_name.empty()
+                                                                        ? account->account_name
+                                                                        : account->persona_name));
     }
   } else if (IsLauncher()) {
     if (launcher_installing_) {
@@ -1211,6 +1273,8 @@ void SourcePage::UpdateStatusLine() {
   } else if (id_ == "local") {
     library_empty_->setText(
         "Games you add yourself, or that a scan finds in your library folders, show up here.");
+  } else if (id_ == "steam") {
+    library_empty_->setText("Games you install in Steam show up here by themselves.");
   } else if (HasImport()) {
     library_empty_->setText("Nothing from " + source_.name + " in your library yet. \"" +
                             CopyFor(id_).import_button + "\" brings in what's already installed.");
@@ -1868,7 +1932,8 @@ void SourcePage::DownloadAgain(const RemovedGame& game) {
 
 void SourcePage::HandleEvent(const std::string& type, const std::string& data) {
   // An emulator installed or firmware added elsewhere (its install job, a second window).
-  if ((IsEmulator() || IsModManager() || IsStore() || IsLauncher()) && type == "sources.changed")
+  if ((IsEmulator() || IsModManager() || IsStore() || IsLauncher() || id_ == "steam") &&
+      type == "sources.changed")
     return RefreshStatus();
   if (StoreEvent art; events::ParseTitleArtworkEvent(type, data, &art)) {
     // "ready" is LibraryWindow's: it has to land while this page is closed too.

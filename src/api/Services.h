@@ -432,6 +432,9 @@ class Services {
   std::map<std::string, SteamUninstall> steam_uninstalls_;
   // Removes, keeping their records, the handed-over games Steam no longer has installed. True
   // while any are still waited for.
+  std::atomic<bool> steam_rescan_ = false;  // a Steam change seen while a scan ran
+  std::mutex steam_others_mutex_;
+  std::set<std::string> steam_others_;  // Steam games another account owns, by game id
   bool CheckSteamUninstalls();
 
   std::mutex stop_mutex_;

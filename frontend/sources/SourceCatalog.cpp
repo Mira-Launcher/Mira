@@ -21,6 +21,7 @@ const QStringList kGroups = {"Stores",    "Launchers",    "Apps",
                              "Emulators", "Mod managers", "On this computer"};
 
 int GroupOf(const SourceInfo& source) {
+  if (source.id == "steam") return 0;  // a store first, though it reads Steam's own files
   if (CopyFor(source.id.toStdString()).item == "app") return 2;
   switch (source.kind) {
     case SourceInfo::Kind::Store:
@@ -39,6 +40,7 @@ int GroupOf(const SourceInfo& source) {
 
 // What setting it up takes, in a few words.
 QString Needs(const SourceInfo& source) {
+  if (source.id == "steam") return "Uses the Steam app";
   switch (source.kind) {
     case SourceInfo::Kind::Store:
       return "Sign in to your account";

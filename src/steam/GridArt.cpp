@@ -52,7 +52,7 @@ Result<std::set<std::string>> ReadWritten(const fs::path& file) {
 }
 
 Result<void> SaveWritten(const fs::path& file, const std::set<std::string>& written) {
-  return WriteFileAtomic(file, json(written).dump(2) + "\n", "steam_art_write_failed");
+  return WriteFileAtomic(file, json(written).dump(2) + "\n", "steam_art_write_failed", true);
 }
 
 fs::path BackupOf(const fs::path& file) {

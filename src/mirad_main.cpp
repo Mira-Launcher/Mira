@@ -204,7 +204,10 @@ int main(int argc, char** argv) {
   watcher.UseMetadataQueue(services.fetches);
   watcher.UseInstallLane(services.installs);
   watcher.OnSettingsSaved([&services] { services.ReloadSettings(); });
-  watcher.OnSteamChanged([&services] { services.ScanSteamLater(); });
+  // Not for a Steam source the user removed: importing would add it back.
+  watcher.OnSteamChanged([&services] {
+    if (services.games.Source("steam").enabled) services.ScanSteamLater();
+  });
   watcher.UseUnclearMoves(services.unclear_moves);
   watcher.UseDrops(services.drops);
   watcher.UseFoundArchives(services.found_archives);
@@ -212,8 +215,10 @@ int main(int argc, char** argv) {
       [&services](const std::string& id) { return services.supervisor.IsRunning(id); });
   services.on_roots_changed = [&watcher] { watcher.ReloadRoots(); };
   std::thread watcher_thread([&] { watcher.Run(); });
-  // Games Steam installed or removed while Mira wasn't running.
-  if (games.Source("steam").added && mira::steam::FindSteamRoot(config)) services.ScanSteamLater();
+  // Games Steam installed or removed while Mira wasn't running. A Steam found and never removed
+  // as a source is added by the import.
+  if (games.Source("steam").enabled && mira::steam::FindSteamRoot(config))
+    services.ScanSteamLater();
 
   std::atomic<bool> serve_failed{false};
   std::thread server_thread([&] {

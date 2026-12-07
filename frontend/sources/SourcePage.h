@@ -8,6 +8,7 @@
 #include <QString>
 #include <QWidget>
 #include <functional>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -142,10 +143,13 @@ class SourcePage : public QWidget {
   // "gogdl", or "gogdl and comet" for a store whose setup downloads both.
   QString ToolNames() const;
 
+  void PollSteamLater();        // Steam's state looked at again in a few seconds
+  bool steam_unasked_ = false;  // its last status request failed; the card says so
   void RefreshStatus();
   void ApplyStoreStatus(const StoreStatusResult& status);
   void ApplyLauncher(const LauncherInfo& launcher);
   void ApplyEmulator(const EmulatorInfo& emulator);
+  void ApplySteam(const SteamAccountsResult& steam);
   // Asks for an emulator's games: files it takes, or folders for one whose games are folders.
   void PickGames();
   void AddGames(const std::vector<std::string>& paths);
@@ -203,6 +207,9 @@ class SourcePage : public QWidget {
   std::string launcher_game_id_;
   std::string launcher_prefix_;
   EmulatorInfo emulator_;
+  std::optional<SteamAccountsResult> steam_;  // once mirad has said
+  std::vector<QPushButton*> steam_buttons_;   // Go online, Go invisible
+  bool steam_poll_ = false;                   // a look at Steam's state is waiting
   ModManagerInfo manager_;
   bool manager_unknown_ = false;  // its last status request failed
   std::string account_;

@@ -62,7 +62,9 @@ Result<library::ImportSummary> SteamScanner::Scan() {
     game.source = "steam";
     if (!existing || game.name.empty()) game.name = app.name;  // a rename stays
     game.install_path = app.install_dir.string();
-    game.platform = app.is_native ? model::Platform::Native : model::Platform::Windows;
+    // Set on import only: a platform picked by hand stays through rescans.
+    if (!existing)
+      game.platform = app.is_native ? model::Platform::Native : model::Platform::Windows;
     game.data_dir = app.compat_data_dir.string();
     game.runner_ref = "steam:" + app.appid;
     game.status = model::GameStatus::Ready;  // Steam already installed and provisioned it

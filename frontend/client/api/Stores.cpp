@@ -265,6 +265,7 @@ SteamAccountsResult GetSteamAccountsSync() {
                                      entry.value("persona_name", std::string())});
         }
         result.selected = body.value("selected", std::string());
+        result.installed = body.value("installed", false);
         result.found = body.value("found", false);
       });
 }

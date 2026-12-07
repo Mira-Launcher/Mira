@@ -92,8 +92,9 @@ void RunScript(const std::string& script, const std::string& game_id, std::int64
 // by title and none of them is a child of this daemon either way.
 std::set<pid_t> FindSteamProcesses(const std::string& appid) {
   std::set<pid_t> found;
-  const std::string marker_app = "SteamAppId=" + appid;
-  const std::string marker_game = "SteamGameId=" + appid;
+  // Whole NUL-separated entries, so appid 10 doesn't match SteamAppId=100.
+  const std::string marker_app = std::string(1, '\0') + "SteamAppId=" + appid + '\0';
+  const std::string marker_game = std::string(1, '\0') + "SteamGameId=" + appid + '\0';
 
   DIR* proc_dir = ::opendir("/proc");
   if (!proc_dir) return found;
@@ -104,11 +105,9 @@ std::set<pid_t> FindSteamProcesses(const std::string& appid) {
 
     std::ifstream environ_file("/proc/" + name + "/environ", std::ios::binary);
     if (!environ_file) continue;  // gone, or not our own process (permission denied)
-    const std::string environ((std::istreambuf_iterator<char>(environ_file)),
-                              std::istreambuf_iterator<char>());
-    // environ is NUL-separated, not newline-separated -- a plain substring
-    // search still works since neither marker can span a NUL boundary by
-    // construction (both are single "KEY=VALUE" entries).
+    // NUL-separated, each entry ending in one; a NUL in front lets the first entry match too.
+    const std::string environ = '\0' + std::string((std::istreambuf_iterator<char>(environ_file)),
+                                                   std::istreambuf_iterator<char>());
     if (environ.find(marker_app) != std::string::npos ||
         environ.find(marker_game) != std::string::npos) {
       found.insert(pid);
@@ -783,7 +782,7 @@ Result<void> ProcessSupervisor::TrackSteamLaunch(const model::Game& game, const 
   // own prefix work) before the game process exists at all.
   ExternalMatch match;
   match.appid = appid;
-  match.detect_timeout_s = 60;
+  match.detect_timeout_s = 600;  // a Steam update or sign-in can hold the game back for minutes
   match.post_timeout_s = post_timeout_s;
   return TrackExternal(game, std::move(match), std::move(post_script));
 }
@@ -849,7 +848,12 @@ void ProcessSupervisor::WatchExternal(std::string game_id, ExternalMatch match,
   }
   if (stopping_.load(std::memory_order_relaxed)) return;  // daemon going away
 
+  // The game's real start: one already running when found (mirad restarted) counts from then.
   started_at = model::NowSeconds();
+  for (pid_t pid : matched) {
+    if (const std::int64_t began = StartedAt(pid); began > 0)
+      started_at = std::min(started_at, began);
+  }
   {
     std::lock_guard lock(mutex_);
     running_[game_id] = *matched.begin();

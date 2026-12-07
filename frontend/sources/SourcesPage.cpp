@@ -274,7 +274,9 @@ void SourcesPage::OpenSetup(const QString& id) {
     api::AddSourceAsync(this, id.toStdString(), [this, id](PatchConfigResult r) {
       if (!r.ok) return notify::FailedRequest(this, "Could not add that source", r.error);
       api::ScanSteamAsync(this, [this, id](SteamScanResult scan) {
-        if (!scan.ok) notify::FailedRequest(this, "Could not scan the Steam library", scan.error);
+        // Without Steam, its page's setup card says how to get it.
+        if (!scan.ok && scan.error.code != "steam_not_found")
+          notify::FailedRequest(this, "Could not scan the Steam library", scan.error);
         emit Imported(id);
         emit OpenRequested(id);
       });
