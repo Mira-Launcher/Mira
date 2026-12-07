@@ -3,6 +3,8 @@
 #include <QDateTime>
 #include <QTimer>
 #include <algorithm>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "../sources/Sources.h"
 #include "GamePresentation.h"
@@ -330,26 +332,29 @@ std::vector<std::string> TagOrder(const std::vector<GameSummary>& games) {
     std::string name;
     int count = 0;
   };
-  std::vector<std::string> folders;
-  std::vector<Tally> others;
-  const auto known = [](const std::vector<std::string>& list, const std::string& tag) {
-    return std::ranges::any_of(list, [&](const std::string& t) { return SameTag(t, tag); });
+  // Keyed as SameTag compares them, so a large library isn't compared tag by tag.
+  const auto key = [](std::string tag) {
+    for (char& c : tag)
+      if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return tag;
   };
+  std::vector<std::string> folders;
+  std::unordered_set<std::string> folder_keys;
   for (const GameSummary& game : games) {
     for (const std::string& folder : game.folder_tags.value_or(std::vector<std::string>())) {
-      if (!known(folders, folder)) folders.push_back(folder);
+      if (folder_keys.insert(key(folder)).second) folders.push_back(folder);
     }
   }
+  std::vector<Tally> others;
+  std::unordered_map<std::string, size_t> other_at;
   for (const GameSummary& game : games) {
     for (const std::string& tag : game.tags) {
-      if (IsMeaningTag(tag) || known(folders, tag)) continue;
-      auto found =
-          std::ranges::find_if(others, [&](const Tally& t) { return SameTag(t.name, tag); });
-      if (found == others.end()) {
-        others.push_back({tag, 0});
-        found = others.end() - 1;
-      }
-      ++found->count;
+      if (IsMeaningTag(tag)) continue;
+      std::string k = key(tag);
+      if (folder_keys.contains(k)) continue;
+      const auto [at, added] = other_at.try_emplace(std::move(k), others.size());
+      if (added) others.push_back({tag, 0});
+      ++others[at->second].count;
     }
   }
   // As GET /v1/tags ranks them, so the Tags page agrees.

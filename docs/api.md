@@ -396,7 +396,7 @@ The paused installs, `[{"source", "ref", "update"}]`. Kept in memory: after mira
 Forgets a paused install, publishing `library.install.failed` with code `cancelled`. Its files stay, as with a cancelled install. `404 not_paused` if it isn't paused.
 
 ### `POST /v1/library/update`
-Same body and events as install. Steam returns `400 unsupported`. The game's saves are backed up first (reason `before_update`), since an update writes over the game's folder, where some games keep them; a game with no saves found updates all the same.
+Same body and events as install. For Steam the job fails with `unsupported` (`library.install.failed`). The game's saves are backed up first (reason `before_update`), since an update writes over the game's folder, where some games keep them; a game with no saves found updates all the same.
 
 ### `GET /v1/library/artwork?source=&ref=`
 A not-installed title's cached cover, or `404 artwork_not_found`. It is cached under `<source>-<ref>`, so the game keeps its cover once installed.
@@ -652,7 +652,7 @@ Creates the prefix, runs the winetricks steps, then the installer: silent for Ub
 Body `{"apps": ["word", "excel", ...]}`: Microsoft 365 apps to add to the installed ones, in one run of the Office Deployment Tool. While Microsoft 365 is installing (its prefix, or other apps), they're kept and added when that ends, answering `200 {"status": "queued"}`; a failed install drops them. Otherwise a [job](#jobs) (kind `install`, target `office`). `400 unknown_app`, `409 launcher_not_installed`. A failed run publishes `launcher.install.failed`.
 
 ### `POST /v1/launchers/{id}/import`
-A [job](#jobs) whose result is `{added, updated}`. Battle.net games are found by their default folders, Ubisoft games by registry keys, EA games by `__Installer/installerdata.xml` and Creative Cloud apps by their folders. `409 launcher_not_installed`.
+A [job](#jobs) whose result is `{added, updated}`. Battle.net games are found by their default folders, Ubisoft games by registry keys, EA games by `__Installer/installerdata.xml` and Creative Cloud apps by their folders. The job fails with `launcher_not_installed` when the launcher isn't installed.
 
 ### `POST /v1/launchers/{id}/open`
 Body `{action?: "launch"|"install", ref?}`. Opens the launcher, or asks it to launch or install a game by store id (a Battle.net product code such as `WTCG`, a Ubisoft id or an EA offer id). Not tracked.

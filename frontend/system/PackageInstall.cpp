@@ -115,8 +115,9 @@ void RunAsRoot(QWidget* parent, const std::vector<std::string>& command, const Q
         process->deleteLater();
         if (guard.isNull()) return;  // its widget is gone, and with it what `done` would touch
         const QString output = QString::fromUtf8(process->readAll());
-        // pkexec's own codes: the prompt was dismissed or the password refused.
-        if (status == QProcess::NormalExit && (code == 126 || code == 127)) return done(false);
+        // pkexec's prompt was dismissed. Its 127 (not authorized, or no password prompt on this
+        // desktop) shows the command, which a terminal can still run.
+        if (status == QProcess::NormalExit && code == 126) return done(false);
         if (status != QProcess::NormalExit || code != 0) {
           const QStringList lines =
               output.split(QRegularExpression("[\\r\\n]"), Qt::SkipEmptyParts);
