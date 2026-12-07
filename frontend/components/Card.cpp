@@ -15,6 +15,7 @@
 #include "../theme/Theme.h"
 #include "Button.h"
 #include "DividedRows.h"
+#include "Flash.h"
 #include "Fold.h"
 #include "Labels.h"
 #include "Metrics.h"
@@ -44,6 +45,7 @@ Card::Card(const QString& title, QWidget* parent) : QFrame(parent) {
   header_layout_->setContentsMargins(kLabelInset, 14, kRowPaddingX - 6, 4);
   header_layout_->setSpacing(10);
   title_ = new QLabel(title, header_);
+  title_->setProperty(kFlashHeading, true);
   SetTextStyle(title_, text::kSection);
   header_layout_->addWidget(title_, /*stretch=*/1);
   header_->setVisible(!title.isEmpty());

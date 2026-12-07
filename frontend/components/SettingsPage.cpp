@@ -5,6 +5,7 @@
 
 #include "Card.h"
 #include "ColumnGrid.h"
+#include "Flash.h"
 #include "Text.h"
 
 namespace mira_gui {
@@ -13,6 +14,7 @@ SettingsPage::SettingsPage(const QString& title, QWidget* parent) : QWidget(pare
   setObjectName("settings_section");
   grid_ = new ColumnGrid(this);
   title_ = new QLabel(title, this);
+  title_->setProperty(kFlashHeading, kFlashPage);
   title_->setObjectName("settings_title");
   SetTextStyle(title_, text::kHeading);
   grid_->AddHeader(title_);
