@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -13,11 +14,12 @@
 namespace mira {
 
 // A named pool of at most `workers` threads running tasks in order. Threads start on first use and
-// exit after kIdleExit without work. Stop() drops queued tasks, signals running ones through
+// exit after `idle_exit` without work. Stop() drops queued tasks, signals running ones through
 // ThisTaskStop() and joins them.
 class Lane {
  public:
-  Lane(std::string name, int workers);
+  Lane(std::string name, int workers,
+       std::chrono::milliseconds idle_exit = std::chrono::seconds(30));
   ~Lane();
   Lane(const Lane&) = delete;
   Lane& operator=(const Lane&) = delete;
@@ -26,6 +28,8 @@ class Lane {
   void Stop();
   // Blocks until nothing is queued or running. For tests.
   void WaitIdle();
+  // Threads currently started and not yet exited. For tests.
+  int Workers();
 
  private:
   struct Worker {
@@ -36,6 +40,7 @@ class Lane {
 
   std::string name_;
   int max_workers_;
+  std::chrono::milliseconds idle_exit_;
   std::mutex mutex_;
   std::condition_variable_any wake_;
   std::condition_variable idle_;

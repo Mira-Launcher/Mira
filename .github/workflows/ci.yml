@@ -88,6 +88,9 @@ jobs:
             -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld \
             -DCMAKE_C_FLAGS_DEBUG=-g1 -DCMAKE_CXX_FLAGS_DEBUG=-g1
           cmake --build build --target mira_tests mira_gui_tests mira-run
+          # Hits refresh an entry's mtime, so this drops only what this build didn't use; otherwise
+          # every earlier commit's objects ride along until CCACHE_MAXSIZE.
+          ccache --evict-older-than "$((SECONDS + 60))s"
           ccache -sv
 
       # Set up above for every test, so one that finds something missing fails instead of skipping.
