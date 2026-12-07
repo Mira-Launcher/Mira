@@ -106,6 +106,8 @@ QString KeepEffect(const CloudSaves& cloud) {
 QString CloudState(const CloudSaves& cloud) {
   const QString store = QString::fromStdString(cloud.store);
   const QString with = cloud.remote ? store : store + "'s cloud";
+  if (cloud.state != "off" && cloud.error == "saves_too_large")
+    return QString("Too big to sync: %1 is over the size limit").arg(SizeText(cloud.bytes));
   if (cloud.state == "synced") return "In sync with " + with;
   if (cloud.state == "local_newer")
     return cloud.remote ? "Waiting to upload to " + store : "Newer here than in " + with;

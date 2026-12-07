@@ -271,7 +271,7 @@ A popup (`components/PopupDialog`) is the same card as the window's other cards,
 
 Success that already shows on screen gets no message. A notice only goes out when nothing in the window would change, such as "No new Steam games found."
 
-Notifications use `org.freedesktop.Notifications` (`app/SystemNotifier`) with a `desktop-entry` hint of `mira`. `FailedWithAction` adds a button that raises the window and runs the action. When the service doesn't take one (none running, or rate-limiting Mira), a failure, warning or warning-level notice becomes a row in Activity (`notify::SetFallback`, set by `LibraryWindow`), so it never interrupts; before that window exists it's a popup. Other notices are dropped.
+Notifications use `org.freedesktop.Notifications` (`app/SystemNotifier`) with a `desktop-entry` hint of `mira`. `FailedWithAction` adds a button that raises the window and runs the action. When the service doesn't take one (none running, or rate-limiting Mira), a failure, warning or warning-level notice becomes a row in Activity (`notify::SetFallback`, set by `LibraryWindow`), so it never interrupts; before that window exists it's a popup. Other notices are dropped. A `notification` mirad marks `quiet` (an upload of saves that just started failing) goes straight to Activity as such a row.
 
 Messages are plain text, since `mirad`'s errors quote paths and commands. Failures show `mirad`'s message under a sentence naming what failed.
 

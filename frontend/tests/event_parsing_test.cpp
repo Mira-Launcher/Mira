@@ -223,7 +223,8 @@ TEST_CASE("A config.changed names the settings that changed") {
   CHECK(events::ParseChangedKeys("not json").empty());
 }
 
-TEST_CASE("A notification carries whether it stays, the game it's about and the error behind it") {
+TEST_CASE(
+    "A notification carries whether it stays or only lists, the game it's about and its error") {
   NotificationEvent event;
   REQUIRE(events::ParseNotification(
       R"({"level": "warning", "message": "Fir's saves changed both here and in GOG's cloud.",
@@ -236,6 +237,12 @@ TEST_CASE("A notification carries whether it stays, the game it's about and the 
   CHECK(event.error.code == "saves_conflict");
   CHECK(event.error.hint == "Choose which to keep.");
   CHECK(event.error.fix.step == "saves");
+  CHECK_FALSE(event.quiet);
+
+  REQUIRE(events::ParseNotification(
+      R"({"level": "warning", "message": "Fir's saves are waiting to be uploaded.", "quiet": true})",
+      &event));
+  CHECK(event.quiet);
 
   // A plain one stays transient, about no game, with no error.
   REQUIRE(events::ParseNotification(R"({"level": "info", "message": "Done"})", &event));

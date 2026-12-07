@@ -2611,6 +2611,10 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
       const QString message = QString::fromStdString(event.message);
       // A launch from here that mirad refused asks in the window instead.
       if (!event.id.empty() && mira_gui::actions::LaunchUnderWay(event.id)) return;
+      if (event.quiet) {
+        downloads_->AddNotice(message, QString(), /*error=*/false, event.error);
+        return;
+      }
       // Only an error, or one mirad marks persistent, stays until dismissed; a warning ("no
       // metadata found") is an answer, not an alarm.
       const auto level = mira_gui::notify::LevelFromString(QString::fromStdString(event.level));

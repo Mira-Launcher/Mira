@@ -185,6 +185,7 @@ bool ParseNotification(const std::string& data, NotificationEvent* out) {
   if (out->message.empty()) return false;
   out->level = payload.value("level", std::string("info"));
   out->persistent = payload.value("persistent", false);
+  out->quiet = payload.value("quiet", false);
   out->id = payload.value("id", std::string());
   out->error = payload.contains("code") ? mapping::ToApiError(payload) : ApiError();
   return true;
