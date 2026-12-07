@@ -30,7 +30,8 @@ std::optional<std::string> ExternalUpdate(const config::Config& config, std::int
   const Result<InstallPlan> planned = PlanFor(config, *number, /*fresh=*/true);
   if (!planned) return std::nullopt;
   const InstallPlan& plan = *planned;
-  if (plan.hosted || plan.external.empty()) return std::nullopt;
+  if (plan.hosted) return std::nullopt;
+  if (plan.external.empty()) return "";  // its builds were taken down: nothing newer to get
 
   std::set<std::pair<std::int64_t, std::string>> installed;
   for (const json& build : core::JsonArray(record, "builds"))

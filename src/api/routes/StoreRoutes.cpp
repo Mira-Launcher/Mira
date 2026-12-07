@@ -55,6 +55,12 @@ const library::Store* FindStoreOr404(const Request& req, Response& res) {
   return store;
 }
 
+// The owned list is listed again: its collections changed.
+void ForgetItchList(Services& s) {
+  s.catalogs.SignedOut("itch");
+  s.games.Metadata().DropCatalog("itch");
+}
+
 // Store items, each marked when the library already has it.
 json StoreItemsJson(const Services& s, const std::string& store,
                     const std::vector<library::StoreItem>& items) {
@@ -310,6 +316,7 @@ void RegisterStoreRoutes(Router& http, Services& s) {
     }
     auto added = itch::AddCollection(s.config, (*body)["link"].get<std::string>());
     if (!added) return SendError(res, 400, added.error());
+    ForgetItchList(s);
     SendJson(res, CollectionJson(*added), 201);
   });
 
@@ -319,7 +326,9 @@ void RegisterStoreRoutes(Router& http, Services& s) {
     if (std::from_chars(digits.data(), digits.data() + digits.size(), id).ec != std::errc()) {
       return SendError(res, 400, "invalid_id", "that collection id is out of range");
     }
-    SendResult(res, itch::RemoveCollection(s.config, id));
+    auto removed = itch::RemoveCollection(s.config, id);
+    if (removed) ForgetItchList(s);
+    SendResult(res, removed);
   });
 
   http.Get(R"(/v1/stores/itch/games/(\d+)/install)", [&s](const Request& req, Response& res) {
