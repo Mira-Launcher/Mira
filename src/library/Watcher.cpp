@@ -32,6 +32,7 @@ constexpr int kWatchMask = IN_CREATE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE;
 // Steam rewrites a manifest in place (IN_CLOSE_WRITE) as a download goes, every few seconds.
 constexpr int kSteamMask = IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE;
 constexpr std::int64_t kSteamSettleMs = 3000;
+constexpr std::int64_t kSteamLookMs = 5000;
 
 std::int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -202,7 +203,10 @@ void Watcher::WatchRoots() {
       if (drops_ != nullptr && !IsMiraFoldersOwn(config_, entry)) drops_->Sort(entry, /*ask=*/true);
     }
   }
-  if (const auto steam_root = steam::FindSteamRoot(config_); steam_root && on_steam_changed_) {
+  const auto steam_root = steam::FindSteamRoot(config_);
+  // Steam added as a source but not installed yet is looked for until it is.
+  steam_missing_ = !steam_root && on_steam_changed_ && games_.Source("steam").added;
+  if (steam_root && on_steam_changed_) {
     for (const fs::path& library : steam::LibraryFolders(*steam_root)) {
       const fs::path steamapps = library / "steamapps";
       const int wd = inotify_add_watch(inotify_fd_, steamapps.c_str(), kSteamMask);
@@ -246,7 +250,7 @@ void Watcher::Unwatch(const fs::path& dir) {
 
 void Watcher::RearmTimer() {
   itimerspec spec{};
-  if (pending_.empty() && steam_changed_ms_ == 0 && missing_roots_.empty()) {
+  if (pending_.empty() && steam_changed_ms_ == 0 && missing_roots_.empty() && !steam_missing_) {
     timerfd_settime(timer_fd_, 0, &spec, nullptr);  // all-zero disarms it
     return;
   }
@@ -572,6 +576,17 @@ void Watcher::HandleDebounceTick() {
         for (const model::Game& game : summary.added_games)
           metadata_fetches_->EnqueueNew(config_, events_, game);
       }
+    }
+  }
+  // Steam installed after Mira started: watched, and its games imported, once added as a source.
+  if (steam_missing_ && now - steam_looked_ms_ >= kSteamLookMs) {
+    steam_looked_ms_ = now;
+    if (steam::FindSteamRoot(config_)) {
+      auto copies = pending_;
+      WatchRoots();
+      pending_.merge(copies);
+      log::Info("Steam is installed now, importing");
+      on_steam_changed_();
     }
   }
   if (steam_changed_ms_ != 0 &&

@@ -774,6 +774,8 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     flag("in_library", state.in_library);
     flag("in_sidebar", state.in_sidebar);
     s.games.SaveSource(state);
+    // Steam added before it's installed is looked for from now on.
+    if (id == "steam" && state.added != was_added && s.on_roots_changed) s.on_roots_changed();
     SendJson(res, source_json(s.games.CountBySource(s.hidden.Locked()), state));
     s.events.Publish("sources.changed", json::object());
   });

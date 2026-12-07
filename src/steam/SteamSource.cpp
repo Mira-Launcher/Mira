@@ -18,7 +18,11 @@ Result<std::vector<library::CatalogEntry>> SteamSource::Catalog(
   std::vector<OwnedGame> owned;
   if (config.GetString("steam.web_api_key").empty()) {
     const auto root = FindSteamRoot(config);
-    if (!root) return entries;
+    // An error, not an empty list, so the games listed before stay until Steam is back.
+    if (!root)
+      return Err("steam_not_found", "Mira couldn't find a Steam installation",
+                 "Install Steam, or add a Steam Web API key in Settings.",
+                 Fix::Setting("steam.web_api_key"));
     owned = OwnedFromAppCache(*root);
     const auto activity = ReadAppActivity(*root, config.GetString("steam.steamid64"));
     for (OwnedGame& game : owned) {

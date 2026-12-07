@@ -133,6 +133,8 @@ class Watcher {
   std::function<void()> on_steam_changed_;
   std::set<std::filesystem::path> missing_roots_;  // library roots not there, retried each tick
   std::int64_t steam_changed_ms_ = 0;  // when Steam last wrote a manifest; 0 once scanned
+  bool steam_missing_ = false;         // no Steam yet: looked for every kSteamLookMs
+  std::int64_t steam_looked_ms_ = 0;
 
   struct Watched {
     std::filesystem::path root;
