@@ -321,12 +321,14 @@ model::Game RunnerRegistry::ProvisionGame(model::Game game) const {
     return game;
   }
 
-  // Pin the concrete build, not "latest". A Proton update afterwards must
-  // not silently change a working game's runtime.
-  // Picked by "auto", not by a default naming a build.
-  if (resolved->build && ref.ends_with(":auto")) game.runner_config[kAutoPicked] = true;
-  game.runner_ref =
-      resolved->build ? std::format("{}:{}", resolved->runner->kind(), resolved->build->name) : ref;
+  // A runner set on the game is pinned to its build, so a Proton update doesn't change a working
+  // game's runtime. A game on the default keeps following it.
+  if (!game.runner_ref.empty()) {
+    if (resolved->build && ref.ends_with(":auto")) game.runner_config[kAutoPicked] = true;
+    game.runner_ref = resolved->build
+                          ? std::format("{}:{}", resolved->runner->kind(), resolved->build->name)
+                          : ref;
+  }
 
   std::unique_lock<std::mutex> prefix_lock;
   if (!game.data_dir.empty()) prefix_lock = LockPrefix(game.data_dir);

@@ -48,8 +48,11 @@
 #include "saves/Match.h"
 #include "saves/remote/Apply.h"
 #include "saves/remote/RemoteConfig.h"
+#include "steam/AccountFolders.h"
+#include "steam/Achievements.h"
 #include "steam/FriendsStatus.h"
 #include "steam/GridArt.h"
+#include "steam/QuietInstall.h"
 #include "steam/Shortcuts.h"
 #include "steam/SteamDetector.h"
 #include "steam/SteamScanner.h"
@@ -346,6 +349,11 @@ void Services::SettingsChanged(const std::vector<std::string>& keys) {
         fetches.Enqueue(config, events, game, /*force=*/true, /*announce=*/false);
     }
   }
+  // Another Steam folder: its libraries are watched and its games imported, not the old one's.
+  if (std::ranges::contains(keys, std::string("steam.root"))) {
+    if (on_roots_changed) on_roots_changed();
+    if (games.Source("steam").enabled && steam::FindSteamRoot(config)) ScanSteamLater();
+  }
   if (std::ranges::contains(keys, std::string("steam.sync_art"))) {
     if (config.GetBool("steam.sync_art")) {
       for (const model::Game& game : games.All()) SyncSteamArt(game.id);
@@ -512,6 +520,10 @@ void Services::AddRecordFields(json& record, const model::Game& game,
   if (std::string page = library::StorePage(games, game); !page.empty())
     record["store_url"] = std::move(page);
   AddSorting(record, settings.rules, game);
+  if (game.source == "steam") {
+    const std::lock_guard lock(steam_others_mutex_);
+    if (steam_others_.contains(game.id)) record["owned_by_other_account"] = true;
+  }
 }
 
 // Picks up games started outside Mira (the Steam client, a running launcher) so
@@ -661,10 +673,28 @@ void Services::ReconcileSessions() {
   if (!idle.empty()) events.Publish("games.updated", {{"games", std::move(idle)}});
 }
 
+JobRegistry::Work Services::OneImportAtATime(const std::string& target, JobRegistry::Work work) {
+  std::shared_ptr<std::mutex> lock;
+  {
+    const std::lock_guard guard(import_locks_mutex_);
+    auto& slot = import_locks_[target];
+    if (!slot) slot = std::make_shared<std::mutex>();
+    lock = slot;
+  }
+  return [lock, work = std::move(work)](JobRegistry::Progress& progress) {
+    const std::lock_guard held(*lock);
+    // Cancelled while the one before it ran.
+    if (ThisTaskCancelled() || ThisTaskStop().stop_requested())
+      return Result<json>(Err("cancelled", "Cancelled"));
+    return work(progress);
+  };
+}
+
 void Services::StartJob(const httplib::Request& req, httplib::Response& res,
                         const std::string& kind, const std::string& target,
                         const std::string& label, JobRegistry::Work work, Lane* lane,
                         std::function<void()> cancelled) {
+  if (kind == "import") work = OneImportAtATime(target, std::move(work));
   const std::string id = jobs.Start(kind, target, label, std::move(work),
                                     req.get_param_value("job"), lane, std::move(cancelled));
   SendJson(res, {{"status", "running"}, {"job", id}}, 202);
@@ -708,16 +738,34 @@ Result<json> Services::RefreshMetadata(std::vector<model::Game> games,
 }
 
 Result<json> Services::ScanSteam() {
-  steam::SteamScanner scanner(config, games, events);
-  auto summary = scanner.Scan();
-  if (!summary) return std::unexpected(summary.error());
-  return FinishImport("steam", *summary);
+  for (;;) {
+    steam_rescan_ = false;
+    // Uninstalls Mira handed to Steam first, so they go with the choices made for them.
+    CheckSteamUninstalls();
+    steam::SteamScanner scanner(config, games, events);
+    auto summary = scanner.Scan();
+    if (!summary) return std::unexpected(summary.error());
+    if (const auto root = steam::FindSteamRoot(config)) {
+      std::set<std::string> others;
+      for (const std::string& appid :
+           steam::OwnedByOthers(*root, config.GetString("steam.steamid64")))
+        others.insert("steam-" + appid);
+      const std::lock_guard lock(steam_others_mutex_);
+      steam_others_ = std::move(others);
+    }
+    auto finished = FinishImport("steam", *summary);
+    // A change seen while this one ran may have come after Steam's folders were read.
+    if (!steam_rescan_) return finished;
+  }
 }
 
 void Services::ScanSteamLater() {
-  if (jobs.RunningFor("steam")) return;
+  if (jobs.RunningFor("steam")) {
+    steam_rescan_ = true;
+    return;
+  }
   jobs.Start("import", "steam", "Importing from Steam",
-             [this](JobRegistry::Progress&) { return ScanSteam(); });
+             OneImportAtATime("steam", [this](JobRegistry::Progress&) { return ScanSteam(); }));
 }
 
 void Services::ProvisionLater(const model::Game& game) {
@@ -923,7 +971,7 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
   // A desktop-entry import only links to another app's own files; a prefix Mira made for it is
   // Mira's.
   if (game.source == "desktop-entry") files = false;
-  // Steam's own uninstall takes its games out (UninstallThroughSteam), compatdata and all.
+  // Steam games go with Steam's own files (UninstallThroughSteam), compatdata and all.
   if (game.source == "steam") files = prefix = false;
   // A game whose folder is its prefix (an old import's) goes as the prefix, under its rules.
   if (std::error_code ec; files && !game.data_dir.empty() &&
@@ -949,8 +997,12 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
     std::error_code ec;
     const auto prefix_path = std::filesystem::weakly_canonical(game.data_dir, ec);
     const auto sharer = std::ranges::find_if(others, [&](const model::Game& other) {
-      return !other.data_dir.empty() &&
-             std::filesystem::weakly_canonical(other.data_dir, ec) == prefix_path;
+      if (!other.data_dir.empty() &&
+          std::filesystem::weakly_canonical(other.data_dir, ec) == prefix_path)
+        return true;
+      // Or installed inside it, with a prefix of its own.
+      return !other.install_path.empty() &&
+             paths::IsWithin(other.install_path, {prefix_path}, /*allow_equal=*/true);
     });
     if (sharer != others.end() && !prefix_asked) {
       prefix = false;
@@ -1036,18 +1088,28 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
   return {};
 }
 
-Result<void> Services::UninstallThroughSteam(const model::Game& game, bool backups, bool metadata) {
-  if (game.source != "steam" || !game.runner_ref.starts_with("steam:"))
-    return Err("not_steam", std::format("\"{}\" isn't a Steam game", game.name));
-  Command command;
-  command.argv = steam::SteamCommand(config);
-  command.argv.push_back(std::format("steam://uninstall/{}", game.runner_ref.substr(6)));
-  if (auto spawned = runner::SpawnReaped(command); !spawned)
-    return std::unexpected(spawned.error());
-  // Long enough to answer Steam's dialog; a cancelled uninstall leaves the game as it was.
-  const std::lock_guard lock(steam_uninstalls_mutex_);
-  steam_uninstalls_[game.id] = {std::chrono::steady_clock::now() + std::chrono::minutes(30),
-                                backups, metadata};
+Result<void> Services::UninstallThroughSteam(std::span<const model::Game> steam_games, bool backups,
+                                             bool metadata) {
+  std::vector<std::string> appids;
+  for (const model::Game& game : steam_games) {
+    if (game.source != "steam" || !game.runner_ref.starts_with("steam:"))
+      return Err("not_steam", std::format("\"{}\" isn't a Steam game", game.name));
+    appids.push_back(game.runner_ref.substr(6));
+  }
+  // Kept for the scan that sees them gone: long enough to answer Steam's prompt, when it asks, and
+  // a cancelled uninstall leaves the game as it was.
+  {
+    const std::lock_guard lock(steam_uninstalls_mutex_);
+    for (const model::Game& game : steam_games)
+      steam_uninstalls_[game.id] = {std::chrono::steady_clock::now() + std::chrono::minutes(30),
+                                    backups, metadata};
+  }
+  auto removed = steam::UninstallWithoutDialog(config, appids);
+  if (!removed) {
+    const std::lock_guard lock(steam_uninstalls_mutex_);
+    for (const model::Game& game : steam_games) steam_uninstalls_.erase(game.id);
+    return std::unexpected(removed.error());
+  }
   return {};
 }
 
@@ -1065,7 +1127,9 @@ Result<steam::ShortcutChange> Services::WriteMiraShortcutLocked() {
                     ? steam::EnsureShortcut(*root, steam::kMiraShortcut, mira_shortcut_->first,
                                             mira_shortcut_->second)
                     : steam::RemoveShortcut(*root, steam::kMiraShortcut);
-  mira_shortcut_redo_ = change && steam::SteamRunning(steam::SteamPidFile(config));
+  // Steam rewrites the file as it closes; and with no account yet, it's written once one signs in.
+  mira_shortcut_redo_ = change && (steam::SteamRunning(steam::SteamPidFile(config)) ||
+                                   (mira_shortcut_ && steam::AccountFolders(*root).empty()));
   return change;
 }
 
@@ -1092,11 +1156,23 @@ bool Services::CheckSteamUninstalls() {
   if (waiting.empty()) return false;
   const auto root = steam::FindSteamRoot(config);
   if (!root) return true;
-  std::set<std::string> installed;
-  for (const steam::SteamApp& app : steam::ListApps(*root)) installed.insert("steam-" + app.appid);
+  const std::vector<std::filesystem::path> libraries = steam::LibraryFolders(*root);
   std::vector<std::string> gone;
   for (const auto& [id, uninstall] : waiting) {
-    if (!installed.contains(id)) gone.push_back(id);
+    // Gone once Steam has no manifest for it anywhere: one updating or not fully installed still
+    // has one.
+    const std::string manifest = std::format("appmanifest_{}.acf", id.substr(6));
+    std::error_code ec;
+    if (std::ranges::any_of(libraries, [&](const std::filesystem::path& library) {
+          return std::filesystem::exists(library / "steamapps" / manifest, ec);
+        }))
+      continue;
+    // Not on a library drive that's gone meanwhile: its manifest can't be seen either.
+    const auto game = games.Find(id);
+    if (game && !game->install_path.empty() &&
+        !std::filesystem::is_directory(std::filesystem::path(game->install_path).parent_path(), ec))
+      continue;
+    gone.push_back(id);
   }
   if (gone.empty()) return true;
   {
@@ -1242,9 +1318,10 @@ Result<json> Services::RefreshAchievements(const std::string& id) {
   }
   const bool changed =
       before.is_null() || !achievements::SameContent(achievements::FromJson(before), *fetched);
-  if (auto written =
-          cache.WriteAchievements(id, fetched->fetched_at, achievements::ToJson(*fetched));
-      !written)
+  json value = achievements::ToJson(*fetched);
+  // A Steam account picked later reads its own.
+  if (game->source == "steam") value["account"] = steam::AchievementsAccount(config);
+  if (auto written = cache.WriteAchievements(id, fetched->fetched_at, value); !written)
     return std::unexpected(written.error());
   achievements::PruneIcons(cache.ArtworkDir(id) / "achievements", *fetched);
   const json counts = achievements::ApiJson(*fetched);

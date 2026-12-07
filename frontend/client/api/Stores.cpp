@@ -87,10 +87,24 @@ StoreLibraryResult GetStoreLibrarySync(const std::string& source, bool fresh) {
 }
 
 StoreActionResult InstallStoreTitleSync(const std::string& source, const std::string& ref,
-                                        bool update) {
-  const transport::Reply reply = transport::PostJson(
-      update ? "/v1/library/update" : "/v1/library/install", {{"source", source}, {"ref", ref}});
+                                        bool update, const std::string& library) {
+  json body = {{"source", source}, {"ref", ref}};
+  if (!library.empty()) body["library"] = library;
+  const transport::Reply reply =
+      transport::PostJson(update ? "/v1/library/update" : "/v1/library/install", body);
   return {reply.ok, reply.error};
+}
+
+SteamLibrariesResult GetSteamLibrariesSync() {
+  return ReadReply<SteamLibrariesResult>(
+      transport::Get("/v1/steam/libraries"), "GET /v1/steam/libraries", Shape::Array,
+      [](SteamLibrariesResult& result, const json& body) {
+        for (const json& entry : body) {
+          if (!entry.is_object()) continue;
+          result.libraries.push_back(
+              {entry.value("path", std::string()), entry.value("free_bytes", std::int64_t{-1})});
+        }
+      });
 }
 
 StoreActionResult SetTitlesHiddenSync(const std::string& source,
@@ -265,6 +279,7 @@ SteamAccountsResult GetSteamAccountsSync() {
                                      entry.value("persona_name", std::string())});
         }
         result.selected = body.value("selected", std::string());
+        result.installed = body.value("installed", false);
         result.found = body.value("found", false);
       });
 }
@@ -469,10 +484,18 @@ void GetStoreLibraryAsync(QObject* context, const std::string& source, bool fres
 }
 
 void InstallStoreTitleAsync(QObject* context, const std::string& source, const std::string& ref,
-                            bool update, std::function<void(StoreActionResult)> callback) {
+                            bool update, std::function<void(StoreActionResult)> callback,
+                            const std::string& library) {
   async::Run(
-      context, [source, ref, update] { return InstallStoreTitleSync(source, ref, update); },
+      context,
+      [source, ref, update, library] {
+        return InstallStoreTitleSync(source, ref, update, library);
+      },
       std::move(callback));
+}
+
+void GetSteamLibrariesAsync(QObject* context, std::function<void(SteamLibrariesResult)> callback) {
+  async::Run(context, [] { return GetSteamLibrariesSync(); }, std::move(callback));
 }
 
 void GetInstallSizeAsync(QObject* context, const std::string& source, const std::string& ref,

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <sys/types.h>
+
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -93,6 +95,20 @@ struct TestEnv {
   config::Config config;
   store::GameStore games;
   api::EventBus events;
+};
+
+// A process named "steam" (a sleeper, run through a link named so, as `steam 600`), standing in for
+// a running Steam: its pid in a steam.pid makes Steam count as running. Killed with it.
+class SteamStandIn {
+ public:
+  explicit SteamStandIn(const std::filesystem::path& dir);
+  ~SteamStandIn();
+  SteamStandIn(const SteamStandIn&) = delete;
+  SteamStandIn& operator=(const SteamStandIn&) = delete;
+  pid_t pid() const { return pid_; }
+
+ private:
+  pid_t pid_ = -1;
 };
 
 }  // namespace mira::test

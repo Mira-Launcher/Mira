@@ -180,6 +180,10 @@
                {"url": "https://mirror.etlegacy.com/etmain/pak2.pk3", "into": "etlegacy-v2.86.2-x86_64/etmain", "extract": false},
                {"url": "https://mirror.etlegacy.com/etmain/mp_bin.pk3", "into": "etlegacy-v2.86.2-x86_64/etmain", "extract": false}]},
 
+    {"id": "space-station-14", "title": "Space Station 14", "cover": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1255460/library_600x900_2x.jpg", "category": "Multiplayer", "version": "0.40.4", "page": "https://spacestation14.com/",
+     "exe": "SS14.Launcher",
+     "files": [{"url": "https://github.com/space-wizards/SS14.Launcher/releases/download/v0.40.4/SS14.Launcher_Linux.zip", "size": 99294836,
+                "sha256": "59374138ded79f9ca57e2ec7d6d7b099ff52108c2f3f98eb1d786015e7e5a603"}]},
     {"id": "beneath-a-steel-sky", "title": "Beneath a Steel Sky", "cover": "https://cdn2.steamgriddb.com/grid/714bb9ae1e0f98eab9dff4c8edaeb6f8.png", "category": "Adventure & RPG", "version": "1.2", "page": "https://www.scummvm.org/games/#games-freeware",
      "packages": [{"binary": "scummvm", "package": "scummvm"}], "command": ["scummvm", "--path=bass-cd-1.2", "sky"],
      "files": [{"url": "https://downloads.scummvm.org/frs/extras/Beneath%20a%20Steel%20Sky/bass-cd-1.2.zip", "size": 69377781,
@@ -234,6 +238,12 @@
     {"id": "the-supper", "title": "The Supper", "cover": "https://cdn2.steamgriddb.com/grid/b692af066c5f9fe5918dac5ca3893be2.png", "category": "Adventure & RPG", "version": "1", "page": "https://octavinavarro.itch.io/the-supper",
      "platform": "windows", "exe": "The Supper.exe", "files": [{"itch": "octavinavarro/the-supper", "upload": 15144807}]},
 
+    {"id": "colossal-cave", "title": "Colossal Cave Adventure", "cover": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2215540/library_600x900_2x.jpg", "category": "Adventure & RPG", "version": "1", "page": "https://ifarchive.org/indexes/if-archive/games/zcode/",
+     "exe": "Gargoyle-x86_64.AppImage", "args": "Advent.z5",
+     "files": [{"url": "https://github.com/garglk/garglk/releases/download/2026.2/Gargoyle-x86_64.AppImage", "size": 38509048,
+                "sha256": "cf1ba42e54d691bad6932c91f32d845397f9360a32da312dfc5f6c2a9e74c5b7"},
+               {"url": "https://ifarchive.org/if-archive/games/zcode/Advent.z5", "size": 138240,
+                "sha256": "6179b5d5b17d692ec83fe64101ff8e4092390166c2b05063e7310eb976b93ea0"}]},
     {"id": "celeste-classic", "title": "Celeste Classic", "cover": "https://img.itch.zone/aW1hZ2UvMzEzMTgvMTMzNjQyLmdpZg==/original/vIUIrE.gif", "category": "Action & Arcade", "version": "1", "page": "https://maddymakesgamesinc.itch.io/celesteclassic",
      "platform": "web", "exe": "index.html",
      "files": [
@@ -266,6 +276,11 @@
      "packages": [{"binary": "innoextract", "package": "innoextract"}],
      "files": [{"url": "https://nadeo-download.cdn.ubi.com/trackmaniaforever/tmnationsforever_setup.exe", "size": 530600781,
                 "sha256": "2f659138ed4409da404970841e18f03d29921beaf6a424824c8312ddb20f6355"}]},
+    {"id": "dig-n-rig", "title": "Dig-N-Rig", "cover": "https://games.digipen.edu/system/photos/34/original/DigNRig_1.jpg", "category": "Action & Arcade", "version": "1", "page": "https://games.digipen.edu/games/dig-n-rig",
+     "platform": "windows", "exe": "app/Dig-N-Rig.exe",
+     "packages": [{"binary": "innoextract", "package": "innoextract"}],
+     "files": [{"url": "https://web.archive.org/web/20240706120307id_/http://downloads.digipen.edu/arcade/downloads/031/DigNRig_Setup.exe", "name": "DigNRig_Setup.exe", "size": 12233610,
+                "sha256": "17793f5153df6c70d414d8db351bbbd92bfdec1e36c92f227f9a989de9f08e41"}]},
     {"id": "horse-magnifier", "title": "Horse Magnifier: Jam Edition", "cover": "https://img.itch.zone/aW1nLzI2MzQ2MTUzLnBuZw==/original/7NLohW.png", "category": "Story & Puzzle", "version": "2", "page": "https://sketbordcat.itch.io/horse-magnifier",
      "platform": "web", "exe": "index.html",
      "files": [

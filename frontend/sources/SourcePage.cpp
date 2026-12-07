@@ -24,6 +24,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <memory>
+#include <utility>
 
 #include "../activity/DownloadTracker.h"
 #include "../activity/InstallActions.h"
@@ -74,6 +75,7 @@
 #include "SourceSettingsCard.h"
 #include "SourceSetupCard.h"
 #include "SourceText.h"
+#include "SteamLibraryPick.h"
 
 namespace mira_gui {
 
@@ -183,6 +185,10 @@ SourcePage::SourcePage(const SourceInfo& source, GameLibraryModel* library, Artw
           [this](const std::string& type, const std::string& data, bool live) {
             if (live) HandleEvent(type, data);
           });
+  // What ended while mirad was away (an install, a sign-in) is asked again.
+  connect(EventHub::Instance(), &EventHub::ConnectionChanged, this, [this](bool connected) {
+    if (connected) RefreshStatus();
+  });
   connect(downloads_, &DownloadTracker::Changed, this, [this](const QString& key) {
     if (owned_grid_ != nullptr && (key.isEmpty() || key.startsWith(source_.id + ":") ||
                                    (id_ == "local" && key.startsWith("link:"))))
@@ -307,6 +313,13 @@ QWidget* SourcePage::BuildTopRow() {
       });
       return;
     }
+    if (id_ == "steam") {
+      api::OpenSteamAsync(this, [this](StoreActionResult result) {
+        banner_primary_->setEnabled(true);
+        if (!result.ok) setup_card_->ShowError("Could not open Steam.", result.error);
+      });
+      return;
+    }
     if (IsLauncher()) {
       api::OpenLauncherAsync(this, id_, [this](StoreActionResult result) {
         banner_primary_->setEnabled(true);
@@ -342,6 +355,8 @@ QWidget* SourcePage::BuildTopRow() {
         });
       });
       tabs_->SetTrailing(button);
+      button->setVisible(false);  // once Steam is set up (ApplySteam)
+      steam_buttons_.push_back(button);
     };
     status_button("Go online", icons::Glyph::Dot, &theme::Tokens::running, "online");
     status_button("Go invisible", icons::Glyph::EyeSlash, &theme::Tokens::text, "invisible");
@@ -575,11 +590,8 @@ void SourcePage::UpdateTool() {
   tool_updating_ = true;
   UpdateStatusLine();
   api::SetupStoreToolAsync(this, id_, [this](StoreActionResult result) {
-    if (result.ok) {  // the job runs on; its setup event clears tool_updating_
-      RefreshStatus();
-      return;
-    }
-    tool_updating_ = false;
+    tool_updating_ = false;  // the reply comes when the job has ended
+    if (result.ok) return RefreshStatus();
     UpdateStatusLine();
     setup_card_->ShowError("Could not update " + ToolNames() + ".", result.error);
   });
@@ -894,6 +906,20 @@ void SourcePage::UpdateCover(const QString& id) {
   });
 }
 
+void SourcePage::PollSteamLater() {
+  if (std::exchange(steam_poll_, true)) return;  // one at a time, however many replies come in
+  QTimer::singleShot(5000, this, [this] {
+    steam_poll_ = false;
+    if (isVisible()) RefreshStatus();  // showEvent looks again when it's shown
+  });
+}
+
+void SourcePage::showEvent(QShowEvent* event) {
+  QWidget::showEvent(event);
+  if (id_ == "steam" && steam_ && !(steam_->installed && !steam_->accounts.empty()))
+    RefreshStatus();
+}
+
 void SourcePage::RefreshStatus() {
   const int request = ++status_request_;  // an older reply may predate a sign-out or install
   if (id_ == "free") {
@@ -928,6 +954,17 @@ void SourcePage::RefreshStatus() {
       for (const EmulatorInfo& emulator : result.emulators) {
         if (emulator.id == id_) ApplyEmulator(emulator);
       }
+    });
+  } else if (id_ == "steam") {
+    api::GetSteamAccountsAsync(this, [this, request](SteamAccountsResult result) {
+      if (request != status_request_) return;
+      if (!result.ok) {
+        setup_card_->ShowError("Could not ask mirad about Steam.", result.error);
+        steam_unasked_ = true;
+        return PollSteamLater();  // mirad restarting, say: asked again
+      }
+      if (std::exchange(steam_unasked_, false)) setup_card_->ClearError();
+      ApplySteam(result);
     });
   } else if (IsModManager()) {
     api::GetModManagersAsync(this, [this](ModManagersResult result) {
@@ -1132,6 +1169,27 @@ void SourcePage::ApplyLauncher(const LauncherInfo& launcher) {
   UpdateStatusLine();
 }
 
+void SourcePage::ApplySteam(const SteamAccountsResult& steam) {
+  const bool was_ready = steam_ && steam_->installed && !steam_->accounts.empty();
+  steam_ = steam;
+  const bool ready = steam.installed && !steam.accounts.empty();
+  setup_card_->ShowSteam(steam);
+  // Until it's set up, the setup card is all there is to do.
+  banner_primary_->setText("Open Steam");
+  banner_primary_->setVisible(ready);
+  import_button_->setVisible(ready);
+  for (QPushButton* button : steam_buttons_) button->setVisible(ready);
+  if (owned_section_ != nullptr) owned_section_->setVisible(ready);
+  if (divider_ != nullptr) divider_->setVisible(ready);
+  // Installing or signing in happens outside Mira: looked at again until it has.
+  if (!ready) {
+    PollSteamLater();
+  } else if (!was_ready && owned_section_ != nullptr) {
+    RefreshOwned();
+  }
+  UpdateStatusLine();
+}
+
 void SourcePage::UpdateStatusLine() {
   std::optional<Tone> tone;
   QStringList parts;
@@ -1149,6 +1207,18 @@ void SourcePage::UpdateStatusLine() {
     } else {
       state(Tone::Success, account_.empty() ? QString("Signed in")
                                             : "Signed in as " + QString::fromStdString(account_));
+    }
+  } else if (id_ == "steam" && steam_) {
+    const auto account =
+        std::ranges::find(steam_->accounts, steam_->selected, &SteamAccount::steamid64);
+    if (!steam_->installed) {
+      state(Tone::Warning, "Not installed");
+    } else if (account == steam_->accounts.end()) {
+      state(Tone::Warning, "Not signed in");
+    } else {
+      state(Tone::Success, "Signed in as " + QString::fromStdString(account->persona_name.empty()
+                                                                        ? account->account_name
+                                                                        : account->persona_name));
     }
   } else if (IsLauncher()) {
     if (launcher_installing_) {
@@ -1211,6 +1281,8 @@ void SourcePage::UpdateStatusLine() {
   } else if (id_ == "local") {
     library_empty_->setText(
         "Games you add yourself, or that a scan finds in your library folders, show up here.");
+  } else if (id_ == "steam") {
+    library_empty_->setText("Games you install in Steam show up here by themselves.");
   } else if (HasImport()) {
     library_empty_->setText("Nothing from " + source_.name + " in your library yet. \"" +
                             CopyFor(id_).import_button + "\" brings in what's already installed.");
@@ -1583,17 +1655,28 @@ void SourcePage::ShowCategories(const std::vector<StoreTitle>& titles) {
 }
 
 void SourcePage::StartInstall(const QString& ref, bool update) {
+  if (id_ == "steam" && !update) {
+    PickSteamLibrary(this, ref.toStdString(),
+                     [this, ref](std::string library) { Install(ref, false, library); });
+    return;
+  }
+  Install(ref, update, {});
+}
+
+void SourcePage::Install(const QString& ref, bool update, const std::string& library) {
   owned_state_.insert(ref, update ? "Updating…" : "Installing…");
   if (owned_grid_ != nullptr) RebuildOwnedTiles();
   api::InstallStoreTitleAsync(
-      this, id_, ref.toStdString(), update, [this, ref, update](StoreActionResult r) {
+      this, id_, ref.toStdString(), update,
+      [this, ref, update](StoreActionResult r) {
         if (r.ok) return;  // events report the rest
         owned_state_.remove(ref);
         if (owned_grid_ != nullptr) RebuildOwnedTiles();
         // An update starts from "In your library", an install from below.
         ShowError(update || owned_note_ == nullptr ? import_result_ : owned_note_,
                   "Could not start it", r.error);
-      });
+      },
+      library);
 }
 
 void SourcePage::ApplyFilter() {
@@ -1868,8 +1951,11 @@ void SourcePage::DownloadAgain(const RemovedGame& game) {
 
 void SourcePage::HandleEvent(const std::string& type, const std::string& data) {
   // An emulator installed or firmware added elsewhere (its install job, a second window).
-  if ((IsEmulator() || IsModManager() || IsStore() || IsLauncher()) && type == "sources.changed")
+  if ((IsEmulator() || IsModManager() || IsStore() || IsLauncher() || id_ == "steam") &&
+      type == "sources.changed")
     return RefreshStatus();
+  // A failed mod manager install publishes no sources.changed: its "Installing…" ends here.
+  if (IsModManager() && type == "job.failed") return RefreshStatus();
   if (StoreEvent art; events::ParseTitleArtworkEvent(type, data, &art)) {
     // "ready" is LibraryWindow's: it has to land while this page is closed too.
     if (art.source == id_ && art.state == "failed" && art.error.code == "no_steamgriddb_key" &&
@@ -1920,18 +2006,32 @@ void SourcePage::HandleEvent(const std::string& type, const std::string& data) {
   }
 
   const QString ref = QString::fromStdString(event.ref);
+  // Steam's download, followed when Mira installs without Steam's dialog.
+  if (event.state == "progress") {
+    if (id_ == "steam") steam_followed_.insert(ref);
+    return;
+  }
+  if (event.state == "handed") {  // left to Steam to finish
+    steam_followed_.remove(ref);
+    return;
+  }
   if (event.state == "failed") {
+    steam_followed_.remove(ref);
     owned_state_.remove(ref);
     if (event.error.code != "cancelled") {
       ShowError(owned_note_ != nullptr ? owned_note_ : import_result_, "It failed", event.error);
     }
   } else if (event.state == "finished") {
-    if (id_ == "steam") {
+    // Steam's dialog took it over: it's in the library once Steam has installed it.
+    if (id_ == "steam" && !steam_followed_.remove(ref)) {
       owned_state_.insert(ref, "Sent to Steam");
     } else {
       // Now a tracked game: it moves to "In your library" on the next relist.
       owned_state_.remove(ref);
       std::erase_if(owned_, [&ref](const auto& entry) { return entry.first == ref; });
+      // The kept list too, which a chip or the hidden toggle shows again.
+      for (StoreTitle& title : owned_result_.titles)
+        if (QString::fromStdString(title.ref) == ref) title.installed = true;
     }
   } else {
     return;

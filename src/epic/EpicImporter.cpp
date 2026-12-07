@@ -21,6 +21,7 @@ struct InstalledTitle {
   std::string title;
   std::string install_path;
   std::string executable;
+  std::string platform;  // Legendary's: "Windows", "Mac" or "Linux"
 };
 
 std::vector<InstalledTitle> ParseInstalled(const json& parsed) {
@@ -29,10 +30,14 @@ std::vector<InstalledTitle> ParseInstalled(const json& parsed) {
   for (const auto& entry : parsed) {
     InstalledTitle title;
     title.app_name = core::JsonString(entry, "app_name");
-    if (title.app_name.empty()) continue;
+    // DLC shares its game's folder; a Mac build can't run here.
+    if (title.app_name.empty() || core::JsonBool(entry, "is_dlc") ||
+        core::JsonString(entry, "platform") == "Mac")
+      continue;
     title.title = core::JsonString(entry, "title");
     title.install_path = core::JsonString(entry, "install_path");
     title.executable = core::JsonString(entry, "executable");
+    title.platform = core::JsonString(entry, "platform");
     out.push_back(std::move(title));
   }
   return out;
@@ -51,13 +56,12 @@ Result<library::ImportSummary> EpicImporter::Import() {
   if (!installed_json) return std::unexpected(installed_json.error());
 
   const runner::RunnerRegistry provisioner(config_);
-  const auto epic_playtime = config_.GetBool("epic.sync_playtime")
-                                 ? Playtime(config_)
-                                 : std::optional<std::map<std::string, std::int64_t>>();
+  const auto epic_playtime =
+      config_.GetBool("epic.sync_playtime") ? Playtime(config_) : std::optional<AccountPlaytime>();
 
   for (const InstalledTitle& title : ParseInstalled(*installed_json)) {
     const std::string id = "epic-" + title.app_name;
-    library::AdoptGameAt(config_, games_, events_, id, title.install_path);
+    if (!library::AdoptGameAt(config_, games_, events_, id, title.install_path)) continue;
     const auto existing = games_.Find(id);
 
     // Preserve anything the user already configured across a re-import,
@@ -78,7 +82,8 @@ Result<library::ImportSummary> EpicImporter::Import() {
     game.exe_path = own_exe ? existing->exe_path : title.executable;
     // One set native by hand stays native.
     if (!existing || existing->platform == model::Platform::Unknown)
-      game.platform = model::Platform::Windows;
+      game.platform =
+          title.platform == "Linux" ? model::Platform::Native : model::Platform::Windows;
     game.last_error.clear();
     game.updated_at = model::NowSeconds();
     if (!existing) game.created_at = game.updated_at;
@@ -96,9 +101,10 @@ Result<library::ImportSummary> EpicImporter::Import() {
     // A game Epic doesn't list was never played through it: its total is 0. One that was listed
     // before keeps its baseline instead, so its total isn't counted again when it returns.
     if (epic_playtime) {
-      const auto it = epic_playtime->find(title.app_name);
-      if (it != epic_playtime->end() || !games_.StorePlaytimeOf(id))
-        TakePlaytime(games_, id, it != epic_playtime->end() ? it->second : 0);
+      const auto it = epic_playtime->seconds.find(title.app_name);
+      const bool listed = it != epic_playtime->seconds.end();
+      if (listed || !SameAccount(games_.StorePlaytimeOf(id), epic_playtime->account))
+        TakePlaytime(games_, id, epic_playtime->account, listed ? it->second : 0);
       SendPlaytime(config_, games_, id);                      // what an earlier send couldn't
       if (const auto fresh = games_.Find(id)) game = *fresh;  // announced with its playtime
     }

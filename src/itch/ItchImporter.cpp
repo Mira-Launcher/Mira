@@ -122,7 +122,7 @@ void ItchImporter::ImportInstall(library::ImportSummary& summary,
                                  const runner::RunnerRegistry& provisioner, const std::string& id,
                                  const std::string& game_id, const std::string& title,
                                  const std::string& install_folder, bool is_linux_native) {
-  library::AdoptGameAt(config_, games_, events_, id, install_folder);
+  if (!library::AdoptGameAt(config_, games_, events_, id, install_folder)) return;
   const auto existing = games_.Find(id);
 
   model::Game game = existing.value_or(model::Game{});
@@ -153,18 +153,31 @@ void ItchImporter::ImportInstall(library::ImportSummary& summary,
     if (!detected.candidates.empty()) {
       game.exe_path = detected.candidates.front().rel_path;
       game.candidates = detected.candidates;
+      // What it found to run says what it is (a Linux upload can hold a Game.exe).
+      if (!existing || existing->platform == model::Platform::Unknown)
+        game.platform = detected.candidates.front().kind;
     }
   }
   // An HTML upload names no platform, and its page is what runs.
   if (library::IsWebPage(game.exe_path)) game.platform = model::Platform::Web;
   // A runner of the other kind doesn't run it (one picked before the game was seen as web).
-  if (existing && existing->platform != game.platform) game.runner_ref.clear();
+  if (existing && existing->platform != game.platform) {
+    game.runner_ref.clear();
+    if (game.runner_config.is_object()) game.runner_config.erase(runner::kAutoPicked);
+  }
 
+  const bool installer = std::ranges::any_of(game.candidates, [&](const model::Candidate& c) {
+    return c.rel_path == game.exe_path && c.is_installer;
+  });
   if (game.exe_path.empty()) {
     // Nothing to run (a tabletop game's PDF, an asset pack): left for the user to look at.
     game.status = model::GameStatus::NotSetUp;
     game.setup = model::SetupStep::Failed;
     game.last_error = "There's nothing in it to run. Its files are in its folder.";
+  } else if (installer && game.status != model::GameStatus::Ready) {
+    // Only a setup program: installed first, like a game found in a folder.
+    game.status = model::GameStatus::NotSetUp;
+    game.setup = model::SetupStep::Install;
   } else if (model::NeedsRunnerSetup(game.platform)) {
     library::ProvisionOnImport(game, existing, config_, games_, provisioner);
   } else {

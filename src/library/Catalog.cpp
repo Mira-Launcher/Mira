@@ -62,7 +62,7 @@ std::optional<bool> CatalogCache::Check(const config::Config& config, store::Gam
   Result<std::vector<CatalogEntry>> listed = source.Catalog(config, games);
   if (!listed) {
     // Unconfigured or signed out is the normal case for most sources, and leaves the others listed.
-    log::Warn("{} catalog unavailable: {}", source.Name(), listed.error().message);
+    log::Debug("{} catalog unavailable: {}", source.Name(), listed.error().message);
     return std::nullopt;
   }
   std::vector<store::MetadataStore::CatalogRow> rows;
@@ -98,6 +98,7 @@ Result<std::vector<CatalogEntry>> CatalogCache::List(const config::Config& confi
   for (const auto& src : AllSources()) {
     const std::string name = src->Name();
     if (!source.empty() && name != source) continue;
+    if (!games.SourceEnabled(name)) continue;  // removed: its titles go with it
     auto rows = fresh ? std::nullopt : games.Metadata().ReadCatalog(name);
     if (!rows) {
       const auto changed = Check(config, games, *src);

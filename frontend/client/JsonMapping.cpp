@@ -62,6 +62,7 @@ GameSummary ToGameSummary(const json& entry) {
   game.source = entry.value("source", std::string("scan"));
   game.source_ref = entry.value("source_ref", std::string());
   game.store_url = entry.value("store_url", std::string());
+  game.owned_by_other_account = entry.value("owned_by_other_account", false);
   game.store_update = entry.value("store_update", std::string());
   game.running = entry.value("running", false);
   if (const auto tools = entry.find("tools"); tools != entry.end() && tools->is_array()) {

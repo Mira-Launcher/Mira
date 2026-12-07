@@ -951,6 +951,8 @@ void Queue::Finish(const std::string& id) {
   std::lock_guard lock(mutex_);
   Download* download = FindLocked(id);
   if (download == nullptr) return;
+  // Stopped by shutdown: stays "extracting", extracted again at the next start.
+  if (!extracted && extracted.error().code == "shutting_down") return;
   if (!extracted) {
     const bool needs_password = extracted.error().code == "password_needed";
     // Back to waiting; `error` says a tried password was wrong.

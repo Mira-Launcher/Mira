@@ -19,7 +19,7 @@ using nlohmann::json;
 namespace fs = std::filesystem;
 
 // Each step runs once, in order; append, never edit one that has shipped.
-constexpr std::array<std::string_view, 19> kMigrations = {
+constexpr std::array<std::string_view, 20> kMigrations = {
     R"sql(
 CREATE TABLE games(
   id TEXT PRIMARY KEY,
@@ -238,6 +238,10 @@ CREATE TABLE IF NOT EXISTS store_installs(
     R"sql(
 -- A newer build on the game's store, by its name.
 ALTER TABLE games ADD COLUMN store_update TEXT NOT NULL DEFAULT '';
+)sql",
+    R"sql(
+-- The store account the playtime is of.
+ALTER TABLE store_playtime ADD COLUMN account TEXT NOT NULL DEFAULT '';
 )sql",
 };
 
@@ -512,20 +516,27 @@ Result<void> GameStore::SetCloudSync(const std::string& id, const CloudSync& sta
 
 std::optional<StorePlaytime> GameStore::StorePlaytimeOf(const std::string& id) const {
   std::lock_guard lock(mutex_);
-  auto select = db_.Prepare("SELECT seen, sent_through FROM store_playtime WHERE game_id = ?");
+  auto select =
+      db_.Prepare("SELECT seen, sent_through, account FROM store_playtime WHERE game_id = ?");
   if (!select) return std::nullopt;
   select->Bind(1, id);
   auto row = select->Step();
   if (!row || !*row) return std::nullopt;
-  return StorePlaytime{.seen = select->Int(0), .sent_through = select->Int(1)};
+  return StorePlaytime{
+      .seen = select->Int(0), .sent_through = select->Int(1), .account = select->Text(2)};
 }
 
 Result<void> GameStore::SetStorePlaytime(const std::string& id, const StorePlaytime& state) {
   std::lock_guard lock(mutex_);
   auto upsert = db_.Prepare(
-      "INSERT OR REPLACE INTO store_playtime(game_id, seen, sent_through) VALUES(?, ?, ?)");
+      "INSERT OR REPLACE INTO store_playtime(game_id, seen, sent_through, account) "
+      "VALUES(?, ?, ?, ?)");
   if (!upsert) return std::unexpected(upsert.error());
-  return upsert->Bind(1, id).Bind(2, state.seen).Bind(3, state.sent_through).Run();
+  return upsert->Bind(1, id)
+      .Bind(2, state.seen)
+      .Bind(3, state.sent_through)
+      .Bind(4, state.account)
+      .Run();
 }
 
 std::optional<nlohmann::json> GameStore::StoreInstallOf(const std::string& id) const {

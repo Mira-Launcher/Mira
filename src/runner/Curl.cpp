@@ -52,7 +52,7 @@ Result<void> CurlDownload(const std::string& url, const std::filesystem::path& d
       kConnectionHint);
 }
 
-Result<nlohmann::json> CurlJson(const std::string& url, int max_time_s) {
+Result<std::string> CurlText(const std::string& url, int max_time_s) {
   Command command;
   command.argv = {"curl",
                   "-sSL",
@@ -62,11 +62,17 @@ Result<nlohmann::json> CurlJson(const std::string& url, int max_time_s) {
                   std::to_string(max_time_s),
                   "--url",
                   strings::EscapeUrl(url)};
-  const Result<ExecResult> result = RunAndWait(command);
+  Result<ExecResult> result = RunAndWait(command);
   if (!result) return std::unexpected(result.error());
-  nlohmann::json parsed = nlohmann::json::parse(result->output, nullptr, false);
+  return std::move(result->output);
+}
+
+Result<nlohmann::json> CurlJson(const std::string& url, int max_time_s) {
+  const Result<std::string> text = CurlText(url, max_time_s);
+  if (!text) return std::unexpected(text.error());
+  nlohmann::json parsed = nlohmann::json::parse(*text, nullptr, false);
   if (parsed.is_discarded()) {
-    return Err("fetch_failed", std::format("{} didn't answer with JSON: {}", url, result->output),
+    return Err("fetch_failed", std::format("{} didn't answer with JSON: {}", url, *text),
                kConnectionHint);
   }
   return parsed;

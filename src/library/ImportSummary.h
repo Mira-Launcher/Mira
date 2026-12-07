@@ -51,7 +51,9 @@ void MarkGoneMissing(api::EventBus& events, store::GameStore& games, std::string
 // A store game found at a folder a scan or a manual add already made a game of takes that game
 // over: it gets the store's id, keeping its name, tags, play history and settings, so the folder
 // isn't listed twice. Call before looking the store id up.
-void AdoptGameAt(const config::Config& config, store::GameStore& games, api::EventBus& events,
+// False when the game there can't be taken over yet (it's running): skip the store's game until the
+// next import, rather than list the folder twice.
+bool AdoptGameAt(const config::Config& config, store::GameStore& games, api::EventBus& events,
                  const std::string& id, const std::string& install_path);
 
 // Counts a game as added or updated and publishes its event.

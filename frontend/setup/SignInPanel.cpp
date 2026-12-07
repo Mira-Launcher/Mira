@@ -234,6 +234,11 @@ SignInPanel::SignInPanel(const QString& id, QWidget* parent, bool header, bool s
           [this](const std::string& type, const std::string& data, bool live) {
             if (live) HandleEvent(type, data);
           });
+  // A launcher install that ended while mirad was away. Not a store's: its refresh sets up a
+  // missing tool.
+  connect(EventHub::Instance(), &EventHub::ConnectionChanged, this, [this](bool connected) {
+    if (connected && asked_ && mode_ == Mode::Launcher) Refresh();
+  });
 }
 
 void SignInPanel::showEvent(QShowEvent* event) {

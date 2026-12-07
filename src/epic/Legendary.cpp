@@ -146,7 +146,7 @@ std::optional<std::string> FindCode(std::string_view text) {
 }
 
 Result<void> Login(const config::Config& config, const std::string& pasted) {
-  std::string code = FindCode(pasted).value_or(strings::Trim(pasted));
+  std::string code = FindCode(strings::TrimPasted(pasted)).value_or(strings::TrimPasted(pasted));
   if (code.starts_with('{'))
     return Err("invalid_code", "that looks like JSON but has no \"authorizationCode\" field");
   if (code.empty()) return Err("invalid_code", "no code entered");
@@ -159,7 +159,8 @@ Result<void> Login(const config::Config& config, const std::string& pasted) {
   const auto output = RunLegendary(config, {"auth", "--code", code});
   umask(old_umask);
   if (!output) return std::unexpected(output.error());
-  if (const runner::AuthStatus status = Status(config); !status.authenticated) {
+  // An account already signed in still reads as signed in after a refused code.
+  if (output->contains("Login attempt failed") || !Status(config).authenticated) {
     return Err("login_failed",
                "legendary didn't accept that code. It may be wrong, expired, or already used");
   }

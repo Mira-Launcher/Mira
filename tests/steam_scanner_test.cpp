@@ -21,8 +21,9 @@ constexpr const char* kOtherFolder = "39734274";
 
 void InstallApp(const fs::path& steam, const std::string& appid, const std::string& name) {
   Touch(steam / "steamapps" / std::format("appmanifest_{}.acf", appid),
-        std::format(R"("AppState" {{ "appid" "{0}" "name" "{1}" "installdir" "{1}" }})", appid,
-                    name));
+        std::format(
+            R"("AppState" {{ "appid" "{0}" "name" "{1}" "installdir" "{1}" "StateFlags" "4" }})",
+            appid, name));
   Touch(steam / "steamapps" / "common" / name / "game", "", /*executable=*/true);
 }
 
@@ -144,8 +145,9 @@ TEST_CASE("A Steam game Valve maps to Proton is Windows before its first launch"
   const fs::path steam = env.config.GetPath("steam.root");
   InstallApp(steam, "730", "Mapped");
   InstallApp(steam, "400", "Plain");
-  Touch(steam / "steamapps" / "appmanifest_1245040.acf",
-        R"("AppState" { "appid" "1245040" "name" "Proton" "installdir" "Proton" })");
+  Touch(
+      steam / "steamapps" / "appmanifest_1245040.acf",
+      R"("AppState" { "appid" "1245040" "name" "Proton" "installdir" "Proton" "StateFlags" "4" })");
   Touch(steam / "steamapps" / "common" / "Proton" / "proton", "", /*executable=*/true);
   WriteSteamPlayConfig(steam);
 
@@ -153,6 +155,33 @@ TEST_CASE("A Steam game Valve maps to Proton is Windows before its first launch"
   REQUIRE(scanner.Scan().has_value());
   CHECK(env.games.Find("steam-730")->platform == model::Platform::Windows);
   CHECK(env.games.Find("steam-400")->platform == model::Platform::Native);
+}
+
+TEST_CASE(
+    "A Steam game in two libraries comes from the newer manifest and a picked Proton counts") {
+  test::TestEnv env("steam-two-libraries");
+  const fs::path steam = env.config.GetPath("steam.root");
+  const fs::path other = env.dir / "lib2";
+  Touch(steam / "steamapps" / "libraryfolders.vdf",
+        std::format(R"("libraryfolders" {{ "0" {{ "path" "{}" }} }})", other.string()));
+  const auto manifest = [](const fs::path& library, const char* name, int updated) {
+    Touch(
+        library / "steamapps" / "appmanifest_400.acf",
+        std::format(
+            R"("AppState" {{ "appid" "400" "name" "{0}" "installdir" "{0}" "StateFlags" "4" "LastUpdated" "{1}" }})",
+            name, updated));
+    Touch(library / "steamapps" / "common" / name / "game", "", /*executable=*/true);
+  };
+  manifest(steam, "Old", 100);
+  manifest(other, "New", 200);
+  Touch(
+      steam / "config" / "config.vdf",
+      R"("InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" { "400" { "name" "proton_9" } } } } } })");
+
+  const std::vector<steam::SteamApp> apps = steam::ListApps(steam);
+  REQUIRE(apps.size() == 1);
+  CHECK(apps[0].name == "New");
+  CHECK_FALSE(apps[0].is_native);
 }
 
 TEST_CASE("Snap Steam's folder is found") {

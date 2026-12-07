@@ -15,6 +15,8 @@ bool EqualsIgnoreCase(std::string_view a, std::string_view b);
 // "free to play" is "Free to Play" and "RPG", "eSports" or "Co-op" are left as they are.
 std::string TitleCase(std::string_view input);
 std::string Trim(std::string_view input);
+// Trimmed, and without one pair of quotes around it (a pasted code or link copied with them).
+std::string TrimPasted(std::string_view input);
 std::vector<std::string> Split(std::string_view input, char delimiter);
 
 // Splits one command line like a shell: on spaces, with 'single' and "double" quotes keeping an

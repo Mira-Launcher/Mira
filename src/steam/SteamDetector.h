@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -45,6 +46,9 @@ std::optional<std::filesystem::path> FindSteamRoot(const config::Config& config)
 // com.valvesoftware.Steam` for Flathub's.
 std::vector<std::string> SteamCommand(const config::Config& config);
 
+// Whether `root` is Flathub's Steam, which runs in a sandbox of its own.
+bool IsFlatpak(const std::filesystem::path& root);
+
 // Where that client writes its pid while it runs.
 std::filesystem::path SteamPidFile(const config::Config& config);
 
@@ -70,6 +74,11 @@ std::vector<std::filesystem::path> LibraryFolders(const std::filesystem::path& s
 // Linux Runtime containers. Never game data, so nothing here needs pruning
 // by the caller.
 std::vector<SteamApp> ListApps(const std::filesystem::path& steam_root);
+
+// The appids of installed games another account on this computer owns (their manifest's LastOwner
+// isn't `steamid64`, or the last signed-in account when that's empty): family-shared ones.
+std::set<std::string> OwnedByOthers(const std::filesystem::path& steam_root,
+                                    std::string_view steamid64);
 
 // Resolves what a Windows app's compat_data_dir was actually set up with,
 // by reading its config_info file, the same mechanism Steam itself uses,

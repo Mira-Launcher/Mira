@@ -92,6 +92,8 @@ class MetadataStore {
   // Replaces the stored list; true when it differs from the one before.
   Result<bool> WriteCatalog(const std::string& source, const std::vector<CatalogRow>& rows);
   void DropCatalog(const std::string& source);
+  // Keeps the stored list but has it asked for again at its next listing.
+  void StaleCatalog(const std::string& source);
   // One stored title's store page; empty when unlisted or the store gives none.
   std::string CatalogUrl(const std::string& source, const std::string& ref) const;
 

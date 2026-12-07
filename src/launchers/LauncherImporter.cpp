@@ -208,8 +208,9 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
         strings::Slugify(launcher.id == "ea" ? item.dir.filename().string() : item.ref);
     std::string id = std::format("{}-{}", launcher.id, slug);
     // A scanned or hand-added row for its folder becomes this one, unless apps share the folder.
-    if (std::ranges::count(found, item.dir, &Found::dir) == 1)
-      library::AdoptGameAt(config, games, events, id, item.dir.string());
+    if (std::ranges::count(found, item.dir, &Found::dir) == 1 &&
+        !library::AdoptGameAt(config, games, events, id, item.dir.string()))
+      continue;
     // Its id, or one given beside a game of another source that had it (<id>-2).
     std::optional<model::Game> existing = games.Find(id);
     const bool adopted = existing && (existing->source == "scan" || existing->source == "manual") &&
@@ -264,7 +265,10 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
     if (fs::is_directory(game.install_path, ec) &&
         (game.exe_path.empty() || fs::exists(fs::path(game.install_path) / game.exe_path, ec)))
       continue;
-    if (config.GetBool("library.remove_missing")) {
+    // A prefix whose own folder is gone is on a drive that isn't mounted: marked missing, not
+    // removed. A prefix deleted by hand still removes its games.
+    const bool reachable = fs::is_directory(prefix.parent_path(), ec);
+    if (config.GetBool("library.remove_missing") && reachable) {
       if (games.Remove(game.id)) events.Publish("game.removed", {{"id", game.id}});
       continue;
     }

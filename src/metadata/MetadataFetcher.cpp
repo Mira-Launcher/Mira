@@ -29,6 +29,7 @@
 #include "config/Resolver.h"
 #include "core/AtomicFile.h"
 #include "core/Command.h"
+#include "core/Json.h"
 #include "core/Lane.h"
 #include "core/Log.h"
 #include "core/Paths.h"
@@ -418,12 +419,21 @@ void FetchGriddbSlot(const config::Config& config, const std::string& auth_heade
 // alternates to offer).
 // SteamGridDB's top match for `name`, 0 when it has none, nullopt when it couldn't be asked (not
 // "no match": that's said only when SteamGridDB says so).
-std::optional<std::int64_t> FindGriddbId(const std::string& auth_header, const std::string& name) {
+// `refused` says SteamGridDB answered but refused the search: a wrong key, not the network.
+std::optional<std::int64_t> FindGriddbId(const std::string& auth_header, const std::string& name,
+                                         bool* refused = nullptr) {
   const json search = GriddbJson(
       auth_header,
       std::format("https://www.steamgriddb.com/api/v2/search/autocomplete/{}", UrlEncode(name)));
   if (search.is_discarded() || !Value(search, "success", false)) {
     log::Warn("couldn't search SteamGridDB for {}", name);
+    // Only its words about the key: a rate limit or outage answers in JSON too.
+    if (refused != nullptr) {
+      for (const std::string& error : core::JsonStrings(core::JsonArray(search, "errors"))) {
+        const std::string said = strings::ToLower(error);
+        if (said.contains("key") || said.contains("unauthori")) *refused = true;
+      }
+    }
     return std::nullopt;
   }
   const json data = Value(search, "data", json::array());
@@ -1892,7 +1902,12 @@ Result<json> FetchCandidatePage(const config::Config& config, store::MetadataSto
   const std::string auth_header = std::format("Authorization: Bearer {}", api_key);
   std::int64_t griddb_id = Value(cache.Read(game_id), "steamgriddb_id", std::int64_t{0});
   if (griddb_id == 0 && !name.empty()) {
-    const std::optional<std::int64_t> found = FindGriddbId(auth_header, name);
+    bool refused = false;
+    const std::optional<std::int64_t> found = FindGriddbId(auth_header, name, &refused);
+    if (!found && refused) {
+      return Err("steamgriddb_key_rejected", "SteamGridDB refused the API key",
+                 "Check the SteamGridDB API key in settings.", Fix::Setting("steamgriddb.api_key"));
+    }
     if (!found) {
       return Err("steamgriddb_unreachable", "couldn't reach SteamGridDB",
                  "Check the internet connection. SteamGridDB also limits requests, so waiting a "

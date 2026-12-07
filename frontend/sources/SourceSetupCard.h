@@ -23,10 +23,14 @@ class SourceSetupCard : public SheetCard {
   // A store's state as mirad last said.
   void ShowStore(bool tool_installed, bool authenticated);
   void ShowLauncher(const LauncherInfo& launcher, bool installing);
+  // Shown while Steam isn't installed or no account has signed in to it.
+  void ShowSteam(const SteamAccountsResult& steam);
   // Shown while the emulator isn't there or lacks a BIOS or firmware it needs.
   void ShowEmulator(const EmulatorInfo& emulator);
   // Shows the card with "<what> <mirad's error>".
   void ShowError(const QString& what, const ApiError& error);
+  // Takes away an error that's over (mirad answers again); a ready Steam's card goes with it.
+  void ClearError();
   // The tool or launcher's setup job failed; `tool_installed` means it was an update.
   void ShowSetupFailed(const ApiError& error, bool tool_installed);
 
@@ -43,6 +47,7 @@ class SourceSetupCard : public SheetCard {
   SourceInfo source_;
   QPointer<QWidget> panel_;  // a SignInPanel, Microsoft 365's OfficePanel, or an EmulatorPanel
   QLabel* error_ = nullptr;  // for errors once the panel is gone
+  int steam_step_ = -1;      // what Steam's panel shows: 0 nothing, 1 install, 2 sign in
 };
 
 }  // namespace mira_gui

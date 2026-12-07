@@ -4,11 +4,14 @@
 #include <QVBoxLayout>
 #include <algorithm>
 
+#include "../client/api/Library.h"
+#include "../components/Button.h"
 #include "../components/Labels.h"
 #include "../components/Metrics.h"
 #include "../setup/EmulatorPanel.h"
 #include "../setup/OfficePanel.h"
 #include "../setup/SignInPanel.h"
+#include "../system/PackageInstall.h"
 #include "SourceText.h"
 
 namespace mira_gui {
@@ -58,6 +61,46 @@ void SourceSetupCard::ShowLauncher(const LauncherInfo& launcher, bool /*installi
   ShowNeeded(!launcher.installed);
 }
 
+void SourceSetupCard::ShowSteam(const SteamAccountsResult& steam) {
+  const int step = !steam.installed ? 1 : steam.accounts.empty() ? 2 : 0;
+  if (step == steam_step_) return;  // asked again and again while it waits; its button stays
+  steam_step_ = step;
+  if (panel_ != nullptr) RemoveRow(panel_);
+  panel_ = nullptr;
+  setVisible(step != 0);
+  if (step == 0) return;
+  error_->setVisible(false);
+  auto* panel = new QWidget(this);
+  auto* column = new QVBoxLayout(panel);
+  column->setContentsMargins(0, 0, 0, 0);
+  column->setSpacing(10);
+  column->addWidget(MakeLabel(
+      panel,
+      step == 1 ? "Steam isn't installed. Install it and sign in, and your games show up here."
+                : "Open Steam and sign in. Your games show up here once you have.",
+      text::kDetail));
+  auto* button = new Button(step == 1 ? "Install Steam" : "Open Steam", ButtonKind::Primary, panel);
+  connect(button, &QPushButton::clicked, this, [this, button, step] {
+    button->setEnabled(false);
+    if (step == 1) {
+      system::EnsurePackages(window(), "steam", "Steam",
+                             [self = QPointer(this), button = QPointer(button)](bool) {
+                               if (button != nullptr) button->setEnabled(true);
+                               if (self != nullptr) emit self->StatusChanged();
+                             });
+      return;
+    }
+    api::OpenSteamAsync(this, [this, button = QPointer(button)](StoreActionResult result) {
+      if (button != nullptr) button->setEnabled(true);
+      if (!result.ok) ShowError("Could not open Steam.", result.error);
+    });
+  });
+  column->addWidget(button, 0, Qt::AlignLeft);
+  panel_ = panel;
+  panel_->setContentsMargins(kRowPaddingX, 4, kRowPaddingX, 14);
+  AddRow(panel_);
+}
+
 void SourceSetupCard::ShowEmulator(const EmulatorInfo& emulator) {
   // Made again each time: its rows follow what mirad says is there.
   if (panel_ != nullptr) RemoveRow(panel_);
@@ -74,6 +117,11 @@ void SourceSetupCard::ShowEmulator(const EmulatorInfo& emulator) {
   panel_ = panel;
   panel_->setContentsMargins(kRowPaddingX, 4, kRowPaddingX, 14);
   AddRow(panel_);
+}
+
+void SourceSetupCard::ClearError() {
+  error_->setVisible(false);
+  if (steam_step_ == 0) setVisible(false);
 }
 
 void SourceSetupCard::ShowError(const QString& what, const ApiError& error) {

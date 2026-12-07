@@ -1,6 +1,6 @@
 # Builds each PR's AppImage and links it from one comment on the PR, updated on every push. Builds on main
-# keep the compiler cache warm for new PRs and keep the next version's draft release up to date
-# (.github/scripts/draft-release.sh).
+# keep the compiler cache warm for new PRs and keep the next version's draft release and the dev build up to
+# date (.github/scripts/draft-release.sh, dev-release.sh).
 name: AppImage
 
 on:
@@ -48,6 +48,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: .github/scripts/draft-release.sh upload
+
+      - name: Dev build
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/dev-release.sh
 
       - name: Comment
         if: github.event_name == 'pull_request'

@@ -1,7 +1,9 @@
 #include "support/TestEnv.h"
 
 #include <doctest.h>
+#include <signal.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -212,6 +214,44 @@ TestEnv::TestEnv(std::string_view name)
   config.Load();
   games.Load();
   Isolate(config);
+}
+
+SteamStandIn::SteamStandIn(const std::filesystem::path& dir) {
+  const std::filesystem::path steam = dir / "steam-stand-in" / "steam";
+  std::filesystem::create_directories(steam.parent_path());
+  // Named by the file it runs.
+  std::filesystem::remove(steam);
+  std::filesystem::create_symlink(MIRA_TEST_SLEEPER, steam);
+  // Started twice removed, so init reaps it whoever kills it: a zombie would still look like Steam.
+  int pipe_fds[2];
+  REQUIRE(::pipe(pipe_fds) == 0);
+  const pid_t child = ::fork();
+  if (child == 0) {
+    const pid_t grandchild = ::fork();
+    if (grandchild == 0) {
+      ::close(pipe_fds[0]);
+      ::close(pipe_fds[1]);
+      ::execl(steam.c_str(), "steam", "600", static_cast<char*>(nullptr));  // 600: an option
+      ::_exit(127);
+    }
+    (void)!::write(pipe_fds[1], &grandchild, sizeof grandchild);
+    ::_exit(0);
+  }
+  ::close(pipe_fds[1]);
+  ::waitpid(child, nullptr, 0);
+  REQUIRE(::read(pipe_fds[0], &pid_, sizeof pid_) == static_cast<ssize_t>(sizeof pid_));
+  ::close(pipe_fds[0]);
+  // Named "steam" once it has exec'd.
+  REQUIRE(WaitUntil([this] {
+    std::ifstream comm(std::format("/proc/{}/comm", pid_));
+    std::string name;
+    return comm >> name && name == "steam";
+  }));
+}
+
+SteamStandIn::~SteamStandIn() {
+  if (pid_ <= 0) return;
+  ::kill(pid_, SIGKILL);
 }
 
 }  // namespace mira::test

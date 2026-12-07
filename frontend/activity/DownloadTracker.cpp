@@ -426,6 +426,14 @@ bool DownloadTracker::HandleEvent(const std::string& type, const std::string& da
     emit Changed(entry.key);
     return true;
   }
+  if (store.state == "handed") {
+    // Left to Steam: no longer followed, so its finish is a hand-over, not an install.
+    Entry& entry = Upsert(Kind::Title, QString::fromStdString(store.source),
+                          QString::fromStdString(store.ref));
+    entry.progress = -1;
+    emit Changed(entry.key);
+    return true;
+  }
   if (!ToState(store.state, &state)) return true;
   const QString source = QString::fromStdString(store.source);
   const QString ref = QString::fromStdString(store.ref);
@@ -578,8 +586,10 @@ void DownloadTracker::NoteTitle(const QString& source, const QString& ref, const
 
 QString DownloadTracker::GameIdFor(const Entry& entry) {
   if (entry.kind == Kind::Game) return entry.ref;
-  // Steam hands the install to its own client; the game is scanned in later.
-  if (entry.kind == Kind::Title && entry.source != "steam") return entry.source + "-" + entry.ref;
+  // Steam's dialog takes the install over, and the game is scanned in later; one Mira followed
+  // to the end is there.
+  if (entry.kind == Kind::Title && (entry.source != "steam" || entry.progress >= 0))
+    return entry.source + "-" + entry.ref;
   return QString();
 }
 

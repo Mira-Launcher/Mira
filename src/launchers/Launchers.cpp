@@ -614,7 +614,7 @@ Result<model::Game> InstallInto(config::Config& config, store::GameStore& games,
   std::error_code ec;
   // Provisioning an existing prefix waits on anything running in it, such
   // as the launcher itself.
-  if (game.runner_ref.empty() || !fs::exists(fs::path(game.data_dir) / "drive_c", ec)) {
+  if (!fs::exists(fs::path(game.data_dir) / "drive_c", ec)) {
     Say(launcher, "Creating the Wine prefix (the first run downloads and sets up the runtime)");
     // An install mirad stopped part way leaves its Wine processes behind, and provisioning would
     // wait on them.
@@ -1130,6 +1130,23 @@ std::string WindowsDir(const model::Game& game) {
   const fs::path rel = fs::path(game.install_path).lexically_relative(drive_c);
   std::string dir = !rel.empty() && *rel.begin() != ".." ? "c:/" + rel.generic_string()
                                                          : "z:" + game.install_path;
+  // On another drive the prefix maps (D: and the like), Wine names it by that letter.
+  if (dir.starts_with("z:")) {
+    std::error_code ec;
+    const fs::path path = fs::weakly_canonical(game.install_path, ec);
+    for (char letter = 'd'; letter < 'z' && !ec; ++letter) {
+      const fs::path device = fs::path(game.data_dir) / "dosdevices" / std::format("{}:", letter);
+      if (std::error_code link_ec; !fs::is_symlink(device, link_ec)) continue;
+      const fs::path target = fs::weakly_canonical(device, ec);
+      const fs::path under = path.lexically_relative(target);
+      if (ec || target.empty() || under.empty() || *under.begin() == "..") {
+        ec.clear();
+        continue;
+      }
+      dir = std::format("{}:/{}", letter, under == "." ? "" : under.generic_string());
+      break;
+    }
+  }
   while (dir.ends_with('/')) dir.pop_back();
   return strings::ToLower(dir);
 }

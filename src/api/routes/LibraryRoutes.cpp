@@ -41,6 +41,7 @@
 #include "runner/Exec.h"
 #include "saves/Backups.h"
 #include "steam/FriendsStatus.h"
+#include "steam/QuietInstall.h"
 #include "steam/Shortcuts.h"
 #include "steam/SteamDetector.h"
 
@@ -68,6 +69,10 @@ using nlohmann::json;
 void StartLibraryInstall(Services& s, const Request& req, Response& res,
                          library::ILibrarySource& src, const std::string& source,
                          const std::string& ref, bool is_update) {
+  // A second one would wait on the first's hold on the game, then fail its row. A paused one still
+  // stopping can be resumed: the new job waits for its hold.
+  if (s.jobs.RunningFor(source + "-" + ref) && !s.paused_installs.Contains(source + "-" + ref))
+    return SendError(res, 409, "already_installing", "that game is already installing");
   s.paused_installs.Remove(source + "-" + ref);  // installing again resumes it
   s.events.Publish("library.install.started",
                    {{"source", source}, {"ref", ref}, {"update", is_update}});
@@ -130,7 +135,7 @@ void StartLibraryInstall(Services& s, const Request& req, Response& res,
                          {{"source", source}, {"ref", ref}, {"update", is_update}});
         return json{{"source", source}, {"ref", ref}};
       },
-      &s.operations);
+      source == "steam" && !is_update ? &s.steam_installs : &s.operations);
 }
 
 void RegisterLibraryRoutes(Router& http, Services& s) {
@@ -514,7 +519,28 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
       }
     }
     if (selected.empty() && !accounts.empty()) selected = accounts.front()["steamid64"];
-    SendJson(res, {{"found", root.has_value()}, {"accounts", accounts}, {"selected", selected}});
+    // Its program, not its folder: one left behind by a removed Steam stays, and one installed but
+    // never started has none yet.
+    const bool installed = runner::FindOnPath(steam::SteamCommand(s.config).front()).has_value();
+    SendJson(res, {{"installed", installed},
+                   {"found", root.has_value()},
+                   {"accounts", accounts},
+                   {"selected", selected}});
+  });
+
+  http.Get("/v1/steam/libraries", [&s](const Request&, Response& res) {
+    json libraries = json::array();
+    for (const steam::InstallLibrary& library : steam::InstallLibraries(s.config))
+      libraries.push_back({{"path", library.path.string()}, {"free_bytes", library.free_bytes}});
+    SendJson(res, libraries);
+  });
+
+  http.Post("/v1/steam/open", [&s](const Request&, Response& res) {
+    Command command;
+    command.argv = steam::SteamCommand(s.config);
+    if (auto spawned = runner::SpawnReaped(command); !spawned)
+      return SendError(res, 500, spawned.error());
+    SendJson(res, {{"status", "opened"}});
   });
 
   http.Get("/v1/steam/installed", [&s](const Request&, Response& res) {
@@ -651,6 +677,12 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     // Checked now, so an unknown source is a 404 rather than a failed job.
     const auto plan = library::PlanRemoval(s.config, s.games, source);
     if (!plan) return SendError(res, 404, plan.error());
+    // An import or setup still running would add games back after they're gone.
+    if (s.jobs.RunningFor(source))
+      return SendError(
+          res, 409, "source_busy",
+          std::format("{} is still busy (importing or setting up); remove it once that's done",
+                      source));
     // A mod manager's games are purged, so none may be open in it, running or busy meanwhile.
     auto held = std::make_shared<std::vector<proc::ProcessSupervisor::Reservation>>();
     if (const modmanagers::ModManager* manager = modmanagers::Find(source)) {
@@ -756,6 +788,16 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     }
     const auto body = BodyObject(req, res, R"({"in_library": true, "in_sidebar": true})");
     if (!body) return;
+    // Added back while it's still being removed, the removal's end would undo it.
+    if (const auto added = body->find("added");
+        added != body->end() && added->is_boolean() && added->get<bool>()) {
+      if (const auto running = s.jobs.RunningFor(id)) {
+        const auto job = s.jobs.Find(*running);
+        if (job && job->value("kind", "") == "remove_source")
+          return SendError(res, 409, "source_busy",
+                           std::format("{} is still being removed; add it once that's done", id));
+      }
+    }
     // A change made in hidden mode gives it a list of its own, from then on apart from in_sidebar.
     const auto hidden = body->find("in_hidden_sidebar");
     const bool hidden_change = hidden != body->end() && hidden->is_boolean();
@@ -920,6 +962,11 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                        std::format("no installable source named \"{}\"", source));
     }
     if (!IsSafeRef(ref)) return SendError(res, 400, "invalid_ref", "that ref isn't a store id");
+    // A Steam game goes into the library picked from GET /v1/steam/libraries.
+    if (source == "steam" && !is_update && !s.jobs.RunningFor(source + "-" + ref))
+      steam::PickLibrary(ref, b.contains("library") && b["library"].is_string()
+                                  ? b["library"].get<std::string>()
+                                  : std::string());
 
     StartLibraryInstall(s, req, res, *src, source, ref, is_update);
   };
@@ -1073,12 +1120,12 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
   http.Delete("/v1/library/install/paused", [&s](const Request& req, Response& res) {
     const std::string source = Param(req, "source");
     const std::string ref = Param(req, "ref");
-    if (!s.paused_installs.Remove(source + "-" + ref)) {
-      return SendError(res, 404, "not_paused", "no paused install of that title");
-    }
-    s.events.Publish("library.install.failed",
-                     FailedEvent({{"source", source}, {"ref", ref}, {"update", false}},
-                                 Error{"cancelled", "Cancelled", "", {}}));
+    const auto paused = s.paused_installs.Take(source + "-" + ref);
+    if (!paused) return SendError(res, 404, "not_paused", "no paused install of that title");
+    s.events.Publish(
+        "library.install.failed",
+        FailedEvent({{"source", source}, {"ref", ref}, {"update", paused->value("update", false)}},
+                    Error{"cancelled", "Cancelled", "", {}}));
     SendJson(res, json{{"status", "cancelled"}});
   });
 

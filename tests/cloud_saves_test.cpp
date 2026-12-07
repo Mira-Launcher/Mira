@@ -222,6 +222,14 @@ TEST_CASE(
   CHECK(job["result"]["locations"][0]["moved"] == "upload");
   CHECK(files::ReadFile(remote) == "local 3");
 
+  // Saves deleted here (their folder too) are got back, not an empty folder sent over the cloud's.
+  fs::remove_all(local.parent_path());
+  job = cloud.Run("sync");
+  REQUIRE(job["state"] == "finished");
+  CHECK(job["result"]["locations"][0]["moved"] == "download");
+  CHECK(files::ReadFile(local) == "local 3");
+  CHECK(files::ReadFile(remote) == "local 3");
+
   // Both changed: nothing moves until the user picks a side.
   test::Touch(local, "local 4");
   SetTime(local, std::chrono::seconds(180));

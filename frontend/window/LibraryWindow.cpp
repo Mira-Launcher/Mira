@@ -97,6 +97,7 @@
 #include "../sources/SourceSettingsCard.h"
 #include "../sources/Sources.h"
 #include "../sources/SourcesPage.h"
+#include "../sources/SteamLibraryPick.h"
 #include "../system/PackageInstall.h"
 #include "../tags/TagsPage.h"
 #include "../theme/Icons.h"
@@ -1017,14 +1018,21 @@ mira_gui::LibraryPage* LibraryWindow::BuildLibraryPage(const mira_gui::FrontendP
   connect(page, &mira_gui::LibraryPage::TitleCoverRequested, this, &LibraryWindow::OpenTitleCover);
   connect(page, &mira_gui::LibraryPage::InstallTitleRequested, this,
           [this](const QString& source, const QString& ref) {
-            mira_gui::api::InstallStoreTitleAsync(
-                this, source.toStdString(), ref.toStdString(), /*update=*/false,
-                [this](mira_gui::StoreActionResult result) {
-                  // Progress and the outcome arrive as events.
-                  if (!result.ok)
-                    mira_gui::notify::FailedRequest(this, "Could not start the install",
-                                                    result.error);
-                });
+            const auto install = [this, source, ref](const std::string& library) {
+              mira_gui::api::InstallStoreTitleAsync(
+                  this, source.toStdString(), ref.toStdString(), /*update=*/false,
+                  [this](mira_gui::StoreActionResult result) {
+                    // Progress and the outcome arrive as events.
+                    if (!result.ok)
+                      mira_gui::notify::FailedRequest(this, "Could not start the install",
+                                                      result.error);
+                  },
+                  library);
+            };
+            if (source == "steam")
+              mira_gui::PickSteamLibrary(this, ref.toStdString(), install);
+            else
+              install({});
           });
   connect(page, &mira_gui::LibraryPage::GameMenuRequested, this,
           [this](const std::string& id, const QPoint& pos) { menus_->ShowGameMenu(id, pos); });

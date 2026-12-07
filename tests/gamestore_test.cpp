@@ -321,10 +321,11 @@ namespace {
 
 // Back to the games table and version from before `setup`, whose step adds columns, with the
 // `confidence` a later one drops, and without the sources' `in_library` and the download links
-// later ones add.
+// later ones add, and the playtime's account.
 void Rewind(const fs::path& file, int version) {
   store::Database db;
   REQUIRE(db.Open(file).has_value());
+  REQUIRE(db.Exec("ALTER TABLE store_playtime DROP COLUMN account").has_value());
   REQUIRE(db.Exec("ALTER TABLE games DROP COLUMN store_update").has_value());
   REQUIRE(db.Exec("ALTER TABLE games DROP COLUMN download_links").has_value());
   REQUIRE(db.Exec("DROP TABLE download_origins").has_value());

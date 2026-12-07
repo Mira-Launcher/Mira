@@ -80,6 +80,14 @@ std::string Trim(std::string_view input) {
   return std::string(input);
 }
 
+std::string TrimPasted(std::string_view input) {
+  std::string text = Trim(input);
+  if (text.size() >= 2 && (text.front() == '"' || text.front() == '\'') &&
+      text.back() == text.front())
+    text = Trim(std::string_view(text).substr(1, text.size() - 2));
+  return text;
+}
+
 std::vector<std::string> Split(std::string_view input, char delimiter) {
   std::vector<std::string> parts;
   size_t start = 0;

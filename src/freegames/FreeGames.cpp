@@ -1,5 +1,6 @@
 #include "freegames/FreeGames.h"
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <json.hpp>
@@ -215,6 +216,13 @@ void Refresh(const config::Config& config) {
   if (const auto modified = fs::last_write_time(file, ec);
       !ec && fs::file_time_type::clock::now() - modified < std::chrono::hours(24))
     return;
+  // Not tried again for an hour, saved list or not: each catalog check would wait on it.
+  static std::atomic<std::int64_t> last_try{0};
+  const std::int64_t now = std::chrono::duration_cast<std::chrono::seconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count();
+  if (const std::int64_t before = last_try.load(); before != 0 && now - before < 3600) return;
+  last_try = now;
   // One quick try, not a download that waits out the network: a catalog check waits on it, and
   // the built-in list stands in.
   const Result<json> got = runner::CurlJson(url, 15);
@@ -222,7 +230,14 @@ void Refresh(const config::Config& config) {
     log::Warn("could not download the free games list: {}", got.error().message);
     return;
   }
-  if (auto saved = WriteFileAtomic(file, got->dump(), "save_failed"); !saved)
+  // A 404 page or a list this build can't read keeps the saved one (asked again in a day).
+  const std::string text = got->dump();
+  if (auto parsed = Parse(text); !parsed) {
+    log::Warn("the downloaded free games list isn't one: {}", parsed.error().message);
+    fs::last_write_time(file, fs::file_time_type::clock::now(), ec);
+    return;
+  }
+  if (auto saved = WriteFileAtomic(file, text, "save_failed"); !saved)
     log::Warn("could not save the free games list: {}", saved.error().message);
 }
 

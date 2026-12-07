@@ -71,7 +71,6 @@ class CoverStack : public QWidget {
 QString RemoveGamesCard::ActionText(const std::vector<RemovalPlan>& plans) {
   if (plans.size() != 1) return QString("Remove %1 games").arg(plans.size());
   const std::string& kind = plans.front().kind;
-  if (kind == "steam") return "Uninstall in Steam";
   if (kind == "store") return "Uninstall";
   if (kind == "folder") return "Delete";
   return "Remove";
@@ -107,7 +106,8 @@ RemoveGamesCard::RemoveGamesCard(std::vector<GameSummary> games, std::vector<Rem
     const QString thing = app ? "App" : "Game";
     const QString size = "%1 · %2";
     if (plan.kind == "steam") {
-      AddInfoRow(thing + " files and Proton prefix", [] { return QString("Deleted by Steam"); });
+      AddInfoRow(thing + " files and Proton prefix",
+                 [] { return QString("Deleted from Steam, which restarts if it's open"); });
     } else if (plan.kind == "store") {
       AddInfoRow(thing + " files", [this, plan, size] {
         return plan.tool.empty() ? Size(plan.id, false)
@@ -141,7 +141,7 @@ RemoveGamesCard::RemoveGamesCard(std::vector<GameSummary> games, std::vector<Rem
   } else {
     for (const RemovalPlan& plan : plans_) {
       AddGameRow(QString::fromStdString(plan.name), [this, plan] {
-        if (plan.kind == "steam") return QString("Uninstalled by Steam");
+        if (plan.kind == "steam") return QString("Uninstalled from Steam");
         if (plan.kind == "external") return QString("Files stay");
         if (plan.kind == "outside") return Size(plan.id, false) + " · outside Mira's folders";
         const bool prefix = HasPrefixToDelete(plan) || plan.folder_is_prefix;

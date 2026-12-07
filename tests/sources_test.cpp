@@ -26,7 +26,7 @@ void WriteManifest(const fs::path& library, const std::string& appid, const std:
                    const std::string& installdir) {
   Touch(library / "steamapps" / ("appmanifest_" + appid + ".acf"),
         "\"AppState\"\n{\n\t\"appid\"\t\t\"" + appid + "\"\n\t\"name\"\t\t\"" + name +
-            "\"\n\t\"installdir\"\t\t\"" + installdir + "\"\n}\n");
+            "\"\n\t\"installdir\"\t\t\"" + installdir + "\"\n\t\"StateFlags\"\t\t\"4\"\n}\n");
 }
 
 // What every source's games look like in the library.

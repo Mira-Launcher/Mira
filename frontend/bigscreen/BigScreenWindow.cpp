@@ -23,6 +23,7 @@
 #include "../client/api/Library.h"
 #include "../client/api/Stores.h"
 #include "../components/FocusRing.h"
+#include "../components/Format.h"
 #include "../components/paint/Pill.h"
 #include "../components/paint/Rail.h"
 #include "../game/RemoveGamesCard.h"
@@ -743,8 +744,34 @@ void BigScreenWindow::Install(const Item& item) {
     Toast(error.message.empty() ? "Installing " + name : "Could not install " + name);
   };
   if (!item.ref.isEmpty()) {
-    api::InstallStoreTitleAsync(this, item.source.toStdString(), item.ref.toStdString(), false,
-                                [done](StoreActionResult result) { done(result.error); });
+    const auto install = [this, done, source = item.source.toStdString(),
+                          ref = item.ref.toStdString()](const std::string& library) {
+      api::InstallStoreTitleAsync(
+          this, source, ref, false, [done](StoreActionResult result) { done(result.error); },
+          library);
+    };
+    if (item.source != "steam") return install({});
+    // Steam with several libraries: ask which, leaving out those without room.
+    api::GetSteamLibrariesAsync(
+        this, [this, install, ref = item.ref.toStdString()](SteamLibrariesResult libraries) {
+          if (!libraries.ok || libraries.libraries.size() < 2) return install({});
+          api::GetInstallSizeAsync(
+              this, "steam", ref,
+              [this, install, libraries = std::move(libraries.libraries)](InstallSizeResult size) {
+                const std::int64_t needed = size.ok ? size.install_bytes : -1;
+                std::vector<std::pair<QString, std::function<void()>>> entries;
+                for (const SteamLibrary& library : libraries) {
+                  if (needed > 0 && library.free_bytes >= 0 && library.free_bytes < needed)
+                    continue;
+                  QString label = HomeRelative(QString::fromStdString(library.path));
+                  if (library.free_bytes >= 0)
+                    label += QString(" (%1 free)").arg(SizeText(library.free_bytes));
+                  entries.emplace_back(label, [install, path = library.path] { install(path); });
+                }
+                if (entries.empty()) return Toast("No Steam library has room for it");
+                ShowMenu("Install into which Steam library?", std::move(entries));
+              });
+        });
   } else if (item.game && item.game->setup == "install") {
     api::InstallGameAsync(this, item.game->id, false, {}, {},
                           [done](GameActionResult result) { done(result.error); });
@@ -819,7 +846,8 @@ void BigScreenWindow::ConfirmUninstall(const Item& item, const RemovalPlan& plan
                                        bool delete_saves) {
   const QString action = RemoveGamesCard::ActionText({plan});
   QString text =
-      plan.kind == "steam"       ? QString("Steam asks first, then removes its files and prefix")
+      plan.kind == "steam"
+          ? QString("Its files and prefix are deleted from Steam, which restarts if it's open")
       : !DeletesFiles(plan)      ? QString("Its files stay where they are")
       : plan.folder_is_prefix    ? QString("This deletes its folder, which is also its prefix")
       : !HasPrefixToDelete(plan) ? QString("This deletes the game's files")

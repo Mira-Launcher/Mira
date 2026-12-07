@@ -1066,8 +1066,16 @@ std::set<fs::path> NamedByOthers(std::span<const fs::path> files) {
 
 std::vector<fs::path> GameFiles(const config::Config& config, const model::Game& game) {
   const Emulator* emulator = ForGame(game);
-  if (emulator != nullptr && ByFolder(*emulator) && !IsLooseFile(config, game))
-    return {game.install_path};
+  // The folder, unless it holds other games too: loose programs side by side go one at a time.
+  if (emulator != nullptr && ByFolder(*emulator) && !IsLooseFile(config, game)) {
+    std::size_t programs = 0;
+    for (const fs::path& file : paths::ListDir(game.install_path)) {
+      if (std::ranges::contains(emulator->extensions, strings::ToLower(file.extension().string())))
+        ++programs;
+    }
+    if (emulator->folders || IsFolderGame(*emulator, game.install_path) || programs <= 1)
+      return {game.install_path};
+  }
   return WithNamed(MainFile(game));
 }
 
@@ -1263,7 +1271,15 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
   // Not halfway through a move to another emulator, whose files are gone from here already.
   const auto folders_lock = games.LockFolders();
   std::error_code ec;
-  fs::create_directories(RomDir(config, emulator), ec);
+  // Not on a drive that isn't mounted, where it'd be made on the system disk and look reachable:
+  // beside other folders, in the home folder, or in a Mira folder that's there.
+  if (const fs::path rom_root = config.GetPath("emulators.roms_root");
+      !paths::ListDir(rom_root.parent_path()).empty() ||  // not an empty, unmounted mount point
+      paths::IsWithin(rom_root, {paths::Home()}, true) ||
+      std::ranges::any_of(config.GetPathArray("mira_folders"), [&](const fs::path& folder) {
+        return paths::IsWithin(rom_root, {folder}, true) && fs::is_directory(folder, ec);
+      }))
+    fs::create_directories(RomDir(config, emulator), ec);
   const std::vector<fs::path> roots = GameRoots(config, emulator);
   std::vector<Found> found;
   for (const fs::path& root : roots) {
@@ -1327,6 +1343,8 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
     library::RecordImported(summary, events, game, existing.has_value());
   }
 
+  const bool remove_missing = config.GetBool("library.remove_missing");
+  std::map<fs::path, bool> root_listed;  // whether a ROM folder holds anything, asked once
   for (const model::Game& game : games.All()) {
     if (game.source != emulator.id || game.status == model::GameStatus::Missing) continue;
     // Still there but no longer a game of its own (a homebrew's module, once its folder became one
@@ -1334,7 +1352,16 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
     const bool exists = fs::exists(MainFile(game), ec);
     if (exists && found_keys.contains(key(game.install_path, game.exe_path))) continue;
     if (exists && !in_roots(game.install_path)) continue;  // kept where it was, outside its folders
-    if (exists || config.GetBool("library.remove_missing")) {
+    // One on a drive that isn't mounted is marked missing: its folder's own folder is gone too, or
+    // for a file loose in a ROM folder, that folder is empty.
+    const fs::path folder = game.install_path;
+    const auto reachable = [&] {
+      if (!std::ranges::contains(roots, folder)) return fs::is_directory(folder.parent_path(), ec);
+      const auto [at, added] = root_listed.try_emplace(folder, false);
+      if (added) at->second = !paths::ListDir(folder).empty();
+      return at->second;
+    };
+    if (exists || (remove_missing && reachable())) {
       if (games.Remove(game.id)) events.Publish("game.removed", {{"id", game.id}});
       continue;
     }

@@ -812,9 +812,10 @@ Schema::Schema() {
          .label = "Installer runner",
          .type = Type::String,
          .default_value = "",
-         .doc = "The runner that runs installers, for example \"proton:GE-Proton11-7\" or "
-                "\"wine:latest\". Empty uses the default Wine/Proton runner. The game keeps this "
-                "runner afterward, because its prefix was created with it.",
+         .doc =
+             "The runner that runs installers, for example \"proton:GE-Proton11-7\" or "
+             "\"wine:latest\". Empty uses the default Wine/Proton runner. The game itself stays on "
+             "the default afterward unless a runner is set for it.",
          .constraint = OptionalRunnerRef(),
          .is_runner_ref = true});
 
@@ -2070,6 +2071,17 @@ Schema::Schema() {
          .default_value = true,
          .doc = "Mira looks for newer releases of itself and of the emulators, store tools and "
                 "runners it downloaded."});
+
+  s.Section("Advanced", "Updates");
+
+  s.Add({.key = "updates.every_commit",
+         .label = "Update to every commit",
+         .type = Type::Bool,
+         .default_value = false,
+         .doc = "Not recommended. Mira updates to the build of each change made to it, not only to "
+                "releases. These builds are untested and can break your library, so use them only "
+                "to try a fix before it's released.",
+         .keywords = "dev nightly unstable beta channel"});
 
   s.Section("Advanced", "Prefixes");
 

@@ -51,7 +51,7 @@ Result<library::ImportSummary> SteamScanner::Scan() {
 
   for (const SteamApp& app : ListApps(*root)) {
     const std::string id = "steam-" + app.appid;
-    library::AdoptGameAt(config_, games_, events_, id, app.install_dir.string());
+    if (!library::AdoptGameAt(config_, games_, events_, id, app.install_dir.string())) continue;
     const auto existing = games_.Find(id);
 
     // Preserve anything the user already configured across a rescan
@@ -62,7 +62,9 @@ Result<library::ImportSummary> SteamScanner::Scan() {
     game.source = "steam";
     if (!existing || game.name.empty()) game.name = app.name;  // a rename stays
     game.install_path = app.install_dir.string();
-    game.platform = app.is_native ? model::Platform::Native : model::Platform::Windows;
+    // Set on import only: a platform picked by hand stays through rescans.
+    if (!existing)
+      game.platform = app.is_native ? model::Platform::Native : model::Platform::Windows;
     game.data_dir = app.compat_data_dir.string();
     game.runner_ref = "steam:" + app.appid;
     game.status = model::GameStatus::Ready;  // Steam already installed and provisioned it

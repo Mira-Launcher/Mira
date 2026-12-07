@@ -1,10 +1,13 @@
 #include "steam/SteamSource.h"
 
+#include <algorithm>
+#include <chrono>
 #include <format>
 
 #include "core/Command.h"
 #include "runner/Exec.h"
 #include "steam/AppCache.h"
+#include "steam/QuietInstall.h"
 #include "steam/SteamDetector.h"
 #include "steam/SteamWebApi.h"
 
@@ -50,13 +53,40 @@ Result<std::vector<library::CatalogEntry>> SteamSource::Catalog(
   return entries;
 }
 
-Result<void> SteamSource::Install(config::Config& config, store::GameStore&, api::EventBus&,
+Result<void> SteamSource::Install(config::Config& config, store::GameStore&, api::EventBus& events,
                                   downloads::Queue&, const std::string& ref) {
-  Command command;
-  command.argv = SteamCommand(config);
-  command.argv.push_back(std::format("steam://install/{}", ref));
-  if (auto spawned = runner::SpawnReaped(command); !spawned)
-    return std::unexpected(spawned.error());
+  // Steam's download as library.install.progress, its speed smoothed over the last few reads.
+  auto last_at = std::chrono::steady_clock::now();
+  std::int64_t last_bytes = -1;
+  double bps = -1;
+  const auto progress = [&](std::int64_t downloaded, std::int64_t total) {
+    if (downloaded == last_bytes) return;  // nothing new: no event, and no zero-speed sample
+    const auto now = std::chrono::steady_clock::now();
+    const double seconds = std::chrono::duration<double>(now - last_at).count();
+    if (last_bytes >= 0 && downloaded >= last_bytes && seconds > 0) {
+      const double rate = static_cast<double>(downloaded - last_bytes) / seconds;
+      bps = bps < 0 ? rate : 0.7 * bps + 0.3 * rate;
+    }
+    last_at = now;
+    last_bytes = downloaded;
+    const bool known = downloaded >= 0 && total > 0;
+    events.Publish(
+        "library.install.progress",
+        {{"source", "steam"},
+         {"ref", ref},
+         {"progress", known ? std::min(1.0, static_cast<double>(downloaded) / total) : 0.0},
+         {"eta", known && bps > 0 && downloaded <= total
+                     ? static_cast<std::int64_t>((total - downloaded) / bps)
+                     : -1},
+         {"bps", bps},
+         {"downloaded", downloaded},
+         {"total", total}});
+  };
+  auto done = InstallWithoutDialog(config, ref, TakePickedLibrary(ref), progress);
+  if (!done) return std::unexpected(done.error());
+  // Steam was closed or its download stalled: Steam finishes it, and Mira stops following.
+  if (*done == "handed")
+    events.Publish("library.install.handed", {{"source", "steam"}, {"ref", ref}});
   return {};
 }
 

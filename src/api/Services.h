@@ -8,6 +8,7 @@
 #include <future>
 #include <json.hpp>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -90,8 +91,9 @@ class Services {
   Lane tricks{"tricks", 1};  // one at a time: winetricks runs overlap badly in one prefix
   Lane artwork_selects{"artwork-select", 2};
   Lane artwork_thumbs{"artwork-thumbs", 4};
-  Lane operations{"operations", 4};  // installs and downloads
-  Lane installs{"installs", 1};      // installers a scan runs on its own
+  Lane operations{"operations", 4};          // installs and downloads
+  Lane steam_installs{"steam-installs", 8};  // each waits on Steam's own download
+  Lane installs{"installs", 1};              // installers a scan runs on its own
   Lane achievements{"achievements", 2};
   Lane achievement_icons{"achievement-icons", 4};
   Lane playtime_sends{"playtime-sends", 1};  // a store's playtime, after a session
@@ -115,9 +117,14 @@ class Services {
       std::lock_guard lock(mutex_);
       installs_[target] = std::move(install);
     }
-    bool Remove(const std::string& target) {
+    bool Remove(const std::string& target) { return Take(target).has_value(); }
+    std::optional<nlohmann::json> Take(const std::string& target) {
       std::lock_guard lock(mutex_);
-      return installs_.erase(target) > 0;
+      const auto it = installs_.find(target);
+      if (it == installs_.end()) return std::nullopt;
+      nlohmann::json install = std::move(it->second);
+      installs_.erase(it);
+      return install;
     }
     bool Contains(const std::string& target) const {
       std::lock_guard lock(mutex_);
@@ -223,10 +230,10 @@ class Services {
   // deletes its backups. Its save backups only with `backups`. The caller holds the game's Claim.
   Result<void> DeleteGameData(const model::Game& game, std::span<const model::Game> staying,
                               bool files, bool prefix, bool forget, bool backups);
-  // Opens Steam's own uninstall for a Steam game. The game stays until Steam has uninstalled it,
-  // then leaves the library keeping its record, as if a Steam import found it gone.
-  // `backups` and `metadata` are carried out once Steam has removed it.
-  Result<void> UninstallThroughSteam(const model::Game& game, bool backups = false,
+  // Uninstalls Steam games from Steam (steam::UninstallWithoutDialog, in one restart). Each stays
+  // until Steam's files are gone, then leaves the library keeping its record, as if a Steam import
+  // found it gone. `backups` and `metadata` are carried out then.
+  Result<void> UninstallThroughSteam(std::span<const model::Game> steam_games, bool backups = false,
                                      bool metadata = false);
   // Installs a runner build as a job, publishing runners.download.* as well.
   // With `replacing` ("kind:name"), what follows it moves over (runner::MoveToUpdate), plus the
@@ -422,6 +429,11 @@ class Services {
   Result<steam::ShortcutChange> WriteMiraShortcutLocked();
   bool RedoMiraShortcut();  // true while still waiting for Steam to exit
 
+  // One import of a source at a time: two at once would each add the same new games.
+  std::mutex import_locks_mutex_;
+  std::map<std::string, std::shared_ptr<std::mutex>> import_locks_;
+  JobRegistry::Work OneImportAtATime(const std::string& target, JobRegistry::Work work);
+
   // Steam games handed to Steam's own uninstall, by id, with when to stop waiting for it.
   std::mutex steam_uninstalls_mutex_;
   struct SteamUninstall {
@@ -432,6 +444,9 @@ class Services {
   std::map<std::string, SteamUninstall> steam_uninstalls_;
   // Removes, keeping their records, the handed-over games Steam no longer has installed. True
   // while any are still waited for.
+  std::atomic<bool> steam_rescan_ = false;  // a Steam change seen while a scan ran
+  std::mutex steam_others_mutex_;
+  std::set<std::string> steam_others_;  // Steam games another account owns, by game id
   bool CheckSteamUninstalls();
 
   std::mutex stop_mutex_;

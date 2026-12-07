@@ -8,6 +8,7 @@
 #include <QString>
 #include <QWidget>
 #include <functional>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -114,6 +115,7 @@ class SourcePage : public QWidget {
  protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
   void resizeEvent(QResizeEvent* event) override;
+  void showEvent(QShowEvent* event) override;
 
  private:
   bool IsStore() const { return source_.kind == SourceInfo::Kind::Store; }
@@ -142,10 +144,14 @@ class SourcePage : public QWidget {
   // "gogdl", or "gogdl and comet" for a store whose setup downloads both.
   QString ToolNames() const;
 
+  void PollSteamLater();          // Steam's state looked at again in a few seconds
+  bool steam_unasked_ = false;    // its last status request failed; the card says so
+  QSet<QString> steam_followed_;  // Steam installs whose download Mira follows
   void RefreshStatus();
   void ApplyStoreStatus(const StoreStatusResult& status);
   void ApplyLauncher(const LauncherInfo& launcher);
   void ApplyEmulator(const EmulatorInfo& emulator);
+  void ApplySteam(const SteamAccountsResult& steam);
   // Asks for an emulator's games: files it takes, or folders for one whose games are folders.
   void PickGames();
   void AddGames(const std::vector<std::string>& paths);
@@ -172,6 +178,7 @@ class SourcePage : public QWidget {
   std::optional<DownloadTracker::TileProgress> RedownloadProgress(const QString& id, bool* failed);
   void RebuildOwnedTiles();
   void StartInstall(const QString& ref, bool update);
+  void Install(const QString& ref, bool update, const std::string& library);
   void ApplyFilter();
   void ShowLibraryMenu(const QPoint& pos);
   void ShowOwnedMenu(const QPoint& pos);
@@ -203,6 +210,9 @@ class SourcePage : public QWidget {
   std::string launcher_game_id_;
   std::string launcher_prefix_;
   EmulatorInfo emulator_;
+  std::optional<SteamAccountsResult> steam_;  // once mirad has said
+  std::vector<QPushButton*> steam_buttons_;   // Go online, Go invisible
+  bool steam_poll_ = false;                   // a look at Steam's state is waiting
   ModManagerInfo manager_;
   bool manager_unknown_ = false;  // its last status request failed
   std::string account_;

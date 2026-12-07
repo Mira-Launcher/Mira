@@ -222,6 +222,11 @@ void AddRarity(GameAchievements& set, const std::string& appid) {
 
 }  // namespace
 
+std::string AchievementsAccount(const config::Config& config) {
+  const auto root = FindSteamRoot(config);
+  return root ? AccountId(config, *root) : std::string();
+}
+
 Result<GameAchievements> FetchAchievements(const config::Config& config, const std::string& appid,
                                            const achievements::Locale& locale) {
   const std::string language = achievements::SteamLanguage(locale);

@@ -151,6 +151,16 @@ void UpdateSteamShortcutAsync(QObject* context, const std::string& exe,
       std::function<void(bool)>([](bool) {}));
 }
 
+void OpenSteamAsync(QObject* context, std::function<void(StoreActionResult)> callback) {
+  async::Run(
+      context,
+      [] {
+        const transport::Reply reply = transport::PostJson("/v1/steam/open", json::object());
+        return StoreActionResult{reply.ok, reply.error};
+      },
+      std::move(callback));
+}
+
 void OpenSteamBigPictureAsync(QObject* context, std::function<void(StoreActionResult)> callback) {
   async::Run(
       context,

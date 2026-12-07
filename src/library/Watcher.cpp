@@ -12,6 +12,7 @@
 #include <cstring>
 #include <iterator>
 #include <set>
+#include <utility>
 #include <vector>
 
 #include "core/Log.h"
@@ -204,13 +205,23 @@ void Watcher::WatchRoots() {
     }
   }
   const auto steam_root = steam::FindSteamRoot(config_);
-  // Steam added as a source but not installed yet is looked for until it is.
-  steam_missing_ = !steam_root && on_steam_changed_ && games_.Source("steam").added;
+  steam_unwatched_.clear();
+  steam_look_every_ms_ = kSteamLookMs;
+  // Steam not installed yet is looked for until it is, unless removed as a source.
+  steam_missing_ = !steam_root && on_steam_changed_ && games_.Source("steam").enabled;
   if (steam_root && on_steam_changed_) {
     for (const fs::path& library : steam::LibraryFolders(*steam_root)) {
       const fs::path steamapps = library / "steamapps";
       const int wd = inotify_add_watch(inotify_fd_, steamapps.c_str(), kSteamMask);
-      if (wd < 0 || watches_.contains(wd)) continue;  // a library on a disk not mounted
+      // A library on a disk not mounted is looked for until it is; one there but not watchable
+      // (out of inotify watches) isn't, or each look would rewatch and rescan.
+      std::error_code ec;
+      if (wd < 0 && !fs::is_directory(steamapps, ec)) {
+        steam_unwatched_.push_back(steamapps);
+      } else if (wd < 0) {
+        log::Error("Watcher: could not watch {}: {}", steamapps.string(), std::strerror(errno));
+      }
+      if (wd < 0 || watches_.contains(wd)) continue;
       watches_[wd] = {.root = steamapps, .dir = steamapps, .steam = true};
     }
   }
@@ -248,9 +259,17 @@ void Watcher::Unwatch(const fs::path& dir) {
   });
 }
 
+void Watcher::Rewatch() {
+  // Copies still under way stay pending through the re-watch.
+  auto copies = pending_;
+  WatchRoots();
+  pending_.merge(copies);
+}
+
 void Watcher::RearmTimer() {
   itimerspec spec{};
-  if (pending_.empty() && steam_changed_ms_ == 0 && missing_roots_.empty() && !steam_missing_) {
+  const bool steam_looked_for = steam_missing_ || !steam_unwatched_.empty();
+  if (pending_.empty() && steam_changed_ms_ == 0 && missing_roots_.empty() && !steam_looked_for) {
     timerfd_settime(timer_fd_, 0, &spec, nullptr);  // all-zero disarms it
     return;
   }
@@ -258,7 +277,10 @@ void Watcher::RearmTimer() {
   // wakeup (see the class comment): it only runs while a directory is
   // actively being watched for size stability, and disarms the instant
   // pending_ empties.
-  const long kPollMs = core::Waited(std::chrono::milliseconds(500)).count();
+  // Only looking for Steam to be installed is a slow poll.
+  const bool steam_only = pending_.empty() && steam_changed_ms_ == 0 && missing_roots_.empty();
+  const long kPollMs =
+      core::Waited(std::chrono::milliseconds(steam_only ? steam_look_every_ms_ : 500)).count();
   spec.it_value.tv_sec = kPollMs / 1000;
   spec.it_value.tv_nsec = (kPollMs % 1000) * 1000000L;
   timerfd_settime(timer_fd_, 0, &spec, nullptr);
@@ -428,13 +450,20 @@ void Watcher::HandleInotify() {
         const Watched& gone = watched->second;
         if (gone.dir == gone.root && gone.emulator.empty() && !gone.mira_folder && !gone.steam)
           missing_roots_.insert(gone.root);
+        if (gone.steam) {  // a Steam library's disk unmounted
+          steam_unwatched_.push_back(gone.root);
+          steam_look_every_ms_ = kSteamLookMs;
+        }
         watches_.erase(watched);
         continue;
       }
       if (event->len == 0) continue;
       if (watched->second.steam) {
         // Each write restarts the wait, so the scan comes once the install or uninstall is done.
-        if (std::string_view(event->name).starts_with("appmanifest_")) steam_changed_ms_ = NowMs();
+        const std::string_view name = event->name;
+        // A library added or removed in Steam changes which folders are watched.
+        if (name == "libraryfolders.vdf") steam_rewatch_ = true;
+        if (name.starts_with("appmanifest_") || steam_rewatch_) steam_changed_ms_ = NowMs();
         continue;
       }
       const fs::path root = watched->second.root;
@@ -565,10 +594,7 @@ void Watcher::HandleDebounceTick() {
       if (fs::is_directory(root, ec)) back.insert(root);
     }
     if (!back.empty()) {
-      // Copies still under way stay pending through the re-watch.
-      auto copies = pending_;
-      WatchRoots();
-      pending_.merge(copies);
+      Rewatch();
       library::Scanner scanner(config_, games_, events_);
       PrepareScanner(scanner);
       for (const fs::path& root : back) {
@@ -578,20 +604,29 @@ void Watcher::HandleDebounceTick() {
       }
     }
   }
-  // Steam installed after Mira started: watched, and its games imported, once added as a source.
-  if (steam_missing_ && now - steam_looked_ms_ >= kSteamLookMs) {
+  // Steam installed after Mira started, or a Steam library's disk mounted: watched, and imported.
+  if ((steam_missing_ || !steam_unwatched_.empty()) &&
+      now - steam_looked_ms_ >= steam_look_every_ms_) {
     steam_looked_ms_ = now;
-    if (steam::FindSteamRoot(config_)) {
-      auto copies = pending_;
-      WatchRoots();
-      pending_.merge(copies);
-      log::Info("Steam is installed now, importing");
+    std::error_code ec;
+    const bool back = steam_missing_
+                          ? steam::FindSteamRoot(config_).has_value()
+                          : std::ranges::any_of(steam_unwatched_, [&ec](const fs::path& p) {
+                              return fs::is_directory(p, ec);
+                            });
+    if (back) {
+      Rewatch();
+      log::Info("Steam's games are back or new, importing");
       on_steam_changed_();
+    } else {
+      // Looked for less often the longer it stays away, up to once a minute.
+      steam_look_every_ms_ = std::min<std::int64_t>(steam_look_every_ms_ * 2, 60'000);
     }
   }
   if (steam_changed_ms_ != 0 &&
       now - steam_changed_ms_ >= core::Waited(std::chrono::milliseconds(kSteamSettleMs)).count()) {
     steam_changed_ms_ = 0;
+    if (std::exchange(steam_rewatch_, false)) Rewatch();
     log::Info("Steam's installed games changed, importing");
     on_steam_changed_();
   }

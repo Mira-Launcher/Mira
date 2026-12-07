@@ -91,7 +91,9 @@ runner::AuthStatus Status(const config::Config& config) {
 
   // No "am I logged in" call exists, so `list` stands in. Only its no-key and rejected-key
   // messages mean signed out; a network error or crash doesn't.
-  const Result<std::string> listed = RunHumbleCli(config, {"list", "--field", "key"});
+  // It goes online, so a stalled network can't hold the status (and the page asking) forever.
+  const Result<std::string> listed =
+      runner::RunTool(config, kTool, {"list", "--field", "key"}, {}, {}, /*timeout_s=*/30);
   status.authenticated = listed || !(listed.error().message.contains("config file not found") ||
                                      listed.error().message.contains("config file is empty") ||
                                      listed.error().message.contains("Unauthorized"));
@@ -113,7 +115,7 @@ Result<void> Login(const config::Config& config, const std::string& session_key)
   const std::filesystem::path key_file = KeyFile();
   const std::optional<std::string> previous = files::ReadFile(key_file);
   if (auto written =
-          WriteFileAtomic(key_file, strings::Trim(session_key), "login_failed", true, 0600);
+          WriteFileAtomic(key_file, strings::TrimPasted(session_key), "login_failed", true, 0600);
       !written) {
     return written;
   }

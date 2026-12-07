@@ -14,13 +14,16 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <regex>
 #include <sstream>
 
+#include "core/Json.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "emulators/Emulators.h"
 #include "library/Stores.h"
 #include "modmanagers/ModManagers.h"
+#include "runner/Curl.h"
 #include "runner/Downloader.h"
 #include "runner/Exec.h"
 #include "runner/ProtonRunner.h"
@@ -66,6 +69,11 @@ constexpr const char* kMiraRepo = "Mira-Launcher/Mira";
 
 std::string LatestUrl() {
   return std::format("https://api.github.com/repos/{}/releases/latest", kMiraRepo);
+}
+
+// CI's build of main's latest commit, kept on one prerelease whose notes name the commit.
+std::string DevUrl() {
+  return std::format("https://api.github.com/repos/{}/releases/tags/dev", kMiraRepo);
 }
 
 bool IsNewer(const std::string& tag) {
@@ -117,6 +125,47 @@ Result<std::string> LatestTag(const std::string& url, const std::string& pattern
     if (!latest) return std::unexpected(latest.error());
     return latest->tag;
   });
+}
+
+// The commit the dev build was made from.
+Result<std::string> DevCommit(bool refresh) {
+  return CachedTag(DevUrl(), refresh, []() -> Result<std::string> {
+    const auto release = runner::CurlJson(DevUrl());
+    if (!release) return std::unexpected(release.error());
+    static const std::regex kSha("[0-9a-f]{40}");
+    const std::string notes = release->is_object() ? core::JsonString(*release, "body") : "";
+    if (core::JsonString(*release, "message") == "Not Found")  // none published yet
+      return Err("no_dev_build", "No build of Mira's latest change is published yet",
+                 "Turn off \"Update to every commit\" or check again later.",
+                 Fix::Setting("updates.every_commit"));
+    if (!release->contains("body"))  // rate limited, say
+      return Err("release_api_error", "GitHub didn't list Mira's latest build: " +
+                                          core::JsonString(*release, "message", "no answer"));
+    std::smatch found;
+    if (!std::regex_search(notes, found, kSha))
+      return Err("no_dev_build", "Mira's build of its latest change is being updated",
+                 "Check again in a few minutes.");
+    return found.str();
+  });
+}
+
+std::optional<Update> MiraDevUpdate(bool refresh) {
+  const std::string built = MIRA_COMMIT;
+  const auto failed = [](const std::string& message) {
+    log::Warn("couldn't check for a Mira update: {}", message);
+    return Update{.kind = "mira", .id = "mira", .name = "Mira", .error = message};
+  };
+  if (built.empty()) return failed("this copy of Mira doesn't know which change it was built from");
+  const auto commit = DevCommit(refresh);
+  if (!commit) return failed(commit.error().message);
+  if (*commit == built) return std::nullopt;
+  return Update{.kind = "mira",
+                .id = "mira",
+                .name = "Mira",
+                .installed = std::format("{} ({})", MIRA_VERSION, built.substr(0, 7)),
+                .latest = "dev " + commit->substr(0, 7),
+                .url = std::format("https://github.com/{}/commit/{}", kMiraRepo, *commit),
+                .install = InstallKind()};
 }
 
 std::optional<Update> MiraUpdate(bool refresh) {
@@ -253,6 +302,7 @@ std::string ClassifyInstall(const std::string& appimage, const fs::path& exe, sy
 }
 
 Result<nlohmann::json> DownloadMira(
+    bool every_commit,
     const std::function<void(int percent, const std::string& message)>& on_progress) {
   // Two at once would write the same download.
   static std::mutex downloading;
@@ -261,10 +311,17 @@ Result<nlohmann::json> DownloadMira(
   const std::string& kind = InstallKind();
   if (kind != "appimage" && kind != "deb" && kind != "rpm")
     return Err("update_unsupported", "this copy of Mira can't update itself");
-  const auto latest = runner::LatestRelease(
-      LatestUrl(), std::format("*.{}", kind == "appimage" ? "AppImage" : kind));
+  const auto latest =
+      runner::LatestRelease(every_commit ? DevUrl() : LatestUrl(),
+                            std::format("*.{}", kind == "appimage" ? "AppImage" : kind));
   if (!latest) return std::unexpected(latest.error());
-  if (!IsNewer(latest->tag)) return Err("no_update", "this is already the latest Mira");
+  if (every_commit) {
+    const auto commit = DevCommit(/*refresh=*/false);
+    if (!commit) return std::unexpected(commit.error());
+    if (*commit == MIRA_COMMIT) return Err("no_update", "this is already Mira's latest build");
+  } else if (!IsNewer(latest->tag)) {
+    return Err("no_update", "this is already the latest Mira");
+  }
   const auto progress = [&on_progress, total = latest->size_bytes](double fraction) {
     constexpr std::int64_t kMegabyte = 1000 * 1000;
     on_progress(
@@ -350,7 +407,9 @@ void RemoveDownloadedMira() {
 std::vector<Update> FindUpdates(config::Config& config, bool refresh) {
   if (refresh) runner::ForgetCachedReleases();
   std::vector<std::future<std::optional<Update>>> checks;
-  checks.push_back(std::async(std::launch::async, MiraUpdate, refresh));
+  checks.push_back(std::async(std::launch::async,
+                              config.GetBool("updates.every_commit") ? MiraDevUpdate : MiraUpdate,
+                              refresh));
   for (const emulators::Emulator& emulator : emulators::All()) {
     if (!emulators::Downloads(emulator)) continue;
     checks.push_back(std::async(std::launch::async,

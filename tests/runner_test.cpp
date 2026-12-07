@@ -169,7 +169,7 @@ TEST_CASE(
   game.exe_path = "Celeste";
   model::Game provisioned = registry.ProvisionGame(game);
   CHECK(provisioned.status == model::GameStatus::Ready);
-  CHECK(provisioned.runner_ref == "native:native");
+  CHECK(provisioned.runner_ref.empty());  // the default isn't pinned
 
   // An empty ref on a native game is the default; a game's own ref is kept.
   CHECK(registry.ResolveRef(game).starts_with("native:"));

@@ -188,9 +188,6 @@ std::optional<LutrisGameConfig> ReadGameConfig(const fs::path& yaml_path, bool r
 
 }  // namespace
 
-// Lutris's own settings.py: CONFIG_DIR = get_user_config_dir()/lutris, but
-// falls back to DATA_DIR when that doesn't exist, which is where the
-// per-game YAML actually lives on a system that never had ~/.config/lutris.
 std::optional<fs::path> FindLutrisDataDir(const config::Config& config) {
   std::vector<fs::path> candidates;
   if (const fs::path configured = config.GetPath("lutris.data_dir"); !configured.empty()) {
@@ -228,6 +225,9 @@ Result<LutrisImportSummary> LutrisImporter::Import() {
                "Lutris's game database");
   }
   const fs::path pga_db = *data_dir / "pga.db";
+  // Lutris keeps game configs in ~/.config/lutris when that folder exists, else beside pga.db.
+  const fs::path config_games =
+      paths::EnvOr("XDG_CONFIG_HOME", paths::Home() / ".config") / "lutris" / "games";
 
   const auto rows = ReadCatalog(*sqlite3, pga_db);
   if (!rows) return std::unexpected(rows.error());
@@ -251,7 +251,10 @@ Result<LutrisImportSummary> LutrisImporter::Import() {
       continue;
     }
 
-    const fs::path yaml_path = *data_dir / "games" / (row.configpath + ".yml");
+    std::error_code yaml_ec;
+    fs::path yaml_path = config_games / (row.configpath + ".yml");
+    if (!fs::exists(yaml_path, yaml_ec))
+      yaml_path = *data_dir / "games" / (row.configpath + ".yml");
     const auto cfg = ReadGameConfig(yaml_path, /*requires_prefix=*/!is_native);
     if (!cfg) {
       ++summary.incomplete;

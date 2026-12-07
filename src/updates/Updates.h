@@ -34,10 +34,11 @@ std::string ClassifyInstall(const std::string& appimage, const std::filesystem::
                             system::Family family,
                             const std::function<bool(const std::vector<std::string>&)>& succeeds);
 
-// Downloads and verifies Mira's latest release. An AppImage is swapped in place, for the next start
-// to run; `{"install": [argv...]}` is the command that installs a package as root, empty for an
-// AppImage.
+// Downloads and verifies Mira's latest release, or with `every_commit` the build of main's latest
+// commit. An AppImage is swapped in place, for the next start to run; `{"install": [argv...]}` is
+// the command that installs a package as root, empty for an AppImage.
 Result<nlohmann::json> DownloadMira(
+    bool every_commit,
     const std::function<void(int percent, const std::string& message)>& on_progress);
 
 // Removes a package left by DownloadMira, once it's installed or given up on.

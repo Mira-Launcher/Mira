@@ -130,8 +130,7 @@ model::GameStatus RunnableStatus(const model::Game& game) {
   if (!model::NeedsRunnerSetup(game.platform)) return model::GameStatus::Ready;
   // Only ready if something actually provisioned it.
   std::error_code ec;
-  const bool provisioned =
-      !game.runner_ref.empty() && !game.data_dir.empty() && fs::exists(game.data_dir, ec);
+  const bool provisioned = !game.data_dir.empty() && fs::exists(game.data_dir, ec);
   return provisioned ? model::GameStatus::Ready : model::GameStatus::SettingUp;
 }
 

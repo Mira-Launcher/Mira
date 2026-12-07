@@ -63,8 +63,7 @@ bool HasVcRuntime(const fs::path& prefix, int minor) {
 }  // namespace
 
 Result<fs::path> ResolveWineBinary(const RunnerRegistry& runners, const model::Game& game) {
-  const std::string ref = game.runner_ref.empty() ? "native:native" : game.runner_ref;
-  const auto resolved = runners.Resolve(ref);
+  const auto resolved = runners.Resolve(runners.ResolveRef(game), &game);
   if (!resolved) return std::unexpected(resolved.error());
 
   const std::string kind = resolved->runner->kind();

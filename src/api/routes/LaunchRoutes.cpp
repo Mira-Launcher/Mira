@@ -255,7 +255,7 @@ struct RunProgram {
 };
 
 // The command that starts `game` (or `program` in its prefix) under its resolved runner, with
-// launch.env and command wrappers applied. Pins the runner on the game when none was set.
+// launch.env and command wrappers applied.
 Result<Command> PrepareCommand(Services& s, model::Game& game,
                                const std::optional<RunProgram>& program,
                                const library::LaunchExtras& extras = {}) {
@@ -277,18 +277,6 @@ Result<Command> PrepareCommand(Services& s, model::Game& game,
                             runner::RunnerRegistry::Resolved{registry.FindByKind("native"), {}})
                       : registry.Resolve(registry.ResolveRef(game), &game);
   if (!resolved) return std::unexpected(resolved.error());
-
-  if (game.runner_ref.empty() && resolved->build) {
-    const std::string pinned =
-        std::format("{}:{}", resolved->runner->kind(), resolved->build->name);
-    const bool automatic = registry.ResolveRef(game).ends_with(":auto");
-    game.runner_ref = pinned;
-    if (automatic) game.runner_config[runner::kAutoPicked] = true;
-    [[maybe_unused]] auto _ = s.games.Update(game.id, [&](model::Game& g) {
-      g.runner_ref = pinned;
-      if (automatic) g.runner_config[runner::kAutoPicked] = true;
-    });
-  }
 
   model::Game target = game;
   const bool windows_path = program && program->exe_path.size() > 1 && program->exe_path[1] == ':';
@@ -871,6 +859,12 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
         if (resolver.GetBool("steam.launch_silent")) command.argv.push_back("-silent");
         command.argv.insert(command.argv.end(), {"-applaunch", appid});
         if (auto spawned = runner::SpawnReaped(command); !spawned) {
+          if (track && !post_script.empty()) {  // nothing else will undo the pre-script
+            Command post;
+            post.argv = {"sh", "-c", post_script};
+            post.timeout_s = static_cast<int>(post_timeout_s);
+            [[maybe_unused]] auto undone = runner::RunAndWait(post);
+          }
           return SendError(res, 500, spawned.error());
         }
         [[maybe_unused]] auto _ = s.games.Update(
@@ -1012,8 +1006,7 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
     const bool had_prefix =
         game->platform == model::Platform::Windows && !game->data_dir.empty() &&
         std::filesystem::exists(library::PrefixRoot(game->data_dir) / "drive_c", ec);
-    const bool needs_provisioning =
-        game->platform == model::Platform::Windows && (game->runner_ref.empty() || !had_prefix);
+    const bool needs_provisioning = game->platform == model::Platform::Windows && !had_prefix;
     if (needs_provisioning) {
       const runner::RunnerRegistry provisioner(s.config);
       const model::Game provisioned = provisioner.ProvisionGame(*game);

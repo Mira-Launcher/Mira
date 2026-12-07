@@ -12,6 +12,7 @@
 #include "core/Files.h"
 #include "core/Log.h"
 #include "core/Paths.h"
+#include "core/Strings.h"
 #include "core/TomlJson.h"
 
 namespace mira::config {
@@ -529,7 +530,8 @@ Result<void> Config::ChangeAndSaveHeld(const std::function<void()>& change) {
 Result<void> Config::SaveFrontendFile() {
   std::lock_guard lock(mutex_);  // frontend_ is also written by Patch and SetFrontendSettings
   if (keep_frontend_file_) return KeptFileError(frontend_file_);
-  return WriteFileAtomic(frontend_file_, tomljson::ToTomlText(frontend_), "config_write_failed");
+  return WriteFileAtomic(frontend_file_, tomljson::ToTomlText(frontend_), "config_write_failed",
+                         true);
 }
 
 std::string Config::LoadedText() const {
@@ -563,6 +565,10 @@ Result<void> Config::Set(std::string_view key, const json& value) {
   if (auto problem = Schema::Instance().Validate(key, value)) {
     return Err("invalid_setting", std::format("{}: {}", key, *problem));
   }
+  const Entry* entry = Schema::Instance().Find(key);
+  if (value.is_string() && entry != nullptr && (entry->is_secret || key == "steam.steamid64"))
+    return ChangeAndSave(
+        [&] { set_[Schema::Pointer(key)] = strings::Trim(value.get<std::string>()); });
   return ChangeAndSave([&] { set_[Schema::Pointer(key)] = value; });
 }
 
@@ -608,6 +614,13 @@ Result<void> Config::Patch(const json& patch) {
   }
 
   json backend_patch = patch;
+  // A pasted key or ID often brings a space or newline along, which the masked field hides.
+  for (const Entry& entry : schema.Entries()) {
+    const auto pointer = Schema::Pointer(entry.key);
+    if ((entry.is_secret || entry.key == "steam.steamid64") && backend_patch.contains(pointer) &&
+        backend_patch[pointer].is_string())
+      backend_patch[pointer] = strings::Trim(backend_patch[pointer].get<std::string>());
+  }
   if (backend_patch.contains("frontend") && !backend_patch["frontend"].is_object() &&
       !backend_patch["frontend"].is_null()) {
     return Err("invalid_setting", "frontend: expected an object");

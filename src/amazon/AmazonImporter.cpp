@@ -64,14 +64,15 @@ Result<library::ImportSummary> AmazonImporter::Import() {
     const std::string command = ForwardSlashes(core::JsonString(main, "Command"));
 
     const std::string id = "amazon-" + product_id;
-    library::AdoptGameAt(config_, games_, events_, id, path.string());
+    if (!library::AdoptGameAt(config_, games_, events_, id, path.string())) continue;
     const auto existing = games_.Find(id);
     model::Game game = existing.value_or(model::Game{});
     game.id = id;
     game.source = "amazon";
     game.source_ref = product_id;
-    // A name the user gave it stays.
-    if (!existing && product.contains("title") && product["title"].is_string()) {
+    // A name the user gave it stays; the folder name it fell back to doesn't.
+    if ((!existing || existing->name.empty() || existing->name == path.filename().string()) &&
+        product.contains("title") && product["title"].is_string()) {
       game.name = product["title"].get<std::string>();
     } else if (game.name.empty()) {
       game.name = path.filename().string();

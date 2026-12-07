@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(mira LANGUAGES C CXX VERSION 0.21.1)
+project(mira LANGUAGES C CXX VERSION 0.21.2)
 
 # Dependencies are vendored in third_party/ (header-only, except SQLite's one
 # C file), so a build needs nothing fetched at configure time, and the only
@@ -79,7 +79,11 @@ target_link_libraries(mira_stb PRIVATE mira_glibc_compat)
 set_target_properties(mira_stb PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 file(GLOB_RECURSE MIRA_CORE_SOURCES CONFIGURE_DEPENDS src/*.cpp)
-set_source_files_properties(src/updates/Updates.cpp PROPERTIES COMPILE_DEFINITIONS MIRA_VERSION="${PROJECT_VERSION}")
+# The commit built, which updates from every commit to main compare. Empty outside a git checkout.
+execute_process(COMMAND git -c safe.directory=* rev-parse HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                OUTPUT_VARIABLE MIRA_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+set_source_files_properties(src/updates/Updates.cpp PROPERTIES COMPILE_DEFINITIONS
+                            "MIRA_VERSION=\"${PROJECT_VERSION}\";MIRA_COMMIT=\"${MIRA_COMMIT}\"")
 list(FILTER MIRA_CORE_SOURCES EXCLUDE REGEX "src/mirad_main\\.cpp$")
 list(FILTER MIRA_CORE_SOURCES EXCLUDE REGEX "src/cli/.*\\.cpp$")
 list(FILTER MIRA_CORE_SOURCES EXCLUDE REGEX "src/wrapper/.*\\.cpp$")
@@ -103,6 +107,15 @@ add_library(mira_core STATIC ${MIRA_CORE_SOURCES})
 target_include_directories(mira_core PUBLIC src)
 target_link_libraries(mira_core PRIVATE mira_flags mira_sqlite mira_stb)
 target_link_libraries(mira_core PUBLIC mira_third_party mira_glibc_compat Threads::Threads ${CMAKE_DL_LIBS})
+# Optional: lets a Steam restart put Steam's windows back as they were.
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+  pkg_check_modules(MIRA_XCB QUIET IMPORTED_TARGET xcb)
+endif()
+if(MIRA_XCB_FOUND)
+  target_link_libraries(mira_core PRIVATE PkgConfig::MIRA_XCB)
+  target_compile_definitions(mira_core PRIVATE MIRA_HAVE_XCB)
+endif()
 
 option(MIRA_PCH "Precompile the common headers" ON)
 
@@ -176,6 +189,10 @@ target_include_directories(mira_tests PRIVATE tests)
 # Tests that check the tree itself (docs, house rules) read it from here.
 target_compile_definitions(mira_tests PRIVATE MIRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(mira_tests PRIVATE mira_core mira_flags_test)
+# Runs as a named program (Steam) in tests, where /bin/sleep may refuse another name.
+add_executable(mira_test_sleeper tests/support/stand-in/sleeper.cpp)
+add_dependencies(mira_tests mira_test_sleeper)
+target_compile_definitions(mira_tests PRIVATE MIRA_TEST_SLEEPER="$<TARGET_FILE:mira_test_sleeper>")
 if(MIRA_PCH)
   target_precompile_headers(mira_tests PRIVATE ${MIRA_PCH_HEADERS} <doctest.h>)
   # It defines DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN before including doctest, which a precompiled doctest.h would

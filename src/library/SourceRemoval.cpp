@@ -236,6 +236,10 @@ Result<void> DeleteInside(const std::string& target, const std::vector<fs::path>
   std::error_code ec;
   const fs::path resolved = fs::weakly_canonical(target, ec);
   if (ec) return Err("path_error", ec.message());
+  // A Wine prefix's whole C: drive is never one game's files (its prefix goes as a whole).
+  if (resolved.filename() == "drive_c" && fs::exists(resolved.parent_path() / "system.reg", ec))
+    return Err("path_outside_root",
+               std::format("\"{}\" is a whole Wine C: drive, so it was left alone", target));
   if (!paths::IsWithin(resolved, roots))
     return Err("path_outside_root",
                std::format("\"{}\" isn't inside a Mira folder, so it was left alone", target));
@@ -562,6 +566,7 @@ Result<RemovalResult> RemoveSource(config::Config& config, store::GameStore& gam
   state.added = false;
   state.enabled = false;  // else Steam's next change scans it back in
   games.SaveSource(state);
+  games.Metadata().DropCatalog(std::string(source));  // its owned titles aren't listed after it
   log::Info("removed source {}: {} game(s), {} problem(s)", source, result.removed,
             result.problems.size());
   return result;

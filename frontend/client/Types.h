@@ -74,8 +74,9 @@ struct GameSummary {
   // Which importer owns it: "scan", "steam", "epic", "lutris", "battlenet",
   // ... ("launcher" for a store launcher's own install).
   std::string source;
-  std::string source_ref;  // the launcher's id, for a launcher's own install
-  std::string store_url;   // its page on the store it's from; empty when there's none
+  std::string source_ref;               // the launcher's id, for a launcher's own install
+  std::string store_url;                // its page on the store it's from; empty when there's none
+  bool owned_by_other_account = false;  // a Steam game another account here owns (family-shared)
   // The newer build its store has, by name; empty when it's up to date or its store isn't asked.
   std::string store_update;
   bool running = false;
@@ -1895,9 +1896,21 @@ struct SteamAccount {
 struct SteamAccountsResult {
   bool ok = false;
   ApiError error;
-  bool found = false;                  // Steam is installed
+  bool installed = false;              // Steam is installed, maybe never started
+  bool found = false;                  // Steam's folder is there
   std::vector<SteamAccount> accounts;  // most recent first
   std::string selected;                // the steamid64 owned games are read for
+};
+
+// GET /v1/steam/libraries: where a Steam game can be installed, Steam's own first.
+struct SteamLibrary {
+  std::string path;
+  std::int64_t free_bytes = -1;  // -1: unknown
+};
+struct SteamLibrariesResult {
+  bool ok = false;
+  ApiError error;
+  std::vector<SteamLibrary> libraries;
 };
 
 // GET /v1/steam/installed: what a Steam import would add, most recently played first.

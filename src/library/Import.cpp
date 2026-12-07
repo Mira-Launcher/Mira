@@ -173,6 +173,16 @@ Result<fs::path> ImportInto(const config::Config& config, const fs::path& droppe
     return std::unexpected(moved.error());
   fs::create_directories(*root, ec);
   fs::rename(staging, target, ec);
+  // A library folder that's a drive of its own: copied in after all.
+  if (ec == std::errc::cross_device_link) {
+    auto copied = MovePath(staging, target, /*allow_copy=*/true);
+    if (!copied)
+      return Err(
+          "move_failed",
+          std::format("{} is in {}, but couldn't go into the library: {}", path.filename().string(),
+                      staging.parent_path().string(), copied.error().message));
+    ec.clear();
+  }
   if (ec)
     return Err("move_failed",
                std::format("{} is in {}, but couldn't go into the library: {}",

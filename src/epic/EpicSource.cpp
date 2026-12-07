@@ -98,10 +98,11 @@ Result<library::LaunchExtras> EpicSource::BeforeLaunch(const config::Config& con
     }
   }
   if (!sign_in || game.source_ref.empty()) return library::LaunchExtras{};
-  if (!Status(config).authenticated) return Err("not_authenticated", "Epic isn't signed in");
-  auto params = LaunchParameters(config, game.source_ref, false);
-  // Offline, the ids still go in; only the sign-in itself is missing.
-  if (!params) {
+  // Offline or with an expired sign-in, the ids still go in; only the sign-in itself is missing.
+  const bool signed_in = Status(config).authenticated;
+  if (!signed_in && AccountId().empty()) return Err("not_authenticated", "Epic isn't signed in");
+  auto params = LaunchParameters(config, game.source_ref, !signed_in);
+  if (!params && signed_in) {
     if (auto offline = LaunchParameters(config, game.source_ref, true)) params = std::move(offline);
   }
   if (!params) return std::unexpected(params.error());

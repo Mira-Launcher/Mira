@@ -34,10 +34,11 @@ struct PlaySession {
 };
 
 // A store's playtime total for a game as Mira last took it (`seen`, seconds), and the end of the
-// last session Mira sent the store (`sent_through`, unix seconds).
+// last session Mira sent the store (`sent_through`, unix seconds), for the account it was of.
 struct StorePlaytime {
   std::int64_t seen = 0;
   std::int64_t sent_through = 0;
+  std::string account{};  // empty: kept before accounts were
 };
 
 // One cloud save location's state, as saves::Cloud last checked and synced it.

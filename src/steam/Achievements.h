@@ -16,4 +16,7 @@ Result<achievements::GameAchievements> FetchAchievements(const config::Config& c
                                                          const std::string& appid,
                                                          const achievements::Locale& locale);
 
+// The account whose achievements are read: steam.steamid64, else the one Steam signed in last.
+std::string AchievementsAccount(const config::Config& config);
+
 }  // namespace mira::steam

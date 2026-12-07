@@ -12,9 +12,11 @@
 #include "core/Json.h"
 #include "core/Log.h"
 #include "core/LogHub.h"
+#include "core/Strings.h"
 #include "humble/Humble.h"
 #include "itch/Itch.h"
 #include "itch/ItchInstaller.h"
+#include "library/StoreBrowse.h"
 #include "library/Stores.h"
 #include "runner/Downloader.h"
 
@@ -51,6 +53,43 @@ const library::Store* FindStoreOr404(const Request& req, Response& res) {
   const library::Store* store = library::FindStore(req.matches[1].str());
   if (store == nullptr) SendError(res, 404, "store_not_found", "no such store");
   return store;
+}
+
+// The owned list is asked for again, in the background: its collections changed.
+void ForgetItchList(Services& s) {
+  s.catalogs.SignedOut("itch");
+  s.games.Metadata().StaleCatalog("itch");
+}
+
+// Store items, each marked when the library already has it.
+json StoreItemsJson(const Services& s, const std::string& store,
+                    const std::vector<library::StoreItem>& items) {
+  json out = json::array();
+  for (const library::StoreItem& item : items) {
+    json entry = {{"id", item.id},
+                  {"title", item.title},
+                  {"store_url", item.store_url},
+                  {"free", item.free},
+                  {"discount", item.discount}};
+    // Epic offers and itch sale pages aren't keyed like library games.
+    if (store != "epic" && !item.id.starts_with("http"))
+      entry["in_library"] = s.games.Find(store + "-" + item.id).has_value();
+    const auto add = [&](const char* key, const std::string& value) {
+      if (!value.empty()) entry[key] = value;
+    };
+    add("image_url", item.image_url);
+    add("claim_url", item.claim_url);
+    add("price", item.price);
+    add("full_price", item.full_price);
+    add("ends", item.ends);
+    out.push_back(std::move(entry));
+  }
+  return out;
+}
+
+int StoreBrowseStatus(const Error& error) {
+  if (error.code == "not_searchable" || error.code == "no_free_list") return 404;
+  return error.code == "store_unavailable" ? 502 : 400;
 }
 
 std::mutex& SetupMutex(const std::string& store) {
@@ -180,7 +219,9 @@ void RegisterStoreRoutes(Router& http, Services& s) {
         !logged_in) {
       return SendError(res, 400, logged_in.error());
     }
-    // A different account may have been signed in before; its titles go.
+    // A different account may have been signed in before; its titles go, and a list of them still
+    // being fetched isn't kept.
+    s.catalogs.SignedOut(store->id);
     s.games.Metadata().DropCatalog(store->id);
     s.games.MarkSourceAdded(store->id, false);
     s.events.Publish("sources.changed", json::object());
@@ -237,6 +278,24 @@ void RegisterStoreRoutes(Router& http, Services& s) {
                });
   });
 
+  // --- store shelves ------------------------------------------------------
+
+  http.Get(R"(/v1/stores/([a-z0-9-]+)/search)", [&s](const Request& req, Response& res) {
+    const std::string store = req.matches[1].str();
+    const std::string query = strings::Trim(Param(req, "q"));
+    if (query.empty()) return SendError(res, 400, "invalid_query", "expected ?q=<words>");
+    auto found = library::SearchStore(s.config, store, query, BoolParam(req, "free"));
+    if (!found) return SendError(res, StoreBrowseStatus(found.error()), found.error());
+    SendJson(res, {{"items", StoreItemsJson(s, store, *found)}});
+  });
+
+  http.Get(R"(/v1/stores/([a-z0-9-]+)/free-now)", [&s](const Request& req, Response& res) {
+    const std::string store = req.matches[1].str();
+    auto found = library::FreeNow(s.config, store);
+    if (!found) return SendError(res, StoreBrowseStatus(found.error()), found.error());
+    SendJson(res, {{"items", StoreItemsJson(s, store, *found)}});
+  });
+
   // --- itch collections ---------------------------------------------------
 
   http.Get("/v1/stores/itch/collections", [&s](const Request&, Response& res) {
@@ -257,6 +316,7 @@ void RegisterStoreRoutes(Router& http, Services& s) {
     }
     auto added = itch::AddCollection(s.config, (*body)["link"].get<std::string>());
     if (!added) return SendError(res, 400, added.error());
+    ForgetItchList(s);
     SendJson(res, CollectionJson(*added), 201);
   });
 
@@ -266,7 +326,9 @@ void RegisterStoreRoutes(Router& http, Services& s) {
     if (std::from_chars(digits.data(), digits.data() + digits.size(), id).ec != std::errc()) {
       return SendError(res, 400, "invalid_id", "that collection id is out of range");
     }
-    SendResult(res, itch::RemoveCollection(s.config, id));
+    auto removed = itch::RemoveCollection(s.config, id);
+    if (removed) ForgetItchList(s);
+    SendResult(res, removed);
   });
 
   http.Get(R"(/v1/stores/itch/games/(\d+)/install)", [&s](const Request& req, Response& res) {
