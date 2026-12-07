@@ -204,6 +204,14 @@ TEST_CASE("Playtime syncs with Epic both ways, counting each played second once"
           out.push_back({{"accountId", "acct"}, {"artifactId", app}, {"totalTime", total}});
         res.set_content(out.dump(), "application/json");
       });
+  std::int64_t other_account = 100;  // another account's total for "abc"
+  server.routes.Get("/library/api/public/playtime/account/acct2/all", [&](const httplib::Request&,
+                                                                          httplib::Response& res) {
+    const std::lock_guard lock(mutex);
+    res.set_content(
+        nlohmann::json::array({{{"artifactId", "abc"}, {"totalTime", other_account}}}).dump(),
+        "application/json");
+  });
   server.routes.Put("/library/api/public/playtime/account/acct/bulk",
                     [&](const httplib::Request& req, httplib::Response& res) {
                       const std::lock_guard lock(mutex);
@@ -292,6 +300,20 @@ TEST_CASE("Playtime syncs with Epic both ways, counting each played second once"
   }
   REQUIRE(importer.Import());
   CHECK(seconds("epic-def") == 1252);
+
+  // Another account's total isn't counted against this one's: it starts over.
+  std::ofstream(epic::LegendaryConfigDir() / "user.json")
+      << R"({"displayName": "Other", "refresh_expires_at": "2999-01-01T00:00:00.000Z",
+             "expires_at": "2999-01-01T00:00:00.000Z", "access_token": "token",
+             "account_id": "acct2"})";
+  REQUIRE(importer.Import());
+  CHECK(seconds("epic-abc") == 7200);
+  {
+    const std::lock_guard lock(mutex);
+    other_account += 60;
+  }
+  REQUIRE(importer.Import());
+  CHECK(seconds("epic-abc") == 7260);
 
   // Off, Epic isn't asked.
   REQUIRE(fixture.config.Set("epic.sync_playtime", false));

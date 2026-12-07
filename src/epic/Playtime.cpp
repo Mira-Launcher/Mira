@@ -82,7 +82,7 @@ const std::string& MachineId() {
 
 }  // namespace
 
-std::optional<std::map<std::string, std::int64_t>> Playtime(const config::Config& config) {
+std::optional<AccountPlaytime> Playtime(const config::Config& config) {
   const auto session = SignedIn(config);
   if (!session) return std::nullopt;
   const auto answer = runner::RunCurlWithSecrets(
@@ -100,14 +100,23 @@ std::optional<std::map<std::string, std::int64_t>> Playtime(const config::Config
     if (!app.empty() && total != item.end() && total->is_number_integer())
       seconds[app] = total->get<std::int64_t>();
   }
-  return seconds;
+  return AccountPlaytime{.account = session->account, .seconds = std::move(seconds)};
 }
 
-void TakePlaytime(store::GameStore& games, const std::string& id, std::int64_t epic_total) {
+bool SameAccount(const std::optional<store::StorePlaytime>& state, const std::string& account) {
+  return state && (state->account.empty() || state->account == account);
+}
+
+void TakePlaytime(store::GameStore& games, const std::string& id, const std::string& account,
+                  std::int64_t epic_total) {
   const std::lock_guard lock(SyncMutex());
-  const auto last = games.StorePlaytimeOf(id);
-  store::StorePlaytime next{.seen = epic_total,
-                            .sent_through = last ? last->sent_through : model::NowSeconds()};
+  // Another account's total starts over: what it counted, and what's sent to it, from now.
+  auto last = games.StorePlaytimeOf(id);
+  if (!SameAccount(last, account)) last.reset();
+  // A total read before a session was sent can't move the baseline back (it'd count it twice).
+  store::StorePlaytime next{.seen = last ? std::max(last->seen, epic_total) : epic_total,
+                            .sent_through = last ? last->sent_through : model::NowSeconds(),
+                            .account = account};
   const auto updated = games.Update(id, [&](model::Game& game) {
     if (!last)
       game.play_seconds = std::max(game.play_seconds, epic_total);
@@ -134,7 +143,7 @@ void SendPlaytime(const config::Config& config, store::GameStore& games, const s
   std::ranges::sort(unsent, {}, &store::PlaySession::ended_at);
   if (unsent.size() > 100) unsent.resize(100);
   const auto session = SignedIn(config);
-  if (!session) return;
+  if (!session || !SameAccount(state, session->account)) return;
 
   // Minute-long pieces, as the Epic Games Launcher reports a game while it runs: Epic doesn't
   // count one interval much longer than that. Each session's played seconds end at its end.
@@ -166,6 +175,7 @@ void SendPlaytime(const config::Config& config, store::GameStore& games, const s
   // Epic's total now holds these, so the next TakePlaytime doesn't add them again.
   state->seen += sent;
   state->sent_through = through;
+  state->account = session->account;
   if (auto saved = games.SetStorePlaytime(id, *state); !saved)
     log::Warn("couldn't keep what was sent to Epic for {}: {}", id, saved.error().message);
 }
