@@ -365,7 +365,7 @@ TagsPage::TagsPage(ArtworkStore* artwork, QWidget* parent) : QWidget(parent), ar
   grid_ = new QGridLayout();
   grid_->setSpacing(16);
   // The header's own bottom margin and this make the usual gap under a title.
-  grid_->setContentsMargins(32, kTitleGap - 6, 32, 24);
+  grid_->setContentsMargins(kPageStart, kTitleGap - 6, kTopBarEnd, 24);
   overview_layout->addLayout(grid_, /*stretch=*/1);
 
   const int more_width = std::unique_ptr<QToolButton>(MoreButton(nullptr))->sizeHint().width();

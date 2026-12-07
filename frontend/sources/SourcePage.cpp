@@ -47,6 +47,7 @@
 #include "../components/IconButton.h"
 #include "../components/Labels.h"
 #include "../components/MenuPlacement.h"
+#include "../components/Metrics.h"
 #include "../components/ModalOverlay.h"
 #include "../components/PopupDialog.h"
 #include "../components/ProgressRail.h"
@@ -116,9 +117,13 @@ SourcePage::SourcePage(const SourceInfo& source, GameLibraryModel* library, Artw
   scroll->setWidgetResizable(true);
   scroll->setFrameShape(QFrame::NoFrame);
   SetUpScrolling(scroll, this);
+  SeeThrough(scroll);  // the page's color, as under the top bar
+  // Its undrawn 1 px bar always held, so the row doesn't move once the page grows tall enough.
+  scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
   auto* content = new QWidget();
   content_layout_ = new QVBoxLayout(content);
-  content_layout_->setContentsMargins(22, 14, 22, 16);
+  // The right side reaches as far as the top bar: the Filter field ends under the close button.
+  content_layout_->setContentsMargins(kPageStart, kPageTop, kTopBarEnd - 1, 16);
   content_layout_->setSpacing(14);
   content_layout_->addWidget(BuildTopRow());
   if (id_ == "free") {

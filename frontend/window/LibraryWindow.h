@@ -316,6 +316,8 @@ class LibraryWindow : public QMainWindow,
   QSlider* zoom_ = nullptr;
   QVariantAnimation* zoom_animation_ = nullptr;  // eases tiles to a snapped size
   mira_gui::Sidebar* sidebar_ = nullptr;
+  QWidget* sidebar_column_ = nullptr;  // the sidebar's color behind it and the brand above it
+  QWidget* top_bar_tint_ = nullptr;
   // Set by "Save and leave", so the save that follows closes Settings.
   bool close_settings_after_save_ = false;
   QWidget* sidebar_card_overlay_ = nullptr;

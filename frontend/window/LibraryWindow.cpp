@@ -289,6 +289,7 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
           [this] { artwork_->ThemeChanged(); });
 
   splitter_ = new QSplitter(Qt::Horizontal, this);
+  splitter_->setObjectName("library_splitter");
   sidebar_ = BuildSidebar(prefs);
   splitter_->addWidget(sidebar_);
   // A source page or Runners takes the grid's place here, leaving the sidebar up.
@@ -325,6 +326,20 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
   root_stack_->setContentsMargins(0, 0, 0, 0);
 
   auto* chrome = new QWidget(central);
+  chrome->setObjectName("window_chrome");
+  chrome->setAttribute(Qt::WA_StyledBackground);
+  // The sidebar's color, from the window's top edge down, under the brand and the sidebar.
+  sidebar_column_ = new QWidget(chrome);
+  sidebar_column_->setObjectName("sidebar_column");
+  sidebar_column_->setAttribute(Qt::WA_StyledBackground);
+  sidebar_column_->setAttribute(Qt::WA_TransparentForMouseEvents);
+  sidebar_column_->lower();
+  // Hidden mode's tint behind the top bar, from the sidebar column to the window's edges.
+  top_bar_tint_ = new QWidget(chrome);
+  top_bar_tint_->setObjectName("top_bar_tint");
+  top_bar_tint_->setAttribute(Qt::WA_StyledBackground);
+  top_bar_tint_->setAttribute(Qt::WA_TransparentForMouseEvents);
+  sidebar_->installEventFilter(this);  // its size and place set the column's
   auto* layout = new QVBoxLayout(chrome);
   layout->setContentsMargins(mira_gui::kResizeMargin, mira_gui::kResizeMargin,
                              mira_gui::kResizeMargin, mira_gui::kResizeMargin);
@@ -367,6 +382,7 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
   // Without an explicit cursor here, a resize cursor FramelessRoot set at its
   // edge margin would keep showing over the whole window after the drag ends.
   top_bar_->setCursor(Qt::ArrowCursor);
+  top_bar_->installEventFilter(this);  // its height sets the tint's
   layout->addWidget(top_bar_);
   content_stack_->setCursor(Qt::ArrowCursor);
   layout->addWidget(content_stack_, /*stretch=*/1);
@@ -1468,6 +1484,15 @@ void LibraryWindow::ApplyHiddenState(bool password, bool locked) {
 
 bool LibraryWindow::eventFilter(QObject* watched, QEvent* event) {
   const QEvent::Type type = event->type();
+  if ((watched == sidebar_ || watched == top_bar_) &&
+      (type == QEvent::Resize || type == QEvent::Move)) {
+    QWidget* chrome = sidebar_column_->parentWidget();
+    const int right = sidebar_->mapTo(chrome, QPoint(sidebar_->width(), 0)).x();
+    sidebar_column_->setGeometry(0, 0, right, chrome->height());
+    const int bottom = top_bar_->geometry().bottom() + 1;
+    top_bar_tint_->setGeometry(right, 0, chrome->width() - right, bottom);
+    top_bar_->SetTintStart(top_bar_->mapFrom(chrome, QPoint(right, 0)).x());
+  }
   if ((type == QEvent::KeyPress || type == QEvent::MouseButtonPress || type == QEvent::Wheel) &&
       hidden_password_ && !hidden_locked_ &&
       (!activity_reported_.isValid() || activity_reported_.elapsed() > 60'000)) {

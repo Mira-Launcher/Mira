@@ -34,6 +34,8 @@ class TopBar : public TitleBar {
   QWidget* notice_button() const;
   // Hidden mode's note in the middle of the bar, naming `shortcut` as the way out; none for empty.
   void SetHiddenShortcut(const QString& shortcut);
+  // Where hidden mode's tint behind the bar starts, so the note is centered on it.
+  void SetTintStart(int x);
 
  signals:
   void ActivityClicked();
@@ -53,6 +55,7 @@ class TopBar : public TitleBar {
 
   QLabel* brand_ = nullptr;
   QLabel* hidden_note_ = nullptr;
+  int tint_start_ = 0;
   QSlider* zoom_ = nullptr;
   QToolButton* activity_ = nullptr;
   QToolButton* updates_ = nullptr;

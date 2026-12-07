@@ -20,6 +20,7 @@
 #include "../app/Notify.h"
 #include "../client/api/Stores.h"
 #include "../components/MenuPlacement.h"
+#include "../components/Metrics.h"
 #include "../components/Scrolling.h"
 #include "../components/SearchField.h"
 #include "../components/SpatialNav.h"
@@ -96,8 +97,9 @@ LibraryPage::LibraryPage(GameLibraryModel* library, ArtworkStore* artwork,
   });
 
   auto* layout = new QVBoxLayout(this);
-  // Plus the grid's own padding and tile inset, lines up with the header.
-  layout->setContentsMargins(11, 0, 11, 0);
+  // Plus the grid's own padding and tile inset, lines up with the header; the right side reaches
+  // the window's edge like the top bar.
+  layout->setContentsMargins(11, 0, 0, 0);
   layout->setSpacing(6);
   layout->addWidget(BuildHeader(sort_key, sort_descending));
 
@@ -184,7 +186,8 @@ QWidget* LibraryPage::BuildHeader(const std::string& sort_key, bool sort_descend
   auto* top = new QWidget(this);
   spatial_nav::TabLast(top);  // the tiles come first, then what filters them
   auto* layout = new QVBoxLayout(top);
-  layout->setContentsMargins(11, 14, 11, 0);
+  // The search field's right edge lines up with the window's close button.
+  layout->setContentsMargins(kPageStart - 11, kPageTop, kTopBarEnd, 0);  // the page's 11 before it
   layout->setSpacing(14);
 
   tabs_ = new TabRow(top);

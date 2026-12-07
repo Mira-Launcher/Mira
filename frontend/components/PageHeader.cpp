@@ -7,13 +7,14 @@
 #include "../theme/Icons.h"
 #include "IconButton.h"
 #include "Labels.h"
+#include "Metrics.h"
 
 namespace mira_gui {
 
 PageHeader::PageHeader(const QString& title, QWidget* parent) : QWidget(parent) {
   setObjectName("settings_canvas");
   layout_ = new QHBoxLayout(this);
-  layout_->setContentsMargins(32, 22, 32, 6);
+  layout_->setContentsMargins(kPageStart, kPageTop, kTopBarEnd, 6);
   layout_->setSpacing(10);
   auto* titles = new QVBoxLayout();
   titles->setSpacing(2);
@@ -21,6 +22,7 @@ PageHeader::PageHeader(const QString& title, QWidget* parent) : QWidget(parent) 
   title_row_->setSpacing(12);
   title_ = new QLabel(title, this);
   title_->setObjectName("page_title");
+  title_->setMinimumHeight(kTopRowHeight);  // centered on the top row, as the library's tabs are
   title_row_->addWidget(title_);
   title_row_->addStretch(1);
   titles->addLayout(title_row_);
@@ -53,7 +55,16 @@ void PageHeader::AddBesideTitle(QWidget* widget) {
 }
 
 void PageHeader::AddControl(QWidget* control) {
-  layout_->addWidget(control, 0, Qt::AlignTop);
+  if (controls_ == nullptr) {
+    // A row of the title's height, so a smaller control is centered beside it.
+    auto* row = new QWidget(this);
+    row->setMinimumHeight(kTopRowHeight);
+    controls_ = new QHBoxLayout(row);
+    controls_->setContentsMargins(0, 0, 0, 0);
+    controls_->setSpacing(layout_->spacing());
+    layout_->addWidget(row, 0, Qt::AlignTop);
+  }
+  controls_->addWidget(control, 0, Qt::AlignVCenter);
 }
 
 }  // namespace mira_gui

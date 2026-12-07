@@ -18,6 +18,7 @@
 #include "../components/IconButton.h"
 #include "../components/Labels.h"
 #include "../components/ListEdit.h"
+#include "../components/Metrics.h"
 #include "../components/PageHeader.h"
 #include "../components/PopupDialog.h"
 #include "../components/Scrolling.h"
@@ -90,7 +91,7 @@ DownloadsPage::DownloadsPage(LinkDownloads* links, DownloadTracker* tracker, Art
   auto* body = new QWidget();
   body->setObjectName("settings_canvas");
   auto* body_layout = new QVBoxLayout(body);
-  body_layout->setContentsMargins(32, 12, 32, 22);
+  body_layout->setContentsMargins(kPageStart, 12, kTopBarEnd, 22);
   body_layout->setSpacing(16);
   empty_ = MakeLabel(body, "Nothing downloading or installing", text::kSubtle);
   empty_->setWordWrap(true);

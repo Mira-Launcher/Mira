@@ -5,9 +5,11 @@
 #include <QSlider>
 #include <QTimer>
 #include <QToolButton>
+#include <algorithm>
 
 #include "../components/IconButton.h"
 #include "../components/Labels.h"
+#include "../components/Metrics.h"
 #include "../components/SpatialNav.h"
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
@@ -18,7 +20,7 @@ TopBar::TopBar(int min_tile, int max_tile, int tile, QWidget* parent) : TitleBar
   spatial_nav::TabLast(this);  // window tools after the library itself
 
   auto* layout = new QHBoxLayout(this);
-  layout->setContentsMargins(12, 4, 6, 4);
+  layout->setContentsMargins(12, 4, kTopBarEnd, 4);
   layout->setSpacing(8);
 
   // Labels pass their clicks up, so the brand drags the window like the bar.
@@ -122,18 +124,25 @@ void TopBar::SetHiddenShortcut(const QString& shortcut) {
   PlaceHiddenNote();
 }
 
+void TopBar::SetTintStart(int x) {
+  tint_start_ = x;
+  PlaceHiddenNote();
+}
+
 void TopBar::PlaceHiddenNote() {
   if (hidden_note_->text().isEmpty()) {
     hidden_note_->hide();
     return;
   }
-  QRect place(QPoint(0, 0), hidden_note_->sizeHint());
-  place.moveCenter(rect().center());
+  // Centered between the tint's start and the tools.
   constexpr int kGap = 12;
-  hidden_note_->setGeometry(place);
   const QWidget* tools = notice_->isVisible() ? static_cast<QWidget*>(notice_) : zoom_;
-  hidden_note_->setVisible(place.left() >= brand_->geometry().right() + kGap &&
-                           place.right() <= tools->geometry().left() - kGap);
+  const int left = std::max(tint_start_, brand_->geometry().right()) + kGap;
+  const int right = tools->geometry().left() - kGap;
+  QRect place(QPoint(0, 0), hidden_note_->sizeHint());
+  place.moveCenter(QPoint((left + right) / 2, rect().center().y()));
+  hidden_note_->setGeometry(place);
+  hidden_note_->setVisible(place.left() >= left && place.right() <= right);
 }
 
 void TopBar::resizeEvent(QResizeEvent* event) {

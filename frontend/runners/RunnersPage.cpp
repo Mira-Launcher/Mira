@@ -27,6 +27,7 @@
 #include "../components/IconButton.h"
 #include "../components/Labels.h"
 #include "../components/MenuPlacement.h"
+#include "../components/Metrics.h"
 #include "../components/PageHeader.h"
 #include "../components/ProgressRail.h"
 #include "../components/Scrolling.h"
@@ -122,7 +123,7 @@ RunnersPage::RunnersPage(DownloadTracker* downloads, RunnerUpdater* updater, QWi
   canvas->setObjectName("settings_canvas");
   columns_ = new QBoxLayout(QBoxLayout::LeftToRight, canvas);
   QBoxLayout* columns = columns_;
-  columns->setContentsMargins(32, 12, 32, 22);
+  columns->setContentsMargins(kPageStart, 12, kTopBarEnd, 22);
   columns->setSpacing(18);
   scroll->setWidget(canvas);
   outer->addWidget(scroll, /*stretch=*/1);
