@@ -32,8 +32,20 @@ QPixmap PlaceholderCover(const QString& name, const QString& seed, QSize size, q
 // colors, for backdrops where a slice of a portrait cover would read as noise.
 QPixmap BlurredCover(const QPixmap& cover, QSize size);
 
-// The most colorful hue that covers a fair share of `art`, not the average: averaging most real
-// art gives grey or brown. Clamped so it reads on both light and dark themes; invalid for none.
+// The mean of the most colorful hue that covers a fair share of `art`, not the whole average:
+// averaging most real art gives grey or brown. `grey_art` says the art had no such hue and this is
+// its grey. Invalid for an empty image. Safe off the GUI thread.
+QColor MainColor(const QImage& art, bool* grey_art = nullptr);
+
+// The color `art` sits on: the biggest color in a band around its four edges, shades of one color
+// counted together. Art with no clear one there (a scene running off every edge) gets that color
+// quietened, so it doesn't claim a hue the art only half has. Invalid for an empty image. Safe off
+// the GUI thread.
+QColor BackdropColor(const QImage& art);
+// The size BackdropColor reads the art at; a caller may hand it art already scaled to it.
+inline constexpr QSize kBackdropSample(96, 64);
+
+// MainColor clamped so it reads on both light and dark themes; invalid for none.
 QColor DominantColor(const QPixmap& art);
 
 }  // namespace mira_gui
