@@ -2,6 +2,7 @@
 
 #include <QAbstractScrollArea>
 #include <QApplication>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QRubberBand>
 #include <QScrollBar>
@@ -76,8 +77,70 @@ void TileView::mouseMoveEvent(QMouseEvent* event) {
     }
     return;
   }
-  hover_.Track(indexAt(event->pos()));
+  // Qt repeats a move under a still pointer after a scroll or layout: that one only restarts the
+  // dwell. A real move makes the tile under it the current one, where the arrow keys go from.
+  const bool moved = MovedFrom(move_seen_, event->globalPosition().toPoint());
+  if (!hover_quiet_) {
+    const QModelIndex index = indexAt(event->pos());
+    hover_.Track(index);
+    if (moved && index.isValid() && index != currentIndex() && selectionModel() != nullptr)
+      selectionModel()->setCurrentIndex(index, QItemSelectionModel::NoUpdate);
+  }
   QListView::mouseMoveEvent(event);
+}
+
+bool TileView::MovedFrom(QPoint& seen, const QPoint& global) {
+  const bool moved = global != seen;
+  seen = global;
+  if (moved) PointerMoved();
+  return moved;
+}
+
+bool TileView::viewportEvent(QEvent* event) {
+  if (event->type() == QEvent::HoverEnter || event->type() == QEvent::HoverMove) {
+    MovedFrom(hover_seen_, static_cast<QHoverEvent*>(event)->globalPosition().toPoint());
+    if (hover_quiet_) return true;
+  }
+  return QListView::viewportEvent(event);
+}
+
+void TileView::currentChanged(const QModelIndex& current, const QModelIndex& previous) {
+  QListView::currentChanged(current, previous);
+  // Moved by a key (not the pointer, a click or code): the hover card follows it.
+  if (!from_keys_) return;
+  QuietHover();
+  hover_.Track(current);
+}
+
+void TileView::keyPressEvent(QKeyEvent* event) {
+  from_keys_ = true;
+  QListView::keyPressEvent(event);
+  from_keys_ = false;
+}
+
+void TileView::PointerMoved() {
+  if (!hover_quiet_) return;
+  // Back from the keyboard: the tile it selected stops reading as chosen, unless it chose more.
+  if (selectionModel() != nullptr && selectionModel()->selectedIndexes().size() == 1 &&
+      selectionModel()->isSelected(currentIndex()))
+    clearSelection();
+  WakeHover();
+}
+
+void TileView::WakeHover() {
+  if (!hover_quiet_) return;
+  hover_quiet_ = false;
+  viewport()->unsetCursor();
+}
+
+void TileView::QuietHover() {
+  if (hover_quiet_) return;
+  hover_quiet_ = true;
+  // A pointer left resting on another tile would read as a second mark.
+  viewport()->setCursor(Qt::BlankCursor);
+  const QPointF outside(-1, -1);
+  QHoverEvent leave(QEvent::HoverLeave, outside, outside, outside);
+  QListView::viewportEvent(&leave);  // drops the tile's hover look
 }
 
 void TileView::mouseReleaseEvent(QMouseEvent* event) {
@@ -94,6 +157,10 @@ void TileView::leaveEvent(QEvent* event) {
 
 void TileView::focusOutEvent(QFocusEvent* event) {
   EndDrag();
+  if (hover_quiet_) {
+    StopHover();  // the card was the keyboard's
+    WakeHover();
+  }
   // Moving on by keyboard or controller: the selection's border would read as where focus still is.
   // Leaving by mouse, a menu or another window keeps it.
   if (event->reason() == Qt::TabFocusReason || event->reason() == Qt::BacktabFocusReason)

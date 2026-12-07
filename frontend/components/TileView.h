@@ -57,9 +57,14 @@ class TileView : public QListView {
   void focusOutEvent(QFocusEvent* event) override;
   void changeEvent(QEvent* event) override;
   void wheelEvent(QWheelEvent* event) override;
+  bool viewportEvent(QEvent* event) override;
+  void currentChanged(const QModelIndex& current, const QModelIndex& previous) override;
+  void keyPressEvent(QKeyEvent* event) override;
   void updateGeometries() override;
   // The tile is about to scroll out from under its card.
   void StopHover() { hover_.Track(QModelIndex()); }
+  // A key moved the current tile and the pointer hasn't moved since: it's hidden.
+  bool HoverQuiet() const { return hover_quiet_; }
 
  private:
   // Within this far of the top/bottom edge (or past it), a drag scrolls.
@@ -72,7 +77,21 @@ class TileView : public QListView {
   void AutoScrollStep();
   void EndDrag();
 
+  // The keyboard moved the current tile: no hover look and no pointer until it really moves, so a
+  // pointer left resting on a tile doesn't take it back.
+  void QuietHover();
+  // Hover and the pointer itself show again.
+  void WakeHover();
+  // The pointer really moved: wakes hover and drops a single tile the keyboard selected.
+  void PointerMoved();
+  // Whether the pointer really moved since `seen` (then recorded), calling PointerMoved if so.
+  bool MovedFrom(QPoint& seen, const QPoint& global);
+
   int padding_ = 0;
+  bool hover_quiet_ = false;
+  bool from_keys_ = false;  // inside keyPressEvent
+  QPoint move_seen_;        // global, at the last mouse move
+  QPoint hover_seen_;       // global, at the last hover event
   QSize laid_out_cell_;
   bool drag_select_enabled_ = true;
   bool tracking_drag_ = false;

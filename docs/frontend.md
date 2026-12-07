@@ -133,7 +133,7 @@ The game menu (`library/GameMenus`) starts with Play or Stop (*Set up…* in its
 
 *View log…* is the one tool that keeps a window of its own (`dialogs/LogWindow`, one per log), so it can sit beside the game: frameless, with Mira's bar (the log's name, a Live, Paused or Not running dot, and the window's buttons; `FramelessRoot` gives it the same edge resizing as the main window), a Filter field, Follow, Wrap and Pause toggles, Copy, Save and Clear, and the line count below.
 
-Hovering a tile shows `library/HoverCard` with the name, status, runner, ProtonDB tier, developer and genres. Tooltips everywhere go through `components/ToolTip`, which draws them as the same card.
+Hovering a tile shows `library/HoverCard` with the name, status, runner, ProtonDB tier, developer and genres. Resting the pointer on a tile makes it the grid's current tile (without selecting it), so the arrow keys go on from where you're looking; once a key moves the current tile, the hover look and the pointer itself stay hidden over the grid until the pointer really moves, and the hover card follows the keyboard's tile after the same dwell; when the pointer moves again, a single tile the keyboard selected is no longer selected (`components/TileView`). Tooltips everywhere go through `components/ToolTip`, which draws them as the same card.
 
 ### Keyboard
 
