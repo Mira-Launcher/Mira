@@ -590,6 +590,15 @@ void MetadataStore::DropCatalog(const std::string& source) {
   }
 }
 
+void MetadataStore::StaleCatalog(const std::string& source) {
+  std::lock_guard lock(mutex_);
+  if (!db_.IsOpen()) return;
+  auto remove = db_.Prepare("DELETE FROM catalog_checked WHERE source = ?");
+  if (!remove) return;
+  if (auto done = remove->Bind(1, source).Run(); !done)
+    log::Warn("could not mark {}'s stored catalog stale: {}", source, done.error().message);
+}
+
 Result<void> MetadataStore::WriteLocked(const std::string& id, const json& info) {
   auto upsert = db_.Prepare(
       "INSERT INTO metadata(id, info, updated_at) VALUES(?, ?, ?) "

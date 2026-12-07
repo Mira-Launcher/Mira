@@ -1066,8 +1066,16 @@ std::set<fs::path> NamedByOthers(std::span<const fs::path> files) {
 
 std::vector<fs::path> GameFiles(const config::Config& config, const model::Game& game) {
   const Emulator* emulator = ForGame(game);
-  if (emulator != nullptr && ByFolder(*emulator) && !IsLooseFile(config, game))
-    return {game.install_path};
+  // The folder, unless it holds other games too: loose programs side by side go one at a time.
+  if (emulator != nullptr && ByFolder(*emulator) && !IsLooseFile(config, game)) {
+    std::size_t programs = 0;
+    for (const fs::path& file : paths::ListDir(game.install_path)) {
+      if (std::ranges::contains(emulator->extensions, strings::ToLower(file.extension().string())))
+        ++programs;
+    }
+    if (emulator->folders || IsFolderGame(*emulator, game.install_path) || programs <= 1)
+      return {game.install_path};
+  }
   return WithNamed(MainFile(game));
 }
 

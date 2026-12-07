@@ -55,10 +55,10 @@ const library::Store* FindStoreOr404(const Request& req, Response& res) {
   return store;
 }
 
-// The owned list is listed again: its collections changed.
+// The owned list is asked for again, in the background: its collections changed.
 void ForgetItchList(Services& s) {
   s.catalogs.SignedOut("itch");
-  s.games.Metadata().DropCatalog("itch");
+  s.games.Metadata().StaleCatalog("itch");
 }
 
 // Store items, each marked when the library already has it.

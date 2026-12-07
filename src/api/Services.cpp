@@ -682,7 +682,8 @@ JobRegistry::Work Services::OneImportAtATime(const std::string& target, JobRegis
   return [lock, work = std::move(work)](JobRegistry::Progress& progress) {
     const std::lock_guard held(*lock);
     // Cancelled while the one before it ran.
-    if (ThisTaskCancelled()) return Result<json>(Err("cancelled", "Cancelled"));
+    if (ThisTaskCancelled() || ThisTaskStop().stop_requested())
+      return Result<json>(Err("cancelled", "Cancelled"));
     return work(progress);
   };
 }
@@ -994,8 +995,12 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
     std::error_code ec;
     const auto prefix_path = std::filesystem::weakly_canonical(game.data_dir, ec);
     const auto sharer = std::ranges::find_if(others, [&](const model::Game& other) {
-      return !other.data_dir.empty() &&
-             std::filesystem::weakly_canonical(other.data_dir, ec) == prefix_path;
+      if (!other.data_dir.empty() &&
+          std::filesystem::weakly_canonical(other.data_dir, ec) == prefix_path)
+        return true;
+      // Or installed inside it, with a prefix of its own.
+      return !other.install_path.empty() &&
+             paths::IsWithin(other.install_path, {prefix_path}, /*allow_equal=*/true);
     });
     if (sharer != others.end() && !prefix_asked) {
       prefix = false;

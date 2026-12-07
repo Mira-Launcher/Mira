@@ -267,11 +267,11 @@ Result<HeroicImportSummary> HeroicImporter::Import() {
     if (!folder.has_filename()) folder = folder.parent_path();  // a trailing slash
     fs::path program = found.exe.lexically_normal().lexically_relative(folder);
     if (program.empty() || *program.begin() == "..") {
-      folder = found.exe.parent_path();
+      folder = found.exe.lexically_normal().parent_path();
       program = found.exe.filename();
     }
     // A program loose in a prefix's C: drive: deleting the game would delete the drive.
-    if (!found.native && folder.filename() == "drive_c") {
+    if (!found.native && folder == (fs::path(prefix) / "drive_c").lexically_normal()) {
       log::Warn("skipping heroic game {}: its folder is a prefix's whole drive_c", found.title);
       ++summary.incomplete;
       continue;
