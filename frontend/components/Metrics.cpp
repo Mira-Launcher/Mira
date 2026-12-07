@@ -1,8 +1,11 @@
 #include "Metrics.h"
 
+#include <QComboBox>
+#include <QToolButton>
 #include <algorithm>
 
 #include "../theme/Theme.h"
+#include "Button.h"
 
 namespace mira_gui {
 
@@ -17,6 +20,18 @@ int CardWidthPx(CardWidth width) {
 
 int ColumnsWidth(int columns, int column_width) {
   return columns * column_width + (columns - 1) * kColumnGap;
+}
+
+int EndPadding(const QWidget* control) {
+  bool frameless = false;
+  if (const auto* tool = qobject_cast<const QToolButton*>(control)) {
+    frameless = tool->autoRaise();
+  } else if (const auto* button = qobject_cast<const Button*>(control)) {
+    frameless = button->Kind() == ButtonKind::Link || button->Kind() == ButtonKind::Text;
+  } else if (const auto* combo = qobject_cast<const QComboBox*>(control)) {
+    frameless = !combo->isEditable();
+  }
+  return frameless ? kFramelessEndPadding : kRowPaddingX;
 }
 
 }  // namespace mira_gui

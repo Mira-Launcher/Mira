@@ -112,6 +112,9 @@ void SettingRow::SetGripShown(bool shown) {
 
 void SettingRow::AddControl(QWidget* control, int stretch) {
   line_->addWidget(control, stretch, Qt::AlignVCenter);
+  QMargins line = line_->contentsMargins();
+  line.setRight(EndPadding(control));
+  line_->setContentsMargins(line);
 }
 
 void SettingRow::AddWideControl(QWidget* control) {
@@ -168,7 +171,7 @@ int SettingRow::LabelLeft() const {
 QHBoxLayout* SettingRow::AddLineBelow(QWidget* widget, int left, int gap, int stretch) {
   auto* below = new QHBoxLayout();
   const QMargins line = line_->contentsMargins();
-  below->setContentsMargins(line.left() + left, 0, line.right(), line.bottom());
+  below->setContentsMargins(line.left() + left, 0, kRowPaddingX, line.bottom());
   line_->setContentsMargins(line.left(), line.top(), line.right(), gap);
   below->addWidget(widget, stretch);
   outer_->addLayout(below);

@@ -722,8 +722,9 @@ mira_gui--Card QComboBox {
   max-height: 22px;
 }
 
-/* A longer choice in a card is its value and a chevron, boxed only on hover. Its chevron ends
- * where the switches and fields of the rows around it do (components/FlatCombo sizes from this). */
+/* A longer choice in a card is its value and a chevron, boxed only on hover. The box reaches past
+ * the rows' controls (a row ends it with kFramelessEndPadding), and its chevron ends where the
+ * switches and fields of the rows around it do (components/FlatCombo sizes from this). */
 mira_gui--Card QComboBox:!editable {
   background: transparent;
   border: 1px solid transparent;
@@ -736,10 +737,10 @@ mira_gui--Card QComboBox:!editable::drop-down {
   width: 12px;
 }
 
-/* Pulled right past the drop-down's own box, so the chevron's tip ends where a switch's edge does
- * (the glyph and the drop-down both pad it). */
+/* Pulled right within the drop-down's own box, so the chevron's tip ends 8 px inside the hover box,
+ * where a switch's edge does (the glyph and the drop-down both pad it). */
 mira_gui--Card QComboBox:!editable::down-arrow {
-  margin-right: -9px;
+  margin-right: -1px;
 }
 
 mira_gui--Card QComboBox:!editable:hover,

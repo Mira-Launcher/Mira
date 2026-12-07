@@ -2,6 +2,8 @@
 
 #include <QMargins>
 
+class QWidget;
+
 // The sizes cards, rows and the settings column share, so everything in them lines up.
 namespace mira_gui {
 
@@ -45,5 +47,9 @@ enum class CardWidth { Narrow, Medium, Wide };
 int CardWidthPx(CardWidth width);
 // How wide `columns` columns of cards `column_width` px wide are, with the gaps between them.
 int ColumnsWidth(int columns, int column_width);
+
+// The space after the control that ends a row or card header: kFramelessEndPadding when its ink
+// sits inside a hover box (an icon or link button, a flat dropdown), else kRowPaddingX.
+int EndPadding(const QWidget* control);
 
 }  // namespace mira_gui
