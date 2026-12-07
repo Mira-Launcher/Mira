@@ -1,23 +1,8 @@
 #!/bin/bash
-# Runs CI's checks locally before a push: whole-file format, the gcc sanitizer build and tests
-# (house rules included), and a benchmark against a base. In sequence, since two heavy builds
-# can fill 16 GB.
-#
-#   tools/ci-local.sh [--base origin/main] [--no-bench]
-#
-# build/ci is kept between runs so rebuilds are incremental.
+# Runs CI's checks locally before a push: whole-file format, then the gcc sanitizer build and tests
+# (house rules included). build/ci is kept between runs so rebuilds are incremental.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-
-base=origin/main
-bench=1
-while [ $# -gt 0 ]; do
-  case $1 in
-    --base) base=$2; shift 2 ;;
-    --no-bench) bench=0; shift ;;
-    *) echo "unknown argument: $1" >&2; exit 2 ;;
-  esac
-done
 
 step() { printf '\n== %s\n' "$*"; }
 
@@ -43,10 +28,3 @@ cmake --build build/ci -j6 --target mira_tests mira_gui_tests mira-run
 step "Tests"
 ./build/ci/mira_tests
 QT_QPA_PLATFORM=offscreen ./build/ci/frontend/mira_gui_tests
-
-if [ "$bench" = 1 ]; then
-  step "Benchmark against $base"
-  env -u DBUS_SESSION_BUS_ADDRESS -u DISPLAY -u WAYLAND_DISPLAY unshare -rn \
-    env MIRA_BENCH_NATIVE=1 tools/bench/run.sh "$base" 3 3
-  ls -t build/bench/out/*.md | head -1
-fi
