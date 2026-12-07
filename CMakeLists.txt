@@ -107,6 +107,15 @@ add_library(mira_core STATIC ${MIRA_CORE_SOURCES})
 target_include_directories(mira_core PUBLIC src)
 target_link_libraries(mira_core PRIVATE mira_flags mira_sqlite mira_stb)
 target_link_libraries(mira_core PUBLIC mira_third_party mira_glibc_compat Threads::Threads ${CMAKE_DL_LIBS})
+# Optional: lets a Steam restart put Steam's windows back as they were.
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+  pkg_check_modules(MIRA_XCB QUIET IMPORTED_TARGET xcb)
+endif()
+if(MIRA_XCB_FOUND)
+  target_link_libraries(mira_core PRIVATE PkgConfig::MIRA_XCB)
+  target_compile_definitions(mira_core PRIVATE MIRA_HAVE_XCB)
+endif()
 
 option(MIRA_PCH "Precompile the common headers" ON)
 
@@ -180,6 +189,10 @@ target_include_directories(mira_tests PRIVATE tests)
 # Tests that check the tree itself (docs, house rules) read it from here.
 target_compile_definitions(mira_tests PRIVATE MIRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(mira_tests PRIVATE mira_core mira_flags_test)
+# Runs as a named program (Steam) in tests, where /bin/sleep may refuse another name.
+add_executable(mira_test_sleeper tests/support/stand-in/sleeper.cpp)
+add_dependencies(mira_tests mira_test_sleeper)
+target_compile_definitions(mira_tests PRIVATE MIRA_TEST_SLEEPER="$<TARGET_FILE:mira_test_sleeper>")
 if(MIRA_PCH)
   target_precompile_headers(mira_tests PRIVATE ${MIRA_PCH_HEADERS} <doctest.h>)
   # It defines DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN before including doctest, which a precompiled doctest.h would

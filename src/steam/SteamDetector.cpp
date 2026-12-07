@@ -57,12 +57,12 @@ fs::path FlatpakDir() {
   return paths::Home() / ".var/app" / kFlatpakApp;
 }
 
+}  // namespace
+
 bool IsFlatpak(const fs::path& root) {
   const fs::path relative = root.lexically_normal().lexically_relative(FlatpakDir());
   return !relative.empty() && *relative.begin() != "..";
 }
-
-}  // namespace
 
 std::optional<fs::path> FindSteamRoot(const config::Config& config) {
   std::vector<fs::path> candidates;

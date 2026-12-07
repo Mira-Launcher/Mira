@@ -46,6 +46,9 @@ std::optional<std::filesystem::path> FindSteamRoot(const config::Config& config)
 // com.valvesoftware.Steam` for Flathub's.
 std::vector<std::string> SteamCommand(const config::Config& config);
 
+// Whether `root` is Flathub's Steam, which runs in a sandbox of its own.
+bool IsFlatpak(const std::filesystem::path& root);
+
 // Where that client writes its pid while it runs.
 std::filesystem::path SteamPidFile(const config::Config& config);
 

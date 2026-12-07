@@ -36,4 +36,8 @@ Result<std::string> InstallWithoutDialog(const config::Config& config, const std
                                          const std::filesystem::path& library = {},
                                          const SteamProgress& progress = {});
 
+// Starts Steam again as it was when mirad stopped while Steam was closed for an install, and takes
+// the install's manifest back. Run as mirad starts.
+void RecoverSteamRestart(const config::Config& config);
+
 }  // namespace mira::steam

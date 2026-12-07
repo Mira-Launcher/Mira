@@ -34,6 +34,7 @@
 #include "migrate/Metadata.h"
 #include "runner/AntiCheat.h"
 #include "runner/UmuDatabase.h"
+#include "steam/QuietInstall.h"
 #include "steam/SteamDetector.h"
 #include "store/GameStore.h"
 #include "updates/Updates.h"
@@ -217,6 +218,7 @@ int main(int argc, char** argv) {
   std::thread watcher_thread([&] { watcher.Run(); });
   // Games Steam installed or removed while Mira wasn't running. A Steam found and never removed
   // as a source is added by the import.
+  mira::steam::RecoverSteamRestart(config);
   if (games.Source("steam").enabled && mira::steam::FindSteamRoot(config))
     services.ScanSteamLater();
 

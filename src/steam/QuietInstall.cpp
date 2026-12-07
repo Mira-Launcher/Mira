@@ -1,9 +1,11 @@
 #include "steam/QuietInstall.h"
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <format>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -11,6 +13,7 @@
 #include "core/AtomicFile.h"
 #include "core/Command.h"
 #include "core/Files.h"
+#include "core/Json.h"
 #include "core/Lane.h"
 #include "core/Log.h"
 #include "core/Paths.h"
@@ -18,6 +21,7 @@
 #include "steam/AppCache.h"
 #include "steam/FriendsStatus.h"
 #include "steam/SteamDetector.h"
+#include "steam/SteamSession.h"
 #include "steam/Vdf.h"
 
 namespace mira::steam {
@@ -27,7 +31,10 @@ using namespace std::chrono_literals;
 
 // Steam starts slowly, signs in, then reads its libraries: a download has this long to begin.
 constexpr auto kStartWait = 180s;
-constexpr auto kShutdownWait = 60s;
+// Steam syncs and saves as it closes, which can take a while.
+constexpr auto kShutdownWait = 3min;
+// Someone in Steam's window isn't cut off: the restart waits for them to leave it this long.
+constexpr auto kInUseWait = 5min;
 
 std::string Quoted(std::string_view text) {
   std::string out;
@@ -47,25 +54,6 @@ std::string Manifest(const std::string& appid, const AppInstallInfo& info) {
       "\t\"SizeOnDisk\"\t\t\"0\"\n\t\"buildid\"\t\t\"0\"\n\t\"AutoUpdateBehavior\"\t\t\"0\"\n"
       "\t\"AllowOtherDownloadsWhileRunning\"\t\t\"0\"\n\t\"ScheduledAutoUpdate\"\t\t\"0\"\n}}\n",
       appid, Quoted(info.name), Quoted(info.installdir));
-}
-
-// Whether a game Steam started is running: restarting Steam would end it.
-bool SteamGameRunning() {
-  std::error_code ec;
-  for (fs::directory_iterator it("/proc", ec), end; !ec && it != end; it.increment(ec)) {
-    const std::string pid = it->path().filename().string();
-    if (pid.empty() || pid.find_first_not_of("0123456789") != std::string::npos) continue;
-    const auto environ = files::ReadFile(it->path() / "environ");
-    if (!environ) continue;
-    const std::string all = std::string(1, '\0') + *environ;
-    const auto at = all.find(std::string(1, '\0') + "SteamAppId=");
-    if (at == std::string::npos) continue;
-    const auto value = at + 12;
-    const auto end_at = all.find('\0', value);
-    const std::string appid = all.substr(value, end_at - value);
-    if (!appid.empty() && appid != "0") return true;
-  }
-  return false;
 }
 
 bool SameLibrary(const fs::path& a, const fs::path& b) {
@@ -128,6 +116,75 @@ std::int64_t Number(const VdfValue* value) {
   return number;
 }
 
+// The Steam Mira started just to download in the tray, by pid; "" once the user has it (opened its
+// window, started a game, or started Steam themselves), when it stays as they have it.
+std::mutex ours_mutex;
+std::string ours;
+std::atomic<int> following = 0;  // downloads Mira follows
+
+std::string PidOf(const fs::path& pid_file) {
+  std::string pid = files::ReadFile(pid_file).value_or("");
+  std::erase_if(pid, [](char c) { return c < '0' || c > '9'; });
+  return pid;
+}
+
+bool Ours(const fs::path& pid_file) {
+  const std::lock_guard lock(ours_mutex);
+  return !ours.empty() && PidOf(pid_file) == ours;
+}
+
+void SetOurs(std::string pid) {
+  const std::lock_guard lock(ours_mutex);
+  ours = std::move(pid);
+}
+
+// Kept while Steam is closed for a restart, so a mirad that stopped meanwhile (a crash, an update)
+// starts it again as it was, and takes its manifest back, when it starts.
+fs::path RestartNote() {
+  return paths::RuntimeDir() / "mira-steam-restart.json";
+}
+
+void WriteRestartNote(const SteamSession& session, const fs::path& manifest,
+                      const std::string& written) {
+  const nlohmann::json note = {{"args", session.args},
+                               {"main", static_cast<int>(session.main)},
+                               {"big_picture", session.big_picture},
+                               {"friends", session.friends},
+                               {"manifest", manifest.string()},
+                               {"written", written}};
+  if (auto saved = WriteFileAtomic(RestartNote(), core::Dump(note), "note_write_failed"); !saved)
+    log::Warn("couldn't keep a note of Steam's restart: {}", saved.error().message);
+}
+
+void DropRestartNote() {
+  std::error_code ec;
+  fs::remove(RestartNote(), ec);
+}
+
+// Closes the Steam Mira started just to download, once nothing shows it's needed: no window of
+// its own open and no game.
+void CloseIfOurs(const config::Config& config, const fs::path& pid_file) {
+  if (following > 0 || !Ours(pid_file) || SteamWindowOpen() != false || SteamGameRunning(pid_file))
+    return;
+  log::Info("closing the Steam Mira started to download in");
+  SetOurs("");
+  Command shutdown;
+  shutdown.argv = SteamCommand(config);
+  shutdown.argv.push_back("-shutdown");
+  (void)runner::SpawnReaped(shutdown);
+}
+
+class ScopeExit {
+ public:
+  explicit ScopeExit(std::function<void()> run) : run_(std::move(run)) {}
+  ~ScopeExit() { run_(); }
+  ScopeExit(const ScopeExit&) = delete;
+  ScopeExit& operator=(const ScopeExit&) = delete;
+
+ private:
+  std::function<void()> run_;
+};
+
 // Follows Steam's download of the game through its manifest until it's installed.
 Result<std::string> Follow(const config::Config& config, const fs::path& manifest,
                            const SteamProgress& progress) {
@@ -174,9 +231,13 @@ Result<std::string> Follow(const config::Config& config, const fs::path& manifes
 // Writes the manifest and restarts Steam until its download starts; one at a time, as a second
 // install's restart would cut the first's download short. `manifest` gets the file written.
 Result<std::string> Start(const config::Config& config, const std::string& appid,
-                          const fs::path& library, fs::path& manifest_out) {
-  static std::mutex one_at_a_time;
-  const std::lock_guard lock(one_at_a_time);
+                          const fs::path& library, bool follow, fs::path& manifest_out) {
+  // Waited for as long as cancelling it is still heard.
+  static std::timed_mutex one_at_a_time;
+  std::unique_lock lock(one_at_a_time, std::defer_lock);
+  while (!lock.try_lock_for(1s)) {
+    if (ThisTaskStop().stop_requested()) return Err("cancelled", "Cancelled");
+  }
   if (appid.empty() || appid.find_first_not_of("0123456789") != std::string::npos)
     return Err("invalid_appid", std::format("\"{}\" isn't a Steam app id", appid));
   const auto root = FindSteamRoot(config);
@@ -200,8 +261,11 @@ Result<std::string> Start(const config::Config& config, const std::string& appid
     return OpenDialog(config, appid, "several libraries and none picked");
   }
 
-  // Already known to Steam (installed, or a download of its own): its dialog says what's next.
   std::error_code ec;
+  // A library on a drive that isn't there: writing into it would make folders where it mounts.
+  if (!fs::is_directory(target / "steamapps", ec))
+    return OpenDialog(config, appid, "the library's folder isn't there");
+  // Already known to Steam (installed, or a download of its own): its dialog says what's next.
   for (const fs::path& known : LibraryFolders(*root)) {
     if (fs::exists(known / "steamapps" / std::format("appmanifest_{}.acf", appid), ec))
       return OpenDialog(config, appid, "Steam already has a manifest for it");
@@ -233,8 +297,37 @@ Result<std::string> Start(const config::Config& config, const std::string& appid
   const fs::path downloading = target / "steamapps" / "downloading" / appid;
   if (fs::exists(downloading, ec))
     return OpenDialog(config, appid, "an earlier download of it is there");
-  if (SteamGameRunning())
-    return OpenDialog(config, appid, "a Steam game is running, and Steam would restart");
+  const fs::path pid_file = SteamPidFile(config);
+  // Not while someone is using Steam: the restart waits for its windows to lose focus, before
+  // anything is written. Still in use by then, its dialog asks instead of cutting them off.
+  for (const auto until = std::chrono::steady_clock::now() + kInUseWait; SteamFocused();
+       std::this_thread::sleep_for(2s)) {
+    if (ThisTaskStop().stop_requested()) return Err("cancelled", "Cancelled");
+    if (std::chrono::steady_clock::now() >= until)
+      return OpenDialog(config, appid, "Steam stayed in use");
+  }
+  // Steam as it is now, right before anything changes.
+  SteamSession session;
+  if (SteamRunning(pid_file)) {
+    session = ReadSession(pid_file);
+    if (SteamGameRunning(pid_file))
+      return OpenDialog(config, appid, "a Steam game is running, and Steam would restart");
+    if (session.console) return OpenDialog(config, appid, "Steam is running as the session");
+    // Its pid and windows are the sandbox's own: what it's doing can't be told for sure.
+    if (IsFlatpak(*root)) return OpenDialog(config, appid, "Flatpak's Steam is running");
+    if (FlatpakSteamRunning()) return OpenDialog(config, appid, "a second Steam is running");
+    if (!SignsInByItself(*root))
+      return OpenDialog(config, appid, "Steam wouldn't sign in again by itself after a restart");
+  } else if (AnySteamProcess()) {
+    // Another install's (Snap, Flatpak, a second one): its pid file isn't the one here.
+    return OpenDialog(config, appid, "a Steam Mira can't follow is running");
+  } else {
+    session.args = {"-silent"};  // started just to download it, in the tray
+    session.main = SteamWindow::Tray;
+  }
+  // A Steam Mira started just to download stays Mira's to close through the restart; the user's
+  // stays theirs.
+  bool adopt = (!session.running || Ours(pid_file)) && !IsFlatpak(*root);
 
   const fs::path manifest = target / "steamapps" / std::format("appmanifest_{}.acf", appid);
   manifest_out = manifest;
@@ -244,52 +337,95 @@ Result<std::string> Start(const config::Config& config, const std::string& appid
     if (files::ReadFile(manifest) == written && !fs::remove(manifest, ec) && ec)
       log::Warn("couldn't take back {}: {}", manifest.string(), ec.message());
   };
-  if (auto saved = WriteFileAtomic(manifest, written, "manifest_write_failed"); !saved)
-    return std::unexpected(saved.error());
+  // However this ends, a tray Steam Mira started is closed again when it's no longer needed, and
+  // remembered as Mira's while it is.
+  bool needed = false;
+  const ScopeExit settle([&] {
+    if (!adopt || !SteamRunning(pid_file) || SteamWindowOpen() != false) {
+      SetOurs("");
+    } else if (needed) {
+      SetOurs(PidOf(pid_file));
+    } else {
+      SetOurs(PidOf(pid_file));
+      CloseIfOurs(config, pid_file);
+    }
+  });
+  if (auto saved = WriteFileAtomic(manifest, written, "manifest_write_failed"); !saved) {
+    log::Warn("couldn't write {}: {}", manifest.string(), saved.error().message);
+    needed = true;  // for its dialog
+    return OpenDialog(config, appid, "the library can't be written to");
+  }
 
-  // Steam reads new manifests when it starts.
-  const fs::path pid_file = SteamPidFile(config);
-  if (SteamRunning(pid_file)) {
+  // Steam reads new manifests when it starts. One that was running starts again as close to how
+  // it was as Steam allows; one that wasn't starts in the tray.
+  if (session.running) {
+    std::string options;
+    for (const std::string& arg : session.args) options += " " + arg;
+    log::Info("restarting Steam to install app {} (options:{}{})", appid,
+              options.empty() ? " none" : options, session.big_picture ? ", in Big Picture" : "");
+    WriteRestartNote(session, manifest, written);
     Command shutdown;
     shutdown.argv = SteamCommand(config);
     shutdown.argv.push_back("-shutdown");
     if (auto spawned = runner::SpawnReaped(shutdown); !spawned) {
+      DropRestartNote();
       take_back();
+      needed = true;
       return OpenDialog(config, appid, "Steam couldn't be asked to close");
     }
+    // Waited out even when cancelled: started again while closing, Steam would hand the start to
+    // the closing instance and stay closed.
+    bool cancelled = false;
     const auto until = std::chrono::steady_clock::now() + kShutdownWait;
     while (SteamRunning(pid_file) && std::chrono::steady_clock::now() < until) {
-      if (ThisTaskStop().stop_requested()) {
-        take_back();
-        // It may be closing already: started again, as it was.
-        Command again;
-        again.argv = SteamCommand(config);
-        again.argv.push_back("-silent");
-        (void)runner::SpawnReaped(again);
-        return Err("cancelled", "Cancelled");
-      }
+      cancelled = cancelled || ThisTaskStop().stop_requested();
       std::this_thread::sleep_for(1s);
     }
     if (SteamRunning(pid_file)) {
+      // Still open, as it was. Should it close after all, it's started again as it was.
+      DropRestartNote();
       take_back();
+      needed = true;
+      std::thread([config_steam = SteamCommand(config), pid_file, session] {
+        for (const auto until = std::chrono::steady_clock::now() + 10min;
+             std::chrono::steady_clock::now() < until; std::this_thread::sleep_for(2s)) {
+          if (SteamRunning(pid_file)) continue;
+          std::this_thread::sleep_for(5s);  // nor started by the user since
+          if (!SteamRunning(pid_file)) StartAgain(config_steam, pid_file, session);
+          return;
+        }
+      }).detach();
       return OpenDialog(config, appid, "Steam didn't close");
     }
+    // Its browser's history is complete once it has closed.
+    session.page = LastPage(*root, session.started);
+    if (cancelled) {
+      take_back();
+      StartAgain(config, session);
+      DropRestartNote();
+      return Err("cancelled", "Cancelled");
+    }
   }
-  Command start;
-  start.argv = SteamCommand(config);
-  start.argv.push_back("-silent");
-  if (auto spawned = runner::SpawnReaped(start); !spawned) {
-    take_back();
-    return std::unexpected(spawned.error());
+  // Started by the user meanwhile: it's as they have it now, and theirs.
+  if (SteamRunning(pid_file)) {
+    adopt = false;
+  } else {
+    StartAgain(config, session);
   }
+  DropRestartNote();
 
   // Started once Steam downloads it or takes the manifest over.
   const auto until = std::chrono::steady_clock::now() + kStartWait;
   while (std::chrono::steady_clock::now() < until) {
     const auto now = files::ReadFile(manifest);
-    if (!now) return OpenDialog(config, appid, "Steam dropped the manifest");
+    if (!now) {
+      needed = true;  // for its dialog
+      return OpenDialog(config, appid, "Steam dropped the manifest");
+    }
     if (fs::exists(downloading, ec) || *now != written) {
       log::Info("Steam is downloading app {} into {}", appid, target.string());
+      needed = true;
+      if (follow) ++following;  // before anything else may close Steam
       return std::string("quiet");
     }
     if (ThisTaskStop().stop_requested()) {
@@ -299,6 +435,7 @@ Result<std::string> Start(const config::Config& config, const std::string& appid
     std::this_thread::sleep_for(2s);
   }
   take_back();
+  needed = true;  // for its dialog
   return OpenDialog(config, appid, "no download started");
 }
 
@@ -307,9 +444,43 @@ Result<std::string> Start(const config::Config& config, const std::string& appid
 Result<std::string> InstallWithoutDialog(const config::Config& config, const std::string& appid,
                                          const fs::path& library, const SteamProgress& progress) {
   fs::path manifest;
-  auto started = Start(config, appid, library, manifest);
+  auto started = Start(config, appid, library, static_cast<bool>(progress), manifest);
   if (!started || *started != "quiet" || !progress) return started;
-  return Follow(config, manifest, progress);
+  const fs::path pid_file = SteamPidFile(config);
+  const auto watched = [&](std::int64_t downloaded, std::int64_t total) {
+    if (Ours(pid_file) && (SteamWindowOpen() != false || SteamGameRunning(pid_file))) SetOurs("");
+    progress(downloaded, total);
+  };
+  auto followed = Follow(config, manifest, watched);
+  // Closed again once nothing else needs it: no other download Mira follows, and still Mira's.
+  // Not when mirad is stopping, which shouldn't cut Steam's download short.
+  if (--following == 0 && (followed || followed.error().code != "shutting_down"))
+    CloseIfOurs(config, pid_file);
+  return followed;
+}
+
+void RecoverSteamRestart(const config::Config& config) {
+  const auto text = files::ReadFile(RestartNote());
+  if (!text) return;
+  DropRestartNote();
+  const nlohmann::json note = core::ParseJsonTail(*text);
+  if (!note.is_object()) return;
+  const fs::path manifest = core::JsonString(note, "manifest");
+  if (!manifest.empty() && files::ReadFile(manifest) == core::JsonString(note, "written")) {
+    std::error_code ec;
+    fs::remove(manifest, ec);
+  }
+  if (SteamRunning(SteamPidFile(config))) return;
+  SteamSession session;
+  session.running = true;
+  session.args = core::JsonStrings(core::JsonArray(note, "args"));
+  const auto main = core::JsonInt(note, "main");
+  if (main >= 0 && main <= static_cast<int>(SteamWindow::Minimized))
+    session.main = static_cast<SteamWindow>(main);
+  session.big_picture = core::JsonBool(note, "big_picture");
+  session.friends = core::JsonBool(note, "friends");
+  log::Info("starting Steam again, closed for an install when Mira stopped");
+  StartAgain(config, session);
 }
 
 }  // namespace mira::steam

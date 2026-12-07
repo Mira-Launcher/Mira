@@ -97,8 +97,8 @@ struct TestEnv {
   api::EventBus events;
 };
 
-// A process named "steam" (a copy of sleep), standing in for a running Steam: its pid in a
-// steam.pid makes Steam count as running. Killed with it.
+// A process named "steam" (a sleeper, run through a link named so, as `steam 600`), standing in for
+// a running Steam: its pid in a steam.pid makes Steam count as running. Killed with it.
 class SteamStandIn {
  public:
   explicit SteamStandIn(const std::filesystem::path& dir);
