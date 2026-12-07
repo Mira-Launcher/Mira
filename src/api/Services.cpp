@@ -1493,9 +1493,9 @@ Result<json> Services::SyncCloud(const model::Game& game, saves::CloudAction act
 }
 
 bool Services::CloudSyncs(const model::Game& game) const {
-  return saves::CloudFor(game) != nullptr &&
-         config::Resolver(config, game.overrides).GetBool("saves.cloud") &&
-         !saves::KnownUnsupported(games.Metadata(), game);
+  const config::Resolver settings(config, game.overrides);
+  return saves::CloudFor(game) != nullptr && settings.GetBool("saves.enabled") &&
+         settings.GetBool("saves.cloud") && !saves::KnownUnsupported(games.Metadata(), game);
 }
 
 bool Services::RemoteEligible(const model::Game& game) const {
@@ -1504,7 +1504,9 @@ bool Services::RemoteEligible(const model::Game& game) const {
 }
 
 bool Services::RemoteSyncs(const model::Game& game) const {
-  return config::Resolver(config, game.overrides).GetBool("saves.remote") && RemoteEligible(game);
+  const config::Resolver settings(config, game.overrides);
+  return settings.GetBool("saves.enabled") && settings.GetBool("saves.remote") &&
+         RemoteEligible(game);
 }
 
 json Services::RemoteState() {
@@ -1525,7 +1527,7 @@ json Services::RemoteState() {
       const auto& info = remotes.at(name);
       if (!row || !info || row->remote_id != info->id) continue;
       synced_at = std::max(synced_at, row->synced_at);
-      if (row->pending || row->state == saves::kConflict)
+      if (row->pending || row->state == saves::kConflict || row->error == "saves_too_large")
         pending.push_back({{"id", game.id},
                            {"name", game.name},
                            {"slot", name},
@@ -1616,17 +1618,26 @@ void Services::OweRemote(const model::Game& game) {
 void Services::NoteRemote(const model::Game& game, const Result<json>& synced) {
   const std::lock_guard lock(remote_mutex_);
   if (synced) {
-    remote_failing_ = false;
+    remote_failing_since_ = 0;
+    remote_told_ = 0;
     return;
   }
   const auto row = games.RemoteSyncOf(game.id, "primary");
   if (synced.error().code == "saves_conflict" || synced.error().code == "cancelled" || !row ||
-      !row->pending || remote_failing_)
+      !row->pending)
     return;
-  remote_failing_ = true;
+  // Activity hears of an outage at once; the desktop only once it has lasted a day.
+  const std::int64_t now = model::NowSeconds();
+  if (remote_failing_since_ == 0) remote_failing_since_ = now;
+  const bool long_outage = now - remote_failing_since_ >= 24 * 60 * 60;
+  const int tell = long_outage ? 2 : 1;
+  if (remote_told_ >= tell) return;
+  remote_told_ = tell;
+  json extra = api::FailedEvent({{"id", game.id}}, synced.error());
+  if (!long_outage) extra["quiet"] = true;
   events.PublishNotification(model::NotifyLevel::Warning,
                              std::format("{}'s saves are waiting to be uploaded.", game.name),
-                             api::FailedEvent({{"id", game.id}}, synced.error()));
+                             std::move(extra));
 }
 
 void Services::RetryRemoteSyncs() {
