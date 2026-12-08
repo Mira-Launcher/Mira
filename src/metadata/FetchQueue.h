@@ -73,7 +73,8 @@ class FetchQueue {
     std::vector<Done> done;  // one per Enqueue merged into this job
   };
 
-  static constexpr int kWorkers = 3;
+  // Requests share connections, and a host that answers 429 is waited out, so six run at once.
+  static constexpr int kWorkers = 6;
   static constexpr std::size_t kSteamBatch = 50;
 
   // The games a job writes: its batch's, else its own.

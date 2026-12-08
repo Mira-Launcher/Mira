@@ -96,6 +96,8 @@ class MetadataStore {
   void StaleCatalog(const std::string& source);
   // One stored title's store page; empty when unlisted or the store gives none.
   std::string CatalogUrl(const std::string& source, const std::string& ref) const;
+  // One stored title's name; nullopt when it isn't listed.
+  std::optional<std::string> CatalogTitle(const std::string& source, const std::string& ref) const;
 
   // Replaces the id's info and its art rows together.
   Result<void> Write(const std::string& id, const nlohmann::json& info);

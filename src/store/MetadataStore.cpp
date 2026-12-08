@@ -524,6 +524,20 @@ std::optional<std::vector<MetadataStore::CatalogRow>> MetadataStore::ReadCatalog
   return rows;
 }
 
+std::optional<std::string> MetadataStore::CatalogTitle(const std::string& source,
+                                                       const std::string& ref) const {
+  std::lock_guard lock(mutex_);
+  if (!db_.IsOpen()) return std::nullopt;
+  // As ReadCatalog: a list since marked stale (signed out of) doesn't count.
+  auto select = db_.Prepare(
+      "SELECT title FROM catalog WHERE source = ? AND ref = ? AND EXISTS "
+      "(SELECT 1 FROM catalog_checked WHERE source = catalog.source) ORDER BY position LIMIT 1");
+  if (!select) return std::nullopt;
+  auto row = select->Bind(1, source).Bind(2, ref).Step();
+  if (!row || !*row) return std::nullopt;
+  return select->Text(0);
+}
+
 std::string MetadataStore::CatalogUrl(const std::string& source, const std::string& ref) const {
   std::lock_guard lock(mutex_);
   if (!db_.IsOpen()) return {};

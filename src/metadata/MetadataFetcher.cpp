@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -572,10 +573,55 @@ std::string FindSteamAppId(const std::string& name) {
   return {};
 }
 
+// The last few answers about Steam apps, kept a minute: one game's fetch asks for the same app's
+// store page and store item from several places.
+class RecentAnswers {
+ public:
+  json Get(const std::string& appid, const std::function<json()>& fetch,
+           const std::function<bool(const json&)>& keep) {
+    {
+      const auto now = std::chrono::steady_clock::now();
+      const std::lock_guard lock(mutex_);
+      std::erase_if(answers_, [&](const Answer& answer) {
+        return now - answer.at > std::chrono::minutes(1);
+      });
+      for (const Answer& answer : answers_)
+        if (answer.appid == appid) return answer.data;
+    }
+    json data = fetch();
+    if (keep(data)) {
+      const std::lock_guard lock(mutex_);
+      if (answers_.size() == 8) answers_.pop_front();
+      answers_.push_back({appid, std::chrono::steady_clock::now(), data});
+    }
+    return data;
+  }
+
+ private:
+  struct Answer {
+    std::string appid;
+    std::chrono::steady_clock::time_point at;
+    json data;
+  };
+  std::mutex mutex_;
+  std::deque<Answer> answers_;
+};
+
+// Steam's store page data for an app.
+json SteamAppDetails(const std::string& appid) {
+  static RecentAnswers recent;
+  return recent.Get(
+      appid,
+      [&] {
+        return FetchJson(std::format(
+            "https://store.steampowered.com/api/appdetails?appids={}&l=english", appid));
+      },
+      [&](const json& store) { return !store.is_discarded() && store.contains(appid); });
+}
+
 // The disk space Steam's minimum requirements ask for, in bytes; 0 when they don't say.
 std::uintmax_t SteamStorageBytes(const std::string& appid) {
-  const json store = FetchJson(std::format(
-      "https://store.steampowered.com/api/appdetails?appids={}&filters=pc_requirements", appid));
+  const json store = SteamAppDetails(appid);
   if (store.is_discarded() || !store.contains(appid)) return 0;
   const json requirements =
       Value(Value(store[appid], "data", json::object()), "pc_requirements", json::object());
@@ -707,9 +753,20 @@ std::string SteamCoverUrl(const std::string& appid, const json& item) {
   return "https://shared.akamai.steamstatic.com/store_item_assets/" + path;
 }
 
+// One app's GetItems item with details, an empty object when Steam didn't answer for it.
+json SteamStoreItem(const std::string& appid) {
+  static RecentAnswers recent;
+  return recent.Get(
+      appid,
+      [&] {
+        const json items = SteamStoreItems({appid}, true);
+        return !items.empty() && Value(items[0], "success", 0) == 1 ? items[0] : json::object();
+      },
+      [](const json& item) { return !item.empty(); });
+}
+
 std::string SteamCoverUrl(const std::string& appid) {
-  const json items = SteamStoreItems({appid}, false);
-  return SteamCoverUrl(appid, items.empty() ? json::object() : items[0]);
+  return SteamCoverUrl(appid, SteamStoreItem(appid));
 }
 
 void AddStoreItemReviews(const json& item, json& info);
@@ -757,12 +814,6 @@ void AddStoreItemReviews(const json& item, json& info) {
         {"total_negative", total - positive},
         {"total_reviews", total}};
   }
-}
-
-// One app's GetItems item with details, an empty object when Steam didn't answer for it.
-json SteamStoreItem(const std::string& appid) {
-  const json items = SteamStoreItems({appid}, true);
-  return !items.empty() && Value(items[0], "success", 0) == 1 ? items[0] : json::object();
 }
 
 // Steam's tag ids to their English names. Kept beside the metadata, since the list barely changes,
@@ -962,14 +1013,16 @@ bool FetchItchCover(const config::Config& config, const std::string& page, const
 }
 
 // Steam's store page, review summary, tags and ProtonDB tier for `appid`, whose GetItems item is
-// `item`. Returns whether the store answered, so a rate-limited try can be made again.
+// `item` (asked for alongside when not given). Returns whether the store answered, so a
+// rate-limited try can be made again.
 bool FetchSteamDetails(const config::Config& config, store::MetadataStore& cache,
-                       const std::string& appid, const json& item, json& info) {
+                       const std::string& appid, std::optional<json> item, json& info) {
   // Objects, since update() throws on the null left when ProtonDB has no report.
   json proton_info = json::object();
   std::jthread proton = Spawn([&] { FetchProtonDb(appid, proton_info); });
-  const json store = FetchJson(
-      std::format("https://store.steampowered.com/api/appdetails?appids={}&l=english", appid));
+  std::jthread lookup;  // the GetItems item, when not given, asked for alongside
+  if (!item) lookup = Spawn([&] { item = SteamStoreItem(appid); });
+  const json store = SteamAppDetails(appid);
   if (!store.is_discarded() && store.contains(appid) && Value(store[appid], "success", false)) {
     const json data = Value(store[appid], "data", json::object());
     json steam_info = {
@@ -1034,8 +1087,10 @@ bool FetchSteamDetails(const config::Config& config, store::MetadataStore& cache
 
     info["steam"] = steam_info;
   }
-  AddStoreItemReviews(item, info);
-  if (config.GetBool("tags.steam")) AddStoreItemTags(cache, appid, item, info);
+  if (lookup.joinable()) lookup.join();
+  const json got = item.value_or(json::object());  // empty when the lookup threw
+  AddStoreItemReviews(got, info);
+  if (config.GetBool("tags.steam")) AddStoreItemTags(cache, appid, got, info);
   proton.join();
   info.update(proton_info);
   return !store.is_discarded();
@@ -1191,7 +1246,7 @@ bool AddSteamByName(const config::Config& config, store::MetadataStore& cache,
   // A library game sold on Steam under its exact name gets the store page too: description,
   // screenshots and trailers. Not store titles, which would be one appdetails call each.
   if (store_details && !exact.empty()) {
-    if (!FetchSteamDetails(config, cache, exact, SteamStoreItem(exact), info))
+    if (!FetchSteamDetails(config, cache, exact, std::nullopt, info))
       info.erase("details_fetched");  // asked again next time, not after refresh_days
     return true;
   }
@@ -1213,7 +1268,7 @@ void FetchDetails(const config::Config& config, store::MetadataStore& cache,
   bool answered = true;
   if (game.runner_ref.starts_with("steam:")) {
     const std::string appid = game.runner_ref.substr(std::string_view("steam:").size());
-    answered = FetchSteamDetails(config, cache, appid, SteamStoreItem(appid), info);
+    answered = FetchSteamDetails(config, cache, appid, std::nullopt, info);
   } else {
     if (game.source == "epic") {
       if (const json meta = LegendaryMeta(game.source_ref); !meta.is_null())
