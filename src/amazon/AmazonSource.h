@@ -9,6 +9,8 @@ class AmazonSource : public library::ILibrarySource {
   std::string Name() const override { return "amazon"; }
   bool CanPause() const override { return true; }
 
+  void DropCachedCatalog() const override;
+
   Result<std::vector<library::CatalogEntry>> Catalog(const config::Config& config,
                                                      const store::GameStore& games) const override;
 

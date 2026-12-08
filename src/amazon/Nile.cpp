@@ -11,8 +11,10 @@
 #include <optional>
 #include <ranges>
 #include <regex>
+#include <vector>
 
 #include "core/Json.h"
+#include "core/Log.h"
 #include "core/StoreErrors.h"
 #include "core/Strings.h"
 #include "runner/Exec.h"
@@ -30,7 +32,9 @@ const runner::StoreTool kTool = {"amazon", "Amazon Games", "nile", "amazon.nile_
                                  ManagedNilePath};
 
 std::mutex pending_mutex;
-std::optional<json> pending_login;  // client_id, code_verifier, serial
+// Logins begun and not finished (client_id, code_verifier, serial), oldest first.
+std::vector<json> pending_logins;
+constexpr std::size_t kMaxPending = 5;
 
 }  // namespace
 
@@ -106,7 +110,8 @@ Result<std::string> BeginLogin(const config::Config& config) {
                : Err("nile_json_error", "nile didn't return a login URL");
   }
   const std::lock_guard lock(pending_mutex);
-  pending_login = parsed;
+  pending_logins.push_back(parsed);
+  if (pending_logins.size() > kMaxPending) pending_logins.erase(pending_logins.begin());
   return core::JsonString(parsed, "url");
 }
 
@@ -118,48 +123,63 @@ std::optional<std::string> FindCode(std::string_view text) {
 }
 
 Result<void> FinishLogin(const config::Config& config, const std::string& redirect) {
-  json pending;
+  std::vector<json> pending;
   {
     const std::lock_guard lock(pending_mutex);
-    if (!pending_login) {
-      return Err("no_login_pending", "no Amazon Games sign-in is in progress",
-                 "Start signing in again.", Fix::Source("amazon", "login"));
-    }
-    pending = *pending_login;
+    pending = pending_logins;
+  }
+  if (pending.empty()) {
+    return Err("no_login_pending", "no Amazon Games sign-in is in progress",
+               "Start signing in again.", Fix::Source("amazon", "login"));
   }
   const std::string code =
       FindCode(strings::TrimPasted(redirect)).value_or(strings::TrimPasted(redirect));
-  // Owner-only from the first write: nile's user.json holds the tokens.
-  const mode_t old_umask = umask(0077);
-  auto registered = RunNile(
-      config, {"register", "--code", code, "--client-id", core::JsonString(pending, "client_id"),
-               "--code-verifier", core::JsonString(pending, "code_verifier"), "--serial",
-               core::JsonString(pending, "serial")});
-  umask(old_umask);
-  std::error_code ec;
-  fs::permissions(NileConfigDir() / "user.json", fs::perms::owner_read | fs::perms::owner_write,
-                  ec);
-  if (!registered) {
-    return Err("login_failed", "nile couldn't register this device: " + registered.error().message,
-               "The code may be wrong or expired.");
-  }
-  {
+  // nile can exit 0 on a refused code; an old sign-in's user.json left as it was says so.
+  const json user_before = ReadNileFile("user.json");
+  std::optional<Error> failure;
+  // The code belongs to one opened page; try the newest first.
+  for (auto it = pending.rbegin(); it != pending.rend(); ++it) {
+    // Owner-only from the first write: nile's user.json holds the tokens.
+    std::optional<runner::ChildUmask> owner_only(0077);
+    auto registered = RunNile(
+        config, {"register", "--code", code, "--client-id", core::JsonString(*it, "client_id"),
+                 "--code-verifier", core::JsonString(*it, "code_verifier"), "--serial",
+                 core::JsonString(*it, "serial")});
+    owner_only.reset();
+    std::error_code ec;
+    fs::permissions(NileConfigDir() / "user.json", fs::perms::owner_read | fs::perms::owner_write,
+                    ec);
+    if (!registered) {
+      if (!failure)
+        failure = Error{"login_failed",
+                        "nile couldn't register this device: " + registered.error().message,
+                        "The code may be wrong or expired."};
+      continue;
+    }
+    if (!Status(config).authenticated ||
+        (!user_before.is_null() && ReadNileFile("user.json") == user_before)) {
+      failure = Error{"login_failed",
+                      "nile didn't accept that code. It may be wrong, expired, or already used",
+                      {}};
+      continue;
+    }
     const std::lock_guard lock(pending_mutex);
-    pending_login.reset();
+    pending_logins.clear();
+    return {};
   }
-  if (!Status(config).authenticated) {
-    return Err("login_failed",
-               "nile didn't accept that code. It may be wrong, expired, or already used");
-  }
-  return {};
+  return std::unexpected(*failure);
 }
 
 Result<void> Logout(const config::Config& config) {
   std::error_code ec;
   const fs::path dir = NileConfigDir();
   if (DetectNile(config).installed) {
-    if (auto output = RunNile(config, {"auth", "--logout"}); !output)
-      return std::unexpected(output.error());
+    // Offline, nile can't tell Amazon; signed out here all the same.
+    if (auto output = RunNile(config, {"auth", "--logout"}); !output) {
+      log::Warn("nile couldn't sign out: {}", output.error().message);
+      if (dir.is_absolute()) fs::remove(dir / "user.json", ec);
+      if (!dir.is_absolute() || ec) return std::unexpected(output.error());
+    }
   } else {
     // Without nile, its session file is all there is to sign out of.
     if (!dir.is_absolute())

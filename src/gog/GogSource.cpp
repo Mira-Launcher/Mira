@@ -51,9 +51,8 @@ Result<std::vector<library::CatalogEntry>> GogSource::Catalog(const config::Conf
     if (id.is_number_integer()) ids.push_back(std::to_string(id.get<std::int64_t>()));
   }
 
-  // Best-effort title lookup -- ids alone are still a usable catalog (see
-  // CatalogEntry::title's fallback-to-ref convention every source here
-  // uses), so a failure here doesn't fail the whole listing.
+  // Titles and types by batch. A batch that fails twice fails the listing: without types its DLC
+  // would list as games.
   // GOG's products API rejects more than 50 ids per request (HTTP 400).
   constexpr std::size_t kIdsPerRequest = 50;
   std::unordered_map<std::string, std::string> titles;
@@ -65,8 +64,8 @@ Result<std::vector<library::CatalogEntry>> GogSource::Catalog(const config::Conf
     for (std::size_t i = start; i < std::min(ids.size(), start + kIdsPerRequest); ++i) {
       joined += (joined.empty() ? "" : ",") + ids[i];
     }
-    // Retried once: a failed batch would list its DLC as games.
-    for (int attempt = 0; attempt < 2; ++attempt) {
+    bool fetched = false;
+    for (int attempt = 0; attempt < 2 && !fetched; ++attempt) {
       const Result<json> products =
           GetJson(std::format("https://api.gog.com/products?ids={}", joined), *token);
       if (!products || !products->is_array()) continue;
@@ -82,8 +81,11 @@ Result<std::vector<library::CatalogEntry>> GogSource::Catalog(const config::Conf
         if ((!type.empty() && type != "game") || !core::JsonBool(product, "is_installable", true))
           not_games.insert(id);
       }
-      break;
+      fetched = true;
     }
+    if (!fetched)
+      return Err("gog_api_error", "GOG's API didn't answer",
+                 "Check the internet connection and try again.");
   }
 
   for (const std::string& id : ids) {

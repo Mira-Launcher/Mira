@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <format>
 #include <fstream>
+#include <optional>
 #include <ranges>
 #include <regex>
 #include <string>
@@ -45,6 +46,12 @@ std::filesystem::path LegendaryConfigDir() {
     const char* home = std::getenv("HOME");
     config_dir = (home && *home ? fs::path(home) : fs::path()) / ".config";
   }
+  // Heroic's sign-in, when Mira has none of its own.
+  const fs::path heroic = config_dir / "heroic" / "legendaryConfig" / "legendary";
+  std::error_code ec;
+  if (!fs::exists(config_dir / "legendary" / "user.json", ec) &&
+      fs::exists(heroic / "user.json", ec))
+    return heroic;
   return config_dir / "legendary";
 }
 
@@ -155,9 +162,9 @@ Result<void> Login(const config::Config& config, const std::string& pasted) {
   // "[cli] ERROR: Login attempt failed" line in its output, so success is
   // checked through status afterwards.
   // Owner-only from the first write: user.json holds the refresh token.
-  const mode_t old_umask = umask(0077);
+  std::optional<runner::ChildUmask> owner_only(0077);
   const auto output = RunLegendary(config, {"auth", "--code", code});
-  umask(old_umask);
+  owner_only.reset();
   if (!output) return std::unexpected(output.error());
   // An account already signed in still reads as signed in after a refused code.
   if (output->contains("Login attempt failed") || !Status(config).authenticated) {
@@ -177,8 +184,13 @@ Result<void> Logout(const config::Config& config) {
     fs::remove(LegendaryConfigDir() / "user.json", ec);
     return {};
   }
-  const Result<std::string> output = RunLegendary(config, {"auth", "--delete"});
-  if (!output) return std::unexpected(output.error());
+  // Offline, legendary can't tell Epic; signed out here all the same.
+  if (const Result<std::string> output = RunLegendary(config, {"auth", "--delete"}); !output) {
+    log::Warn("legendary couldn't sign out: {}", output.error().message);
+    std::error_code ec;
+    fs::remove(LegendaryConfigDir() / "user.json", ec);
+    if (ec) return std::unexpected(output.error());
+  }
   return {};
 }
 

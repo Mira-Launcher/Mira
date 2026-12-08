@@ -1,5 +1,8 @@
 #include "steam/SteamWebApi.h"
 
+#include <algorithm>
+#include <cctype>
+#include <format>
 #include <json.hpp>
 
 #include "core/Json.h"
@@ -14,7 +17,92 @@ using nlohmann::json;
 // request, and an unreachable endpoint must not park a thread indefinitely.
 constexpr std::string_view kMaxTime = "10";
 
+bool AllDigits(std::string_view text) {
+  return !text.empty() && std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; });
+}
+
+// The path part after `marker` up to the next slash, query or fragment.
+std::string_view After(std::string_view text, std::string_view marker) {
+  const size_t at = text.find(marker);
+  if (at == std::string_view::npos) return {};
+  text.remove_prefix(at + marker.size());
+  return text.substr(0, text.find_first_of("/?#"));
+}
+
 }  // namespace
+
+SteamIdText ParseSteamIdText(std::string_view text) {
+  while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())))
+    text.remove_prefix(1);
+  while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())))
+    text.remove_suffix(1);
+  if (text.size() == 17 && AllDigits(text)) return {std::string(text), {}};
+  if (const std::string_view profile = After(text, "/profiles/");
+      profile.size() == 17 && AllDigits(profile))
+    return {std::string(profile), {}};
+  std::string_view vanity = After(text, "/id/");
+  if (vanity.empty() && text.find_first_of("/?#:") == std::string_view::npos) vanity = text;
+  return {{}, std::string(vanity)};
+}
+
+std::string LocalSteamId(const config::Config& config) {
+  const SteamIdText parsed = ParseSteamIdText(config.GetString("steam.steamid64"));
+  if (!parsed.id.empty() || parsed.vanity.empty()) return parsed.id;
+  // A profile name: one of the accounts signed in here by that name, else none.
+  if (const auto root = FindSteamRoot(config)) {
+    for (const SteamAccount& account : Accounts(*root)) {
+      const auto same = [&](const std::string& name) {
+        return std::ranges::equal(name, parsed.vanity, [](char a, char b) {
+          return std::tolower(static_cast<unsigned char>(a)) ==
+                 std::tolower(static_cast<unsigned char>(b));
+        });
+      };
+      if (same(account.account_name) || same(account.persona_name)) return account.steamid64;
+    }
+  }
+  return {};
+}
+
+Result<std::string> ResolveSteamId(const config::Config& config) {
+  const std::string text = config.GetString("steam.steamid64");
+  if (text.empty()) {
+    if (const auto root = FindSteamRoot(config)) {
+      const std::vector<SteamAccount> accounts = Accounts(*root);
+      if (!accounts.empty()) return accounts.front().steamid64;
+    }
+    return Err("no_steamid64", "listing the games a Steam account owns needs its Steam ID",
+               "Add the account's 64-bit Steam ID.", Fix::Setting("steam.steamid64"));
+  }
+  const SteamIdText parsed = ParseSteamIdText(text);
+  if (!parsed.id.empty()) return parsed.id;
+  if (parsed.vanity.empty()) {
+    return Err("invalid_steamid64", "that isn't a Steam ID, profile link or profile name",
+               "Use the 17-digit ID, or your profile's link.", Fix::Setting("steam.steamid64"));
+  }
+  const std::string key = config.GetString("steam.web_api_key");
+  if (key.empty()) {
+    return Err("no_steam_web_api_key",
+               "finding your Steam ID from a profile name needs a Web API key",
+               "Add a free key from steamcommunity.com/dev/apikey, or use the 17-digit ID.",
+               Fix::Setting("steam.web_api_key"));
+  }
+  const Result<runner::ExecResult> result =
+      runner::RunCurlWithSecrets({"-sSL", "--max-time", std::string(kMaxTime), "--get",
+                                  "--data-urlencode", "vanityurl=" + parsed.vanity,
+                                  "https://api.steampowered.com/ISteamUser/ResolveVanityURL/v1/"},
+                                 runner::CurlConfigLine("data-urlencode", "key=" + key));
+  if (!result) return std::unexpected(result.error());
+  const json response = json::parse(result->output, nullptr, false);
+  const json& body =
+      response.is_object() && response.contains("response") ? response["response"] : response;
+  if (!body.is_object() || core::JsonInt(body, "success") != 1 ||
+      core::JsonString(body, "steamid").empty()) {
+    return Err("steam_vanity_not_found",
+               std::format("Steam has no profile named \"{}\"", parsed.vanity),
+               "Check the name, or use the 17-digit ID.", Fix::Setting("steam.steamid64"));
+  }
+  return core::JsonString(body, "steamid");
+}
 
 Result<std::vector<OwnedGame>> ListOwnedGames(const config::Config& config) {
   const std::string key = config.GetString("steam.web_api_key");
@@ -23,16 +111,9 @@ Result<std::vector<OwnedGame>> ListOwnedGames(const config::Config& config) {
         "no_steam_web_api_key", "listing the games a Steam account owns needs a Steam Web API key",
         "Add a free key from steamcommunity.com/dev/apikey.", Fix::Setting("steam.web_api_key"));
   }
-  // Unset, it's the account the Steam client here signed in last.
-  std::string steamid = config.GetString("steam.steamid64");
-  if (const auto root = FindSteamRoot(config); steamid.empty() && root) {
-    const std::vector<SteamAccount> accounts = Accounts(*root);
-    if (!accounts.empty()) steamid = accounts.front().steamid64;
-  }
-  if (steamid.empty()) {
-    return Err("no_steamid64", "listing the games a Steam account owns needs its Steam ID",
-               "Add the account's 64-bit Steam ID.", Fix::Setting("steam.steamid64"));
-  }
+  const Result<std::string> resolved = ResolveSteamId(config);
+  if (!resolved) return std::unexpected(resolved.error());
+  const std::string& steamid = *resolved;
 
   const Result<runner::ExecResult> result = runner::RunCurlWithSecrets(
       {"-sSL", "--max-time", std::string(kMaxTime), "--get", "--data-urlencode",

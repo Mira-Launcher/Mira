@@ -171,7 +171,12 @@ Result<FreePage> ReadFreePage(const PageRef& page) {
   const auto html = Curl(jar, page.Url());
   if (!html) return std::unexpected(html.error());
   // A paid game at 100% off is free only until the sale ends.
-  if (html->contains("original_price") || html->contains("sale_rate"))
+  const std::string_view buy = [&] {
+    const size_t at = html->find("class=\"buy_row");
+    return at == std::string::npos ? std::string_view(*html)
+                                   : std::string_view(*html).substr(at, 2000);
+  }();
+  if (buy.contains("original_price") || buy.contains("sale_rate"))
     return Err("on_sale", std::format("{} is only free during a sale", result.title));
   if (const std::string frame = Between(*html, "data-iframe=\"", "\""); !frame.empty())
     result.web_player = Between(Unescape(frame), "src=\"", "\"");

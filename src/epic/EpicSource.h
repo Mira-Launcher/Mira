@@ -21,6 +21,9 @@ class EpicSource : public library::ILibrarySource {
   Result<void> Update(config::Config& config, store::GameStore& games, api::EventBus& events,
                       downloads::Queue&, const std::string& ref) override;
 
+  void CheckUpdates(const config::Config& config, store::GameStore& games,
+                    api::EventBus& events) override;
+
   // Epic Online Services' sign-in arguments from `legendary launch --json`, as `legendary launch`
   // itself would pass them: without them EOS games run signed out, with no achievements or
   // online features. A Windows game's prefix is also pointed at the EOS overlay while

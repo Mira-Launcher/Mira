@@ -44,3 +44,23 @@ TEST_CASE("amazon: installed games launch from their fuel.json") {
   CHECK(game->env.at("AMAZON_GAMES_FUEL_ENTITLEMENT_ID") == "ent-1");
   CHECK(game->env.at("AMAZON_GAMES_FUEL_PRODUCT_SKU") == "SKU1");
 }
+
+TEST_CASE("amazon: an install moved by hand is listed so its row goes Missing, not uninstalled") {
+  test::TestEnv env("amazon-moved");
+  const fs::path dir = env.dir;
+  fs::create_directories(dir / "nile");
+  const test::EnvVar nile_config("NILE_CONFIG_PATH", dir.c_str());
+  std::ofstream(dir / "nile/installed.json") << R"([{"id": "amzn1.adg.product.abc", "path": ")"
+                                             << (dir / "games/Gone").string() << R"("}])";
+  model::Game game;
+  game.id = "amazon-amzn1.adg.product.abc";
+  game.name = "Gone";
+  game.source = "amazon";
+  game.install_path = (dir / "games/Gone").string();
+  REQUIRE(env.games.Upsert(game).has_value());
+
+  amazon::AmazonImporter importer(env.config, env.games, env.events);
+  const auto summary = importer.Import();
+  REQUIRE(summary);
+  CHECK(summary->listed.contains(game.id));
+}

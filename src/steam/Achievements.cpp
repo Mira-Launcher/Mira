@@ -13,6 +13,7 @@
 #include "runner/Exec.h"
 #include "steam/BinaryVdf.h"
 #include "steam/SteamDetector.h"
+#include "steam/SteamWebApi.h"
 
 namespace mira::steam {
 namespace {
@@ -66,7 +67,7 @@ int Number(std::string_view text) {
 
 // The account whose progress to read: steam.steamid64, else the one Steam signed in last.
 std::string AccountId(const config::Config& config, const fs::path& root) {
-  std::string id64 = config.GetString("steam.steamid64");
+  std::string id64 = LocalSteamId(config);
   if (id64.empty()) {
     const std::vector<SteamAccount> accounts = Accounts(root);
     if (!accounts.empty()) id64 = accounts.front().steamid64;
@@ -151,14 +152,19 @@ Result<json> WebApi(const std::string& key, const std::string& method,
 Result<GameAchievements> FromWebApi(const config::Config& config, const std::string& appid,
                                     const std::string& language) {
   const std::string key = config.GetString("steam.web_api_key");
-  const std::string steamid = config.GetString("steam.steamid64");
+  const Result<std::string> steamid_result = ResolveSteamId(config);
+  if (!steamid_result) return std::unexpected(steamid_result.error());
+  const std::string& steamid = *steamid_result;
   const auto schema = WebApi(key, "GetSchemaForGame/v2", {"appid=" + appid, "l=" + language});
   if (!schema) return std::unexpected(schema.error());
   const auto player = WebApi(key, "GetPlayerAchievements/v1",
                              {"appid=" + appid, "steamid=" + steamid, "l=" + language});
   if (!player) return std::unexpected(player.error());
   std::map<std::string, std::pair<bool, std::int64_t>> progress;
-  const json unlocked = player->value("playerstats", json::object()).value("achievements", json());
+  const json stats = player->value("playerstats", json::object());
+  if (stats.is_object() && stats.value("success", true) == false)
+    return Err("steam_web_api_error", "Steam didn't return this game's achievements");
+  const json unlocked = stats.value("achievements", json());
   if (unlocked.is_array()) {
     for (const json& entry : unlocked) {
       progress[core::JsonString(entry, "apiname")] = {core::JsonInt(entry, "achieved") != 0,
@@ -253,11 +259,8 @@ Result<GameAchievements> FetchAchievements(const config::Config& config, const s
       set = FromLocalFiles(*schema, progress, appid, language);
     }
   } else {
-    return Err("no_local_achievements",
-               "Steam hasn't stored this game's achievements on this computer",
-               "Play it once through Steam, or add a Steam Web API key and your Steam ID to read "
-               "them from Steam's servers.",
-               Fix::Setting("steam.web_api_key"));
+    // Nothing stored here and no key: no way to tell none from not played, so none to show.
+    set = GameAchievements{.source = "steam", .fetched_at = 0, .items = {}};
   }
   if (set) AddRarity(*set, appid);
   return set;

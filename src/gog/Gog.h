@@ -31,13 +31,13 @@ Result<void> InstallGogBinary(const config::Config& config, const runner::Releas
 
 // Where Mira tells gogdl to keep its own OAuth token file
 // (--auth-config-path, passed to every invocation below). Mira-managed,
-// alongside settings.toml -- not shared with any other GOG client.
+// alongside settings.toml, or Heroic's when Mira has none and Heroic is signed in.
 std::filesystem::path AuthConfigPath(const config::Config& config);
 
 // Runs gogdl with --auth-config-path already inserted. Blocking, same
 // convention as epic::RunLegendary.
 Result<std::string> RunGogdl(const config::Config& config, std::vector<std::string> args,
-                             const runner::OutputFn& on_output = {});
+                             const runner::OutputFn& on_output = {}, int timeout_s = 0);
 
 // installed-only if gogdl itself isn't present; otherwise checks whether
 // AuthConfigPath holds an unexpired access token -- never shells out just

@@ -412,13 +412,29 @@ bool SignsInByItself(const fs::path& steam_root) {
   if (!parsed) return false;
   const VdfValue* users = parsed->Get({"users"});
   if (users == nullptr) return false;
-  // The account Steam signs in as: the most recent one, or the only one.
-  const VdfValue* account = nullptr;
-  for (const auto& [id, user] : users->children) {
-    const VdfValue* recent = user.Get({"mostrecent"});
-    if (recent != nullptr && recent->scalar == "1") account = &user;
+  // The account Steam signs in as: the most recent one; newer Steam leaves that out and marks it
+  // AutoLogin instead; else the one used last.
+  const auto flagged = [&users](const char* key) -> const VdfValue* {
+    for (const auto& [id, user] : users->children) {
+      const VdfValue* value = user.Get({key});
+      if (value != nullptr && value->scalar == "1") return &user;
+    }
+    return nullptr;
+  };
+  const VdfValue* account = flagged("mostrecent");
+  if (account == nullptr) account = flagged("autologin");
+  if (account == nullptr) {
+    long long newest = -2;  // below a missing timestamp's -1, so a lone account is still picked
+    for (const auto& [id, user] : users->children) {
+      const VdfValue* stamp = user.Get({"timestamp"});
+      if (const long long at =
+              stamp != nullptr && stamp->scalar ? std::atoll(stamp->scalar->c_str()) : -1;
+          at > newest) {
+        newest = at;
+        account = &user;
+      }
+    }
   }
-  if (account == nullptr && users->children.size() == 1) account = &users->children.begin()->second;
   if (account == nullptr) return false;
   const auto is = [account](std::string_view key, const char* value) {
     const VdfValue* found = account->Get({key});

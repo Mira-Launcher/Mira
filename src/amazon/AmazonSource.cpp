@@ -8,6 +8,7 @@
 #include "amazon/Nile.h"
 #include "core/Json.h"
 #include "core/StoreErrors.h"
+#include "library/InstallSize.h"
 #include "library/StoreProgress.h"
 
 namespace mira::amazon {
@@ -22,6 +23,9 @@ Result<void> Download(config::Config& config, store::GameStore& games, api::Even
   // By ID, a new install's folder goes inside one named by its product ID.
   fs::path base = config.GetPath("amazon.install_root");
   if (verb == "install") base = config::InstallParent(config, base, ref);
+  if (verb == "install") {
+    if (auto space = library::CheckFreeSpace(config, "amazon", ref, base); !space) return space;
+  }
   if (auto output = RunNile(config, {verb, ref, "--base-path", base.string()},
                             [&progress](std::string_view chunk) { progress.Feed(chunk); });
       !output) {
@@ -36,10 +40,17 @@ Result<void> Download(config::Config& config, store::GameStore& games, api::Even
 bool LibraryIsFresh() {
   std::error_code ec;
   const auto written = fs::last_write_time(NileConfigDir() / "library.json", ec);
-  return !ec && fs::file_time_type::clock::now() - written < std::chrono::minutes(10);
+  const auto now = fs::file_time_type::clock::now();
+  // A clock set back leaves the file in the future.
+  return !ec && written <= now && now - written < std::chrono::minutes(10);
 }
 
 }  // namespace
+
+void AmazonSource::DropCachedCatalog() const {
+  std::error_code ec;
+  fs::last_write_time(NileConfigDir() / "library.json", fs::file_time_type::min(), ec);
+}
 
 Result<std::vector<library::CatalogEntry>> AmazonSource::Catalog(
     const config::Config& config, const store::GameStore& games) const {

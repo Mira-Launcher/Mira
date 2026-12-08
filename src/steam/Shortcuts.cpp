@@ -127,8 +127,11 @@ bool Named(Node& entry, const std::string& name) {
     return false;
   std::string program = exe->bytes;
   std::erase(program, '"');
-  return strings::ToLower(std::filesystem::path(program).filename().string())
-      .contains(strings::ToLower(name));
+  // "mira", "mira-gui", "Mira-x86_64.AppImage": the name whole, then a separator.
+  const std::string file = strings::ToLower(std::filesystem::path(program).filename().string());
+  const std::string lower = strings::ToLower(name);
+  return file == lower || file.starts_with(lower + "-") || file.starts_with(lower + ".") ||
+         file.starts_with(lower + "_");
 }
 
 }  // namespace
@@ -138,9 +141,19 @@ Result<ShortcutChange> EnsureShortcut(const std::filesystem::path& steam_root,
                                       const std::string& launch_options) {
   return EditShortcuts(
       steam_root, [&](Node& root, ShortcutChange& change) -> std::vector<std::string>* {
+        // A duplicate left by another tool is dropped, so only one entry has the exe.
         Node* entry = nullptr;
-        for (Node& child : root.children)
-          if (Named(child, name)) entry = &child;
+        bool deduped = false;
+        for (auto it = root.children.begin(); it != root.children.end();) {
+          if (!Named(*it, name)) {
+            ++it;
+          } else if (entry == nullptr) {
+            entry = &*it++;
+          } else {
+            it = root.children.erase(it);
+            deduped = true;
+          }
+        }
         const bool adding = entry == nullptr;
         if (adding) {
           // After the highest index, not at the count: another tool may have left gaps.
@@ -155,7 +168,7 @@ Result<ShortcutChange> EnsureShortcut(const std::filesystem::path& steam_root,
           root.children.push_back({kObject, std::to_string(next)});
           entry = &root.children.back();
         }
-        bool changed = adding;
+        bool changed = adding || deduped;
         changed |= Set(*entry, Int("appid", Crc32(Quoted(exe) + name) | 0x80000000u));
         changed |= Set(*entry, Str("AppName", name));
         changed |= Set(*entry, Str("Exe", Quoted(exe)));

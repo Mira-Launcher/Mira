@@ -54,6 +54,29 @@ Result<void> EpicSource::Update(config::Config& config, store::GameStore& games,
   return InstallTitle(config, games, events, "update", ref);
 }
 
+void EpicSource::CheckUpdates(const config::Config& config, store::GameStore& games,
+                              api::EventBus& events) {
+  if (!games.SourceEnabled("epic") || !CheckReady(config)) return;
+  const Result<json> installed = RunLegendaryJson(config, {"list-installed", "--check-updates"});
+  if (!installed) {
+    log::Warn("couldn't check Epic for updates: {}", installed.error().message);
+    return;
+  }
+  if (!installed->is_array()) return;
+  for (const json& entry : *installed) {
+    const std::string app = core::JsonString(entry, "app_name");
+    const auto game = games.Find("epic-" + app);
+    if (app.empty() || !game || core::JsonBool(entry, "is_dlc")) continue;
+    const std::string available = core::JsonString(entry, "available_version");
+    const std::string update =
+        available.empty() || available == core::JsonString(entry, "version") ? "" : available;
+    if (game->store_update == update) continue;
+    if (const auto changed =
+            games.Update(game->id, [&](model::Game& g) { g.store_update = update; }))
+      events.Publish("game.updated", model::ToJson(*changed));
+  }
+}
+
 namespace {
 
 // `legendary launch <app> --json`: the parameters it would start the game with, nothing started.
@@ -100,7 +123,7 @@ Result<library::LaunchExtras> EpicSource::BeforeLaunch(const config::Config& con
   if (!sign_in || game.source_ref.empty()) return library::LaunchExtras{};
   // Offline or with an expired sign-in, the ids still go in; only the sign-in itself is missing.
   const bool signed_in = Status(config).authenticated;
-  if (!signed_in && AccountId().empty()) return Err("not_authenticated", "Epic isn't signed in");
+  if (!signed_in && AccountId().empty()) return StoreNotSignedIn("epic", "Epic Games");
   auto params = LaunchParameters(config, game.source_ref, !signed_in);
   if (!params && signed_in) {
     if (auto offline = LaunchParameters(config, game.source_ref, true)) params = std::move(offline);

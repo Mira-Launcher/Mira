@@ -107,7 +107,7 @@ Result<void> SyncGridArt(const fs::path& steam_root, const std::string& appid,
       std::string extension = pick == picks.end() ? std::string() : Extension(pick->second);
       if (!extension.empty() && !std::ranges::contains(kExtensions, extension)) {
         log::Info("Steam can't show {}, leaving its {} as it is", pick->second.string(), slot);
-        extension.clear();
+        continue;  // Mira's earlier art for it stays too
       }
       // Steam shows either extension, so the user's art goes aside under both.
       bool clear = true;

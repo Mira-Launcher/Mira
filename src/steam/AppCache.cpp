@@ -12,6 +12,7 @@
 #include <string_view>
 
 #include "core/Files.h"
+#include "core/Log.h"
 #include "core/Strings.h"
 #include "steam/BinaryVdf.h"
 #include "steam/SteamDetector.h"
@@ -61,7 +62,10 @@ void ForEachApp(const fs::path& steam_root, const std::function<bool(std::uint32
   const auto data = files::ReadFile(steam_root / "appcache" / "appinfo.vdf");
   if (!data) return;
   const auto magic = ReadLittle(*data, 0, 4);
-  if (magic != kAppV29 && magic != kAppV28) return;
+  if (magic != kAppV29 && magic != kAppV28) {
+    log::Warn("appinfo.vdf format {:x} isn't supported", magic.value_or(0));
+    return;
+  }
   const bool v29 = magic == kAppV29;
 
   // v29 keeps its keys in a table at a 64-bit offset; the entries end where the table starts.
@@ -69,7 +73,10 @@ void ForEachApp(const fs::path& steam_root, const std::function<bool(std::uint32
   size_t end = data->size();
   if (v29) {
     const auto offset = ReadLittle(*data, 8, 8);
-    if (!offset || *offset < 16 || *offset >= data->size()) return;
+    if (!offset || *offset < 16 || *offset >= data->size()) {
+      log::Warn("appinfo.vdf has an unreadable key table");
+      return;
+    }
     end = *offset;
     const auto count = ReadLittle(*data, end, 4);
     if (!count) return;

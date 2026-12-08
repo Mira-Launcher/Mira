@@ -68,6 +68,16 @@ Result<std::string> EnsureInstallLocation(const config::Config& config, std::str
 // without the slug or scheme, or a bare id.
 std::optional<std::int64_t> ParseCollectionLink(std::string_view link);
 
+// How added collections and games (itch.collections, itch.games) are saved per account: entries
+// are "<profile id>:<id>", and an old bare id belongs to every account.
+std::string AccountEntry(std::int64_t profile_id, std::int64_t id);
+// The ids saved under `key` for the account, without the profile prefix.
+std::vector<std::string> AccountEntries(const config::Config& config, const std::string& key,
+                                        std::int64_t profile_id);
+// Removes the account's entry for `id`; not_found when it has none.
+Result<void> DropEntry(config::Config& config, const std::string& key, std::int64_t profile_id,
+                       std::int64_t id);
+
 struct ItchCollection {
   std::int64_t id = 0;
   std::string title;
@@ -78,6 +88,8 @@ struct ItchCollection {
 // The account's own collections, then the ones added by link
 // (itch.collections). An added one that can't be read is left out.
 Result<std::vector<ItchCollection>> ListCollections(const config::Config& config);
+// The same, and an added one itch.io says is deleted or private is dropped from itch.collections.
+Result<std::vector<ItchCollection>> ListCollections(config::Config& config);
 
 // Checks the collection can be read, then adds it to itch.collections.
 Result<ItchCollection> AddCollection(config::Config& config, std::string_view link);

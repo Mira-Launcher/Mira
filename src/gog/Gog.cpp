@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <format>
 #include <fstream>
 #include <json.hpp>
@@ -66,14 +67,26 @@ Result<void> InstallGogBinary(const config::Config& config, const runner::Releas
   return {};
 }
 
-std::filesystem::path AuthConfigPath(const config::Config& config) {
+static std::filesystem::path OwnAuthConfigPath(const config::Config& config) {
   return config.File().parent_path() / "gog-auth.json";
 }
 
+std::filesystem::path AuthConfigPath(const config::Config& config) {
+  const fs::path own = OwnAuthConfigPath(config);
+  // Heroic's sign-in, when Mira has none of its own.
+  const char* xdg = std::getenv("XDG_CONFIG_HOME");
+  const char* home = std::getenv("HOME");
+  const fs::path base =
+      xdg && *xdg ? fs::path(xdg) : (home && *home ? fs::path(home) : fs::path()) / ".config";
+  const fs::path heroic = base / "heroic" / "gog_store" / "auth.json";
+  std::error_code ec;
+  return !fs::exists(own, ec) && fs::exists(heroic, ec) ? heroic : own;
+}
+
 Result<std::string> RunGogdl(const config::Config& config, std::vector<std::string> args,
-                             const runner::OutputFn& on_output) {
+                             const runner::OutputFn& on_output, int timeout_s) {
   return runner::RunTool(config, kTool, args, on_output,
-                         {"--auth-config-path", AuthConfigPath(config).string()});
+                         {"--auth-config-path", AuthConfigPath(config).string()}, timeout_s);
 }
 
 runner::AuthStatus Status(const config::Config& config) {
@@ -86,6 +99,11 @@ runner::AuthStatus Status(const config::Config& config) {
   status.authenticated = stored->contains("access_token") &&
                          (*stored)["access_token"].is_string() &&
                          !(*stored)["access_token"].get<std::string>().empty();
+  // An expired token is refreshed here (only then is it slow); one GOG refuses means signing in.
+  if (status.authenticated) {
+    if (const auto token = AccessToken(config); !token && token.error().code == "not_authenticated")
+      status.authenticated = false;
+  }
   return status;
 }
 
@@ -108,9 +126,9 @@ Result<void> Login(const config::Config& config, const std::string& pasted) {
   // wrote, not by trusting a nonzero/zero exit code: gogdl's own `auth`
   // handler prints {"error": true} on a rejected code but still exits 0.
   // Owner-only from the first write, not after.
-  const mode_t old_umask = umask(0077);
+  std::optional<runner::ChildUmask> owner_only(0077);
   const auto output = RunGogdl(config, {"auth", "--code", code});
-  umask(old_umask);
+  owner_only.reset();
   if (!output) return std::unexpected(output.error());
   // An account already signed in still reads as signed in after a refused code.
   if (core::JsonBool(core::ParseJsonTail(*output), "error") || !Status(config).authenticated) {
@@ -128,10 +146,11 @@ Result<void> Login(const config::Config& config, const std::string& pasted) {
 
 Result<void> Logout(const config::Config& config) {
   std::error_code ec;
-  fs::remove(AuthConfigPath(config), ec);
+  // Only Mira's own sign-in; Heroic's stays Heroic's.
+  fs::remove(OwnAuthConfigPath(config), ec);
   if (ec)
     return Err("logout_failed", std::format("couldn't remove {}: {}",
-                                            AuthConfigPath(config).string(), ec.message()));
+                                            OwnAuthConfigPath(config).string(), ec.message()));
   return {};
 }
 
@@ -156,12 +175,17 @@ Result<std::string> AccessToken(const config::Config& config) {
     // refresh_credentials run before any subcommand does its own work),
     // so triggering that is as simple as invoking gogdl with no real work to
     // do.
-    if (auto refreshed = RunGogdl(config, {"auth"}); !refreshed)
-      return std::unexpected(refreshed.error());
+    const auto refreshed = RunGogdl(config, {"auth"}, nullptr, 15);
+    if (!refreshed) return std::unexpected(refreshed.error());
     stored = ReadAuthConfig(config);
-    // gogdl exits 0 even when the refresh fails: a token still dated expired means signing in
-    // again.
-    if (stored && expired(stored)) return StoreNotSignedIn("gog", "GOG");
+    // gogdl exits 0 even when the refresh fails. It logs this line only when GOG couldn't be
+    // reached; a refused token means signing in again.
+    if (stored && expired(stored)) {
+      if (refreshed->contains("Failed to refresh credentials"))
+        return Err("network_error", "couldn't refresh the GOG sign-in",
+                   "Check the internet connection and try again.");
+      return StoreNotSignedIn("gog", "GOG");
+    }
   }
 
   if (!stored) {

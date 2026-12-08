@@ -4,6 +4,7 @@
 #include <fstream>
 #include <json.hpp>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -12,7 +13,9 @@
 #include "core/Paths.h"
 #include "core/Strings.h"
 #include "library/Detector.h"
+#include "library/ImportSummary.h"
 #include "library/Relocate.h"
+#include "runner/RunnerRegistry.h"
 
 namespace mira::heroic {
 namespace {
@@ -40,9 +43,9 @@ json ReadJson(const fs::path& file) {
 
 // legendaryConfig/legendary/installed.json: {"<app>": {title, install_path, executable, platform,
 // is_dlc, launch_parameters}}.
-void ReadEpic(const fs::path& dir, std::vector<Installed>& out, HeroicImportSummary& summary) {
+bool ReadEpic(const fs::path& dir, std::vector<Installed>& out, HeroicImportSummary& summary) {
   const json installed = ReadJson(dir / "legendaryConfig" / "legendary" / "installed.json");
-  if (!installed.is_object()) return;
+  if (!installed.is_object()) return false;
   for (const auto& [app, entry] : installed.items()) {
     if (core::JsonBool(entry, "is_dlc")) continue;
     const std::string platform = core::JsonString(entry, "platform");
@@ -64,13 +67,14 @@ void ReadEpic(const fs::path& dir, std::vector<Installed>& out, HeroicImportSumm
                    .args = core::JsonString(entry, "launch_parameters"),
                    .native = platform == "Linux"});
   }
+  return true;
 }
 
 // gog_store/installed.json: {"installed": [{appName, install_path, platform, is_dlc}]}, the titles
 // in gog_store/library.json, and the program in the game's goggame-<app>.info (start.sh on Linux).
-void ReadGog(const fs::path& dir, std::vector<Installed>& out, HeroicImportSummary& summary) {
+bool ReadGog(const fs::path& dir, std::vector<Installed>& out, HeroicImportSummary& summary) {
   const json installed = ReadJson(dir / "gog_store" / "installed.json");
-  if (!installed.is_object() || !installed.contains("installed")) return;
+  if (!installed.is_object() || !installed.contains("installed")) return false;
   std::map<std::string, std::string> titles;
   const json library = ReadJson(dir / "gog_store" / "library.json");
   if (library.is_object() && library.contains("games") && library["games"].is_array()) {
@@ -95,34 +99,31 @@ void ReadGog(const fs::path& dir, std::vector<Installed>& out, HeroicImportSumma
                    .title = titles[app].empty() ? install_path.filename().string() : titles[app],
                    .folder = install_path,
                    .native = platform == "linux"};
-    if (game.native) {
-      game.exe = install_path / "start.sh";
-    } else {
-      const json info = ReadJson(install_path / ("goggame-" + app + ".info"));
-      if (info.is_object() && info.contains("playTasks") && info["playTasks"].is_array()) {
-        for (const json& task : info["playTasks"]) {
-          if (!core::JsonBool(task, "isPrimary") || core::JsonString(task, "path").empty())
-            continue;
-          game.exe = install_path / core::JsonString(task, "path");
-          game.args = core::JsonString(task, "arguments");
-          break;
-        }
+    const json info = ReadJson(install_path / ("goggame-" + app + ".info"));
+    if (info.is_object() && info.contains("playTasks") && info["playTasks"].is_array()) {
+      for (const json& task : info["playTasks"]) {
+        if (!core::JsonBool(task, "isPrimary") || core::JsonString(task, "path").empty()) continue;
+        game.exe = install_path / core::JsonString(task, "path");
+        game.args = core::JsonString(task, "arguments");
+        break;
       }
     }
+    if (game.native && game.exe.empty()) game.exe = install_path / "start.sh";
     if (app.empty() || game.exe.empty()) {
       ++summary.incomplete;
       continue;
     }
     out.push_back(std::move(game));
   }
+  return true;
 }
 
 // nile_config/nile/installed.json: [{id, path}], the titles in library.json and the program in the
 // game's fuel.json. Amazon's games are all Windows ones.
-void ReadAmazon(const fs::path& dir, std::vector<Installed>& out, HeroicImportSummary& summary) {
+bool ReadAmazon(const fs::path& dir, std::vector<Installed>& out, HeroicImportSummary& summary) {
   const fs::path nile = dir / "nile_config" / "nile";
   const json installed = ReadJson(nile / "installed.json");
-  if (!installed.is_array()) return;
+  if (!installed.is_array()) return false;
   std::map<std::string, std::string> titles;
   const json library = ReadJson(nile / "library.json");
   for (const json& game : library.is_array() ? library : json::array()) {
@@ -161,13 +162,15 @@ void ReadAmazon(const fs::path& dir, std::vector<Installed>& out, HeroicImportSu
                    .args = strings::JoinArgs(args),
                    .native = false});
   }
+  return true;
 }
 
 // sideload_apps/library.json: {"games": [{app_name, title, install: {executable, platform}}]}.
-void ReadSideloaded(const fs::path& dir, std::vector<Installed>& out,
+bool ReadSideloaded(const fs::path& dir, std::vector<Installed>& out,
                     HeroicImportSummary& summary) {
   const json library = ReadJson(dir / "sideload_apps" / "library.json");
-  if (!library.is_object() || !library.contains("games") || !library["games"].is_array()) return;
+  if (!library.is_object() || !library.contains("games") || !library["games"].is_array())
+    return false;
   for (const json& entry : library["games"]) {
     if (!entry.is_object()) {
       ++summary.incomplete;
@@ -192,17 +195,39 @@ void ReadSideloaded(const fs::path& dir, std::vector<Installed>& out,
                    .args = {},
                    .native = platform != "windows"});
   }
+  return true;
 }
 
-// The game's Wine prefix from GamesConfig/<app>.json. A Proton prefix keeps it in pfx/.
+// The game's Wine prefix from GamesConfig/<app>.json, else Heroic's default one from config.json.
+// A Proton prefix keeps it in pfx/.
 std::optional<fs::path> PrefixOf(const fs::path& dir, const std::string& app) {
   const json config = ReadJson(dir / "GamesConfig" / (app + ".json"));
-  if (!config.is_object() || !config.contains(app)) return std::nullopt;
-  const fs::path prefix = core::JsonString(config[app], "winePrefix");
+  fs::path prefix;
+  if (config.is_object() && config.contains(app) && config[app].is_object())
+    prefix = core::JsonString(config[app], "winePrefix");
+  if (prefix.empty()) {
+    const json defaults = ReadJson(dir / "config.json");
+    if (defaults.is_object() && defaults.contains("defaultSettings") &&
+        defaults["defaultSettings"].is_object())
+      prefix = core::JsonString(defaults["defaultSettings"], "winePrefix");
+  }
   if (prefix.empty()) return std::nullopt;
   std::error_code ec;
   if (fs::exists(prefix / "pfx" / "drive_c", ec)) return prefix / "pfx";
   return prefix;
+}
+
+// The Wine or Proton build name from GamesConfig/<app>.json, else Heroic's default one.
+std::string WineVersionOf(const fs::path& dir, const std::string& app) {
+  const auto name_in = [](const json& settings) {
+    const json version = settings.is_object() ? settings.value("wineVersion", json()) : json();
+    return version.is_object() ? core::JsonString(version, "name") : std::string();
+  };
+  const json config = ReadJson(dir / "GamesConfig" / (app + ".json"));
+  if (config.is_object() && config.contains(app))
+    if (std::string name = name_in(config[app]); !name.empty()) return name;
+  const json defaults = ReadJson(dir / "config.json");
+  return defaults.is_object() ? name_in(defaults.value("defaultSettings", json())) : std::string();
 }
 
 }  // namespace
@@ -240,16 +265,19 @@ Result<HeroicImportSummary> HeroicImporter::Import() {
   }
 
   std::vector<Installed> installed;
-  ReadEpic(*dir, installed, summary);
-  ReadGog(*dir, installed, summary);
-  ReadAmazon(*dir, installed, summary);
-  ReadSideloaded(*dir, installed, summary);
+  // A store whose file couldn't be read isn't taken as having nothing installed.
+  std::set<std::string> unread;
+  if (!ReadEpic(*dir, installed, summary)) unread.insert("epic");
+  if (!ReadGog(*dir, installed, summary)) unread.insert("gog");
+  if (!ReadAmazon(*dir, installed, summary)) unread.insert("amazon");
+  if (!ReadSideloaded(*dir, installed, summary)) unread.insert("sideload");
 
   std::vector<model::Game> library = games_.All();
   const auto keep = [&](const model::Game& saved) {
     std::erase_if(library, [&](const model::Game& known) { return known.id == saved.id; });
     library.push_back(saved);
   };
+  const runner::RunnerRegistry runners(config_);
   for (const Installed& found : installed) {
     std::string prefix;
     if (!found.native) {
@@ -314,6 +342,7 @@ Result<HeroicImportSummary> HeroicImporter::Import() {
     game.runner_config["heroic_args"] = found.args;
     if (!existing || existing->data_dir.empty() || !fs::exists(existing->data_dir, ec))
       game.data_dir = prefix;
+    library::ReplaceLostPrefix(game, config_, games_);
     if (game.candidates.empty() && library::SharedFolder(config_, game, library).empty()) {
       game.candidates = library::Detector(library::SettingsFromConfig(config_))
                             .Detect(game.install_path)
@@ -332,8 +361,10 @@ Result<HeroicImportSummary> HeroicImporter::Import() {
     }
     if (!existing || existing->platform == model::Platform::Unknown)  // one set by hand stays
       game.platform = found.native ? model::Platform::Native : model::Platform::Windows;
-    // Heroic's runner names ("Proton - GE-Proton9-1") aren't Mira's references, so the game uses
-    // default_runner.windows unless one is picked in Mira.
+    // Heroic's build ("Proton - GE-Proton9-1"), when an installed one matches by name; else
+    // default_runner.windows is used unless one is picked in Mira.
+    if (!found.native && game.runner_ref.empty())
+      game.runner_ref = runners.RefForRecordedName(WineVersionOf(*dir, found.app));
     game.status = model::GameStatus::Ready;
     game.last_error.clear();
     game.updated_at = model::NowSeconds();
@@ -341,7 +372,13 @@ Result<HeroicImportSummary> HeroicImporter::Import() {
 
     if (library::SaveImported(summary, events_, games_, existing, game, "heroic")) keep(game);
   }
+  for (const model::Game& known : library) {
+    if (known.source == "heroic" &&
+        unread.contains(known.source_ref.substr(0, known.source_ref.find(':'))))
+      summary.listed.insert(known.id);
+  }
   library::MarkGoneMissing(events_, games_, "heroic");
+  summary.lists_installed = true;  // a game it no longer lists was uninstalled there
   return summary;
 }
 

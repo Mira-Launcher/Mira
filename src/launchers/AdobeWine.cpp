@@ -114,7 +114,10 @@ Result<std::string> Runtime(const config::Config& config,
     }
     return "wine:" + name;
   }
-  if (const auto here = NewestHere(prefix.empty() ? "adobewine-" : prefix)) return "wine:" + *here;
+  // A pinned release is never swapped for another local build.
+  if (tag.empty())
+    if (const auto here = NewestHere(prefix.empty() ? "adobewine-" : prefix))
+      return "wine:" + *here;
   if (!releases) return std::unexpected(releases.error());
   return Err("runner_build_not_found",
              std::format("github.com/{} has no release to download", repo));

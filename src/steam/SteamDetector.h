@@ -19,6 +19,7 @@ struct SteamApp {
   std::string appid;
   std::string name;
   std::filesystem::path install_dir;      // absolute
+  bool updating = false;                  // an update is waiting or running
   bool is_native = false;                 // no Proton prefix in compatdata: a native Linux game
   std::filesystem::path compat_data_dir;  // <library>/steamapps/compatdata/<appid>; empty if native
   std::filesystem::path proton_path;      // the "proton" script Steam actually used for this app;
@@ -62,6 +63,10 @@ struct SteamAccount {
 
 // Every account in loginusers.vdf, the one flagged MostRecent first, then the newest sign-ins.
 std::vector<SteamAccount> Accounts(const std::filesystem::path& steam_root);
+
+// Whether the client has no account it signs in by itself (the last one to sign in didn't keep its
+// password), so it waits at its sign-in window.
+bool NeedsSignIn(const std::filesystem::path& steam_root);
 
 // Every library folder Steam knows about, including steam_root's own. Read
 // from libraryfolders.vdf, falling back to just steam_root if that file is

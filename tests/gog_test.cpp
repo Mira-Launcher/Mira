@@ -206,21 +206,21 @@ TEST_CASE("GOG sign-in through mirad refuses a bad code and keeps a good one unt
   };
 
   const nlohmann::json before = status();
-  CHECK(before["tool"]["installed"].get<bool>());
-  CHECK_FALSE(before["authenticated"].get<bool>());
+  CHECK(before["installed"].get<bool>());
+  CHECK_FALSE(before["signed_in"].get<bool>());
   auto begun = client.Post("/v1/stores/gog/login/begin");
   REQUIRE(begun != nullptr);
   CHECK_FALSE(nlohmann::json::parse(begun->body)["url"].get<std::string>().empty());
 
   CHECK(sign_in("bad-code") == 400);
-  CHECK_FALSE(status()["authenticated"].get<bool>());
+  CHECK_FALSE(status()["signed_in"].get<bool>());
   CHECK(sign_in("https://embed.gog.com/on_login_success?origin=client&code=good-code") == 200);
-  CHECK(status()["authenticated"].get<bool>());
+  CHECK(status()["signed_in"].get<bool>());
 
   auto out = client.Post("/v1/stores/gog/logout");
   REQUIRE(out != nullptr);
   CHECK(out->status == 200);
-  CHECK_FALSE(status()["authenticated"].get<bool>());
+  CHECK_FALSE(status()["signed_in"].get<bool>());
 
   auto listed = client.Get("/v1/stores");
   REQUIRE(listed != nullptr);

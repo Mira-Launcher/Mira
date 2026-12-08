@@ -121,11 +121,10 @@ TEST_CASE(
 
   REQUIRE(server.MutableConfig().Set("achievements.enabled", true).has_value());
   // No stats files and no Web API key.
-  const json failed =
+  const json empty =
       test::AwaitJob(client, client.Post("/v1/games/steam-620/achievements/refresh"));
-  REQUIRE(failed["state"] == "failed");
-  CHECK(failed["error"]["code"] == "no_local_achievements");
-  CHECK(failed["error"]["fix"] == json{{"kind", "setting"}, {"target", "steam.web_api_key"}});
+  CHECK(empty["state"] == "finished");
+  CHECK(empty["result"]["total"] == 0);
 
   // A game from a source without achievements.
   auto own_answer = client.Get("/v1/games/own/achievements");

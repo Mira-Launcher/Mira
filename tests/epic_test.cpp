@@ -40,7 +40,9 @@ void WriteFakeLegendary(const fs::path& path, const std::string& stderr_noise,
                         const std::string& list_body,
                         const std::string& after_install_body = "[]") {
   fs::create_directories(path.parent_path());
-  std::ofstream out(path);
+  // Written aside and renamed, so a run still going never sees a half-written script.
+  const fs::path staged = path.string() + ".new";
+  std::ofstream out(staged);
   out << "#!/bin/sh\n"
       // %b, not %s: stderr_noise carries literal "\n" escapes that need
       // interpreting into real newlines for the line-based JSON scan
@@ -60,7 +62,8 @@ void WriteFakeLegendary(const fs::path& path, const std::string& stderr_noise,
       << "esac\n"
       << "exit 0\n";
   out.close();
-  fs::permissions(path, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec);
+  fs::permissions(staged, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec);
+  fs::rename(staged, path);
 
   // The saved session epic::Status reads, matching what `status` reports.
   const fs::path user = epic::LegendaryConfigDir() / "user.json";
@@ -132,6 +135,8 @@ TEST_CASE("Legendary is found, read for its saved session, and imported from and
       << R"({"displayName": "Tester", "refresh_expires_at": "2020-01-01T00:00:00.000Z"})";
   CHECK_FALSE(epic::Status(fixture.config).authenticated);
 
+  std::filesystem::create_directories(
+      "/tmp/mira-tests/agame");  // an entry without its folder is skipped
   epic::EpicImporter importer(fixture.config, fixture.games, fixture.events);
   const Result<library::ImportSummary> summary = importer.Import();
   REQUIRE(summary);
@@ -154,7 +159,7 @@ TEST_CASE("Legendary is found, read for its saved session, and imported from and
   const Result<library::ImportSummary> second = importer.Import();
   REQUIRE(second);
   CHECK(second->added == 0);
-  CHECK(second->updated == 1);
+  CHECK(second->updated == 0);  // nothing new
   CHECK(fixture.games.All().size() == 1);
   CHECK_FALSE(fixture.games.Find("epic-xyz"));
 
@@ -181,6 +186,8 @@ TEST_CASE("Playtime syncs with Epic both ways, counting each played second once"
       kNoise, kLoggedIn,
       R"([{"app_name": "abc", "title": "A Game", "install_path": "/tmp/mira-tests/agame", "executable": "A.exe"}, )"
       R"({"app_name": "def", "title": "Another", "install_path": "/tmp/mira-tests/another", "executable": "B.exe"}])");
+  for (const char* dir : {"/tmp/mira-tests/agame", "/tmp/mira-tests/another"})
+    std::filesystem::create_directories(dir);
   std::ofstream(epic::LegendaryConfigDir() / "user.json")
       << R"({"displayName": "Tester", "refresh_expires_at": "2999-01-01T00:00:00.000Z",
              "expires_at": "2999-01-01T00:00:00.000Z", "access_token": "token",
@@ -564,4 +571,9 @@ TEST_CASE("ParseProgressLine reads legendary and gogdl download lines") {
   CHECK(library::ParseProgressLine(
       "[DLManager] INFO:  - Downloaded: 98.25 MiB, Written: 120.00 MiB", progress));
   CHECK(progress.downloaded_bytes == static_cast<std::int64_t>(98.25 * 1024 * 1024));
+
+  // A line with both, and a Progress line without an ETA drops the old one.
+  CHECK(library::ParseProgressLine("Progress: 50.00%, Downloaded: 1.00 MiB", progress));
+  CHECK(progress.fraction == doctest::Approx(0.5));
+  CHECK(progress.eta_seconds == -1);
 }

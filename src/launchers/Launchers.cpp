@@ -629,7 +629,13 @@ Result<model::Game> InstallInto(config::Config& config, store::GameStore& games,
     game.data_dir = provisioned.data_dir;
     // Saved now, so installing again after a failure finds the prefix set up. Provisioning it again
     // would wait forever on services the app installed (Autodesk's licensing).
-    if (auto saved = games.Upsert(game); !saved) return std::unexpected(saved.error());
+    // Only what setup changed, over a row edited meanwhile.
+    const model::Game set_up = game;
+    auto saved = games.Update(game.id, [&](model::Game& g) {
+      runner::TakeRunner(g, set_up);
+      g.data_dir = set_up.data_dir;
+    });
+    if (!saved) return std::unexpected(saved.error());
   }
 
   WriteDefaults(config, launcher, game.data_dir);
@@ -938,11 +944,39 @@ std::vector<std::string> InstalledOfficeApps(const model::Game& host) {
   return apps;
 }
 
+std::string JoinNames(const auto& names) {
+  std::string out;
+  for (const auto& name : names) out += (out.empty() ? "" : ", ") + std::string(name);
+  return out;
+}
+
+// The names of Office apps open in the prefix, which ending the install's session would kill.
+std::vector<std::string> OpenOfficeApps(const model::Game& host) {
+  proc::ProcessIndex index;
+  index.Refresh();
+  std::vector<std::string> open;
+  for (const office::App& app : office::Apps()) {
+    const std::string name = "/" + strings::ToLower(app.exe);
+    if (std::ranges::any_of(index.Processes(), [&](const auto& item) {
+          return proc::InPrefix(item.second.prefix, host.data_dir) &&
+                 strings::ToLower(item.second.argv0).ends_with(name);
+        }))
+      open.emplace_back(app.name);
+  }
+  return open;
+}
+
 Result<void> SetOfficeApps(config::Config& config, store::GameStore& games, api::EventBus& events,
                            std::vector<std::string> apps) {
   const Launcher& launcher = *Find("office");
   const auto host = games.Find(GameId(launcher));
   if (!host || host->status != model::GameStatus::Ready) return NotReady(launcher, host);
+  if (const auto open = OpenOfficeApps(*host); !open.empty())
+    return Err("office_app_open",
+               std::format("{} is open, and adding apps closes everything Microsoft 365 has "
+                           "running.",
+                           JoinNames(open)),
+               "Close it, then add the apps again.");
   if (!BeginInstall(launcher))
     return Err("install_running", "Microsoft 365's installer is already running");
   loghub::Begin(LogChannel(launcher));
@@ -970,6 +1004,18 @@ Result<void> SetOfficeApps(config::Config& config, store::GameStore& games, api:
     return now == apps;
   };
   Result<void> done = RunInstaller(config, launcher, step, *host, {}, is_done);
+  if (!done && done.error().code == "install_failed") {
+    // Some plans have no Access or Publisher: an app that never arrived is likely one of those.
+    const std::vector<std::string> have = InstalledOfficeApps(*host);
+    std::vector<std::string_view> missing;
+    for (const office::App& app : office::Apps()) {
+      if (std::ranges::contains(apps, app.ref) && !std::ranges::contains(have, app.ref))
+        missing.push_back(app.name);
+    }
+    if (!missing.empty())
+      done.error().hint =
+          std::format("Your Microsoft 365 plan may not include {}.", JoinNames(missing));
+  }
   if (done) {
     if (auto imported = Import(config, games, events, launcher); !imported)
       done = std::unexpected(imported.error());
@@ -1000,7 +1046,16 @@ Result<void> AddOfficeApps(config::Config& config, store::GameStore& games, api:
     for (std::string& app : more) {
       if (!std::ranges::contains(apps, app)) apps.push_back(std::move(app));
     }
-    if (apps.empty() || !done) return done;
+    if (!done) {
+      // Kept for the next attempt, and said so.
+      if (!apps.empty()) {
+        const std::lock_guard lock(state_mutex);
+        queued_office_apps.insert(queued_office_apps.end(), apps.begin(), apps.end());
+        done.error().message += " Waiting to add: " + JoinNames(apps) + ".";
+      }
+      return done;
+    }
+    if (apps.empty()) return done;
     const auto host = games.Find(GameId(*Find("office")));
     std::vector<std::string> wanted =
         host ? InstalledOfficeApps(*host) : std::vector<std::string>{};

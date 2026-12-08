@@ -21,7 +21,7 @@ Result<void> InstallTitle(config::Config& config, store::GameStore& games, api::
 
 // Where the build InstallTitle would install comes from, without installing it:
 // {"from": "itch" | "elsewhere" | "none", "builds": [{"name", "site"}]}, the builds being the
-// one butler would get, or every mirror on another site.
+// one butler would get, or every build on another site.
 Result<nlohmann::json> DescribeInstall(const config::Config& config, const std::string& game_id);
 
 }  // namespace mira::itch

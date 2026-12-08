@@ -45,9 +45,8 @@ Result<library::ImportSummary> SteamScanner::Scan() {
 
   const std::map<std::string, std::int64_t> steam_playtime = PlaytimeByAppid(config_);
   const std::map<std::string, AppActivity> activity =
-      config_.GetBool("steam.import_playtime")
-          ? ReadAppActivity(*root, config_.GetString("steam.steamid64"))
-          : std::map<std::string, AppActivity>{};
+      config_.GetBool("steam.import_playtime") ? ReadAppActivity(*root, LocalSteamId(config_))
+                                               : std::map<std::string, AppActivity>{};
 
   for (const SteamApp& app : ListApps(*root)) {
     const std::string id = "steam-" + app.appid;
@@ -83,12 +82,8 @@ Result<library::ImportSummary> SteamScanner::Scan() {
         game.last_played_at = it->second.last_played_at;
       }
     }
-    // Steam rewrites manifests all the time (updates, playtime), and the watcher rescans for each:
-    // a game Steam says nothing new about isn't saved or announced again.
-    if (existing && model::ToJson(game) == model::ToJson(*existing)) {
-      summary.listed.insert(id);
-      continue;
-    }
+    // Steam rewrites manifests all the time, and the watcher rescans for each: SaveImported skips a
+    // game Steam says nothing new about.
     game.updated_at = model::NowSeconds();
     if (!existing) game.created_at = game.updated_at;
 

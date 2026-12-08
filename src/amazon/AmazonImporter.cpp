@@ -49,7 +49,12 @@ Result<library::ImportSummary> AmazonImporter::Import() {
     const std::string product_id = core::JsonString(entry, "id");
     const fs::path path = core::JsonString(entry, "path");
     std::error_code ec;
-    if (product_id.empty() || !fs::is_directory(path, ec)) continue;
+    if (product_id.empty()) continue;
+    if (!fs::is_directory(path, ec)) {
+      // Moved by hand: nile still lists it, so the row goes Missing (to Locate) not uninstalled.
+      if (games_.Find("amazon-" + product_id)) summary.listed.insert("amazon-" + product_id);
+      continue;
+    }
 
     static const json kNone = json::object();
     const auto found = owned_by_id.find(product_id);
@@ -94,17 +99,21 @@ Result<library::ImportSummary> AmazonImporter::Import() {
         game.args = nile_args;
       game.runner_config["nile_args"] = nile_args;
     }
-    if (main.contains("WorkingSubdirOverride") && main["WorkingSubdirOverride"].is_string()) {
-      game.working_dir = ForwardSlashes(main["WorkingSubdirOverride"].get<std::string>());
-    }
+    game.working_dir =
+        main.contains("WorkingSubdirOverride") && main["WorkingSubdirOverride"].is_string()
+            ? ForwardSlashes(main["WorkingSubdirOverride"].get<std::string>())
+            : "";
     // One set native by hand stays native.
     if (!existing || existing->platform == model::Platform::Unknown)
       game.platform = model::Platform::Windows;
     const fs::path sdk = NileConfigDir() / "SDK" / "Amazon Games Services";
     game.env["FUEL_DIR"] = (sdk / "Legacy").string();
     game.env["AMAZON_GAMES_SDK_PATH"] = (sdk / "AmazonGamesSDK").string();
-    game.env["AMAZON_GAMES_FUEL_ENTITLEMENT_ID"] = core::JsonString(owned, "id");
-    game.env["AMAZON_GAMES_FUEL_PRODUCT_SKU"] = core::JsonString(product, "sku");
+    // Kept while the library doesn't list it (signed out, or no longer owned).
+    if (const std::string id = core::JsonString(owned, "id"); !id.empty())
+      game.env["AMAZON_GAMES_FUEL_ENTITLEMENT_ID"] = id;
+    if (const std::string sku = core::JsonString(product, "sku"); !sku.empty())
+      game.env["AMAZON_GAMES_FUEL_PRODUCT_SKU"] = sku;
     game.runner_config["store"] = "amazon";
     game.last_error.clear();
     game.updated_at = model::NowSeconds();

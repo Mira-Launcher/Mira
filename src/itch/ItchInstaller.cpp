@@ -87,15 +87,19 @@ Result<void> InstallHosted(config::Config& config, api::EventBus& events, const 
                                                 {"eta", core::JsonDouble(params, "eta")},
                                                 {"bps", core::JsonDouble(params, "bps")}});
   };
-  return CallLong(config, "Install.Perform",
-                  {{"id", install_id}, {"stagingFolder", staging_folder}}, on_notification)
-      .transform([](const json&) {});
+  const Result<json> performed =
+      CallLong(config, "Install.Perform", {{"id", install_id}, {"stagingFolder", staging_folder}},
+               on_notification);
+  if (!performed && performed.error().code == "cancelled")
+    (void)Call(config, "Install.Cancel", {{"id", install_id}});
+  return performed.transform([](const json&) {});
 }
 
 // Waits for the download queue to install it, passing its progress on. Cancelling the install
 // removes the download.
 Result<json> WaitForDownload(downloads::Queue& downloads, api::EventBus& events,
                              const std::string& ref, const std::string& id) {
+  int busy_waits = 0;
   while (true) {
     const std::optional<json> download = downloads.Get(id);
     if (!download) return Err("cancelled", "The download was removed.");
@@ -111,7 +115,13 @@ Result<json> WaitForDownload(downloads::Queue& downloads, api::EventBus& events,
                                     core::JsonString(fix, "step")}});
     }
     if (ThisTaskStop().stop_requested()) {
-      if (auto removed = downloads.Remove(id); !removed)
+      auto removed = downloads.Remove(id);
+      // Mid-extraction it can't be stopped: waited out, so it's placed with its game, not alone.
+      if (!removed && removed.error().code == "download_busy" && ++busy_waits < 600) {
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        continue;
+      }
+      if (!removed)
         log::Warn("couldn't remove the download of itch.io game {}: {}", ref,
                   removed.error().message);
       return Err("cancelled", "The install was cancelled.");
@@ -134,8 +144,8 @@ Result<json> WaitForDownload(downloads::Queue& downloads, api::EventBus& events,
   }
 }
 
-// A game whose builds are on another site: Mira's download queue gets it, from the first of its
-// mirrors that works, and Mira keeps what butler would have.
+// A game whose builds are on another site: Mira's download queue gets each of its builds, and Mira
+// keeps what butler would have.
 Result<void> InstallExternal(config::Config& config, store::GameStore& games, api::EventBus& events,
                              downloads::Queue& downloads, const std::string& ref,
                              std::int64_t numeric_id, std::int64_t profile_id,
@@ -152,10 +162,6 @@ Result<void> InstallExternal(config::Config& config, store::GameStore& games, ap
     }
   }
   if (links.empty()) return std::unexpected(last);
-  // The sites Mira reads itself go first; the rest may need the download service.
-  std::ranges::stable_partition(links, [](const std::string& link) {
-    return downloads::Classify(link) == downloads::LinkKind::Host;
-  });
 
   const std::string id = "itch-" + ref;
   const auto existing = games.Find(id);
@@ -170,16 +176,22 @@ Result<void> InstallExternal(config::Config& config, store::GameStore& games, ap
     target = library::FreeName(parent / (name.empty() ? "game-" + ref : name));
   }
 
-  const Result<json> added = downloads.AddInto(title, links, id, target, page.url);
-  if (!added) return std::unexpected(added.error());
-  const Result<json> done = WaitForDownload(downloads, events, ref, core::JsonString(*added, "id"));
-  if (!done) return std::unexpected(done.error());
+  // Each build is its own file, one after another into the same folder.
+  json done;
+  for (const std::string& link : links) {
+    const Result<json> added = downloads.AddInto(title, {link}, id, target, page.url);
+    if (!added) return std::unexpected(added.error());
+    const Result<json> finished =
+        WaitForDownload(downloads, events, ref, core::JsonString(*added, "id"));
+    if (!finished) return std::unexpected(finished.error());
+    if (done.is_null()) done = *finished;
+  }
 
   // What the update check compares against: the builds as they were, and the file it got.
   json builds = json::array();
   for (const Upload& upload : plan.external)
     builds.push_back({{"id", upload.id}, {"updated_at", upload.updated_at}});
-  const json files = core::JsonArray(*done, "files");
+  const json files = core::JsonArray(done, "files");
   json record = {{"for_linux", plan.for_linux},
                  {"version", plan.external.front().display_name},
                  {"builds", builds}};
