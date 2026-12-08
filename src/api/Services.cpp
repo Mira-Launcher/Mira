@@ -1846,12 +1846,13 @@ void Services::RetryRemoteSyncs() {
     });
 }
 
-Result<void> Services::SavesBeforeLaunch(const model::Game& game, std::string_view choice) {
+Result<void> Services::SavesBeforeLaunch(const model::Game& game, std::string_view choice,
+                                         std::string_view leaf) {
   // A side picked in a conflict is always applied; otherwise only a check that's turned on runs.
   const bool check =
       !choice.empty() || config::Resolver(config, game.overrides).GetBool("saves.sync_before_play");
   if ((CloudSyncs(game) || RemoteSyncs(game)) && choice != "skip" && check) {
-    if (auto synced = SyncBeforeLaunch(game, choice); !synced) return synced;
+    if (auto synced = SyncBeforeLaunch(game, choice, leaf); !synced) return synced;
   }
   // A first backup, so even the first session can be undone; after the sync, which tells where
   // the cloud's saves go. Looked at once a run: a game with none found then gets its first
@@ -1876,7 +1877,8 @@ Result<void> Services::SavesBeforeLaunch(const model::Game& game, std::string_vi
   return {};
 }
 
-Result<void> Services::SyncBeforeLaunch(const model::Game& game, std::string_view choice) {
+Result<void> Services::SyncBeforeLaunch(const model::Game& game, std::string_view choice,
+                                        std::string_view leaf) {
   // The cloud gets saves.cloud_timeout_s, then the game starts with the saves here. A download
   // under way is let finish, since stopping it would leave the saves half replaced.
   const auto timeout = std::chrono::seconds(config.GetInt("saves.cloud_timeout_s"));
@@ -1895,12 +1897,15 @@ Result<void> Services::SyncBeforeLaunch(const model::Game& game, std::string_vie
                                                             : saves::CloudAction::Sync;
   Result<json> synced = Err("cancelled", "the cloud took too long");
   RunCancellable(expired.get_token(), [&] {
-    synced = SyncCloud(game, action, [&]() -> Result<void> {
-      const std::lock_guard lock(mutex);
-      if (expired.stop_requested()) return Err("cancelled", "the cloud took too long");
-      moving = true;
-      return {};
-    });
+    synced = SyncCloud(
+        game, action,
+        [&]() -> Result<void> {
+          const std::lock_guard lock(mutex);
+          if (expired.stop_requested()) return Err("cancelled", "the cloud took too long");
+          moving = true;
+          return {};
+        },
+        {}, leaf);
   });
   timer.request_stop();
   const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(

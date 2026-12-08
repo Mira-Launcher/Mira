@@ -333,7 +333,8 @@ class Services {
   // whose cloud saves are synced, a sync that gets saves.cloud_timeout_s. `choice` settles a
   // conflict ("keep_local", "use_cloud") or skips the sync ("skip"). Errs only saves_conflict:
   // a cloud that can't be reached in time lets the game start with the saves here.
-  Result<void> SavesBeforeLaunch(const model::Game& game, std::string_view choice);
+  Result<void> SavesBeforeLaunch(const model::Game& game, std::string_view choice,
+                                 std::string_view leaf = {});
   // After a session ends, on the saves lane: the after-play backup, keeping a failure for
   // GET /v1/games/{id}/saves to show, then a cloud sync; a conflict found then is a persistent
   // notification. `then` runs once they're done, so a move of the game's folder can't take
@@ -403,7 +404,8 @@ class Services {
   // Every 15 minutes, and first at startup: tries the uploads still owed, on the saves lane.
   void RetryRemoteSyncs();
   // SavesBeforeLaunch's sync, stopped after saves.cloud_timeout_s unless it's downloading.
-  Result<void> SyncBeforeLaunch(const model::Game& game, std::string_view choice);
+  Result<void> SyncBeforeLaunch(const model::Game& game, std::string_view choice,
+                                std::string_view leaf);
   // The after-play backup, keeping its failure for the game's saves.
   void BackUpAfterPlay(const model::Game& game);
   // A persistent notification of a cloud save conflict found `when`, with its fix, for a launch

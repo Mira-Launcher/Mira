@@ -24,7 +24,13 @@ LaunchResult LaunchGameSync(const std::string& id, const std::string& option,
   const std::string path = "/v1/games/" + PercentEncode(id) + "/launch";
   json body = json::object();
   if (!option.empty()) body["option"] = option;
-  if (!saves.empty()) body["saves"] = saves;
+  // "use_cloud:<leaf>" takes one device's saves when several saved apart.
+  if (const auto colon = saves.find(':'); colon != std::string::npos) {
+    body["saves"] = saves.substr(0, colon);
+    body["saves_leaf"] = saves.substr(colon + 1);
+  } else if (!saves.empty()) {
+    body["saves"] = saves;
+  }
   const transport::Reply reply =
       body.empty() ? transport::Post(path) : transport::PostJson(path, body);
   // `tracked` (docs/api.md): whether game.state events are coming for this launch.
@@ -483,7 +489,14 @@ void SyncCloudSavesAsync(QObject* context, const std::string& id, const std::str
         return transport::PostJson("/v1/games/" + PercentEncode(id) + "/saves/cloud" + query,
                                    json{{"action", action}});
       },
-      [](SavesJobResult& result, const json& body) { result.state = mapping::Str(body, "state"); },
+      [](SavesJobResult& result, const json& body) {
+        result.state = mapping::Str(body, "state");
+        for (const json& leaf : body.value("leaves", json::array())) {
+          result.leaves.push_back({.id = mapping::Str(leaf, "id"),
+                                   .device = mapping::Str(leaf, "device"),
+                                   .at = leaf.value("at", std::int64_t{0})});
+        }
+      },
       std::move(callback));
 }
 

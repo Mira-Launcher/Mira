@@ -486,6 +486,13 @@ struct SavesJobResult {
   bool taken = false;
   std::string undo;
   std::string state;
+  // Each device's newest saves on the remote, when a check lists them: {id, device, at}.
+  struct Leaf {
+    std::string id;
+    std::string device;
+    std::int64_t at = 0;
+  };
+  std::vector<Leaf> leaves;
 };
 
 // A request whose reply says only whether it worked.

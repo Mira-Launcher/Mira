@@ -346,16 +346,20 @@ struct Computer {
     device = {.id = std::string(name), .name = std::string(name)};
   }
 
-  Result<nlohmann::json> Run(saves::CloudAction action = saves::CloudAction::Sync) {
-    return saves::remote::RunRemote(env.config, env.games.Metadata(), env.games, game, device,
-                                    action, [this]() -> Result<void> {
-                                      ++snapshots;
-                                      if (refuse) return Err("saves_disk_full", "no room");
-                                      return {};
-                                    });
+  Result<nlohmann::json> Run(saves::CloudAction action = saves::CloudAction::Sync,
+                             std::string_view leaf = {}) {
+    return saves::remote::RunRemote(
+        env.config, env.games.Metadata(), env.games, game, device, action,
+        [this]() -> Result<void> {
+          ++snapshots;
+          if (refuse) return Err("saves_disk_full", "no room");
+          return {};
+        },
+        {}, leaf);
   }
-  std::string Moved(saves::CloudAction action = saves::CloudAction::Sync) {
-    const auto run = Run(action);
+  std::string Moved(saves::CloudAction action = saves::CloudAction::Sync,
+                    std::string_view leaf = {}) {
+    const auto run = Run(action, leaf);
     if (!run) return run.error().code;
     return run->value("moved", run->value("state", std::string()));
   }
@@ -459,12 +463,19 @@ TEST_CASE("saves changed on both computers wait for a choice, and either choice 
       .files = {{"install", "saves/s.sav", 4, 1,
                  (*saves::remote::Sha256({staged / "files/install/saves/s.sav"}))[0]}}};
   REQUIRE(saves::remote::UploadRevision(a.env.config, remote, key, fork, staged));
-  CHECK(a.Moved() == "saves_conflict");
-  CHECK(a.Moved(saves::CloudAction::Download) == "download");
-  CHECK(a.Read("s.sav") == "fork");
-  CHECK(a.Moved() == "synced");
-  CHECK(b.Moved() == "download");
-  CHECK(b.Read("s.sav") == "fork");
+  const auto checked = b.Run(saves::CloudAction::Check);
+  REQUIRE(checked);
+  REQUIRE((*checked)["leaves"].size() == 2);
+  CHECK((*checked)["leaves"][0]["device"] == "other");  // newest first
+  // A device chosen over the newest one.
+  const std::string older = (*checked)["leaves"][1]["id"];
+  CHECK(b.Moved(saves::CloudAction::Download, older) == "download");
+  CHECK(b.Read("s.sav") == "third");
+  CHECK(b.Moved(saves::CloudAction::Download, "gone") == "saves_not_found");
+  // The choice joined them: the other computer follows it.
+  CHECK(a.Moved() == "download");
+  CHECK(a.Read("s.sav") == "third");
+  CHECK(b.Moved() == "synced");
 }
 
 TEST_CASE("an upload waits while the remote is offline, and a hostile revision changes nothing") {

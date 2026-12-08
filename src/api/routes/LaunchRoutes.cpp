@@ -729,6 +729,8 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
       return SendError(res, 400, "invalid_body",
                        R"("saves" must be "keep_local", "use_cloud" or "skip")");
     }
+    // With use_cloud, the device whose saves to take when several saved apart.
+    const std::string saves_leaf = core::JsonString(body, "saves_leaf");
     std::optional<library::LaunchOption> option =
         chosen.empty() ? library::DefaultLaunch(*game) : library::FindLaunchOption(*game, chosen);
     if (!chosen.empty() && chosen != library::kGameLaunch && !option) {
@@ -778,7 +780,7 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
       if (waited == Services::SavesWait::kUploading)
         log::Info("starting {} while its saves from the last session upload", game->id);
       if (auto ready = s.SavesBeforeLaunch(
-              *game, waited == Services::SavesWait::kUploading ? "skip" : saves_choice);
+              *game, waited == Services::SavesWait::kUploading ? "skip" : saves_choice, saves_leaf);
           !ready)
         return SendError(res, 409, ready.error());
     }

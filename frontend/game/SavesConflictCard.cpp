@@ -114,6 +114,29 @@ SavesConflictCard::SavesConflictCard(const GameSummary& game, ArtworkStore* artw
     if (cloud.cloud_at > 0)
       cloud_->setText("Uploaded " + saves_text::When(cloud.cloud_at, now, true));
   });
+
+  // Devices that saved apart: one choice each instead of the newest by its clock.
+  if (in_store) return;
+  api::SyncCloudSavesAsync(this, id_, "check", [this, choices, theirs](SavesJobResult result) {
+    if (!result.ok || result.leaves.size() < 2) return;
+    auto* layout = static_cast<QHBoxLayout*>(choices->layout());
+    const QDateTime now = QDateTime::currentDateTime();
+    QWidget* newest = nullptr;  // leaves come newest first
+    for (const SavesJobResult::Leaf& leaf : result.leaves) {
+      QLabel* detail = nullptr;
+      LaidOutButton* button =
+          MakeSavesChoice(choices, QString("Use %1's").arg(QString::fromStdString(leaf.device)),
+                          QString(), "This computer's are backed up first", &detail);
+      detail->setText("Saved " + saves_text::When(leaf.at, now, true));
+      connect(button, &QPushButton::clicked, this,
+              [this, answer = "use_cloud:" + leaf.id] { emit Chosen(answer); });
+      layout->addWidget(button, 1);
+      if (newest == nullptr) newest = button;
+    }
+    const bool focused = theirs->hasFocus();
+    theirs->hide();
+    if (focused) newest->setFocus();
+  });
 }
 
 }  // namespace mira_gui

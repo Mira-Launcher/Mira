@@ -18,8 +18,9 @@ namespace mira_gui::api {
 // it exits. 409 if the game isn't `ready` (message explains why, e.g.
 // not_set_up) or 400 if the runner reference doesn't resolve.
 // `option` names one of its launch options ("game" for its own program); empty for its default.
-// `saves` settles a cloud save conflict ("keep_local", "use_cloud" or "skip"); empty syncs as
-// usual, which is 409 saves_conflict when its saves changed both here and in the cloud.
+// `saves` settles a cloud save conflict ("keep_local", "use_cloud", "use_cloud:<leaf id>" or
+// "skip"); empty syncs as usual, which is 409 saves_conflict when its saves changed both here and
+// in the cloud.
 void LaunchGameAsync(QObject* context, const std::string& id, const std::string& option,
                      const std::string& saves, std::function<void(LaunchResult)> callback);
 
