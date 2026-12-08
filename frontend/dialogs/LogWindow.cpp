@@ -55,8 +55,11 @@ void LogWindow::Open(QWidget* parent, const QString& channel, const QString& tit
     // A window of its own, not one tied to Mira's: the taskbar lists it as Mira's second window,
     // so it can be tiled or moved like any other. It still goes when that window does.
     existing = new LogWindow(nullptr, channel, title);
-    if (parent != nullptr)
-      QObject::connect(parent->window(), &QObject::destroyed, existing.data(), &QWidget::close);
+    // Mira's window, not a dialog it was opened from that closes sooner.
+    QWidget* top = parent != nullptr ? parent->window() : nullptr;
+    while (top != nullptr && top->parentWidget() != nullptr) top = top->parentWidget()->window();
+    if (top != nullptr)
+      QObject::connect(top, &QObject::destroyed, existing.data(), &QWidget::close);
   }
   if (!existing->isVisible() && parent != nullptr) {
     // Beside the window it came from, offset a little per log so several don't sit on each other.
@@ -179,6 +182,7 @@ LogWindow::LogWindow(QWidget* parent, QString channel, QString title)
   view_->setLineWrapMode(QPlainTextEdit::NoWrap);
   view_->setMaximumBlockCount(kKeepLines);
   view_->setFont(MonoFont(view_->font()));
+  view_->setPlaceholderText("No output yet");
   body_layout->addWidget(view_, 1);
 
   count_ = new QLabel(body);

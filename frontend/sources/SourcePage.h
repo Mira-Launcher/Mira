@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "../activity/DownloadTracker.h"
+#include "../client/Async.h"
 #include "../client/Types.h"
 #include "../components/TileView.h"
 #include "Sources.h"
@@ -206,7 +207,7 @@ class SourcePage : public QWidget {
   RemovedGames* removed_games_ = nullptr;
   bool tool_installed_ = false;
   bool authenticated_ = false;
-  int status_request_ = 0;
+  async::Latest status_request_;
   bool launcher_installed_ = false;
   bool launcher_installing_ = false;
   bool tool_updating_ = false;
@@ -225,9 +226,10 @@ class SourcePage : public QWidget {
   std::string account_;
   int library_count_ = 0;
   QSize tile_;
-  bool owned_available_ = false;  // the account is ready to list what it owns
-  bool status_known_ = false;     // a store's status arrived at least once
-  bool owned_loaded_ = false;     // a list (or its failure) arrived since the page opened
+  bool owned_available_ = false;   // the account is ready to list what it owns
+  std::set<std::string> own_ids_;  // its games in the library, to tell when they change
+  bool status_known_ = false;      // a store's status arrived at least once
+  bool owned_loaded_ = false;      // a list (or its failure) arrived since the page opened
   bool owned_loading_ = false;
   bool owned_waiting_ = false;  // still loading after a moment: worth showing
   bool checking_ = false;       // mirad is re-checking the store behind the list shown
@@ -284,10 +286,6 @@ class SourcePage : public QWidget {
 
   // The last lists, kept so a switch of hidden mode shows the other part at once.
   StoreLibraryResult owned_result_;
-  QWidget* categories_ = nullptr;  // the free games' groups as chips, one on at a time
-  QStringList category_names_;     // the groups those chips were made for
-  QString category_filter_;        // empty: every group
-  void ShowCategories(const std::vector<StoreTitle>& titles);
   HumbleLibraryResult bundles_result_;
   QHash<QString, RemovedGame> removed_;  // id -> a removed game listed on Local, by owned_'s ref
   // What the account owns and isn't installed, under the hidden mode, by ref, with its title.

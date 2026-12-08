@@ -2,6 +2,7 @@
 
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QToolButton>
@@ -203,19 +204,23 @@ void DownloadsPage::EditPasswords() {
   api::GetDownloadPasswordsAsync(this, [this](DownloadPasswordsResult result) {
     if (!result.ok)
       return notify::FailedRequest(this, "Could not read the saved passwords", result.error);
-    PopupDialog dialog(this, Tone::Info, "Saved passwords");
-    dialog.SetMessage("Tried on every encrypted archive, most recently working first.");
-    dialog.SetWidth(CardWidth::Narrow);
-    auto* list = new ListEdit(ListEdit::Kind::Text, "Add password", &dialog);
+    // On the heap: closing the page during exec() deletes the dialog with it.
+    const QPointer<PopupDialog> dialog = new PopupDialog(this, Tone::Info, "Saved passwords");
+    dialog->SetMessage("Tried on every encrypted archive, most recently working first.");
+    dialog->SetWidth(CardWidth::Narrow);
+    auto* list = new ListEdit(ListEdit::Kind::Text, "Add password", dialog);
     QStringList items;
     for (const std::string& password : result.passwords) items << QString::fromStdString(password);
     list->SetItems(items);
-    dialog.AddWidget(list);
-    dialog.AddButton("Cancel", /*accept=*/false);
-    dialog.AddButton("Save", /*accept=*/true, /*default_button=*/true);
-    if (dialog.exec() != QDialog::Accepted) return;
+    dialog->AddWidget(list);
+    dialog->AddButton("Cancel", /*accept=*/false);
+    dialog->AddButton("Save", /*accept=*/true, /*default_button=*/true);
+    const int answer = dialog->exec();
+    if (dialog == nullptr) return;
     std::vector<std::string> edited;
     for (const QString& item : list->Items()) edited.push_back(item.toStdString());
+    delete dialog;
+    if (answer != QDialog::Accepted) return;
     api::SetDownloadPasswordsAsync(this, edited, [this](StoreActionResult saved) {
       if (!saved.ok) notify::FailedRequest(this, "Could not save the passwords", saved.error);
     });

@@ -3,6 +3,7 @@
 #include <QString>
 #include <vector>
 
+#include "../client/Async.h"
 #include "../components/SettingRow.h"
 #include "../components/SheetCard.h"
 #include "../components/Switch.h"
@@ -33,7 +34,7 @@ class SourceSettingsCard : public SheetCard {
   void Discard();
 
  signals:
-  // "All settings…": the full settings screen at `focus_key`.
+  // "All settings": the full settings screen at `focus_key`.
   void OpenSettingsRequested(QString focus_key);
   void SaveFinished(bool ok);
 
@@ -64,7 +65,7 @@ class SourceSettingsCard : public SheetCard {
   QPushButton* runner_apply_ = nullptr;
   bool runner_can_apply_ = false;  // some games use another runner
   QString runner_ref_;             // what mirad last confirmed
-  int runner_serial_ = 0;          // bumped by Apply; older GET replies are dropped
+  async::Latest runner_serial_;    // bumped by Apply; older GET replies are dropped
 
   std::vector<SettingEditor> settings_;
   // Until the first values arrive, every row differs from its empty `original` without an edit.

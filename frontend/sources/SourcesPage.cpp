@@ -12,6 +12,8 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <memory>
+#include <utility>
 
 #include "../app/Notify.h"
 #include "../client/api/Emulators.h"
@@ -326,7 +328,8 @@ void SourcesPage::OpenSetup(const QString& id) {
     setup_card_->ShowStore(/*tool_installed=*/true, /*authenticated=*/false);
   }
   // Done here, or already signed in from before: either way it's set up now.
-  const auto added = [this, id] {
+  const auto added = [this, id, once = std::make_shared<bool>(false)] {
+    if (std::exchange(*once, true)) return;  // both signals can fire before the card is gone
     CloseSetup();
     api::AddSourceAsync(this, id.toStdString(), [this, id](PatchConfigResult r) {
       if (!r.ok) return notify::FailedRequest(this, "Could not add that source", r.error);

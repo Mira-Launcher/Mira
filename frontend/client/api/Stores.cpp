@@ -29,9 +29,9 @@ StoreStatusResult GetStoreStatusSync(const std::string& source) {
   return ReadReply<StoreStatusResult>(
       transport::Get(path, {.read_timeout = std::chrono::seconds(30)}), "GET " + path,
       Shape::Object, [](StoreStatusResult& result, const json& body) {
+        result.tool_installed = body.value("installed", false);
         const json tool = body.value("tool", json::object());
         if (tool.is_object()) {
-          result.tool_installed = tool.value("installed", false);
           result.tool_version = tool.value("version", std::string());
         }
         const json helper = body.value("helper", json::object());
@@ -40,7 +40,7 @@ StoreStatusResult GetStoreStatusSync(const std::string& source) {
           result.helper_installed = helper.value("installed", false);
           result.helper_version = helper.value("version", std::string());
         }
-        result.authenticated = body.value("authenticated", false);
+        result.authenticated = body.value("signed_in", false);
         result.account = body.value("account", std::string());
       });
 }

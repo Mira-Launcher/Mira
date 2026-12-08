@@ -93,6 +93,22 @@ std::vector<std::string> StoreKeys(const std::string& source) {
   return {};
 }
 
+// The launch settings Mira can't apply to a game Steam starts: it builds no command for it.
+const std::vector<std::string>& SteamHandoffKeys() {
+  static const std::vector<std::string> keys = {"launch.env",         "command_wrappers",
+                                                "launch.gamemode",    "launch.gpu",
+                                                "launch.ray_tracing", "launch.shader_cache",
+                                                "launch.mangohud",    "launch.mangohud_layout",
+                                                "launch.fps_limit",   "launch.proton_wayland",
+                                                "launch.nvapi",       "launch.upscaler_upgrade",
+                                                "launch.hide_nvidia", "launch.proton_log",
+                                                "display.resolution", "display.hdr",
+                                                "gamescope.enabled",  "gamescope.game_size",
+                                                "gamescope.upscaler", "gamescope.fps_limit",
+                                                "gamescope.args"};
+  return keys;
+}
+
 QComboBox* EditableCombo(QWidget* parent, const QString& placeholder) {
   auto* combo = new QComboBox(parent);
   combo->setEditable(true);
@@ -301,9 +317,12 @@ GameEditForm::GameEditForm(std::string id, QWidget* parent) : QWidget(parent), i
 
   overrides_ = new mira_gui::OverridesEditor(id_, this);
   connect(overrides_, &OverridesEditor::Changed, this, [this] {
-    // Steam passes the environment on only to a game it doesn't start itself.
-    if (source_ == "steam")
-      overrides_->SetRowHidden("launch.env", overrides_->Text("steam.launch_mode") != "direct");
+    // Steam applies none of Mira's launch settings to a game it starts itself.
+    if (source_ == "steam") {
+      const bool handoff = overrides_->Text("steam.launch_mode") != "direct";
+      for (const std::string& key : SteamHandoffKeys()) overrides_->SetRowHidden(key, handoff);
+      if (steam_note_row_ != nullptr) steam_note_row_->setVisible(handoff);
+    }
     emit Changed();
   });
   connect(overrides_, &OverridesEditor::RevealRequested, this, [this](QWidget* row) {
@@ -472,7 +491,11 @@ void GameEditForm::Arrange(const mira_gui::GameDetail& game) {
   overrides_->HideWhenEmpty(identity);
   if (game.source == "steam") {
     // Steam starts the game from its own record, so there is no executable or runner to pick.
-    Card* steam = add_card("Steam", {launch_options_row_, play_starts_row_, only_choice_row_});
+    steam_note_row_ = new SettingRow(
+        "Steam starts this game",
+        "Its launch options, such as environment variables and wrappers, are set in Steam.", this);
+    Card* steam = add_card(
+        "Steam", {steam_note_row_, launch_options_row_, play_starts_row_, only_choice_row_});
     place_store_keys(steam);
     overrides_->PlaceGroup("Environment", steam);
   } else if (emulated) {
@@ -484,6 +507,7 @@ void GameEditForm::Arrange(const mira_gui::GameDetail& game) {
                                        play_starts_row_, only_choice_row_});
     overrides_->PlaceGroup("Environment", launch);
     Card* runner = add_card("Runner", {runner_row_, fix_row_, runner_options_});
+    runner_card_ = runner;
     runner_options_->hide();  // until the runner kind has options
     ShowFixStatus();
     overrides_->PlaceGroup("Proton", runner);
@@ -551,6 +575,8 @@ void GameEditForm::Populate(const mira_gui::GameDetail& game) {
                                                                     : game.install_path;
   source_ = game.source;
   windows_ = game.platform == "windows";
+  if (runner_card_ != nullptr)
+    runner_card_->setVisible(game.platform != "native" && game.platform != "folder");
   if (web_ != (game.platform == "web")) {
     web_ = game.platform == "web";
     PopulateRunnerCombo(runners_);
@@ -808,8 +834,7 @@ void GameEditForm::PopulateRunnerCombo(const mira_gui::RunnersResult& result) {
   if (result.ok) {
     for (const mira_gui::RunnerInfo& runner : result.runners) {
       if ((runner.kind == "browser") != web_) continue;
-      const QString label = QString("%1 (%2)").arg(QString::fromStdString(runner.name),
-                                                   QString::fromStdString(runner.kind));
+      const QString label = QString::fromStdString(RunnerChoiceLabel(runner));
       runner_combo_->addItem(label, QString::fromStdString(runner.reference));
     }
   }
@@ -880,7 +905,17 @@ void GameEditForm::DetectExecutable() {
       notify::FailedRequest(this, "Could not detect the executable", result.error);
       return;
     }
-    Load();
+    if (!loaded_ || !IsDirty()) return Load();
+    // Keeps the other edits: only the program list, and the program unless it was changed.
+    mira_gui::api::GetGameAsync(this, id_, [this](mira_gui::GameDetailResult detail) {
+      if (!detail.ok) return;
+      const bool exe_kept = exe_combo_->currentText().toStdString() != original_patch_.exe_path;
+      const std::string exe =
+          exe_kept ? exe_combo_->currentText().toStdString() : detail.game.exe_path;
+      original_patch_.exe_path = detail.game.exe_path;
+      PopulateExeCombo(detail.game.candidates, exe);
+      UpdateModified();
+    });
   });
 }
 

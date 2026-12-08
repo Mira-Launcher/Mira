@@ -5,6 +5,7 @@
 #include <map>
 #include <string>
 
+#include "../client/Async.h"
 #include "../client/api/SaveRemote.h"
 #include "../components/SheetCard.h"
 
@@ -76,6 +77,7 @@ class SaveRemoteCard : public Card {
   void Disconnect(const std::string& slot, const QString& name);
 
   QPointer<ModalOverlay> overlay_;
+  async::Latest loads_;
   bool syncing_ = false;
 };
 

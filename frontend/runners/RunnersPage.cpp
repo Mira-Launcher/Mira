@@ -244,19 +244,19 @@ void RunnersPage::RefreshSources() {
 }
 
 void RunnersPage::RefreshUpdates() {
-  api::GetRunnerUpdatesAsync(this, [this](RunnerUpdatesResult result) {
+  api::GetRunnerUpdatesAsync(this, updates_reply_.Wrap([this](RunnerUpdatesResult result) {
     if (!result.ok) return;  // offline; the catalog says so
     updates_ = result.updates;
     RebuildInstalled();
-  });
+  }));
 }
 
 void RunnersPage::RefreshTools() {
-  api::ListRunnerToolsAsync(this, [this](RunnerToolsResult result) {
+  api::ListRunnerToolsAsync(this, tools_reply_.Wrap([this](RunnerToolsResult result) {
     if (!result.ok) return;
     tools_ = result.tools;
     RebuildTools();
-  });
+  }));
 }
 
 QString RunnersPage::SourceLabel(const std::string& id) const {
@@ -269,13 +269,13 @@ QString RunnersPage::SourceLabel(const std::string& id) const {
 }
 
 void RunnersPage::RefreshInstalled() {
-  api::GetConfigAsync(this, [this](ConfigResult result) {
+  api::GetConfigAsync(this, default_reply_.Wrap([this](ConfigResult result) {
     if (!result.ok) return;
     const auto found = result.values.find(kDefaultKey);
     default_windows_ = found != result.values.end() ? found->second : std::string();
     RebuildInstalled();
-  });
-  api::ListRunnersAsync(this, [this](RunnersResult result) {
+  }));
+  api::ListRunnersAsync(this, runners_reply_.Wrap([this](RunnersResult result) {
     if (!result.ok) {
       SetStatus("Could not list runners: " + error_help::Describe(result.error), true);
       installed_error_ = true;
@@ -286,7 +286,7 @@ void RunnersPage::RefreshInstalled() {
     runners_ = result.runners;
     runners_loaded_ = true;
     RebuildInstalled();
-  });
+  }));
 }
 
 void RunnersPage::RefreshCatalog() {

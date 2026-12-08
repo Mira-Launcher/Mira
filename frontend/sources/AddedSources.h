@@ -22,6 +22,7 @@ struct SourceEntry {
   bool ready = false;      // set up
   bool in_library = true;  // its games on the library page, not only on its own
   int games = 0;
+  int owned = 0;  // what a store owns, when it lists them; 0 if unknown
   bool in_sidebar = true;
   std::string account;           // signed-in account, if the source says
   std::int64_t imported_at = 0;  // unix seconds; 0 if never
@@ -58,7 +59,8 @@ class AddedSources : public QWidget {
     Switch* in_sidebar = nullptr;
     QWidget* more = nullptr;
     bool importing = false;
-    QString note;  // an import's result, shown instead of the status from then on
+    QString note;  // an import's result, shown until the status next changes
+    QString note_status;
   };
 
   Tile& Build(const SourceEntry& entry);

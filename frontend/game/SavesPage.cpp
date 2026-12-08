@@ -134,7 +134,7 @@ void SavesPage::Show(const SavesResult& saves) {
   FillWhere();
   FillCloud();
   LoadSettings();
-  SetBusy(busy_);
+  SetBusy();
   Arrange();
 }
 
@@ -143,7 +143,7 @@ void SavesPage::SetDoing(const std::string& doing) {
   doing_ = doing;
   HoldFocus();
   FillCloud();
-  SetBusy(busy_);
+  SetBusy();
 }
 
 void SavesPage::HoldFocus() {
@@ -432,9 +432,9 @@ void SavesPage::FillCloud() {
 }
 
 void SavesPage::LoadSettings() {
-  const int request = ++settings_request_;
+  const auto request = settings_request_.Next();
   api::GetGameConfigAsync(this, id_, [this, request](GameConfigResult result) {
-    if (request != settings_request_) return;
+    if (!request.Current()) return;
     settings_->ClearRows();
     if (!result.ok) {
       settings_->AddRow(
@@ -484,12 +484,12 @@ void SavesPage::LoadSettings() {
   });
 }
 
-void SavesPage::SetBusy(bool busy) {
-  busy_ = busy;
+void SavesPage::SetBusy(int change) {
+  jobs_ += change;
   if (Busy()) HoldFocus();
   back_up_->setEnabled(!Busy());
   back_up_->setText(!doing_.empty() ? SavesDoingLabel(doing_)
-                    : busy          ? QString("Working…")
+                    : jobs_ > 0     ? QString("Working…")
                                     : QString("Back up now"));
   for (QWidget* part : std::initializer_list<QWidget*>{backups_, where_, cloud_, cloud_state_})
     for (QAbstractButton* button : part->findChildren<QAbstractButton*>())
@@ -499,9 +499,9 @@ void SavesPage::SetBusy(bool busy) {
 
 void SavesPage::BackUp() {
   restored_.reset();
-  SetBusy(true);
+  SetBusy(+1);
   api::BackUpSavesAsync(this, id_, [this](SavesJobResult result) {
-    SetBusy(false);
+    SetBusy(-1);
     if (!result.ok) {
       notify::FailedRequest(this, "Could not back up the saves", result.error);
       return;
@@ -512,9 +512,9 @@ void SavesPage::BackUp() {
 }
 
 void SavesPage::Restore(const SaveSnapshot& snapshot) {
-  SetBusy(true);
+  SetBusy(+1);
   api::RestoreSavesAsync(this, id_, snapshot.id, [this, snapshot](SavesJobResult result) {
-    SetBusy(false);
+    SetBusy(-1);
     if (!result.ok) {
       notify::FailedRequest(this, "Could not restore the saves", result.error);
       return;
@@ -539,9 +539,9 @@ void SavesPage::Delete(const SaveSnapshot& snapshot) {
 
 void SavesPage::Sync(const std::string& action) {
   restored_.reset();
-  SetBusy(true);
+  SetBusy(+1);
   api::SyncCloudSavesAsync(this, id_, action, [this](SavesJobResult result) {
-    SetBusy(false);
+    SetBusy(-1);
     // A conflict is what the cloud card shows next, with its two choices.
     if (!result.ok && result.error.code != "saves_conflict")
       notify::FailedRequest(this, "Could not sync the saves", result.error);

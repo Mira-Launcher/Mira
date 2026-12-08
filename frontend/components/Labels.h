@@ -38,6 +38,24 @@ class ElidedLabel : public QLabel {
   void paintEvent(QPaintEvent* event) override;
 };
 
+// Wrapped text cut to `max_lines` lines, the last ending in an ellipsis; the full text is its
+// tooltip while cut.
+class ClampedLabel : public QLabel {
+  Q_OBJECT
+
+ public:
+  explicit ClampedLabel(int max_lines, QWidget* parent = nullptr);
+  void SetFullText(const QString& text);
+
+ protected:
+  void resizeEvent(QResizeEvent* event) override;
+
+ private:
+  void Fit();
+  int max_lines_;
+  QString full_;
+};
+
 // Text on one line while there's room, wrapping onto more only when squeezed. A plain wrapping
 // QLabel asks for a narrow width and wraps short text even with room to spare.
 class WrapWhenNarrowLabel : public QLabel {

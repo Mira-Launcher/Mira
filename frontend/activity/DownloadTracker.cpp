@@ -9,6 +9,7 @@
 #include "../client/Events.h"
 #include "../client/Jobs.h"
 #include "../client/JsonMapping.h"
+#include "../client/Transport.h"
 #include "../client/api/Games.h"
 #include "../client/api/Stores.h"
 #include "../components/Format.h"
@@ -329,10 +330,10 @@ void DownloadTracker::AddNotice(const QString& text, const QString& detail, bool
 }
 
 void DownloadTracker::LoadPaused() {
-  const int request = ++paused_request_;  // only the newest reply counts
+  const auto request = paused_request_.Next();  // only the newest reply counts
   cancelled_since_load_.clear();
   api::ListPausedInstallsAsync(this, [this, request](PausedInstallsResult result) {
-    if (!result.ok || request != paused_request_) return;
+    if (!result.ok || !request.Current()) return;
     for (const PausedInstall& install : result.installs) {
       const QString source = QString::fromStdString(install.source);
       const QString ref = QString::fromStdString(install.ref);
@@ -351,6 +352,23 @@ void DownloadTracker::LoadPaused() {
 }
 
 void DownloadTracker::RecheckJobs() {
+  // Jobs started before this stream (or while it was down) have no row yet.
+  async::Run(
+      this, [] { return transport::Get("/v1/jobs"); },
+      std::function<void(transport::Reply)>([this](transport::Reply reply) {
+        if (!reply.ok || !reply.body.is_object() || !reply.body["jobs"].is_array()) return;
+        for (const nlohmann::json& job : reply.body["jobs"]) {
+          if (!job.is_object() ||
+              Find(KeyFor(Kind::Job, QString(), QString::fromStdString(mapping::Str(job, "id")))))
+            continue;
+          HandleJobEvent("job.started", job.dump());
+          if (job.contains("progress") && job["progress"].is_object()) {
+            nlohmann::json progress = job["progress"];
+            progress["id"] = job["id"];
+            HandleJobEvent("job.progress", progress.dump());
+          }
+        }
+      }));
   // A store, launcher, tool or runner install has nothing to ask about: its row goes, and comes
   // back with its next progress event or as paused (LoadPaused) if it's still under way.
   const auto stale = std::erase_if(entries_, [](const Entry& entry) {
@@ -366,6 +384,12 @@ void DownloadTracker::RecheckJobs() {
       const auto found = std::find_if(entries_.begin(), entries_.end(),
                                       [&key](const Entry& e) { return e.key == key; });
       if (found == entries_.end() || found->state != State::Running) return;
+      // A job without steps goes when it's done, as on job.finished.
+      if (outcome.ok && found->progress < 0) {
+        entries_.erase(found);
+        emit Changed(key);
+        return;
+      }
       found->state = outcome.ok ? State::Finished : State::Failed;
       found->error = outcome.error;
       emit Changed(key);

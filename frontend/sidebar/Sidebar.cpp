@@ -29,6 +29,7 @@
 #include "../client/api/Library.h"
 #include "../client/api/Stores.h"
 #include "../components/Dot.h"
+#include "../components/Format.h"
 #include "../components/HoverDwell.h"
 #include "../components/Labels.h"
 #include "../components/MenuPlacement.h"
@@ -386,7 +387,7 @@ void Sidebar::ShowActive() {
 
 void Sidebar::SetFooter(const QString& shown, bool mirad_reachable) {
   // The connection only earns a line when it's gone.
-  footer_->setText(shown + " shown");
+  footer_->setText(shown.isEmpty() ? QString() : shown + " shown");
   offline_->setVisible(!mirad_reachable);
 }
 
@@ -519,10 +520,14 @@ bool Sidebar::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void Sidebar::RefreshSources() {
+  LoadSources(/*recheck_stores=*/true);
+}
+
+void Sidebar::LoadSources(bool recheck_stores) {
   // Only the newest answer: an older one could bring back a source just removed.
-  const int request = ++sources_request_;
+  const auto request = sources_request_.Next();
   api::ListSourcesAsync(this, [this, request](SourcesResult result) {
-    if (request != sources_request_ || !result.ok) return;
+    if (!request.Current() || !result.ok) return;
     added_sources_.clear();
     hidden_sources_.clear();
     hidden_mode_hidden_.clear();
@@ -546,10 +551,12 @@ void Sidebar::RefreshSources() {
   for (const SourceInfo& source : AllSources()) {
     if (source.kind != SourceInfo::Kind::Store) continue;
     const QString id = source.id;
+    // A store's status asks its account over the network; sign-ins and outs arrive as events.
+    if (!recheck_stores && source_ready_.contains(id)) continue;
     api::GetStoreStatusAsync(this, id.toStdString(), [this, id, request](StoreStatusResult status) {
       // A failed request says nothing about the account; an older one may be from before a
       // sign-out.
-      if (!status.ok || request != sources_request_) return;
+      if (!status.ok || !request.Current()) return;
       source_ready_[id] = status.authenticated;
       source_account_[id] = QString::fromStdString(status.account);
       UpdateSources();
@@ -585,12 +592,7 @@ void Sidebar::SetOwnedTitles(OwnedTitles* titles) {
 }
 
 void Sidebar::UpdateSources() {
-  std::map<std::string, int> owned;
-  if (owned_titles_ != nullptr) {
-    for (const StoreTitle& title : owned_titles_->Titles()) {
-      if (title.owned && title.hidden == library_->ShowingHidden()) ++owned[title.source];
-    }
-  }
+  const std::map<std::string, int> owned = OwnedCounts();
   // Each source's games under the hidden mode, for its count and its row's covers.
   std::map<std::string, int> counts;
   std::map<std::string, std::vector<const GameSummary*>> shown;
@@ -604,12 +606,12 @@ void Sidebar::UpdateSources() {
   constexpr size_t kCovers = 3;
   source_cover_ids_.clear();
 
-  // Until another source is added, the sidebar shows only Add source (once mirad has said so).
+  // Until another source is added the sidebar shows only Add source; it stays under the list after.
   const bool sources_shown =
       source_order_.empty() ||
       std::ranges::any_of(added_sources_, [](const QString& id) { return id != "local"; });
   sources_heading_->setVisible(sources_shown);
-  add_source_button_->setVisible(!sources_shown);
+  add_source_button_->setVisible(true);
   const std::vector<SourceInfo>& sources = AllSources();
   for (int i = 0; i < static_cast<int>(source_rows_.size()); ++i) {
     const QString& id = sources[i].id;
@@ -659,10 +661,9 @@ void Sidebar::UpdateSources() {
               [&] { return sidebar::CoverDeck(covers, artwork_, dpr, color, logo); });
       const QString item =
           CopyFor(id.toStdString()).item;  // "game", or "app" for Microsoft 365 and Creative Cloud
-      QString detail = games == 0 && of == 0 ? "No " + item + "s"
-                       : show_source_counts_
-                           ? counted + " " + item + (std::max(games, of) == 1 ? "" : "s")
-                           : QString();
+      QString detail = games == 0 && of == 0  ? Counted(0, item)
+                       : !show_source_counts_ ? QString()
+                                              : CountedOf(games, of, item);
       if (id == "local" && show_source_counts_ && removed_games_ != nullptr) {
         const auto removed =
             std::ranges::count_if(removed_games_->Result().games, [this](const RemovedGame& game) {
@@ -710,7 +711,18 @@ void Sidebar::UpdateSources() {
   emit SourcesChanged();
 }
 
+std::map<std::string, int> Sidebar::OwnedCounts() const {
+  std::map<std::string, int> owned;
+  if (owned_titles_ != nullptr) {
+    for (const StoreTitle& title : owned_titles_->Titles()) {
+      if (title.owned && title.hidden == library_->ShowingHidden()) ++owned[title.source];
+    }
+  }
+  return owned;
+}
+
 std::vector<SourceEntry> Sidebar::SourceEntries() const {
+  const std::map<std::string, int> owned = OwnedCounts();
   std::map<std::string, int> counts;
   for (const GameSummary& game : library_->Games()) {
     for (const std::string& source : SourcesOf(game)) ++counts[source];
@@ -720,10 +732,12 @@ std::vector<SourceEntry> Sidebar::SourceEntries() const {
     const SourceInfo* source = FindSourceInfo(id);
     const auto count = counts.find(id.toStdString());
     const int games = count == counts.end() ? 0 : count->second;
+    const auto owns = owned.find(id.toStdString());
     entries.push_back({.source = *source,
                        .ready = id == "local" || added_sources_.contains(id),
                        .in_library = InLibrary(id),
                        .games = games,
+                       .owned = owns == owned.end() ? 0 : std::max(owns->second, games),
                        .in_sidebar = InSidebar(id),
                        .account = source_account_.value(id).toStdString(),
                        .imported_at = source_imported_at_.value(id, 0)});
@@ -752,7 +766,7 @@ void Sidebar::SetSourceInLibrary(const QString& id, bool in_library) {
         if (!result.ok) {
           notify::FailedRequest(this, "Could not change that source", result.error);
         }
-        RefreshSources();
+        LoadSources(/*recheck_stores=*/false);
       });
 }
 
@@ -839,7 +853,7 @@ void Sidebar::SetHiddenSidebarMirrors(bool mirrors) {
   api::SetHiddenSidebarMirrorsAsync(this, mirrors, [this](PatchConfigResult result) {
     if (!result.ok)
       notify::FailedRequest(this, "Could not save which sources the sidebar shows", result.error);
-    RefreshSources();
+    LoadSources(/*recheck_stores=*/false);
   });
 }
 
@@ -864,7 +878,7 @@ void Sidebar::SetSourceHidden(const QString& id, bool hidden) {
             notify::FailedRequest(this, "Could not save which sources the sidebar shows",
                                   result.error);
           }
-          RefreshSources();
+          LoadSources(/*recheck_stores=*/false);
         });
     return;
   }
@@ -880,7 +894,7 @@ void Sidebar::SetSourceHidden(const QString& id, bool hidden) {
           notify::FailedRequest(this, "Could not save which sources the sidebar shows",
                                 result.error);
         }
-        RefreshSources();
+        LoadSources(/*recheck_stores=*/false);
       });
 }
 
@@ -1117,7 +1131,7 @@ void Sidebar::FillSection(QWidget* heading, QVBoxLayout* layout,
 
 void Sidebar::WireGame(QPushButton* row, const GameSummary& game) {
   const std::string id = game.id;
-  if (!game.running && game.status == "ready") {
+  if (!game.running && (game.status == "ready" || game.status == "updating")) {
     connect(row, &QPushButton::clicked, this, [this, id] { emit PlayRequested(id); });
   }
   row->setProperty("hover_game", QString::fromStdString(id));

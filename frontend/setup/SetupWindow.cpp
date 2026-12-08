@@ -359,26 +359,32 @@ void SetupWindow::Finish() {
     if (flow_.value(current_) == "done") done->Leave();
     big_screen = done->BigScreen();
   }
-  if (flow_.value(current_) == "done" && !choices_.skipped_all) {
-    // A source left unpicked goes off, unless games already came in from it.
-    const QStringList on = setup::SourcesOn(choices_);
+  if (flow_.value(current_) == "done" && !choices_.skipped_all) ApplySources(true);
+  emit Finished(big_screen);
+  close();
+}
+
+void SetupWindow::ApplySources(bool turn_off) {
+  // A source left unpicked goes off, unless games already came in from it.
+  const QStringList on = setup::SourcesOn(choices_);
+  QStringList off;
+  if (turn_off) {
     QSet<QString> has_games;
     for (const GameSummary& game : context_.services.library->Games()) {
       has_games.insert(QString::fromStdString(SourceIdOf(game)));
     }
-    QStringList off;
     for (const SourceInfo& source : AllSources()) {
       if (!on.contains(source.id) && !has_games.contains(source.id)) off << source.id;
     }
-    context_.work->SetSourcesOn(on, off);
   }
-  emit Finished(big_screen);
-  close();
+  if (!on.isEmpty() || !off.isEmpty()) context_.work->SetSourcesOn(on, off);
 }
 
 void SetupWindow::closeEvent(QCloseEvent* event) {
   if (!finished_) {
     finished_ = true;
+    // Closed early: keep the sources picked so far, turn nothing off.
+    if (!choices_.skipped_all) ApplySources(false);
     emit Finished(false);
   }
   QWidget::closeEvent(event);

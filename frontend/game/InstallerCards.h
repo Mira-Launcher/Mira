@@ -39,17 +39,14 @@ class ProgramsFoundCard : public SheetCard {
   Q_OBJECT
 
  public:
-  // `current` gives the game's launch options as the library has them now.
   ProgramsFoundCard(const GameSummary& game, const ProgramsFoundEvent& event, ArtworkStore* artwork,
-                    std::function<GameLaunch()> current, QWidget* parent = nullptr);
+                    QWidget* parent = nullptr);
 
  signals:
   void CloseRequested();
 
  private:
   std::string game_id_;
-  std::function<GameLaunch()> current_;
-  std::vector<LaunchOption> added_;
   std::vector<QPushButton*> adds_;
   QLabel* error_ = nullptr;
 };

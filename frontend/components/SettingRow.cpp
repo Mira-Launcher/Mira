@@ -250,6 +250,10 @@ void SettingRow::SetBelow(QWidget* widget) {
   AddLineBelow(widget, 16, 6, 0);
 }
 
+void SettingRow::SetCaption(const QString& text, TextStyle style) {
+  SetBelow(MakeLabel(this, text, style));
+}
+
 void SettingRow::SetBelowFlush(QWidget* widget) {
   outer_->addWidget(widget);
 }

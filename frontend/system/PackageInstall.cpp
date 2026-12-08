@@ -150,6 +150,14 @@ void RunAsRoot(QWidget* parent, const std::vector<std::string>& command, const Q
 
 void InstallPackages(QWidget* parent, const std::vector<std::string>& install, const QString& names,
                      bool restart, std::function<void(bool installed)> done) {
+  // mirad's command turns on Arch's multilib repository first (see system::Report): asked first.
+  if (install.size() > 3 && install[3] == "mira-enable-multilib" &&
+      !notify::Confirm(parent, "Turn on multilib?",
+                       "Installing " + names +
+                           " needs Arch's multilib repository, which is off. Mira can turn it "
+                           "on; that also updates your system's packages.",
+                       "Turn on and install"))
+    return done(false);
   RunAsRoot(parent, install, names, "install", restart, std::move(done));
 }
 
@@ -171,8 +179,9 @@ void EnsurePackages(QWidget* parent, const std::string& feature, const QString& 
         if (result.install.empty()) {
           notify::Info(parent, "Install " + names,
                        what + " needs " + names +
-                           ", which isn't installed. Install it with your system's package "
-                           "manager, then try again.");
+                           (result.missing.size() == 1 ? ", which isn't installed. Install it"
+                                                       : ", which aren't installed. Install them") +
+                           " with your system's package manager, then try again.");
           return done(false);
         }
         // Straight to the password prompt; RunAsRoot shows the command instead where it must.

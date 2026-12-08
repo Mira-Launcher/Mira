@@ -24,7 +24,8 @@ CardColumns CardColumnsFor(const GameDetail& game, const QString& store) {
 
 bool ShowsPrefixRow(const GameDetail& game) {
   const bool own_files = game.source != "desktop-entry" && game.platform != "web";
-  return own_files && game.platform != "native" && !game.runner_ref.starts_with("emulator:") &&
+  return own_files && game.platform != "native" && game.platform != "folder" &&
+         !game.runner_ref.starts_with("emulator:") &&
          (game.source != "steam" || !game.data_dir.empty());
 }
 

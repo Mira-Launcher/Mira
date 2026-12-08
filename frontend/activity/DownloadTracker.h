@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "../client/ApiError.h"
+#include "../client/Async.h"
 #include "../client/Types.h"
 
 class QTimer;
@@ -147,7 +148,7 @@ class DownloadTracker : public QObject {
   void ResolveNames(const QString& source);
 
   std::vector<Entry> entries_;
-  int paused_request_ = 0;
+  async::Latest paused_request_;
   QSet<QString> cancelled_since_load_;
   QSet<QString> progress_pending_;            // games with a GetInstallProgress call in flight
   QHash<QString, QString> titles_;            // "<source>:<ref>" -> title

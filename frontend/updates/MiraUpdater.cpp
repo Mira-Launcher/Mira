@@ -24,7 +24,8 @@ namespace mira_gui {
 namespace {
 
 constexpr int kPollMs = 500;
-constexpr int kGameAttempts = 60;    // a game's own shutdown and its saves' upload
+constexpr int kGameAttempts = 60;    // a game's own shutdown
+constexpr int kSaveAttempts = 1200;  // its saves' upload, up to 10 minutes
 constexpr int kDaemonAttempts = 20;  // mirad finishes what it can, then stops
 
 std::vector<const GameSummary*> RunningGames(const GameLibraryModel& library) {
@@ -136,16 +137,22 @@ void MiraUpdater::CloseGames() {
   for (const GameSummary* game : RunningGames(*library_)) {
     api::StopGameAsync(this, game->id, [](StopResult) {});
   }
-  WaitForGames(kGameAttempts);
+  WaitForGames(kGameAttempts, kSaveAttempts);
 }
 
-void MiraUpdater::WaitForGames(int attempts_left) {
-  const bool games_running = !RunningGames(*library_).empty();
-  if (attempts_left <= 0 && games_running)
-    return SetState(State::Failed,
-                    "Mira is updated, but a game is still running. Close it, then restart Mira.");
-  if (attempts_left <= 0 || (!games_running && !SavesSyncing(*downloads_))) return Restart();
-  QTimer::singleShot(kPollMs, this, [this, attempts_left] { WaitForGames(attempts_left - 1); });
+void MiraUpdater::WaitForGames(int games_left, int saves_left) {
+  if (!RunningGames(*library_).empty()) {
+    if (games_left <= 0)
+      return SetState(State::Failed,
+                      "Mira is updated, but a game is still running. Close it, then restart Mira.");
+    games_left--;
+  } else if (!SavesSyncing(*downloads_) || saves_left <= 0) {
+    return Restart();
+  } else {
+    saves_left--;
+  }
+  QTimer::singleShot(kPollMs, this,
+                     [this, games_left, saves_left] { WaitForGames(games_left, saves_left); });
 }
 
 void MiraUpdater::Restart() {

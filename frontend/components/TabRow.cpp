@@ -1,6 +1,7 @@
 #include "TabRow.h"
 
 #include <QEvent>
+#include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QMenu>
@@ -124,6 +125,15 @@ QString TabLabel(const QString& label, int count) {
 
 void TabRow::Relabel(Tab& tab) {
   tab.button->setText(TabLabel(tab.label, tab.count));
+  // An empty tab is dimmed, unless it's the one open.
+  const bool dim = tab.count == 0 && !tab.button->isChecked();
+  if (dim && tab.button->graphicsEffect() == nullptr) {
+    auto* fade = new QGraphicsOpacityEffect(tab.button);
+    fade->setOpacity(0.5);
+    tab.button->setGraphicsEffect(fade);
+  } else if (!dim) {
+    tab.button->setGraphicsEffect(nullptr);
+  }
   updateGeometry();
   Fit();
 }
@@ -139,6 +149,7 @@ void TabRow::SetCurrent(const QString& key) {
   current_ = by_key_.contains(key) ? key : QString();
   for (auto it = by_key_.begin(); it != by_key_.end(); ++it)
     it->button->setChecked(it.key() == current_);
+  for (Tab& tab : by_key_) Relabel(tab);
   updateGeometry();
   Fit();  // the current tab is bold, so wider, and always stays in the row
 }

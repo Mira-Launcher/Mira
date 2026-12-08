@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "../client/Async.h"
 #include "../client/Types.h"
 #include "../sidebar/SidebarStyleCard.h"
 #include "AppearancePreviews.h"
@@ -273,8 +274,9 @@ class SettingsPanel : public QWidget {
   bool rows_built_ = false;
   Card* mira_folders_card_ = nullptr;
   Card* removed_card_ = nullptr;
-  int removed_request_ = 0;
+  async::Latest removed_request_;
   int prefs_request_ = 0;
+  async::Latest reloads_;  // config.changed reloads
   int prefs_applied_ = 0;
   int saves_pending_ = 0;
   int loads_pending_ = 2;  // the settings and the display prefs; Ready at zero

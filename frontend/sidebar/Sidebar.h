@@ -9,9 +9,11 @@
 #include <QString>
 #include <QWidget>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
+#include "../client/Async.h"
 #include "../client/Types.h"
 #include "../sources/AddedSources.h"
 #include "SidebarGames.h"
@@ -112,6 +114,7 @@ class Sidebar : public QWidget {
   bool eventFilter(QObject* watched, QEvent* event) override;
 
  private:
+  void LoadSources(bool recheck_stores);  // a store's status is asked again only when set
   QWidget* BuildGameHeading(QWidget* parent, const QString& text, QToolButton*& button);
   // Redrawn rather than stored: each glyph is painted in the theme's colors.
   void ApplyIcons();
@@ -144,6 +147,7 @@ class Sidebar : public QWidget {
   GameLibraryModel* library_ = nullptr;
   ArtworkStore* artwork_ = nullptr;
   OwnedTitles* owned_titles_ = nullptr;
+  std::map<std::string, int> OwnedCounts() const;  // owned titles per source, under hidden mode
   RemovedGames* removed_games_ = nullptr;
 
   QPushButton* library_nav_ = nullptr;
@@ -195,7 +199,7 @@ class Sidebar : public QWidget {
   QHash<QString, bool> source_ready_;
   QHash<QString, QString> source_account_;     // signed-in account, where a store says
   QHash<QString, qint64> source_imported_at_;  // last import, unix seconds
-  int sources_request_ = 0;                    // RefreshSources keeps only the newest answer
+  async::Latest sources_request_;              // RefreshSources keeps only the newest answer
   // Source id to what has a newer release ("butler v15.32.0"), from GET /v1/updates.
   QHash<QString, QString> source_updates_;
   UpdateChecker* updates_ = nullptr;

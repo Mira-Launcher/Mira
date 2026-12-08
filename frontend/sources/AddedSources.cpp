@@ -37,7 +37,8 @@ QString Ago(std::int64_t unix_seconds) {
 }
 
 QString Status(const SourceEntry& entry) {
-  const QString items = Counted(entry.games, CopyFor(entry.source.id.toStdString()).item);
+  const QString items =
+      CountedOf(entry.games, entry.owned, CopyFor(entry.source.id.toStdString()).item);
   QStringList details{items};
   if (!entry.in_library) details << "kept off the library page";
   if (!entry.account.empty()) details << "signed in as " + QString::fromStdString(entry.account);
@@ -160,6 +161,7 @@ AddedSources::Tile& AddedSources::Build(const SourceEntry& entry) {
 
 void AddedSources::Update(Tile& tile) {
   const SourceEntry& entry = tile.entry;
+  if (!tile.note.isEmpty() && Status(entry) != tile.note_status) tile.note.clear();
   if (!tile.importing && tile.note.isEmpty()) tile.tile->Line()->setText(Status(entry));
   for (auto [toggle, on] : {std::pair{tile.in_library, entry.in_library},
                             std::pair{tile.in_sidebar, entry.in_sidebar}}) {
@@ -224,6 +226,7 @@ void AddedSources::Import(const QString& id) {
     tile.importing = false;
     tile.note = ok ? QString("Imported: %1 added, %2 updated").arg(added).arg(updated)
                    : "Could not import: " + QString::fromStdString(error);
+    tile.note_status = Status(tile.entry);
     tile.tile->Line()->setText(tile.note);
     if (ok) emit Imported(id);
   };

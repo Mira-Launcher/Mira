@@ -280,9 +280,9 @@ SaveRemoteCard::SaveRemoteCard(QWidget* parent) : Card("Save sync", parent) {
 }
 
 void SaveRemoteCard::Load() {
-  api::GetSaveRemoteAsync(this, [this](api::SaveRemoteState state) {
+  api::GetSaveRemoteAsync(this, loads_.Wrap([this](api::SaveRemoteState state) {
     if (state.ok) Show(state);
-  });
+  }));
 }
 
 void SaveRemoteCard::Show(const api::SaveRemoteState& state) {
@@ -361,6 +361,7 @@ void SaveRemoteCard::Disconnect(const std::string& slot, const QString& name) {
     return;
   api::DisconnectSaveRemoteAsync(this, slot, [this](api::SaveRemoteState state) {
     if (!state.ok) return notify::FailedRequest(this, "Could not disconnect", state.error);
+    loads_.Skip();
     Show(state);
   });
 }

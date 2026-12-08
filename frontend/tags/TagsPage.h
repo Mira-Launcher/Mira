@@ -8,6 +8,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "../client/Async.h"
 #include "../client/Types.h"
 #include "../components/TileView.h"
 
@@ -174,7 +175,7 @@ class TagsPage : public QWidget {
   int writes_ = 0;
   int applied_ = 0;
   void Apply(int write, const std::vector<GameSummary>& games);
-  int refresh_serial_ = 0;  // so an older refresh reply never overwrites a newer one
+  async::Latest refresh_serial_;  // so an older refresh reply never overwrites a newer one
   QTimer* refresh_timer_ = nullptr;
 };
 

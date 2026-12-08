@@ -92,8 +92,9 @@ void HoverCard::ShowGame(const GameSummary& game, bool running, const QString& h
                             running ? RunningLabel(game) : StatusLabel(game.status)));
 
   SetLine(platform_line_, game.platform == "native" ? QString("Native, no Proton involved")
-                          : game.platform == "web"
-                              ? QString("HTML, opens in a browser")
+                          : game.platform == "web"  ? QString("HTML, opens in a browser")
+                          : game.platform == "folder"
+                              ? QString("Files, opens their folder")
                               : QString("Platform: %1").arg(PlatformLabel(game.platform)));
   SetLine(played_line_, IsApp(game) ? FormatLastPlayed(game.last_played_at)
                                     : QString("%1 · %2").arg(FormatLastPlayed(game.last_played_at),

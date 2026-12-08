@@ -59,9 +59,8 @@ InstallerLeftoverCard::InstallerLeftoverCard(const GameSummary& game,
 }
 
 ProgramsFoundCard::ProgramsFoundCard(const GameSummary& game, const ProgramsFoundEvent& event,
-                                     ArtworkStore* artwork, std::function<GameLaunch()> current,
-                                     QWidget* parent)
-    : SheetCard(QString(), parent), game_id_(game.id), current_(std::move(current)) {
+                                     ArtworkStore* artwork, QWidget* parent)
+    : SheetCard(QString(), parent), game_id_(game.id) {
   SetWidth(CardWidth::Medium);
   AddGameCardHeading(this, game,
                      QString::fromStdString(event.by) + " installed " +
@@ -82,28 +81,16 @@ ProgramsFoundCard::ProgramsFoundCard(const GameSummary& game, const ProgramsFoun
     auto* add = new QPushButton("Add", row);
     add->setToolTip("Add it to " + QString::fromStdString(game.name) + "'s launch options");
     connect(add, &QPushButton::clicked, this, [this, program, mode, add] {
-      // One at a time, since each saves the whole set.
+      // One at a time.
       for (QPushButton* button : adds_) button->setEnabled(false);
       mode->setEnabled(false);
       error_->hide();
-      // The game's options as they are now, with ones added here that it may not show yet.
-      GameLaunch launch = current_();
-      for (const LaunchOption& added : added_) {
-        if (std::ranges::none_of(launch.options, [&](const LaunchOption& option) {
-              return option.exe == added.exe;
-            }))
-          launch.options.push_back(added);
-      }
       // mirad makes its id from the name.
       const LaunchOption option{.name = program.name,
                                 .mode = mode->currentData().toString().toStdString(),
                                 .exe = program.exe};
-      launch.options.push_back(option);
-      GamePatch patch;
-      patch.launch = launch;
-      api::PatchGameAsync(this, game_id_, patch, [this, option, mode, add](PatchGameResult result) {
+      api::AddLaunchOptionAsync(this, game_id_, option, [this, mode, add](PatchGameResult result) {
         if (result.ok) {
-          added_.push_back(option);
           add->setText("Added");
           // Nothing left to add: done.
           if (std::ranges::all_of(adds_, [](QPushButton* b) { return b->text() == "Added"; }))

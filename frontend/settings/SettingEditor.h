@@ -7,6 +7,7 @@
 
 #include "../client/Types.h"
 
+class QAction;
 class QComboBox;
 class QDoubleSpinBox;
 class QLineEdit;

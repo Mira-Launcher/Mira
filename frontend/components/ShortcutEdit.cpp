@@ -138,7 +138,7 @@ void ShortcutEdit::keyPressEvent(QKeyEvent* event) {
                                 ? QKeySequence()
                                 : QKeySequence(QKeyCombination(event->modifiers(), Qt::Key(key)));
   SetRecording(false);
-  if (keys != keys_) {
+  if (keys != keys_ && (keys.isEmpty() || !accept || accept(keys))) {
     SetKeys(keys);
     emit Changed(keys_);
   }

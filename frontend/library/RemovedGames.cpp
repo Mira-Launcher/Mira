@@ -32,7 +32,8 @@ void RemovedGames::Refresh() {
   loading_ = true;
   api::GetRemovedGamesAsync(this, /*all=*/true, [this](RemovedGamesResult result) {
     loading_ = false;
-    if (std::exchange(again_, false)) Refresh();
+    // Asked again meanwhile: only the newer answer is handed on.
+    if (std::exchange(again_, false)) return Refresh();
     result_ = std::move(result);
     listed_ = listed_ || result_.ok;
     emit Changed();

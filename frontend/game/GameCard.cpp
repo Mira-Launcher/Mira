@@ -23,6 +23,7 @@
 #include "../components/Card.h"
 #include "../components/ChangeBar.h"
 #include "../components/IconButton.h"
+#include "../components/Labels.h"
 #include "../library/GameActions.h"
 #include "../library/GameLibraryModel.h"
 #include "../library/GamePresentation.h"
@@ -42,12 +43,9 @@ namespace mira_gui {
 
 namespace {
 constexpr std::size_t kPrefetchThumbs = 24;
-// "48 of 52 achievements", or which store has none for the game.
+// "48 of 52 achievements".
 QString AchievementsSummary(const AchievementsResult& result) {
-  if (result.total > 0)
-    return QString("%1 of %2 achievements").arg(result.unlocked).arg(result.total);
-  const SourceInfo* store = FindSourceInfo(QString::fromStdString(result.source));
-  return store != nullptr ? "No achievements on " + store->name : QString("No achievements");
+  return QString("%1 of %2 achievements").arg(result.unlocked).arg(result.total);
 }
 }  // namespace
 
@@ -110,7 +108,7 @@ void GameCard::Build(const GameSummary* title) {
   tools_ = panel_->Tools();
   art_button_ = panel_->ArtButton();
   achievements_button_ = panel_->AchievementsButton();
-  title_->setText("Game settings");
+  title_->SetFullText("Game settings");
   if (game != nullptr) cover_->ShowGame(*game);
   // setChecked is OpenArtPicker/CloseArtPicker's, not the click's.
   connect(art_button_, &QPushButton::clicked, this, [this] {
@@ -149,7 +147,9 @@ void GameCard::Build(const GameSummary* title) {
               LoadSaves();  // its saves settings may be what changed
             }
             // Settings' values show in the rows the game takes from Settings.
-            if (live && form_ != nullptr && type == "config.changed") form_->Reload();
+            // After a gap, what the game's updates said may have been missed.
+            if (live && form_ != nullptr && (type == "config.changed" || type == "stream.gap"))
+              form_->Reload();
             if (live && form_ != nullptr &&
                 ((type == "game.saves_changed" && events::ParseGameId(data) == id_) ||
                  type == "saves.manifest_changed"))
@@ -233,11 +233,17 @@ void GameCard::Build(const GameSummary* title) {
 }
 
 bool GameCard::IsDirty() const {
-  return form_ != nullptr && form_->IsDirty();
+  return form_ != nullptr &&
+         (form_->IsDirty() || (picker_ != nullptr && !picker_->PendingSlots().empty()));
 }
 
 void GameCard::Save() {
   if (saving_ || form_ == nullptr) return;
+  if (picker_ != nullptr && !picker_->PendingSlots().empty()) picker_->Apply();
+  if (!form_->IsDirty()) {  // only art picks: Apply sent them
+    if (std::exchange(close_after_save_, false)) emit CloseRequested();
+    return;
+  }
   saving_ = true;
   bar_->SetBusy(true);
   if (!form_->Save()) {  // called off: nothing is coming back
@@ -436,7 +442,9 @@ void GameCard::UpdatePlay() {
                  : running                ? "Stop"
                  : !saves_doing.isEmpty() ? saves_doing
                                           : RunVerb(*game));
-  play_->setEnabled(game != nullptr && saves_doing.isEmpty() && CanPlayOrStop(*game));
+  // A second click before the game shows would only be refused as already running.
+  play_->setEnabled(game != nullptr && saves_doing.isEmpty() && CanPlayOrStop(*game) &&
+                    (running || !library_->IsLaunching(id_)));
   // A running game's button is a red Stop, and not the default, so Enter can't end the game.
   play_->setDefault(!running);
   play_->setIcon(running ? icons::For(icons::Glyph::Stop, theme::Current().on_accent)
@@ -474,7 +482,7 @@ void GameCard::UpdatePlay() {
 
 void GameCard::UpdateIdentity() {
   if (title_info_) {
-    title_->setText(QString::fromStdString(title_info_->name));
+    title_->SetFullText(QString::fromStdString(title_info_->name));
     status_->setText(
         QString("<span style='color:%1; font-weight:600;'>Not installed</span> · %2")
             .arg(theme::Current().text_muted.name(),
@@ -485,7 +493,7 @@ void GameCard::UpdateIdentity() {
   status_->setVisible(game != nullptr);
   panel_->Played()->setVisible(false);
   if (game == nullptr) return;
-  title_->setText(QString::fromStdString(game->name));
+  title_->SetFullText(QString::fromStdString(game->name));
   const bool running = game->running;
   const QColor status_color = StatusColor(running ? "running" : game->status);
   const SourceInfo* info = FindSourceInfo(QString::fromStdString(game->source));
@@ -505,9 +513,9 @@ void GameCard::UpdateIdentity() {
 }
 
 void GameCard::LoadAchievements(bool refresh) {
-  const int request = ++achievements_request_;
+  const auto request = achievements_request_.Next();
   api::GetAchievementsAsync(this, id_, [this, refresh, request](AchievementsResult result) {
-    if (request != achievements_request_) return;
+    if (!request.Current()) return;
     // A game no store reads them for shows nothing; one whose store couldn't be read says so.
     if (!result.ok && !result.missing) {
       achievements_.reset();
@@ -529,9 +537,10 @@ void GameCard::LoadAchievements(bool refresh) {
       achievements_ = result;
       achievements_button_->setToolTip(QString());
       achievements_button_->setText(AchievementsSummary(result));
-      achievements_button_->setEnabled(result.total > 0);
-      achievements_button_->setCursor(result.total > 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
-      achievements_button_->show();
+      achievements_button_->setEnabled(true);
+      achievements_button_->setCursor(Qt::PointingHandCursor);
+      // A game with none has no card.
+      achievements_button_->setVisible(result.total > 0);
       if (achievements_page_ != nullptr) achievements_page_->Show(result);
       if (result.total == 0 && AchievementsOpen()) CloseAchievements();
     }
@@ -565,9 +574,9 @@ bool GameCard::AchievementsOpen() const {
 }
 
 void GameCard::LoadSaves() {
-  const int request = ++saves_request_;
+  const auto request = saves_request_.Next();
   api::GetSavesAsync(this, id_, [this, request](SavesResult result) {
-    if (request != saves_request_) return;
+    if (!request.Current()) return;
     // Activity events arrive in order and may be newer than this answer's `doing`.
     result.doing = library_->SavesDoing(id_);
     if (!result.ok) {

@@ -6,6 +6,7 @@
 #include <QThreadPool>
 #include <exception>
 #include <functional>
+#include <memory>
 #include <string>
 #include <thread>
 #include <utility>
@@ -84,5 +85,40 @@ void Run(QObject* context, Work work, std::function<void(Result)> callback,
     QuickPool()->start(std::move(job));
   }
 }
+
+// Newest wins: a page that asks again before an earlier answer lands shows only the newest one.
+class Latest {
+ public:
+  // One request's place: Current() while no later Next or Skip came.
+  class Ticket {
+   public:
+    Ticket() = default;
+    bool Current() const { return issued_ && *issued_ == number_; }
+    bool operator==(const Ticket& other) const { return number_ == other.number_; }
+
+   private:
+    friend class Latest;
+    Ticket(std::shared_ptr<int> issued, int number) : issued_(std::move(issued)), number_(number) {}
+    std::shared_ptr<int> issued_;
+    int number_ = 0;
+  };
+
+  Ticket Next() { return {issued_, ++*issued_}; }
+  // The newest request so far, without starting another.
+  Ticket Now() const { return {issued_, *issued_}; }
+  // A change shown without asking (a save's own reply): answers in flight are older.
+  void Skip() { ++*issued_; }
+
+  // `callback`, run only while its request is the newest.
+  template <typename Fn>
+  auto Wrap(Fn callback) {
+    return [ticket = Next(), callback = std::move(callback)](auto&&... args) mutable {
+      if (ticket.Current()) callback(std::forward<decltype(args)>(args)...);
+    };
+  }
+
+ private:
+  std::shared_ptr<int> issued_ = std::make_shared<int>(0);
+};
 
 }  // namespace mira_gui::async

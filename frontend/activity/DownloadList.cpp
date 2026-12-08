@@ -321,9 +321,11 @@ QWidget* DownloadList::BuildRow(const DownloadTracker::Entry& entry, bool first)
   text->addWidget(
       RowLine(origin.isEmpty() ? state : origin + "  ·  " + state, "download_status", style, row));
 
-  // Waiting with nothing on disk yet: no rail, as a busy one would look like it's downloading.
+  // Waiting with nothing on disk yet, or paused not knowing how far: no rail, as a busy one would
+  // look like it's downloading.
   const bool idle =
-      entry.progress < 0 && (entry.link_state == "queued" || entry.link_state == "retrying");
+      entry.progress < 0 && (entry.state == State::Paused || entry.link_state == "queued" ||
+                             entry.link_state == "retrying");
   if ((entry.state == State::Running || entry.state == State::Paused) && !idle &&
       entry.kind != Kind::Archive) {
     // Busy unless the source reports how far along it is.
@@ -338,6 +340,11 @@ QWidget* DownloadList::BuildRow(const DownloadTracker::Entry& entry, bool first)
   text->addStretch(1);
   layout->addLayout(text, /*stretch=*/1);
 
+  // A failure's message can run long, so its buttons go on their own line under it.
+  const bool stacked = entry.state == State::Failed;
+  auto* button_line = stacked ? new QHBoxLayout() : nullptr;
+  if (stacked) button_line->setSpacing(8);
+
   // Every row, whatever its state: what it did, or is doing. A link's goes to the daemon's log, so
   // its row keeps to its progress and one button. A notice is no work of its own.
   if (entry.kind != Kind::Link && entry.kind != Kind::Archive && entry.kind != Kind::Notice) {
@@ -347,14 +354,18 @@ QWidget* DownloadList::BuildRow(const DownloadTracker::Entry& entry, bool first)
             [this, channel = DownloadTracker::LogChannelFor(entry), name] {
               emit LogRequested(channel, name);
             });
-    layout->addWidget(log, 0, Qt::AlignVCenter);
+    if (stacked)
+      button_line->addWidget(log);
+    else
+      layout->addWidget(log, 0, Qt::AlignVCenter);
   }
 
   // Side by side on the page; stacked in the narrow popover, Pause over Cancel at the same width.
+  const bool side_by_side = style_ == Style::Full || stacked;
   QBoxLayout* actions =
-      style_ == Style::Full ? static_cast<QBoxLayout*>(new QHBoxLayout()) : new QVBoxLayout();
-  actions->setSpacing(style_ == Style::Full ? 8 : 6);
-  if (style_ == Style::Compact) actions->addStretch(1);
+      side_by_side ? static_cast<QBoxLayout*>(new QHBoxLayout()) : new QVBoxLayout();
+  actions->setSpacing(side_by_side ? 8 : 6);
+  if (!side_by_side) actions->addStretch(1);
   const QString game_id = DownloadTracker::GameIdFor(entry);
   const bool tracked = tracker_->game_name && !tracker_->game_name(game_id.toStdString()).isEmpty();
   if (entry.kind == Kind::Link) {
@@ -434,9 +445,15 @@ QWidget* DownloadList::BuildRow(const DownloadTracker::Entry& entry, bool first)
   } else if (entry.state == State::Failed) {
     AddFixButton(entry.error, row, actions);
   }
-  if (style_ == Style::Compact) actions->addStretch(1);
-  layout->addLayout(actions);
-  layout->setAlignment(actions, Qt::AlignVCenter);
+  if (stacked) {
+    button_line->addLayout(actions);
+    button_line->addStretch(1);
+    text->insertLayout(text->count() - 1, button_line);
+  } else {
+    if (!side_by_side) actions->addStretch(1);
+    layout->addLayout(actions);
+    layout->setAlignment(actions, Qt::AlignVCenter);
+  }
   return row;
 }
 

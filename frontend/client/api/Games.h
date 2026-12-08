@@ -36,6 +36,10 @@ void GetGameAsync(QObject* context, const std::string& id,
 void PatchGameAsync(QObject* context, const std::string& id, const GamePatch& patch,
                     std::function<void(PatchGameResult)> callback);
 
+// POST /v1/games/{id}/launch/options: adds one launch option, leaving the others as mirad has them.
+void AddLaunchOptionAsync(QObject* context, const std::string& id, const LaunchOption& option,
+                          std::function<void(PatchGameResult)> callback);
+
 // POST /v1/games/{id}/detect: finds the game's program again, dropping the old candidates.
 void DetectGameAsync(QObject* context, const std::string& id,
                      std::function<void(PatchGameResult)> callback);

@@ -75,7 +75,7 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
   }
   if (host_.install_actions) host_.install_actions(menu, id);
   // The game's other ways to start, and its tools.
-  if (!running && status == "ready") {
+  if (!running && (status == "ready" || status == "updating")) {
     if (const std::vector<PlayChoice> choices = PlayChoices(game, /*all=*/true);
         choices.size() > 1) {
       QMenu* with = menu.addMenu("Play with");

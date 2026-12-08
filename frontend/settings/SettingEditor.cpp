@@ -22,6 +22,7 @@
 
 #include "../client/JsonMapping.h"
 #include "../client/api/Config.h"
+#include "../client/api/SaveRemote.h"
 #include "../components/ChipGroup.h"
 #include "../components/FlatCombo.h"
 #include "../components/Format.h"
@@ -38,6 +39,30 @@
 
 namespace mira_gui {
 namespace {
+
+// Names 0 when it means something ("Automatic"), and reads that name back as 0.
+class NumberBox : public QDoubleSpinBox {
+ public:
+  NumberBox(QString zero_text, QWidget* parent)
+      : QDoubleSpinBox(parent), zero_text_(std::move(zero_text)) {}
+
+  QString textFromValue(double value) const override {
+    return value == 0 && !zero_text_.isEmpty() ? zero_text_ : QDoubleSpinBox::textFromValue(value);
+  }
+  double valueFromText(const QString& text) const override {
+    return !zero_text_.isEmpty() && text.compare(zero_text_, Qt::CaseInsensitive) == 0
+               ? 0
+               : QDoubleSpinBox::valueFromText(text);
+  }
+  QValidator::State validate(QString& text, int& pos) const override {
+    if (!zero_text_.isEmpty() && zero_text_.startsWith(text, Qt::CaseInsensitive))
+      return text.size() == zero_text_.size() ? QValidator::Acceptable : QValidator::Intermediate;
+    return QDoubleSpinBox::validate(text, pos);
+  }
+
+ private:
+  QString zero_text_;
+};
 
 void ShowSecret(QLineEdit* line, QAction* clear, bool saved) {
   line->setProperty("secret_saved", saved);
@@ -65,7 +90,7 @@ void AskDisplay(const ConfigSchemaEntry& entry, SettingRow* row, Switch* toggle,
       note = QString("%1, your main monitor, can't do HDR")
                  .arg(QString::fromStdString(display.output));
     }
-    if (!note.isEmpty()) row->SetBelow(MakeLabel(row, note, text::kSubtle));
+    if (!note.isEmpty()) row->SetCaption(note);
     if (toggle != nullptr && display.ok && display.supported && !display.hdr &&
         !toggle->isChecked())
       toggle->setEnabled(false);
@@ -82,6 +107,16 @@ void AskDisplay(const ConfigSchemaEntry& entry, SettingRow* row, Switch* toggle,
   });
 }
 
+// Says under the saves toggle which remote it syncs with, or where to connect one.
+void NameSaveRemote(SettingRow* row) {
+  api::GetSaveRemoteAsync(row, [row](api::SaveRemoteState state) {
+    if (!state.ok) return;
+    const std::optional<api::SaveRemote>& remote = state.primary ? state.primary : state.mirror;
+    row->SetCaption(remote ? QString("Syncs with %1").arg(QString::fromStdString(remote->name))
+                           : QString("No remote connected. Connect one in Settings > Saves."));
+  });
+}
+
 }  // namespace
 
 SettingRow* SettingEditor::Build(QWidget* parent, const QString& doc) {
@@ -93,6 +128,7 @@ SettingRow* SettingEditor::Build(QWidget* parent, const QString& doc) {
     toggle->setAccessibleName(QString::fromStdString(label));
     row->AddControl(toggle);
     if (entry.key == "display.hdr") AskDisplay(entry, row, toggle, nullptr);
+    if (entry.key == "saves.remote") NameSaveRemote(row);
   } else if (entry.key == "display.resolution") {
     combo = new FlatCombo(row);
     combo->addItem("Unchanged", QString());
@@ -103,7 +139,7 @@ SettingRow* SettingEditor::Build(QWidget* parent, const QString& doc) {
       return QString::fromStdString(i < entry.option_labels.size() ? entry.option_labels[i]
                                                                    : entry.one_of[i]);
     };
-    if (entry.one_of.size() <= 3 && !entry.option_labels.empty()) {
+    if (entry.one_of.size() <= 3) {
       segments = new Segmented(row);
       segments->setAccessibleName(QString::fromStdString(label));
       for (size_t i = 0; i < entry.one_of.size(); ++i)
@@ -129,7 +165,7 @@ SettingRow* SettingEditor::Build(QWidget* parent, const QString& doc) {
     }
   } else if (entry.minimum && entry.maximum &&
              (entry.type == "an integer" || entry.type == "a number")) {
-    spin = new QDoubleSpinBox(row);
+    spin = new NumberBox(QString::fromStdString(entry.zero_text), row);
     spin->setDecimals(entry.type == "an integer" ? 0 : 2);
     spin->setRange(*entry.minimum, *entry.maximum);
     spin->setKeyboardTracking(false);
@@ -329,6 +365,7 @@ void SettingEditor::Embed(SettingEditor& shown) {
   auto* layout = new QVBoxLayout(box);
   layout->setContentsMargins(8, 8, 8, 4);
   layout->setSpacing(6);
+  layout->addWidget(MakeLabel(box, "Add a ready-made step:", text::kDetail));
   layout->addWidget(shown.chips);
   // Out of the row's controls, into the box under the chips, as wide as the box.
   line->setMinimumWidth(0);
@@ -447,8 +484,7 @@ void FillRunnerCombo(QComboBox* combo, const RunnersResult& runners,
     for (const RunnerInfo& runner : runners.runners) {
       if (!entry.runner_kinds.empty() && !std::ranges::contains(entry.runner_kinds, runner.kind))
         continue;
-      const QString label = QString("%1 (%2)").arg(QString::fromStdString(runner.name),
-                                                   QString::fromStdString(runner.kind));
+      const QString label = QString::fromStdString(RunnerChoiceLabel(runner));
       combo->addItem(label, QString::fromStdString(runner.reference));
     }
   }

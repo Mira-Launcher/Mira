@@ -35,15 +35,19 @@ RatingChips::RatingChips(QWidget* parent) : QWidget(parent) {
     return button;
   };
 
+  category_row_ = row(0, "Category", "The kind of game, as the source groups them.");
+  category_label_ = grid->itemAtPosition(0, 0)->widget();
+  category_label_->hide();
+  category_row_->hide();
   QWidget* tiers =
-      row(0, "ProtonDB", "How well each game runs through Proton, from ProtonDB's reports.");
+      row(1, "ProtonDB", "How well each game runs through Proton, from ProtonDB's reports.");
   for (const char* tier : kProtonDbFilterTiers) {
     Chip* button = chip(tiers);
     if (*tier != '\0') button->SetTint(ProtonDbTierColor(tier));
     tier_chips_[tier] = button;
   }
   QWidget* reviews =
-      row(1, "Steam reviews",
+      row(2, "Steam reviews",
           "Steam's user reviews. Games from other stores use the Steam game of the same name while "
           "matching by name is on.");
   for (const ReviewBucket bucket : kReviewBuckets) {
@@ -70,7 +74,46 @@ void RatingChips::SetTitles(const std::vector<Title>& titles) {
   }
 }
 
+void RatingChips::SetCategories(const std::vector<std::pair<QString, int>>& categories) {
+  bool same = categories.size() == category_chips_.size();
+  for (size_t i = 0; same && i < categories.size(); ++i)
+    same = categories[i].first == category_chips_[i].first;
+  if (!same) {
+    for (const auto& [name, button] : category_chips_) delete button;
+    category_chips_.clear();
+    std::set<QString> kept;
+    for (const auto& [name, count] : categories) {
+      auto* button = new Chip(name, category_row_);
+      button->setCheckable(true);
+      button->setChecked(categories_.contains(name));
+      if (button->isChecked()) kept.insert(name);
+      category_row_->layout()->addWidget(button);
+      connect(button, &Chip::toggled, this, &RatingChips::ToggleCategory);
+      category_chips_.emplace_back(name, button);
+    }
+    categories_ = std::move(kept);  // a picked category that's gone stops narrowing
+  }
+  for (size_t i = 0; i < categories.size(); ++i)
+    category_chips_[i].second->SetCount(categories[i].second);
+  category_label_->setVisible(!categories.empty());
+  category_row_->setVisible(!categories.empty());
+}
+
+void RatingChips::ToggleCategory() {
+  categories_.clear();
+  for (const auto& [name, button] : category_chips_)
+    if (button->isChecked()) categories_.insert(name);
+  emit CategoriesChanged();
+}
+
 void RatingChips::Clear() {
+  if (!categories_.empty()) {
+    for (const auto& [name, button] : category_chips_) {
+      const QSignalBlocker block(button);
+      button->setChecked(false);
+    }
+    ToggleCategory();
+  }
   for (const auto& [tier, button] : tier_chips_) {
     const QSignalBlocker block(button);
     button->setChecked(false);

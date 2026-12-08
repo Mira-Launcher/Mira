@@ -110,37 +110,32 @@ void RemoveSource(QWidget* parent, const SourceInfo& source, std::function<void(
                            HomeRelative(QString::fromStdString(plan.program_dir)) +
                            InProgramDir(plan));
         }
-        Switch* rom_folder = nullptr;
-        if (!plan.rom_folder.empty()) {
-          rom_folder = dialog.AddSwitch("Delete its ROM folder");
-          auto* path = new QLabel(HomeRelative(QString::fromStdString(plan.rom_folder)), &dialog);
-          path->setWordWrap(true);
-          SetTextStyle(path, text::kDetail);
-          dialog.AddWidget(path);
-        }
-        // Its games in Mira's folders: kept, deleted, or moved to another emulator that plays them.
+        // Its games in Mira's folders: kept, deleted with its whole ROM folder, or moved to another
+        // emulator that plays them. With none, the folder alone can go.
         QComboBox* roms = nullptr;
+        Switch* rom_folder = nullptr;
         if (plan.roms > 0) {
           roms = new QComboBox(&dialog);
           roms->setAccessibleName("Its games");
           roms->addItem("Keep " + Counted(plan.roms, item) + " in Mira's folder", QString());
-          roms->addItem("Delete " + Counted(plan.roms, item), QString("delete"));
+          roms->addItem(plan.rom_folder.empty()
+                            ? "Delete " + Counted(plan.roms, item)
+                            : "Delete " + Counted(plan.roms, item) + " and its ROM folder",
+                        QString("delete"));
           for (const std::string& to : plan.move_to) {
             roms->addItem("Move " + Counted(plan.roms, item) + " to " +
                               SourceName(QString::fromStdString(to)),
                           QString::fromStdString(to));
           }
           dialog.AddWidget(roms);
-          // The folder holds these games: it can go only when they're deleted too.
-          if (rom_folder != nullptr) {
-            const auto follow = [roms, rom_folder] {
-              // The whole row, so its label greys with the switch.
-              rom_folder->parentWidget()->setEnabled(roms->currentData().toString() == "delete");
-              if (!rom_folder->isEnabled()) rom_folder->setChecked(false);
-            };
-            follow();
-            QObject::connect(roms, &QComboBox::currentIndexChanged, rom_folder, follow);
-          }
+        } else if (!plan.rom_folder.empty()) {
+          rom_folder = dialog.AddSwitch("Delete its ROM folder");
+        }
+        if (!plan.rom_folder.empty()) {
+          auto* path = new QLabel(HomeRelative(QString::fromStdString(plan.rom_folder)), &dialog);
+          path->setWordWrap(true);
+          SetTextStyle(path, text::kDetail);
+          dialog.AddWidget(path);
         }
         dialog.AddButton(verb, /*accept=*/true)->SetKind(ButtonKind::Danger);
         dialog.AddButton("Cancel", /*accept=*/false, /*default_button=*/true);
@@ -150,7 +145,7 @@ void RemoveSource(QWidget* parent, const SourceInfo& source, std::function<void(
         api::RemoveSourceAsync(
             parent, id, delete_data != nullptr && delete_data->isChecked(), rom_choice == "delete",
             rom_choice == "delete" ? std::string() : rom_choice.toStdString(),
-            rom_folder != nullptr && rom_folder->isChecked(),
+            rom_choice == "delete" || (rom_folder != nullptr && rom_folder->isChecked()),
             [parent, name, uninstall, on_removed](RemoveSourceResult r) {
               if (!r.ok) {
                 notify::FailedRequest(parent, "Could not remove " + name + ".", r.error);

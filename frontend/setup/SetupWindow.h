@@ -11,6 +11,7 @@
 #include "../window/LibraryWindow.h"
 #include "SetupFlow.h"
 
+class QFrame;
 class QLabel;
 class QPushButton;
 class QStackedWidget;
@@ -100,6 +101,7 @@ class SetupWindow : public QWidget {
   void Next();
   void Skip();
   void Finish();
+  void ApplySources(bool turn_off);
   void ShowRunning();
   void FitHeight();
 

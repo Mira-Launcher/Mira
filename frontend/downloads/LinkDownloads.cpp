@@ -30,7 +30,7 @@ LinkDownloads::LinkDownloads(QObject* parent) : QObject(parent) {
 
 void LinkDownloads::Load() {
   const int seen = events_;
-  api::GetDownloadsAsync(this, [this, seen](DownloadsResult result) {
+  api::GetDownloadsAsync(this, loads_.Wrap([this, seen](DownloadsResult result) {
     if (!result.ok) return Failed("Could not read the downloads", result.error);
     // A download event came while it was read: this list may undo it.
     if (seen != events_) return Load();
@@ -44,7 +44,7 @@ void LinkDownloads::Load() {
     for (const std::string& id : gone) emit Removed(QString::fromStdString(id));
     emit Changed(QString());
     emit NoticeChanged();
-  });
+  }));
 }
 
 void LinkDownloads::Store(DownloadInfo info) {

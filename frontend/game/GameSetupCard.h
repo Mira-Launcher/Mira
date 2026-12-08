@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 
+#include "../client/Async.h"
 #include "../client/Types.h"
 
 class QComboBox;
@@ -36,6 +37,8 @@ class GameSetupCard : public QWidget {
                 QWidget* parent = nullptr);
   GameSetupCard(const ArchiveContentsResult& archive, ArtworkStore* artwork,
                 QWidget* parent = nullptr);
+  // The folder it was built for: shown on the card, so a move means building it again.
+  const std::string& InstallPath() const { return game_.install_path; }
 
  signals:
   // Answered, or put off.
@@ -89,9 +92,9 @@ class GameSetupCard : public QWidget {
   std::vector<Program> programs_;
   bool installed_ = false;  // an installer put it in its prefix: its programs show as a list
   bool busy_ = false;
-  bool picked_kind_ = false;   // Starts it or Installs it was clicked
-  int request_ = 0;            // the latest title search
-  int installer_request_ = 0;  // the latest look at an installer
+  bool picked_kind_ = false;         // Starts it or Installs it was clicked
+  int request_ = 0;                  // the latest title search
+  async::Latest installer_request_;  // the latest look at an installer
   std::string password_;
   // The title: what it's identified as, or what was picked (0: not on Steam).
   std::int64_t appid_ = 0;

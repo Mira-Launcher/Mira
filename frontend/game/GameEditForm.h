@@ -159,6 +159,7 @@ class GameEditForm : public QWidget {
     QLineEdit* edit = nullptr;
   };
   ExpanderRow* runner_options_ = nullptr;
+  QWidget* runner_card_ = nullptr;  // hidden for native games, which no runner starts
   std::vector<RunnerField> runner_fields_;
   std::map<std::string, std::vector<mira_gui::RunnerOption>> runner_schemas_;  // by kind
   std::string options_kind_;
@@ -185,6 +186,7 @@ class GameEditForm : public QWidget {
   LaunchOptionsEdit* launch_options_ = nullptr;
   SettingRow* play_starts_row_ = nullptr;
   SettingRow* only_choice_row_ = nullptr;
+  SettingRow* steam_note_row_ = nullptr;  // Steam sets the launch options while it starts the game
   bool windows_ = false;
   bool web_ = false;  // an HTML game: its runners are browsers, and only it runs in one
   mira_gui::RunnersResult runners_;  // the last list, kept to refill the picker once the game loads

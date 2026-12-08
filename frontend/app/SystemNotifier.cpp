@@ -40,18 +40,27 @@ class ActionRouter : public QObject {
     return *router;
   }
 
-  void Track(uint id, std::function<void()> on_action) { pending_[id] = std::move(on_action); }
+  void Track(uint id, std::function<void()> on_action, std::function<void()> on_closed) {
+    pending_[id] = {std::move(on_action), std::move(on_closed)};
+  }
 
  public slots:
   void OnActionInvoked(uint id, const QString& /*key*/) {
     const auto it = pending_.find(id);
     if (it == pending_.end()) return;
-    std::function<void()> on_action = std::move(it->second);
+    std::function<void()> on_action = std::move(it->second.first);
     pending_.erase(it);
     if (on_action) on_action();
   }
 
-  void OnClosed(uint id, uint /*reason*/) { pending_.erase(id); }
+  // Dismissed or expired without its action.
+  void OnClosed(uint id, uint /*reason*/) {
+    const auto it = pending_.find(id);
+    if (it == pending_.end()) return;
+    std::function<void()> on_closed = std::move(it->second.second);
+    pending_.erase(it);
+    if (on_closed) on_closed();
+  }
 
  private:
   explicit ActionRouter(QObject* parent) : QObject(parent) {
@@ -61,7 +70,7 @@ class ActionRouter : public QObject {
     bus.connect(kService, kPath, kService, "NotificationClosed", this, SLOT(OnClosed(uint, uint)));
   }
 
-  std::unordered_map<uint, std::function<void()>> pending_;
+  std::unordered_map<uint, std::pair<std::function<void()>, std::function<void()>>> pending_;
 };
 
 }  // namespace
@@ -85,7 +94,7 @@ bool Available() {
 }
 
 bool Send(Urgency urgency, const QString& summary, const QString& body, const QString& action_label,
-          std::function<void()> on_action) {
+          std::function<void()> on_action, std::function<void()> on_closed) {
   if (!Available()) return false;
 
   const bool persistent = urgency == Urgency::Persistent;
@@ -106,7 +115,8 @@ bool Send(Urgency urgency, const QString& summary, const QString& body, const QS
       Interface().call("Notify", QString("Mira"), 0U, QString(kDesktopEntry), summary, body,
                        actions, hints, persistent ? 0 : -1);
   if (!reply.isValid()) return false;
-  if (has_action) ActionRouter::Instance().Track(reply.value(), std::move(on_action));
+  if (has_action)
+    ActionRouter::Instance().Track(reply.value(), std::move(on_action), std::move(on_closed));
   return true;
 }
 

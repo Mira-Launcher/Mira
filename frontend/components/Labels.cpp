@@ -2,6 +2,7 @@
 
 #include <QLabel>
 #include <QPainter>
+#include <QTextLayout>
 
 namespace mira_gui {
 
@@ -35,6 +36,41 @@ QWidget* MakeDivider(QWidget* parent, Qt::Orientation orientation, int length) {
     if (length > 0) divider->setFixedHeight(length);
   }
   return divider;
+}
+
+ClampedLabel::ClampedLabel(int max_lines, QWidget* parent) : QLabel(parent), max_lines_(max_lines) {
+  setWordWrap(true);
+}
+
+void ClampedLabel::SetFullText(const QString& text) {
+  full_ = text;
+  Fit();
+}
+
+void ClampedLabel::resizeEvent(QResizeEvent* event) {
+  QLabel::resizeEvent(event);
+  Fit();
+}
+
+void ClampedLabel::Fit() {
+  const int width = contentsRect().width();
+  QTextLayout layout(full_, font());
+  layout.beginLayout();
+  int last_start = 0;
+  int lines = 0;
+  for (QTextLine line = layout.createLine(); line.isValid() && lines <= max_lines_;
+       line = layout.createLine()) {
+    line.setLineWidth(width);
+    if (++lines == max_lines_) last_start = line.textStart();
+  }
+  layout.endLayout();
+  const bool cut = width > 0 && lines > max_lines_;
+  const QString shown =
+      cut ? full_.left(last_start) +
+                fontMetrics().elidedText(full_.mid(last_start), Qt::ElideRight, width)
+          : full_;
+  if (text() != shown) setText(shown);
+  setToolTip(cut ? full_ : QString());
 }
 
 ElidedLabel::ElidedLabel(const QString& text, QWidget* parent) : QLabel(text, parent) {}

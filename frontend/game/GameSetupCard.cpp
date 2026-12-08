@@ -588,10 +588,10 @@ void GameSetupCard::LoadInstaller() {
   const QString path = QFileInfo(program).isAbsolute()
                            ? program
                            : QString::fromStdString(game_.install_path) + "/" + program;
-  const int request = ++installer_request_;
+  const auto request = installer_request_.Next();
   api::GetInstallerInfoAsync(this, game_.id, path.toStdString(),
                              [this, request](InstallerInfoResult info) {
-                               if (request != installer_request_) return;
+                               if (!request.Current()) return;
                                installer_ = info;
                                Refresh();
                              });

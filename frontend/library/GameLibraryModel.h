@@ -47,6 +47,7 @@ class GameLibraryModel : public QAbstractListModel {
   // After mirad restarted: a sync it was running sends no end event.
   void ClearSavesDoing();
   std::string SavesDoing(const std::string& id) const;
+  bool IsLaunching(const std::string& id) const { return launching_.contains(id); }
   // Repaints one game's row: its cover arrived, or its install moved along.
   void Touch(const std::string& id);
 

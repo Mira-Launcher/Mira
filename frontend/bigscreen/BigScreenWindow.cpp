@@ -668,7 +668,7 @@ void BigScreenWindow::Play(const Item& item, const std::string& option) {
                        .arg(QString::fromStdString(running->name)));
   }
   launching_ = item;
-  const int serial = ++launch_serial_;
+  const auto serial = launch_serial_.Next();
   cancelled_.clear();
   hero_->Hold(true);  // no trailer behind the launch screen
   if (services_.library->SavesDoing(item.game->id).empty()) launch_timeout_.start(kLaunchTimeoutMs);
@@ -683,7 +683,7 @@ void BigScreenWindow::Play(const Item& item, const std::string& option) {
         }
       },
       [this, serial, key = item.key] {
-        if (serial != launch_serial_) return;
+        if (!serial.Current()) return;
         if (cancelled_ == key) cancelled_.clear();
         if (launching_.key == key) EndLaunch();
       });
@@ -1098,8 +1098,8 @@ void BigScreenWindow::Navigate(Nav nav) {
       } else if (!handed_off_) {
         // Only while its launch can still come up, so a later start from elsewhere isn't stopped.
         cancelled_ = launching_.key;
-        QTimer::singleShot(120'000, this, [this, serial = launch_serial_] {
-          if (serial == launch_serial_) cancelled_.clear();
+        QTimer::singleShot(120'000, this, [this, serial = launch_serial_.Now()] {
+          if (serial.Current()) cancelled_.clear();
         });
       }
       EndLaunch();

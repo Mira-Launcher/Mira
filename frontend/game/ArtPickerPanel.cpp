@@ -1348,10 +1348,10 @@ void ArtPickerPanel::ShowMessage(const QString& text, bool offer_fetch) {
 
 void ArtPickerPanel::LoadMatches(const QString& query) {
   match_->setEnabled(false);
-  const int request = ++match_request_;
+  const auto request = match_request_.Next();
   api::GetGriddbMatchesAsync(
       this, id_, query.toStdString(), [this, query, request](GriddbMatchesResult result) {
-        if (request != match_request_) return;  // a newer search answers
+        if (!request.Current()) return;  // a newer search answers
         match_->setEnabled(true);
         match_search_->hide();
         match_->show();
