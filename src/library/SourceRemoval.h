@@ -63,7 +63,7 @@ struct RemovalResult {
 // What happens to an emulator's games in Mira's folders.
 struct RomChoice {
   bool delete_files = false;
-  std::string move_to;  // an emulator id: its games move there and stay in the library
+  std::string move_to{};  // an emulator id: its games move there and stay in the library
   bool delete_rom_folder =
       false;  // its whole folder in Mira's ROMs folder, with delete_files when it holds games
 };

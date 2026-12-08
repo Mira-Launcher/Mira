@@ -6,6 +6,7 @@
 #include "../components/paint/Rail.h"
 #include "../library/ArtworkStore.h"
 #include "../library/OwnedTitles.h"
+#include "../sources/Sources.h"
 #include "../theme/Theme.h"
 #include "BigScreenWindow.h"
 
@@ -257,7 +258,8 @@ void DownloadsPage::PaintInstall(QPainter& painter, const QRectF& box, const Ite
   const QString status = paused             ? "Paused"
                          : entry != nullptr ? DownloadTracker::ProgressText(*entry)
                                             : QString();
-  const QString line = SourceName(item.source) + (status.isEmpty() ? QString() : "  ·  " + status);
+  const QString line =
+      mira_gui::SourceName(item.source) + (status.isEmpty() ? QString() : "  ·  " + status);
   painter.drawText(QPointF(text_x, name_base + (hero ? 2.2 : 1.5) * u),
                    painter.fontMetrics().elidedText(line, Qt::ElideRight, int(text_w)));
 
@@ -314,7 +316,7 @@ void DownloadsPage::paintEvent(QPaintEvent*) {
     painter.setFont(Font(u, 1.0, QFont::DemiBold));
     painter.setPen(tokens.text);
     const QString name =
-        items_[size_t(focus_)].name + "  ·  " + SourceName(items_[size_t(focus_)].source);
+        items_[size_t(focus_)].name + "  ·  " + mira_gui::SourceName(items_[size_t(focus_)].source);
     painter.drawText(QRectF(kMargin * u, height() - 4.3 * u, width() * 0.45, 2.5 * u),
                      Qt::AlignLeft | Qt::AlignVCenter,
                      painter.fontMetrics().elidedText(name, Qt::ElideRight, int(width() * 0.45)));

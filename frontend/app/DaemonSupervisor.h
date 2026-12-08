@@ -2,6 +2,9 @@
 
 #include <QObject>
 #include <QString>
+#include <string>
+
+#include "../client/Types.h"
 
 namespace mira_gui {
 
@@ -11,11 +14,15 @@ namespace mira_gui {
 // lookup. A free function so it's testable without spawning anything.
 QString ResolveMiradPath(const QString& own_binary_dir);
 
+// Whether the mirad that answered `health` is the build `version` and `commit` name. A different
+// one (an update or reinstall leaves the old one running) is replaced.
+bool SameBuild(const HealthStatus& health, const std::string& version, const std::string& commit);
+
 // Implements docs/backend.md's "frontend-managed" daemon path: if
-// mirad is already reachable, do nothing. If not, spawn it next to this
-// binary and supervise it, but only tear down a daemon *we* started; one
-// found already running (systemd or otherwise) is left alone regardless of
-// how this frontend exits.
+// mirad is already reachable and the same build, use it. If not, spawn it next to this
+// binary (after stopping a different build) and supervise it, but only tear down a daemon *we*
+// started; one found already running (systemd or otherwise) is left alone however this
+// frontend exits.
 class DaemonSupervisor : public QObject {
   Q_OBJECT
  public:
@@ -31,10 +38,12 @@ class DaemonSupervisor : public QObject {
  signals:
   void Ready();
   void Failed(QString error);
-  void Outdated(int api);  // a running mirad speaks a different API version
+  void Outdated(int api);  // a running mirad of another API version wouldn't stop
 
  private:
+  void Start();
   void PollHealth(int attempts_left);
+  void AwaitStopped(int attempts_left, int api);
   void StopIfSelfStarted();
 
   bool starting_ = false;  // EnsureRunning has not answered yet

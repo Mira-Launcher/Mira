@@ -18,6 +18,10 @@ std::string Trim(std::string_view input);
 // Trimmed, and without one pair of quotes around it (a pasted code or link copied with them).
 std::string TrimPasted(std::string_view input);
 std::vector<std::string> Split(std::string_view input, char delimiter);
+// What comes before and after the first `separator` ("KEY=VALUE", "kind:name"); nullopt without
+// one.
+std::optional<std::pair<std::string_view, std::string_view>> SplitOnce(std::string_view text,
+                                                                       char separator);
 
 // Splits one command line like a shell: on spaces, with 'single' and "double" quotes keeping an
 // argument together (a backslash escapes inside double quotes). How a game's `args` string reads.

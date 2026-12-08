@@ -131,7 +131,8 @@ std::vector<std::string> SessionEnv() {
   if (std::getenv("DISPLAY") != nullptr || std::getenv("WAYLAND_DISPLAY") != nullptr) return {};
   std::vector<std::string> missing;
   for (std::string& entry : UserSessionEnv()) {
-    if (std::getenv(entry.substr(0, entry.find('=')).c_str()) == nullptr)
+    const auto split = strings::SplitOnce(entry, '=');
+    if (split && std::getenv(std::string(split->first).c_str()) == nullptr)
       missing.push_back(std::move(entry));
   }
   return missing;
@@ -148,7 +149,8 @@ constexpr std::array<std::string_view, 6> kNotPassedOn = {
 std::vector<std::string> MergedEnv(const Command& command) {
   std::vector<std::string> merged;
   const auto inherited = [&](std::string entry) {
-    const std::string_view key = std::string_view(entry).substr(0, entry.find('='));
+    const auto split = strings::SplitOnce(entry, '=');
+    const std::string_view key = split ? split->first : std::string_view(entry);
     if (std::ranges::contains(kNotPassedOn, key) || command.env.contains(std::string(key))) return;
     if (std::ranges::any_of(command.unset_prefixes,
                             [&](const std::string& prefix) { return key.starts_with(prefix); }))

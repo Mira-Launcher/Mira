@@ -7,6 +7,7 @@
 #include "display/Display.h"
 #include "runner/GameMode.h"
 #include "system/Packages.h"
+#include "updates/Updates.h"
 
 namespace mira::api {
 namespace {
@@ -36,7 +37,10 @@ void RegisterConfigRoutes(Router& http, Services& s) {
   });
 
   http.Get("/v1/health", [](const Request&, Response& res) {
-    SendJson(res, {{"status", "ok"}, {"api", kApiVersion}});
+    SendJson(res, {{"status", "ok"},
+                   {"api", kApiVersion},
+                   {"version", updates::BuiltVersion()},
+                   {"commit", updates::BuiltCommit()}});
   });
 
   // ?for=core|wine|winetricks|archives|performance|controllers; every tool without it.

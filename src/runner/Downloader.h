@@ -17,15 +17,15 @@ namespace mira::runner {
 // RunnerSources.h / the runner_sources.* settings), so a caller never has
 // to know GitHub's release/asset JSON shape.
 struct ReleaseAsset {
-  std::string tag;
-  std::string asset_name;
-  std::string download_url;
-  std::string digest;               // the host's own "sha256:<hex>" for the file, if it gives one
-  std::string checksum_url;         // empty if the release had no matching .sha512sum asset
+  std::string tag{};
+  std::string asset_name{};
+  std::string download_url{};
+  std::string digest{};             // the host's own "sha256:<hex>" for the file, if it gives one
+  std::string checksum_url{};       // empty if the release had no matching .sha512sum asset
   bool checksum_is_sha256 = false;  // else sha512
   bool checksum_is_list = false;    // checksum_url is a sha256sums.txt covering every asset
   std::int64_t size_bytes = 0;
-  std::string published_at;
+  std::string published_at{};
 };
 
 // One place runner builds of a kind come from (GE-Proton, Kron4ek staging,

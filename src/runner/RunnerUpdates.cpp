@@ -4,6 +4,7 @@
 #include <format>
 
 #include "core/Paths.h"
+#include "core/Strings.h"
 
 namespace mira::runner {
 
@@ -38,10 +39,11 @@ Result<RunnerFamily> FamilyFor(const config::Config& config, const std::string& 
 Result<void> EnsureRunner(config::Config& config, const std::string& ref, const std::string& source,
                           const std::function<void(const std::string&)>& say) {
   if (ref.empty() || ref == "auto" || RunnerRegistry(config).Resolve(ref)) return {};
-  const std::size_t colon = ref.find(':');
-  const std::string kind = ref.substr(0, colon);
-  const std::string tag = ref.substr(colon + 1);
-  const auto family = FamilyFor(config, kind, source);
+  const auto split = strings::SplitOnce(ref, ':');
+  if (!split) return Err("invalid_runner_ref", std::format("\"{}\" is not \"kind:name\"", ref));
+  const std::string kind(split->first);
+  const std::string tag(split->second);
+  const auto family = FamilyFor(config, kind, source, tag);
   if (!family) return std::unexpected(family.error());
   const auto releases = ListFamilyReleases(*family, /*every=*/true);
   if (!releases) return std::unexpected(releases.error());

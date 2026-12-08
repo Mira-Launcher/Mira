@@ -56,7 +56,7 @@ class LibraryGrid : public TileView {
   void wheelEvent(QWheelEvent* event) override {
     if (event->modifiers() & Qt::ControlModifier) {
       // angleDelta() is in eighths of a degree; a notch is 15 degrees (120).
-      const int steps = event->angleDelta().y() / 120;
+      const int steps = event->angleDelta().y() / QWheelEvent::DefaultDeltasPerStep;
       if (steps != 0 && on_ctrl_wheel) on_ctrl_wheel(steps);
       event->accept();
       return;

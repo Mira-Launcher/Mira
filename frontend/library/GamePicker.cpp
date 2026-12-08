@@ -161,7 +161,8 @@ bool GamePicker::eventFilter(QObject* watched, QEvent* event) {
   if (watched == scroll_->viewport() && event->type() == QEvent::Wheel) {
     auto* wheel = static_cast<QWheelEvent*>(event);
     if (wheel->modifiers() & Qt::ControlModifier) {
-      if (const int steps = wheel->angleDelta().y() / 120; steps != 0) emit ZoomRequested(steps);
+      if (const int steps = wheel->angleDelta().y() / QWheelEvent::DefaultDeltasPerStep; steps != 0)
+        emit ZoomRequested(steps);
       return true;
     }
   }

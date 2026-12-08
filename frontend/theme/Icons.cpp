@@ -26,29 +26,26 @@ QPainterPath Hub(qreal center) {
   return hub;
 }
 
-void PaintGear(QPainter& painter, const QColor& color) {
-  constexpr int kTeeth = 8;
+void PaintGear(QPainter& painter) {
+  constexpr int kTeeth = 6;
   constexpr qreal kCenter = kGrid / 2;
 
-  // A body with teeth laid on top, rather than one polygon alternating
-  // between two radii: that construction gives spikes, which at 16px reads as
-  // a sunburst rather than a gear.
+  // Outlined like the other glyphs: a body with teeth laid on top, rather than one polygon
+  // alternating between two radii, which gives spikes that read as a sunburst at 16px. Six wide
+  // teeth keep a gap inside each once stroked.
   QPainterPath gear;
-  gear.addEllipse(QPointF(kCenter, kCenter), 4.9, 4.9);
+  gear.addEllipse(QPointF(kCenter, kCenter), 4.6, 4.6);
   for (int tooth = 0; tooth < kTeeth; ++tooth) {
     QPainterPath one;
-    one.addRoundedRect(QRectF(kCenter - 1.35, kCenter - 7.1, 2.7, 3.4), 0.7, 0.7);
+    one.addRoundedRect(QRectF(kCenter - 1.7, kCenter - 6.6, 3.4, 3.2), 0.6, 0.6);
     QTransform rotation;
     rotation.translate(kCenter, kCenter);
     rotation.rotate(tooth * 360.0 / kTeeth);
     rotation.translate(-kCenter, -kCenter);
     gear = gear.united(rotation.map(one));
   }
-  gear = gear.subtracted(Hub(kCenter));
-
-  painter.setPen(Qt::NoPen);
-  painter.setBrush(color);
-  painter.drawPath(gear);
+  painter.drawPath(gear.simplified());
+  painter.drawPath(Hub(kCenter));
 }
 
 void PaintGlyph(QPainter& painter, Glyph glyph, const QColor& color) {
@@ -61,7 +58,7 @@ void PaintGlyph(QPainter& painter, Glyph glyph, const QColor& color) {
       for (const qreal y : {4.5, 8.0, 11.5}) painter.drawLine(QPointF(2.5, y), QPointF(13.5, y));
       return;
     case Glyph::Settings:
-      PaintGear(painter, color);
+      PaintGear(painter);
       return;
     case Glyph::Minimize:
       painter.drawLine(QPointF(3.5, 8.0), QPointF(12.5, 8.0));

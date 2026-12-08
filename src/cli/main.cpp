@@ -2000,8 +2000,8 @@ int CmdSet(int argc, char** argv) {
       patch["install_path"] = next();
     } else if (arg == "--env") {
       const std::string kv = next();
-      if (const auto eq = kv.find('='); eq != std::string::npos) {
-        env[kv.substr(0, eq)] = kv.substr(eq + 1);
+      if (const auto split = mira::strings::SplitOnce(kv, '=')) {
+        env[std::string(split->first)] = split->second;
       } else {
         missing = true;
       }
@@ -2011,8 +2011,8 @@ int CmdSet(int argc, char** argv) {
       remove_tags.push_back(next());
     } else if (arg == "--override") {
       const std::string kv = next();
-      if (const auto eq = kv.find('='); eq != std::string::npos) {
-        overrides[kv.substr(0, eq)] = kv.substr(eq + 1);  // typed by the schema after Connect
+      if (const auto split = mira::strings::SplitOnce(kv, '=')) {
+        overrides[std::string(split->first)] = split->second;  // typed by the schema after Connect
       } else {
         missing = true;
       }

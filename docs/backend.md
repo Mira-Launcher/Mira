@@ -85,7 +85,7 @@ An update works directly from any release of the past month; from an older one, 
 
 `mirad` never daemonizes itself, and users don't run it:
 
-1. **Started by the GUI.** `frontend/app/DaemonSupervisor` probes `GET /v1/health`. If nothing answers, it starts `mirad` from next to its own binary or from `PATH` and stops it again on quit. A daemon it didn't start is left alone. Closing the window hides Mira to the tray, so `mirad` keeps running; quitting while installs run asks first. `mira-gui` holds a `QLockFile` at `$XDG_RUNTIME_DIR/mira/mira-gui.lock` so a second launch exits instead of opening another window.
+1. **Started by the GUI.** `frontend/app/DaemonSupervisor` probes `GET /v1/health`. If nothing answers, it starts `mirad` from next to its own binary or from `PATH` and stops it again on quit. One that answers from another build (its `version` and `commit` differ from the GUI's, as after an update, a reinstall or a crashed GUI) is stopped with `POST /v1/shutdown` and replaced; games keep running and the new one adopts them. A daemon of this build it didn't start is left alone. Closing the window hides Mira to the tray, so `mirad` keeps running; quitting while installs run asks first. `mira-gui` holds a `QLockFile` at `$XDG_RUNTIME_DIR/mira/mira-gui.lock` so a second launch exits instead of opening another window.
 2. **Started for `mira`.** A `mira` command that finds nothing listening runs `mira-gui --hidden` (in the tray, or minimized with no tray) on a desktop, or `mirad` for the length of the command without one. A game menu entry runs `mira launch`, so it works with Mira closed.
 
 Playtime doesn't depend on either staying up: `mira-run` writes each session's record itself.

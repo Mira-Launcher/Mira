@@ -16,6 +16,7 @@
 #include <QGridLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLocale>
@@ -1513,6 +1514,16 @@ bool LibraryWindow::eventFilter(QObject* watched, QEvent* event) {
     activity_reported_.start();
     mira_gui::api::NoteHiddenActivityAsync(this);
   }
+  // Meant for Settings, which shows once loaded: Ctrl+, then Page Down at once.
+  if (type == QEvent::KeyPress && settings_loading_ && isActiveWindow()) {
+    const auto* key = static_cast<QKeyEvent*>(event);
+    if ((key->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier &&
+        (key->key() == Qt::Key_PageDown || key->key() == Qt::Key_PageUp ||
+         key->key() == Qt::Key_Home || key->key() == Qt::Key_End)) {
+      settings_keys_.push_back(key->key());
+      return true;
+    }
+  }
   // A grid's width sets the zoom's range, whatever resized it.
   if (type == QEvent::Resize && dynamic_cast<mira_gui::TileView*>(watched) != nullptr)
     SyncZoomSoon();
@@ -1951,11 +1962,18 @@ void LibraryWindow::OpenSettings(const QString& focus_key) {
             SetSettingsChromeVisible(true);
             // Focus can't go into the panel before now: it's disabled while loading.
             if (!focus_key.isEmpty()) settings_panel_->FocusKey(focus_key);
+            for (const int key : std::exchange(settings_keys_, {})) {
+              if (QWidget* focus = QApplication::focusWidget()) {
+                QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+                QApplication::sendEvent(focus, &press);
+              }
+            }
           });
 }
 
 void LibraryWindow::CloseSettings() {
   settings_loading_ = false;  // a load that failed never showed it
+  settings_keys_.clear();
   const bool focus_in_settings =
       settings_page_ != nullptr && settings_page_->isAncestorOf(QApplication::focusWidget());
   content_stack_->setCurrentWidget(splitter_);

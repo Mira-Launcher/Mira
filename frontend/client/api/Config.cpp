@@ -33,6 +33,10 @@ HealthStatus GetHealthSync() {
   if (object && reply.body.contains("api") && reply.body["api"].is_number_integer()) {
     status.api = reply.body["api"].get<int>();
   }
+  if (object) {
+    status.version = reply.body.value("version", std::string());
+    status.commit = reply.body.value("commit", std::string());
+  }
   return status;
 }
 

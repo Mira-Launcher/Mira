@@ -2,7 +2,8 @@
 
 #include <QCoreApplication>
 #include <QDBusConnection>
-#include <QDBusInterface>
+#include <QDBusConnectionInterface>
+#include <QDBusMessage>
 #include <QDBusReply>
 #include <QFileInfo>
 #include <QObject>
@@ -22,10 +23,9 @@ constexpr char kPath[] = "/org/freedesktop/Notifications";
 // name and icon, and list it in per-application notification settings.
 constexpr char kDesktopEntry[] = "mira";
 
-QDBusInterface& Interface() {
-  static QDBusInterface interface(kService, kPath, kService, QDBusConnection::sessionBus());
-  return interface;
-}
+// The GUI thread waits for an answer: a service that's only activatable (none running, as on a
+// bare session) would otherwise take D-Bus's 25 s to fail.
+constexpr int kTimeoutMs = 3000;
 
 // Maps a sent notification's id to its action callback. The service reports
 // a click as an ActionInvoked signal carrying only that id.
@@ -89,7 +89,12 @@ bool DesktopEntryInstalled() {
 }
 
 bool Available() {
-  static const bool available = Interface().isValid();
+  static const bool available = [] {
+    const QDBusConnectionInterface* bus = QDBusConnection::sessionBus().interface();
+    if (bus == nullptr) return false;
+    return bus->isServiceRegistered(kService).value() ||
+           bus->activatableServiceNames().value().contains(kService);
+  }();
   return available;
 }
 
@@ -111,9 +116,11 @@ bool Send(Urgency urgency, const QString& summary, const QString& body, const QS
   if (has_action) actions = {"default", action_label, "open", action_label};
 
   // expire_timeout: 0 never expires, -1 is the desktop's own default.
+  QDBusMessage notify = QDBusMessage::createMethodCall(kService, kPath, kService, "Notify");
+  notify << QString("Mira") << 0U << QString(kDesktopEntry) << summary << body << actions << hints
+         << (persistent ? 0 : -1);
   const QDBusReply<uint> reply =
-      Interface().call("Notify", QString("Mira"), 0U, QString(kDesktopEntry), summary, body,
-                       actions, hints, persistent ? 0 : -1);
+      QDBusConnection::sessionBus().call(notify, QDBus::Block, kTimeoutMs);
   if (!reply.isValid()) return false;
   if (has_action)
     ActionRouter::Instance().Track(reply.value(), std::move(on_action), std::move(on_closed));

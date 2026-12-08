@@ -90,10 +90,10 @@ Result<void> CheckCommandWrappers(const std::vector<std::string>& wrappers) {
 // Applied under the runner's env, so the game's own env still wins.
 void ApplyLaunchEnv(Command& command, const std::vector<std::string>& entries) {
   for (const std::string& entry : entries) {
-    const auto eq = entry.find('=');
-    if (eq == std::string::npos) continue;
-    const std::string key = entry.substr(0, eq);
-    if (!command.env.contains(key)) command.env[key] = entry.substr(eq + 1);
+    const auto split = strings::SplitOnce(entry, '=');
+    if (!split) continue;
+    const std::string key(split->first);
+    if (!command.env.contains(key)) command.env[key] = split->second;
   }
 }
 

@@ -86,6 +86,7 @@ QColor StatusColor(const Item& item, double progress);
 bool NeedsSetup(const Item& item);
 QString SetupLabel(const Item& item);
 
-QString SourceName(const QString& source);
+// The source a game is listed under: one Mira doesn't know is Local, as on the desktop.
+QString GameSourceName(const QString& source);
 
 }  // namespace mira_gui::bigscreen

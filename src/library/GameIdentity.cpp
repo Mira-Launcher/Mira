@@ -42,10 +42,10 @@ std::pair<std::string, std::string> ImportedFrom(const model::Game& game) {
   std::string ref = game.source_ref;
   // Heroic's refs are "<store>:<id>".
   if (source == "heroic") {
-    const auto colon = ref.find(':');
-    if (colon == std::string::npos) return {};
-    source = ref.substr(0, colon);
-    ref = ref.substr(colon + 1);
+    const auto split = strings::SplitOnce(game.source_ref, ':');
+    if (!split) return {};
+    source = split->first;
+    ref = split->second;
   }
   const auto it = kStores.find(source);
   if (it == kStores.end() || ref.empty()) return {};

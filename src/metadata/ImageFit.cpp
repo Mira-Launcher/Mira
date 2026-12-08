@@ -14,20 +14,26 @@
 namespace mira::metadata {
 namespace {
 
+// A deleter type: decltype(&std::fclose) drops fclose's attributes, and gcc warns.
+struct CloseFile {
+  void operator()(FILE* file) const { std::fclose(file); }
+};
+using File = std::unique_ptr<FILE, CloseFile>;
+
 void Append(void* context, void* data, int size) {
   static_cast<std::string*>(context)->append(static_cast<const char*>(data),
                                              static_cast<std::size_t>(size));
 }
 
 bool IsJpeg(const std::filesystem::path& file) {
-  std::unique_ptr<FILE, decltype(&std::fclose)> in(std::fopen(file.c_str(), "rb"), &std::fclose);
+  const File in(std::fopen(file.c_str(), "rb"));
   unsigned char magic[3] = {};
   return in && std::fread(magic, 1, 3, in.get()) == 3 && magic[0] == 0xFF && magic[1] == 0xD8 &&
          magic[2] == 0xFF;
 }
 
 bool IsGif(const std::filesystem::path& file) {
-  std::unique_ptr<FILE, decltype(&std::fclose)> in(std::fopen(file.c_str(), "rb"), &std::fclose);
+  const File in(std::fopen(file.c_str(), "rb"));
   char magic[4] = {};
   return in && std::fread(magic, 1, 4, in.get()) == 4 && std::string_view(magic, 4) == "GIF8";
 }
@@ -67,7 +73,7 @@ std::string ImageContentType(std::string_view bytes) {
 }
 
 std::string FileContentType(const std::filesystem::path& file) {
-  std::unique_ptr<FILE, decltype(&std::fclose)> in(std::fopen(file.c_str(), "rb"), &std::fclose);
+  const File in(std::fopen(file.c_str(), "rb"));
   char head[12] = {};
   const std::size_t read = in ? std::fread(head, 1, sizeof(head), in.get()) : 0;
   return ImageContentType(std::string_view(head, read));

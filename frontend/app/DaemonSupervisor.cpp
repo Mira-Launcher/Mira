@@ -10,6 +10,14 @@
 #include <utility>
 
 #include "../client/api/Config.h"
+#include "../client/api/Library.h"
+
+#ifndef MIRA_VERSION
+#define MIRA_VERSION "dev"
+#endif
+#ifndef MIRA_COMMIT
+#define MIRA_COMMIT ""
+#endif
 
 namespace mira_gui {
 
@@ -23,6 +31,10 @@ constexpr const char* kHandOffVariable = "MIRA_DAEMON_PID";  // set by display::
 QString ResolveMiradPath(const QString& own_binary_dir) {
   const QString candidate = own_binary_dir + "/mirad";
   return QFileInfo::exists(candidate) ? candidate : QString("mirad");
+}
+
+bool SameBuild(const HealthStatus& health, const std::string& version, const std::string& commit) {
+  return health.version == version && health.commit == commit;
 }
 
 DaemonSupervisor::DaemonSupervisor(QObject* parent) : QObject(parent) {
@@ -43,31 +55,57 @@ void DaemonSupervisor::EnsureRunning() {
         pid_ = pid;
         qunsetenv(kHandOffVariable);
       }
-      if (status.api != kExpectedApiVersion) {
+      if (status.api == kExpectedApiVersion && SameBuild(status, MIRA_VERSION, MIRA_COMMIT)) {
         starting_ = false;
-        emit Outdated(status.api);
+        emit Ready();
         return;
       }
-      starting_ = false;
-      emit Ready();
+      // Games keep running and are adopted by the new one.
+      qInfo("replacing mirad %s (%s), API %d, with this build's", status.version.c_str(),
+            status.commit.c_str(), status.api);
+      const int api = status.api;
+      api::ShutdownDaemonAsync(this, [this, api] { AwaitStopped(kPollAttempts, api); });
       return;
     }
-
-    const QString mirad_path = ResolveMiradPath(QCoreApplication::applicationDirPath());
-    // Detached, so a restart of this frontend (display::Restart) can hand it to the next one.
-    // The socket this frontend talks to: mirad ignores $MIRA_SOCKET, which can move it.
-    QProcess process;
-    process.setProgram(mirad_path);
-    process.setArguments({"--socket", QString::fromStdString(api::ResolveSocketPath())});
-    qint64 pid = 0;
-    if (!process.startDetached(&pid)) {
-      starting_ = false;
-      emit Failed(QString("could not start %1 (%2)").arg(mirad_path, process.errorString()));
-      return;
-    }
-    pid_ = pid;
-    PollHealth(kPollAttempts);
+    Start();
   });
+}
+
+void DaemonSupervisor::AwaitStopped(int attempts_left, int api) {
+  api::CheckHealthAsync(this, [this, attempts_left, api](HealthStatus status) {
+    if (!status.reachable) {
+      pid_ = 0;  // a handed-over pid named the mirad that just stopped
+      return Start();
+    }
+    if (attempts_left > 0) {
+      QTimer::singleShot(kPollIntervalMs, this,
+                         [this, attempts_left, api] { AwaitStopped(attempts_left - 1, api); });
+      return;
+    }
+    starting_ = false;
+    // Another build of the same API still works; another API doesn't.
+    if (api == kExpectedApiVersion)
+      emit Ready();
+    else
+      emit Outdated(api);
+  });
+}
+
+void DaemonSupervisor::Start() {
+  const QString mirad_path = ResolveMiradPath(QCoreApplication::applicationDirPath());
+  // Detached, so a restart of this frontend (display::Restart) can hand it to the next one.
+  // The socket this frontend talks to: mirad ignores $MIRA_SOCKET, which can move it.
+  QProcess process;
+  process.setProgram(mirad_path);
+  process.setArguments({"--socket", QString::fromStdString(api::ResolveSocketPath())});
+  qint64 pid = 0;
+  if (!process.startDetached(&pid)) {
+    starting_ = false;
+    emit Failed(QString("could not start %1 (%2)").arg(mirad_path, process.errorString()));
+    return;
+  }
+  pid_ = pid;
+  PollHealth(kPollAttempts);
 }
 
 void DaemonSupervisor::PollHealth(int attempts_left) {
