@@ -82,6 +82,7 @@ file(GLOB_RECURSE MIRA_CORE_SOURCES CONFIGURE_DEPENDS src/*.cpp)
 # The commit built, which updates from every commit to main compare. Empty outside a git checkout.
 execute_process(COMMAND git -c safe.directory=* rev-parse HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
                 OUTPUT_VARIABLE MIRA_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/.git/HEAD)
 set_source_files_properties(src/updates/Updates.cpp PROPERTIES COMPILE_DEFINITIONS
                             "MIRA_VERSION=\"${PROJECT_VERSION}\";MIRA_COMMIT=\"${MIRA_COMMIT}\"")
 list(FILTER MIRA_CORE_SOURCES EXCLUDE REGEX "src/mirad_main\\.cpp$")
