@@ -147,10 +147,10 @@ std::optional<std::string> GamePatchProblem(const json& patch) {
 }
 
 // Applies a flat {"dotted.key": value} overrides patch; null removes an override.
-void ApplyOverridesPatch(model::Game& game, const json& patch, const config::Config& config) {
+void ApplyOverridesPatch(model::Game& game, const json& patch) {
   for (const auto& [key, value] : patch.items()) {
-    // A value the game would get anyway isn't kept, so the game follows later changes to it.
-    if (value.is_null() || value == config.Get(key)) {
+    // An explicit value is kept even when it equals the global one; only null clears it.
+    if (value.is_null()) {
       game.overrides.erase(key);
     } else {
       game.overrides[key] = value;

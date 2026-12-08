@@ -166,27 +166,21 @@ Result<fs::path> ImportInto(const config::Config& config, const fs::path& droppe
   if (fs::exists(target, ec))
     return Err("target_exists", std::format("{} already exists", target.string()));
   // From another drive it's copied beside the root first, so the watcher never sees half of it.
-  const fs::path staging = root->parent_path() / ".mira-import" / entry;
-  fs::remove_all(staging, ec);
+  // Under a name of its own: one left by an import that couldn't finish may be the user's only
+  // copy.
+  fs::path staging = root->parent_path() / ".mira-import" / entry;
+  for (int n = 2; fs::exists(staging, ec); ++n)
+    staging =
+        root->parent_path() / ".mira-import" / std::format("{} ({})", fs::path(entry).string(), n);
   if (auto moved = MovePath(path, wrap ? staging / path.filename() : staging, /*allow_copy=*/true);
       !moved)
     return std::unexpected(moved.error());
   fs::create_directories(*root, ec);
-  fs::rename(staging, target, ec);
-  // A library folder that's a drive of its own: copied in after all.
-  if (ec == std::errc::cross_device_link) {
-    auto copied = MovePath(staging, target, /*allow_copy=*/true);
-    if (!copied)
-      return Err(
-          "move_failed",
-          std::format("{} is in {}, but couldn't go into the library: {}", path.filename().string(),
-                      staging.parent_path().string(), copied.error().message));
-    ec.clear();
-  }
-  if (ec)
-    return Err("move_failed",
-               std::format("{} is in {}, but couldn't go into the library: {}",
-                           path.filename().string(), staging.parent_path().string(), ec.message()));
+  // Copied when the library folder is a drive of its own; links inside are pointed at `target`.
+  if (auto placed = MovePath(staging, target, /*allow_copy=*/true); !placed)
+    return Err("move_failed", std::format("{} is in {}, but couldn't go into the library: {}",
+                                          path.filename().string(), staging.parent_path().string(),
+                                          placed.error().message));
   fs::remove(staging.parent_path(), ec);
   return target;
 }

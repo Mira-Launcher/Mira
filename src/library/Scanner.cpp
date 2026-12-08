@@ -6,6 +6,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <unordered_map>
 
 #include "core/Lane.h"
 #include "core/Log.h"
@@ -27,19 +28,8 @@
 
 namespace mira::library {
 
-namespace {
-std::mutex provisioning_mutex;
-std::set<std::string> provisioning;
-}  // namespace
-
-bool StartProvisioning(const std::string& id) {
-  const std::lock_guard lock(provisioning_mutex);
-  return provisioning.insert(id).second;
-}
-
-void EndProvisioning(const std::string& id) {
-  const std::lock_guard lock(provisioning_mutex);
-  provisioning.erase(id);
+std::optional<GameClaims::Hold> HoldForSetup(const std::string& id) {
+  return GameClaims::Shared().Take(id, "set up");
 }
 namespace {
 
@@ -69,15 +59,15 @@ model::GameStatus RestoredStatus(const model::Game& game) {
 void TryProvision(model::Game game, const runner::RunnerRegistry& runners, store::GameStore& games,
                   api::EventBus& events) {
   if (game.status != model::GameStatus::SettingUp) return;
-  if (!StartProvisioning(game.id)) return;
-  const auto done = [&] { EndProvisioning(game.id); };
+  auto hold = HoldForSetup(game.id);
+  if (!hold) return;
   const model::Game provisioned = runners.ProvisionGame(game);
   auto result = games.Update(game.id, [&](model::Game& stored) {
     runner::TakeRunner(stored, provisioned);
     stored.status = provisioned.status;
     stored.last_error = provisioned.last_error;
   });
-  done();
+  hold.reset();
   if (!result) {
     log::Error("failed to save provisioning result for {}: {}", game.id, result.error().message);
     return;
@@ -115,8 +105,10 @@ std::vector<model::Game> MovedHere(const std::vector<model::Game>& moved_away,
                                       : !game.exe_path.empty() &&
                                             fs::path(game.exe_path).is_relative() &&
                                             fs::is_regular_file(found / game.exe_path, ec);
-    if (program_inside || (!loose && game.exe_path.empty() && same_name(game)))
-      matches.push_back(game);
+    // A program outside the folder (stored absolute) doesn't say where the folder went: its name
+    // does.
+    const bool no_program_inside = game.exe_path.empty() || fs::path(game.exe_path).is_absolute();
+    if (program_inside || (!loose && no_program_inside && same_name(game))) matches.push_back(game);
   }
   const auto narrow = [&](const auto& keep) {
     std::vector<model::Game> kept;
@@ -364,7 +356,9 @@ ScanSummary Scanner::ScanRoot(const fs::path& root) {
   // Games sorted by a link to their folder, by that folder: a link to one of them is Mira's.
   std::map<fs::path, model::Game> linked_by_target;
   const auto library = games_.Snapshot();
+  std::unordered_map<std::string, const model::Game*> by_install_path;
   for (const model::Game& game : *library) {
+    by_install_path.emplace(game.install_path, &game);
     if (!game.installer_dir.empty()) installer_dirs.insert(game.installer_dir);
     if (SortsByLink(rules, game))
       linked_by_target.emplace(fs::path(game.install_path).lexically_normal(), game);
@@ -527,7 +521,9 @@ ScanSummary Scanner::ScanRoot(const fs::path& root) {
       if (excluded) continue;
 
       const std::string install_path = dir.string();
-      auto existing = games_.FindByInstallPath(install_path);
+      const auto known_game = by_install_path.find(install_path);
+      std::optional<model::Game> existing;
+      if (known_game != by_install_path.end()) existing = *known_game->second;
       // A sorting folder holds games rather than being one; a known game of the same name stays a
       // game.
       if (!existing && ContainerOf(rules, root, dir)) {
@@ -711,6 +707,8 @@ bool Reprovision(const runner::RunnerRegistry& runners, store::GameStore& games,
        !fs::is_regular_file(fs::path(game.install_path) / game.exe_path, ec)))
     return false;
   if (!runners.Resolve(runners.ResolveRef(game))) return false;
+  const auto hold = HoldForSetup(game.id);
+  if (!hold) return false;  // being set up, moved or deleted
 
   const model::Game provisioned = runners.ProvisionGame(game);
   auto result = games.Update(game.id, [&](model::Game& stored) {

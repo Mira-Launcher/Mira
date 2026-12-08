@@ -106,6 +106,22 @@ TEST_CASE("Detector returns no candidates for an empty folder") {
   CHECK(result.candidates.empty());
 }
 
+TEST_CASE("AutoSetup keeps a Humble folder of only media as a ready folder game") {
+  test::TestEnv env("autosetup-folder-config");
+  library::AutoSetup auto_setup(env.config, env.games, env.events);
+  const fs::path root = env.config.GetPath("humble.download_root");
+  test::Touch(root / "Soundtrack" / "track.mp3", "x");
+  test::Touch(root / "Tool" / "readme.txt", "x");
+  const library::Detector::Result none;
+
+  const model::Game media = auto_setup.CreateGame(root / "Soundtrack", none);
+  CHECK(media.status == model::GameStatus::Ready);
+  CHECK(media.platform == model::Platform::Folder);
+  CHECK(media.data_dir.empty());
+  // Anything else without a program still waits for the user.
+  CHECK(model::WaitsFor(auto_setup.CreateGame(root / "Tool", none), model::SetupStep::Failed));
+}
+
 TEST_CASE("AutoSetup stores a native game as ready and a windows game as setting_up") {
   test::TestEnv env("autosetup-config");
   library::AutoSetup auto_setup(env.config, env.games, env.events);

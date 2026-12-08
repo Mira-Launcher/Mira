@@ -1,6 +1,9 @@
 #include "library/AutoSetup.h"
 
+#include <algorithm>
+
 #include "core/Log.h"
+#include "core/Paths.h"
 #include "core/Strings.h"
 #include "library/AutoInstall.h"
 #include "library/FolderTags.h"
@@ -21,6 +24,23 @@ void TagFromPlace(const config::Config& config, model::Game& game, const fs::pat
   if (!place.folder_tag.empty()) game.tags.push_back(place.folder_tag);
   if (strings::ToLower(root.filename().string()) == "applications") game.tags.push_back("app");
   if (place.hidden) game.tags.push_back("hidden");
+}
+
+// A downloaded Humble item with no program: only audio, images, PDFs, EPUBs and comic archives.
+bool IsMediaFolder(const config::Config& config, const fs::path& folder) {
+  if (!paths::IsWithin(folder, {config.GetPath("humble.download_root")})) return false;
+  static constexpr std::string_view kExtensions[] = {
+      ".mp3",  ".flac", ".ogg", ".opus", ".m4a", ".wav",  ".aac", ".wma",  ".pdf",
+      ".epub", ".mobi", ".cbz", ".cbr",  ".jpg", ".jpeg", ".png", ".webp", ".gif"};
+  bool any = false;
+  std::error_code ec;
+  for (fs::recursive_directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+    if (!it->is_regular_file(ec)) continue;
+    const std::string ext = strings::ToLower(it->path().extension().string());
+    if (std::ranges::find(kExtensions, ext) == std::end(kExtensions)) return false;
+    any = true;
+  }
+  return any && !ec;
 }
 }  // namespace
 
@@ -47,7 +67,10 @@ model::Game AutoSetup::CreateGame(const fs::path& install_path, const Detector::
   game.updated_at = game.created_at;
   TagFromPlace(config_, game, install_path.parent_path());
 
-  if (detected.candidates.empty()) {
+  if (detected.candidates.empty() && IsMediaFolder(config_, install_path)) {
+    game.status = model::GameStatus::Ready;
+    game.platform = model::Platform::Folder;
+  } else if (detected.candidates.empty()) {
     game.status = model::GameStatus::NotSetUp;
     game.setup = model::SetupStep::Failed;
     game.platform = model::Platform::Unknown;
@@ -59,9 +82,11 @@ model::Game AutoSetup::CreateGame(const fs::path& install_path, const Detector::
     game.status = model::GameStatus::NotSetUp;
     game.setup = top.is_installer ? model::SetupStep::Install : model::SetupStep::Confirm;
   }
-  // After its step: an installer's prefix never goes in its folder.
-  game.data_dir = PrefixDir(config_, games_, game).string();
-  ConfirmIfAnswered(install_path, game);
+  if (game.platform != model::Platform::Folder) {
+    // After its step: an installer's prefix never goes in its folder.
+    game.data_dir = PrefixDir(config_, games_, game).string();
+    ConfirmIfAnswered(install_path, game);
+  }
 
   if (auto result = games_.Upsert(game); !result) {
     log::Error("failed to save new game \"{}\": {}", game.id, result.error().message);

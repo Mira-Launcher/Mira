@@ -27,10 +27,12 @@ void RecordImported(ImportSummary& summary, api::EventBus& events, const model::
 }
 
 bool AdoptGameAt(const config::Config& config, store::GameStore& games, api::EventBus& events,
-                 const std::string& id, const std::string& install_path) {
+                 const std::string& id, const std::string& install_path, bool from_heroic) {
   if (install_path.empty() || games.Contains(id)) return true;
   const auto at_path = games.FindByInstallPath(install_path);
-  if (!at_path || (at_path->source != "scan" && at_path->source != "manual")) return true;
+  const bool adoptable = at_path && (at_path->source == "scan" || at_path->source == "manual" ||
+                                     (from_heroic && at_path->source == "heroic"));
+  if (!adoptable) return true;
   if (auto done = games.Rekey(at_path->id, id); !done) {
     log::Warn("couldn't merge {} into {}: {}", at_path->id, id, done.error().message);
     return false;
@@ -48,9 +50,22 @@ bool AdoptGameAt(const config::Config& config, store::GameStore& games, api::Eve
   return true;
 }
 
+bool Unchanged(const std::optional<model::Game>& existing, const model::Game& game) {
+  if (!existing) return false;
+  model::Game same = game;
+  same.updated_at = existing->updated_at;
+  return model::ToJson(same) == model::ToJson(*existing);
+}
+
 bool SaveImported(ImportSummary& summary, api::EventBus& events, store::GameStore& games,
                   const std::optional<model::Game>& existing, model::Game& game,
                   std::string_view what) {
+  // Nothing new about it: not saved or announced again.
+  if (Unchanged(existing, game)) {
+    game = *existing;
+    summary.listed.insert(game.id);
+    return true;
+  }
   if (auto saved = games.Merge(existing, game); !saved) {
     log::Error("failed to save {} game {}: {}", what, game.id, saved.error().message);
     summary.listed.insert(game.id);  // still installed, only not saved
@@ -73,6 +88,19 @@ void ProvisionOnImport(model::Game& game, const std::optional<model::Game>& exis
   } else {
     game.status = model::GameStatus::Ready;
   }
+}
+
+void ReplaceLostPrefix(model::Game& game, config::Config& config, const store::GameStore& games) {
+  std::error_code ec;
+  if (game.data_dir.empty() || std::filesystem::exists(game.data_dir, ec) || ec) return;
+  const std::string lost = game.data_dir;
+  game.data_dir = PrefixDir(config, games, game).string();
+  const model::Game provisioned = runner::RunnerRegistry(config).ProvisionGame(game);
+  runner::TakeRunner(game, provisioned);
+  game.data_dir = provisioned.data_dir;
+  game.status = provisioned.status;
+  game.last_error = provisioned.last_error;
+  log::Info("{}'s prefix {} is gone, so Mira made one at {}", game.name, lost, game.data_dir);
 }
 
 void MarkGoneMissing(api::EventBus& events, store::GameStore& games, std::string_view source) {

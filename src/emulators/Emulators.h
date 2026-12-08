@@ -31,7 +31,8 @@ struct Firmware {
   std::string label = {};
   std::string dir = {};  // where it goes, "~" for home
   std::vector<std::string> patterns =
-      {};  // file names it accepts; any match there means it's present
+      {};                     // file names it accepts; any match there means it's present
+  std::int64_t max_size = 0;  // bytes; a bigger file isn't it (a disc image among BIOS files)
   bool required = true;
   std::string install_flag = {};  // the emulator installs it itself: `<emulator> <flag> <file>`
 };
@@ -47,6 +48,7 @@ struct KnownDirs {
 struct Emulator {
   std::string id = {};  // also its games' `source`
   std::string name = {};
+  std::string flatpak = {};  // its Flatpak app id, used when the user has installed it
   std::vector<std::string> consoles = {};    // short names: "ps1", "snes"
   std::vector<std::string> extensions = {};  // lower case, with the dot
   // A folder is one game when this file is inside it (PS3's PS3_GAME/USRDIR/EBOOT.BIN); empty:
@@ -75,6 +77,7 @@ struct Emulator {
   std::vector<std::string> exclude = {};  // asset names with these in them are passed over
   std::string download_url = {};
   std::string binary = {};  // the installed file's name, or the package's program
+  std::vector<std::string> alternate_binaries = {};  // other names a distro package installs it as
   std::vector<Firmware> firmware = {};
   // Settings files written before it first runs, where none is ("~" for home), so its first-run
   // questions (a setup wizard, a desktop shortcut) don't stand between a game and the screen.
@@ -101,6 +104,8 @@ std::string_view MakerOf(std::string_view emulator_id);
 bool Downloads(const Emulator& emulator);
 
 std::filesystem::path RomDir(const config::Config& config, const Emulator& emulator);
+// Makes its ROM folder, unless it's on a drive that isn't mounted.
+void EnsureRomDir(const config::Config& config, const Emulator& emulator);
 // Its games folder, then the folders of games kept where they are (emulators.<id>.game_dirs).
 std::vector<std::filesystem::path> GameRoots(const config::Config& config,
                                              const Emulator& emulator);
@@ -111,9 +116,11 @@ std::filesystem::path MainFile(const model::Game& game);
 // A file straight in its emulator's folder, not a folder game.
 bool IsLooseFile(const config::Config& config, const model::Game& game);
 
-// Where the emulator runs from: the emulators.<id>.bin setting, Mira's download, then $PATH. Empty
-// when none.
+// Where the emulator runs from: the emulators.<id>.bin setting, Mira's download, then $PATH, then
+// the user's Flatpak. Empty when none.
 std::filesystem::path Binary(const config::Config& config, const Emulator& emulator);
+// What starts the emulator: the program, preceded by `flatpak run <id>` for a Flatpak.
+std::vector<std::string> LaunchArgv(const std::filesystem::path& binary, const Emulator& emulator);
 // Its `data` that's on disk: settings, saves and caches, deleted only when asked.
 std::vector<std::filesystem::path> DataPaths(const Emulator& emulator);
 // Mira's download of it, empty when there's none.

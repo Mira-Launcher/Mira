@@ -144,9 +144,12 @@ void FetchQueue::Work(const config::Config& config, api::EventBus& events) {
     }
     bool ok = false;
     try {
+      // A catalog title isn't in the library; one that was and is gone by the end was removed.
+      const bool was_wanted = job.kind != Kind::SteamTitles && wanted_ && wanted_(job.game.id);
       ok = Run(config, events, job);
-      if ((job.kind == Kind::Full || job.kind == Kind::Details) && wanted_ && !wanted_(job.game.id))
-        cache_.Remove(job.game.id);
+      const bool library_job = job.kind == Kind::Full || job.kind == Kind::Details ||
+                               (job.kind == Kind::Title && was_wanted);
+      if (library_job && wanted_ && !wanted_(job.game.id)) cache_.Remove(job.game.id);
     } catch (const std::exception& error) {
       log::Warn("metadata fetch threw for {}: {}", job.game.id, error.what());
     }

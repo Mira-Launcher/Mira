@@ -55,6 +55,9 @@ class ILibrarySource {
   virtual Result<std::vector<CatalogEntry>> Catalog(const config::Config& config,
                                                     const store::GameStore& games) const = 0;
 
+  // A fresh list request calls this first, so a source that caches its own copy re-reads it.
+  virtual void DropCachedCatalog() const {}
+
   virtual Result<void> Install(config::Config& config, store::GameStore& games,
                                api::EventBus& events, downloads::Queue& downloads,
                                const std::string& ref) = 0;

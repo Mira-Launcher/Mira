@@ -3,6 +3,7 @@
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
+#include <sys/stat.h>
 #include <sys/timerfd.h>
 #include <unistd.h>
 
@@ -29,7 +30,7 @@ namespace mira::library {
 namespace {
 namespace fs = std::filesystem;
 
-constexpr int kWatchMask = IN_CREATE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE;
+constexpr int kWatchMask = IN_CREATE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | IN_MOVE_SELF;
 // Steam rewrites a manifest in place (IN_CLOSE_WRITE) as a download goes, every few seconds.
 constexpr int kSteamMask = IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE;
 constexpr std::int64_t kSteamSettleMs = 3000;
@@ -112,6 +113,19 @@ void Watcher::ReloadRoots() {
   }
 }
 
+namespace {
+
+// A folder with a drive mounted on it. An empty one that isn't is likely a drive's mount point
+// while the drive is away, where folders made would land on the system disk.
+bool MountedOrInUse(const fs::path& folder) {
+  struct stat here{}, parent{};
+  if (::stat(folder.c_str(), &here) != 0) return false;
+  if (::stat((folder / "..").c_str(), &parent) == 0 && here.st_dev != parent.st_dev) return true;
+  return !paths::ListDir(folder).empty();
+}
+
+}  // namespace
+
 void CreateMissingRoots(const config::Config& config) {
   // Resolved, so /home/you and /var/home/you (Fedora Atomic's symlink) count as the same home.
   std::error_code ec;
@@ -122,7 +136,7 @@ void CreateMissingRoots(const config::Config& config) {
     const fs::path relative = fs::weakly_canonical(normal, ec).lexically_relative(home);
     // One in a Mira folder on another disk is made too, while that disk is there.
     const bool in_mira_folder = std::ranges::any_of(mira_folders, [&](const fs::path& folder) {
-      return IsAtOrUnder(normal, folder) && fs::is_directory(folder, ec);
+      return IsAtOrUnder(normal, folder) && fs::is_directory(folder, ec) && MountedOrInUse(folder);
     });
     if (!in_mira_folder && (relative.empty() || relative == "." || *relative.begin() == ".."))
       continue;
@@ -176,8 +190,7 @@ void Watcher::WatchRoots() {
   }
   for (const emulators::Emulator& emulator : emulators::All()) {
     if (!games_.Source(emulator.id).added) continue;
-    std::error_code ec;
-    fs::create_directories(emulators::RomDir(config_, emulator), ec);
+    emulators::EnsureRomDir(config_, emulator);
     for (const fs::path& dir : emulators::GameRoots(config_, emulator)) {
       const int wd = inotify_add_watch(inotify_fd_, dir.c_str(), kWatchMask);
       if (wd < 0) {
@@ -233,20 +246,22 @@ bool Watcher::IsSortingFolder(const fs::path& root, const fs::path& dir) const {
   return dir != root && ContainerOf(config_, root, dir) && !games_.FindByInstallPath(dir.string());
 }
 
-void Watcher::WatchFolder(const fs::path& root, const fs::path& dir) {
+void Watcher::WatchFolder(const fs::path& root, const fs::path& dir, bool via_link) {
   // Adding a watch on a folder already watched returns the same descriptor.
   const int wd = inotify_add_watch(inotify_fd_, dir.c_str(), kWatchMask);
   if (wd < 0) {
     log::Error("Watcher: could not watch {}: {}", dir.string(), std::strerror(errno));
     return;
   }
+  // A link to a folder already watched (or to one of its parents) adds nothing.
+  if (via_link && watches_.contains(wd)) return;
   if (!watches_.contains(wd)) log::Info("watching {}", dir.string());
   watches_[wd] = {.root = root, .dir = dir};
   std::error_code ec;
   for (const fs::path& entry : paths::ListDir(dir)) {
-    // Never through a link: Mira's own point into prefixes.
-    if (fs::is_directory(fs::symlink_status(entry, ec)) && IsSortingFolder(root, entry))
-      WatchFolder(root, entry);
+    // A linked sorting folder is scanned, so it is watched too.
+    if (fs::is_directory(entry, ec) && IsSortingFolder(root, entry))
+      WatchFolder(root, entry, fs::is_symlink(fs::symlink_status(entry, ec)));
   }
 }
 
@@ -412,6 +427,7 @@ void Watcher::HandleInotify() {
   std::set<fs::path> deleted_from;     // roots to rescan once the queue is drained
   std::set<std::string> roms_deleted;  // emulators to import into once it is
   bool settings_saved = false;
+  bool overflowed = false;
 
   // Computed once per call, not per event: a runner build being downloaded
   // (runner/Downloader.cpp) into runner_search_paths/wine_search_paths must
@@ -434,6 +450,7 @@ void Watcher::HandleInotify() {
       }
 
       if (event->mask & IN_Q_OVERFLOW) {  // events were dropped: rescan every root
+        overflowed = true;
         for (const fs::path& root : config::LibraryRoots(config_)) deleted_from.insert(root);
         for (const auto& [wd, watch] : watches_) {
           if (!watch.emulator.empty()) roms_deleted.insert(watch.emulator);
@@ -445,6 +462,16 @@ void Watcher::HandleInotify() {
       }
       const auto watched = watches_.find(event->wd);
       if (watched == watches_.end()) continue;
+      if (event->mask & IN_MOVE_SELF) {  // a library root renamed: it is gone from its path
+        const Watched& moved = watched->second;
+        if (moved.dir == moved.root && moved.emulator.empty() && !moved.mira_folder &&
+            !moved.steam) {
+          missing_roots_.insert(moved.root);
+          inotify_rm_watch(inotify_fd_, watched->first);
+          watches_.erase(watched);
+        }
+        continue;
+      }
       if (event->mask & IN_IGNORED) {  // the folder itself went away
         // A library root that did is looked for again until it is back.
         const Watched& gone = watched->second;
@@ -538,6 +565,23 @@ void Watcher::HandleInotify() {
       for (const model::Game& game : summary.added_games)
         metadata_fetches_->EnqueueNew(config_, events_, game);
     }
+  }
+  if (overflowed) {
+    // Folders renamed away during the lost events keep a watch under their old path.
+    std::set<std::pair<fs::path, fs::path>> roots;
+    std::erase_if(watches_, [&](const auto& entry) {
+      const auto& [wd, watch] = entry;
+      std::error_code ec;
+      if (!watch.emulator.empty() || watch.mira_folder || watch.steam) return false;
+      if (watch.dir == watch.root) {
+        roots.emplace(watch.root, watch.dir);
+        return false;
+      }
+      if (fs::is_directory(watch.dir, ec)) return false;
+      inotify_rm_watch(inotify_fd_, wd);
+      return true;
+    });
+    for (const auto& [root, dir] : roots) WatchFolder(root, dir);
   }
   RearmTimer();
 }

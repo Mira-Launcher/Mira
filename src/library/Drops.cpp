@@ -119,6 +119,7 @@ void Drops::Sort(const fs::path& dropped, bool ask) {
     if (ec) {
       log::Warn("couldn't gather {}'s parts into {}: {}", dropped.string(), folder.string(),
                 ec.message());
+      return;  // sorting the .exe alone would strand its parts
     } else {
       path = folder;
       gathered = true;

@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <set>
 
 #include "amazon/Nile.h"
 #include "core/Log.h"
@@ -252,23 +253,46 @@ Result<void> DeleteInside(const std::string& target, const std::vector<fs::path>
 
 Result<void> DeleteGameFiles(const config::Config& config, const model::Game& game,
                              std::span<const model::Game> library, bool outside) {
+  // Heroic's, Lutris's and Humble's games are their app's to delete; an emulator's ROM is the
+  // user's.
+  if (FilesOwnedElsewhere(game.source) && emulators::Find(game.source) == nullptr) return {};
+  // A store tool that is missing or signed out leaves a game inside a Mira folder to delete
+  // directly.
+  const auto tool_failed = [&](const Error& error) -> Result<void> {
+    if (!game.install_path.empty() && paths::IsWithin(game.install_path, DeleteRoots(config, {})))
+      return {};
+    return std::unexpected(error);
+  };
   if (game.source == "epic" && !game.source_ref.empty()) {
-    if (auto done = epic::RunLegendary(config, {"uninstall", game.source_ref, "-y"}); !done) {
-      return std::unexpected(done.error());
-    }
-    return {};
-  }
-  if (game.source == "amazon" && !game.source_ref.empty()) {
-    if (auto done = amazon::RunNile(config, {"uninstall", game.source_ref}); !done)
-      return std::unexpected(done.error());
-    return {};
+    if (auto done = epic::RunLegendary(config, {"uninstall", game.source_ref, "-y"}); done)
+      return {};
+    else if (auto kept = tool_failed(done.error()); !kept)
+      return kept;
+  } else if (game.source == "amazon" && !game.source_ref.empty()) {
+    if (auto done = amazon::RunNile(config, {"uninstall", game.source_ref}); done)
+      return {};
+    else if (auto kept = tool_failed(done.error()); !kept)
+      return kept;
   }
   if (game.source == "itch" && !game.source_ref.empty()) {
     const Result<bool> uninstalled = UninstallItch(config, game.source_ref);
-    if (!uninstalled) return std::unexpected(uninstalled.error());
-    if (*uninstalled) return {};
+    if (!uninstalled) {
+      if (auto kept = tool_failed(uninstalled.error()); !kept) return kept;
+    } else if (*uninstalled) {
+      return {};
+    }
   }
   if (game.install_path.empty()) return {};  // nothing on disk to delete
+  // A link to a folder other games or a library folder share: only the link goes.
+  std::error_code link_ec;
+  if (fs::is_symlink(game.install_path, link_ec)) {
+    model::Game target = game;
+    target.install_path = fs::weakly_canonical(game.install_path, link_ec).string();
+    if (!link_ec && !SharedFolder(config, target, library).empty()) {
+      fs::remove(game.install_path, link_ec);
+      return {};
+    }
+  }
   const Result<OwnFiles> files = FilesToDelete(config, game, library);
   if (!files) return std::unexpected(files.error());
   // Only what the plan calls the game's own, or its store's (a GOG game imported from elsewhere):
@@ -368,7 +392,7 @@ Result<RemovalPlan> PlanRemoval(const config::Config& config, const store::GameS
   }
   RemovalPlan plan;
   plan.source = std::string(source);
-  plan.signs_out = IsStore(source);
+  plan.signs_out = IsStore(source) && source != "free";  // the free list has no account
   if (const Store* store = FindStore(source)) {
     const auto add = [&](const char* name, const runner::ToolStatus& tool) {
       if (tool.source == "managed")
@@ -383,7 +407,8 @@ Result<RemovalPlan> PlanRemoval(const config::Config& config, const store::GameS
     if (const fs::path folder = emulators::RomDir(config, *emulator); fs::is_directory(folder, ec))
       plan.rom_folder = folder.string();
     if (!emulators::Downloads(*emulator)) {
-      plan.packages = system::InstalledPackages(emulator->id);
+      plan.packages = system::InstalledPackages(
+          emulator->id, config.File().parent_path() / "offered-packages.json");
       plan.uninstall = system::UninstallCommand(system::DetectDistro().family, plan.packages);
     }
     for (const fs::path& path : emulators::DataPaths(*emulator)) plan.data.push_back(path.string());
@@ -394,9 +419,10 @@ Result<RemovalPlan> PlanRemoval(const config::Config& config, const store::GameS
       if (modmanagers::OnGame(game, *manager)) plan.purged.push_back({game.id, game.name, {}});
     }
   }
+  std::set<std::string> kept_seen;
   for (const model::Game& game : games.All()) {
     if (!Belongs(game, source, launcher)) continue;
-    if (!game.data_dir.empty() && !std::ranges::contains(plan.kept, game.data_dir))
+    if (!game.data_dir.empty() && kept_seen.insert(game.data_dir).second)
       plan.kept.push_back(game.data_dir);
     if (launcher != nullptr && game.id == launchers::GameId(*launcher) && !game.data_dir.empty()) {
       plan.program_dir = (fs::path(game.data_dir) / "drive_c" / ProgramDir(*launcher)).string();
@@ -440,7 +466,8 @@ Result<RemovalPlan> PlanRemoval(const config::Config& config, const store::GameS
 
 Result<RemovalResult> RemoveSource(config::Config& config, store::GameStore& games,
                                    api::EventBus& events, std::string_view source, bool delete_data,
-                                   const RomChoice& roms) {
+                                   const RomChoice& roms,
+                                   const std::optional<std::set<std::string>>& claimed) {
   const Result<RemovalPlan> plan = PlanRemoval(config, games, source);
   if (!plan) return std::unexpected(plan.error());
   const launchers::Launcher* launcher = launchers::Find(source);
@@ -466,6 +493,10 @@ Result<RemovalResult> RemoveSource(config::Config& config, store::GameStore& gam
     const auto folders_lock = games.LockFolders();
     const std::optional<model::Game> game = games.Find(planned.id);
     if (!game) continue;
+    if (claimed && !claimed->contains(game->id)) {
+      result.problems.push_back(std::format("{} was added meanwhile, so it stays", game->name));
+      continue;
+    }
     // Only what's in Mira's folders moves; a game kept where the user put it stays there.
     if (move_to != nullptr && PlanGameRemoval(config, *game, library).kind == "folder") {
       if (auto moved = emulators::MoveGame(config, games, *game, *move_to); moved) {
@@ -531,20 +562,28 @@ Result<RemovalResult> RemoveSource(config::Config& config, store::GameStore& gam
     }
   }
 
+  // Kept when a ROM delete failed above, as the folder then holds files that are still wanted.
   if (roms.delete_rom_folder && (roms.delete_files || plan->roms == 0) && move_to == nullptr &&
-      !plan->rom_folder.empty()) {
-    std::error_code ec;
-    fs::remove_all(plan->rom_folder, ec);
-    if (ec)
-      result.problems.push_back(std::format("deleting {}: {}", plan->rom_folder, ec.message()));
+      !plan->rom_folder.empty() && result.problems.empty()) {
+    std::vector<fs::path> roots = config::PathsOf(config, "emulators.roms_root");
+    roots.push_back(config.GetPath("emulators.roms_root"));
+    if (auto done = DeleteInside(plan->rom_folder, roots); !done)
+      result.problems.push_back(
+          std::format("deleting {}: {}", plan->rom_folder, done.error().message));
   }
 
   std::vector<std::string> deleted = delete_data ? plan->data : std::vector<std::string>();
   if (!plan->program_dir.empty() && launcher == nullptr) deleted.push_back(plan->program_dir);
+  // Home and the tools folders, and the Mira folders' contents, which can sit on another drive.
+  std::vector<fs::path> allowed = {paths::Home(), config.File().parent_path() / "tools",
+                                   paths::UserDir() / "tools"};
+  for (std::vector<fs::path> more :
+       {config::LibraryRoots(config), config::StoreInstallRoots(config),
+        config::PathsOf(config, "prefix_root"), config::PathsOf(config, "emulators.roms_root")})
+    allowed.insert(allowed.end(), more.begin(), more.end());
   for (const std::string& path : deleted) {
-    std::error_code ec;
-    fs::remove_all(path, ec);
-    if (ec) result.problems.push_back(std::format("deleting {}: {}", path, ec.message()));
+    if (auto done = DeleteInside(path, allowed); !done)
+      result.problems.push_back(std::format("deleting {}: {}", path, done.error().message));
   }
 
   if (plan->signs_out) {

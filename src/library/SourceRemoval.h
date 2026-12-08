@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -66,10 +68,12 @@ struct RomChoice {
       false;  // its whole folder in Mira's ROMs folder, with delete_files when it holds games
 };
 
-// `delete_data` also deletes the plan's `data`.
+// `delete_data` also deletes the plan's `data`. With `claimed`, a game not in it (added since its
+// games were claimed) is left alone and reported.
 Result<RemovalResult> RemoveSource(config::Config& config, store::GameStore& games,
                                    api::EventBus& events, std::string_view source,
-                                   bool delete_data = false, const RomChoice& roms = {});
+                                   bool delete_data = false, const RomChoice& roms = {},
+                                   const std::optional<std::set<std::string>>& claimed = {});
 
 // Deletes `target` if it is strictly inside one of `roots` (never a root
 // itself).
