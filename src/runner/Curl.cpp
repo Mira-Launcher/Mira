@@ -44,6 +44,8 @@ Result<void> CurlDownload(const std::string& url, const std::filesystem::path& d
   if (result && result->exit_code == 0) return {};
   std::error_code ec;
   std::filesystem::remove(dest, ec);
+  if (result && result->exit_code == 23)  // curl's write error
+    return Err("disk_full", "not enough disk space to save the download");
   return Err(
       "download_failed",
       std::format("couldn't download {}: {}", url,

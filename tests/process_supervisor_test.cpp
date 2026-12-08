@@ -92,12 +92,12 @@ TEST_CASE("Games launched under mira-run or tracked from Steam run, stop and end
       supervisor.TrackSteamLaunch(steam, "999999", "touch " + steam_marker.string()).has_value());
 
   // No process has this appid. TrackSteamLaunch reserves the slot (pid 0 sentinel) until detection
-  // succeeds, so a Stop in that window must not kill(-0, ...), every process in mirad's group.
+  // succeeds, so a Stop in that window waits for it, never kill(-0, ...): every process in mirad's
+  // group.
   REQUIRE(supervisor.TrackSteamLaunch(unconfirmed, "111111111").has_value());
   CHECK(supervisor.IsRunning("never-shows-up"));
-  const auto refused = supervisor.Stop("never-shows-up");
-  REQUIRE_FALSE(refused.has_value());
-  CHECK(refused.error().code == "not_yet_confirmed");
+  CHECK(supervisor.Stop("never-shows-up").has_value());
+  CHECK(supervisor.IsRunning("never-shows-up"));
 
   // Stopping the cgroup game takes a while (a TERM-ignoring child that left the session), so it
   // goes first and the rest runs meanwhile.

@@ -4,6 +4,8 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <sstream>
+#include <string>
 #include <vector>
 
 #include "core/Strings.h"
@@ -56,6 +58,28 @@ bool HasFuse() {
          (FindOnPath("fusermount") || FindOnPath("fusermount3"));
 }
 
+namespace {
+
+// The #! line's program and argument, e.g. {"/usr/bin/env", "bash"}; `fallback` without one.
+std::vector<std::string> Interpreter(const std::filesystem::path& script, const char* fallback) {
+  std::ifstream in(script);
+  std::string line;
+  if (!std::getline(in, line) || !line.starts_with("#!")) return {fallback};
+  std::istringstream words(line.substr(2));
+  std::vector<std::string> argv;
+  // Linux passes everything after the program as one argument.
+  if (std::string program; words >> program) argv.push_back(program);
+  if (std::string rest; std::getline(words >> std::ws, rest) && !rest.empty()) {
+    while (!rest.empty() && std::isspace(static_cast<unsigned char>(rest.back()))) rest.pop_back();
+    argv.push_back(rest);
+  }
+  std::error_code ec;
+  if (argv.empty() || !std::filesystem::exists(argv.front(), ec)) return {fallback};
+  return argv;
+}
+
+}  // namespace
+
 Result<Command> NativeRunner::BuildCommand(const model::Game& game,
                                            const std::optional<model::RunnerBuild>&) const {
   if (game.exe_path.empty()) return NoExecutable(game);
@@ -65,10 +89,11 @@ Result<Command> NativeRunner::BuildCommand(const model::Game& game,
 
   Command command;
   if (ext == ".sh" || ext == ".bash") {
-    // A .sh routinely loses its executable bit in an archive, so it's still
-    // accepted as a candidate without one (see library::Detector), so run it
-    // through sh explicitly instead of relying on exec's own +x check.
-    command.argv = {"sh", exe.string()};
+    // A .sh routinely loses its executable bit in an archive (see library::Detector), so its
+    // interpreter is run directly: the one its #! line names (a bash script under sh can't
+    // `source` a file beside it), else sh.
+    command.argv = Interpreter(exe, ext == ".bash" ? "bash" : "sh");
+    command.argv.push_back(exe.string());
   } else if (ext == ".appimage") {
     // Downloaded AppImages routinely lose their executable bit too (a
     // browser download strips it) -- an AppImage execs itself either way

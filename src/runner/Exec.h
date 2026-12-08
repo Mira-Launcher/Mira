@@ -27,6 +27,21 @@ using OutputFn = std::function<void(std::string_view chunk)>;
 
 Result<ExecResult> RunAndWait(const Command& command, const OutputFn& on_output = {});
 
+// While alive, what this thread starts runs with umask `mask`, leaving mirad's own as it is.
+class ChildUmask {
+ public:
+  explicit ChildUmask(int mask);
+  ~ChildUmask();
+  ChildUmask(const ChildUmask&) = delete;
+  ChildUmask& operator=(const ChildUmask&) = delete;
+
+ private:
+  int before_;
+};
+
+// An environment variable from mirad's environment or else the desktop session's.
+std::optional<std::string> SessionVar(const std::string& name);
+
 // The Wayland display of the desktop session, from mirad's environment or the session's; nullopt
 // off Wayland.
 std::optional<std::string> WaylandDisplay();

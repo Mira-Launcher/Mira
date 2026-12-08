@@ -35,13 +35,6 @@ json Without(const json& launch, const std::string& id) {
 
 constexpr const char* kMo2Ini = "ModOrganizer.ini";
 
-bool SamePath(const fs::path& a, const fs::path& b) {
-  if (a.empty() || b.empty()) return false;
-  std::error_code ec;
-  const fs::path left = fs::weakly_canonical(a, ec);
-  return !ec && left == fs::weakly_canonical(b, ec) && !ec;
-}
-
 // `path` as programs in `prefix` see it: under C: inside drive_c, else through Z:.
 std::string WindowsPath(const fs::path& prefix, const fs::path& path) {
   std::error_code ec;
@@ -98,6 +91,11 @@ Result<std::string> EnsureMo2Instance(const model::Game& game) {
   std::string name = InstanceName(game);
   std::error_code ec;
   if (fs::exists(dir / name, ec)) name += " (" + game.id + ")";
+  // Another game's instance by that name too: never written over.
+  if (fs::exists(dir / name, ec))
+    return Err("mod_manager_failed",
+               std::format("MO2 already has an instance named \"{}\" for another game", name),
+               "Rename or remove that instance in MO2, then open it again.");
   std::string path = WindowsPath(library::PrefixRoot(game.data_dir), game.install_path);
   std::string escaped;
   for (const char c : path) escaped += c == '\\' ? std::string("\\\\") : std::string(1, c);
@@ -254,6 +252,8 @@ Result<void> Install(const ModManager& manager) {
   };
   // Renames only, so the old copy stays whole until the new one is in place.
   const fs::path old = dir.string() + ".old";
+  // An update cut short between its renames left only the old copy: it's the live one again.
+  if (fs::exists(old, ec) && !fs::exists(dir, ec)) fs::rename(old, dir, ec);
   // What an update before couldn't move is taken back first, never deleted with its leftovers.
   if (fs::exists(old, ec) && fs::exists(dir, ec) && !carry(old, /*replace=*/false)) {
     cleanup();
@@ -295,8 +295,8 @@ fs::path Mo2InstancesDir(const model::Game& game) {
 bool Mo2Manages(const fs::path& ini, const model::Game& game) {
   if (game.data_dir.empty() || game.install_path.empty()) return false;
   const std::string path = Mo2GamePath(ini);
-  return !path.empty() &&
-         SamePath(launchers::HostPath(library::PrefixRoot(game.data_dir), path), game.install_path);
+  return !path.empty() && paths::Same(launchers::HostPath(library::PrefixRoot(game.data_dir), path),
+                                      game.install_path);
 }
 
 Error OpenError(const ModManager& manager, std::string_view game_name) {

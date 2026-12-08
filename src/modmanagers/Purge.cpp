@@ -88,20 +88,27 @@ bool IsDeployed(const fs::path& file, const fs::path& staged, const fs::path& st
   return fs::equivalent(file, staged, ec) && !ec;
 }
 
-bool SamePath(const fs::path& a, const fs::path& b) {
-  if (a.empty() || b.empty()) return false;
-  std::error_code ec;
-  const fs::path left = fs::weakly_canonical(a, ec);
-  return !ec && left == fs::weakly_canonical(b, ec) && !ec;
-}
-
 void AddExisting(std::vector<fs::path>& to, const fs::path& path) {
   std::error_code ec;
   if (fs::exists(path, ec) && !std::ranges::contains(to, path)) to.push_back(path);
 }
 
+bool HasManifest(const fs::path& install) {
+  std::error_code ec;
+  if (install.empty()) return false;
+  for (fs::recursive_directory_iterator
+           it(install, fs::directory_options::skip_permission_denied, ec),
+       end;
+       !ec && it != end; it.increment(ec)) {
+    if (it.depth() >= 2) it.disable_recursion_pending();
+    if (IsManifest(it->path()) && it->is_regular_file(ec)) return true;
+  }
+  return false;
+}
+
+// Install folders of the other games in the prefix, whose mods may share a Vortex game id.
 void PlanVortex(PurgePlan& plan, const model::Game& game, const fs::path& prefix,
-                const fs::path& vortex, bool shared) {
+                const fs::path& vortex, bool shared, const std::vector<fs::path>& others) {
   const fs::path install = game.install_path;
   std::vector<Manifest> found;
   const auto read = [&](const fs::path& file) {
@@ -127,10 +134,26 @@ void PlanVortex(PurgePlan& plan, const model::Game& game, const fs::path& prefix
 
   // Vortex's ids for this game: those that deploy into its folder. Their other targets (a
   // Documents folder) go too.
+  // Vortex writes Windows paths, whose case needn't match the folder's.
   std::set<std::string> ids;
+  const std::string install_lower = strings::ToLower(install.lexically_normal().string());
+  const auto into_install = [&](const fs::path& target) {
+    if (paths::IsWithin(target, {install}, /*allow_equal=*/true)) return true;
+    const std::string lower = strings::ToLower(target.lexically_normal().string());
+    return !install_lower.empty() &&
+           (lower == install_lower || lower.starts_with(install_lower + "/"));
+  };
   for (const Manifest& manifest : found) {
-    if (paths::IsWithin(manifest.target, {install}, /*allow_equal=*/true))
-      ids.insert(manifest.game_id);
+    if (into_install(manifest.target)) ids.insert(manifest.game_id);
+  }
+  // An id another game in the prefix also deploys under keeps its staging and downloads.
+  std::set<std::string> kept_ids;
+  for (const Manifest& manifest : found) {
+    if (paths::IsWithin(manifest.target, {install}, /*allow_equal=*/true)) continue;
+    if (std::ranges::any_of(others, [&](const fs::path& other) {
+          return paths::IsWithin(manifest.target, {other}, /*allow_equal=*/true);
+        }))
+      kept_ids.insert(manifest.game_id);
   }
   std::set<std::pair<std::string, std::string>> done;
   std::set<fs::path> walked;
@@ -179,6 +202,7 @@ void PlanVortex(PurgePlan& plan, const model::Game& game, const fs::path& prefix
     AddExisting(plan.deleted, vortex);
   } else {
     for (const std::string& id : ids) {
+      if (kept_ids.contains(id)) continue;
       AddExisting(plan.deleted, vortex / id);
       AddExisting(plan.deleted, vortex / "downloads" / id);
     }
@@ -289,17 +313,23 @@ PurgePlan PlanPurge(const ModManager& manager, const model::Game& game,
   if (manager.id == "vortex") {
     const bool shared = std::ranges::any_of(games, [&](const model::Game& other) {
       return other.id != game.id && !other.data_dir.empty() &&
-             SamePath(library::PrefixRoot(other.data_dir), prefix);
+             paths::Same(library::PrefixRoot(other.data_dir), prefix);
     });
+    std::vector<fs::path> others;
+    for (const model::Game& other : games) {
+      if (other.id != game.id && !other.data_dir.empty() && !other.install_path.empty() &&
+          paths::Same(library::PrefixRoot(other.data_dir), prefix))
+        others.push_back(other.install_path);
+    }
     PlanVortex(plan, game, prefix, library::WindowsUserDir(prefix) / "AppData/Roaming/Vortex",
-               shared);
+               shared, others);
   } else if (manager.id == "mo2") {
     PlanMo2(plan, manager, game);
   }
   // Its registry keys serve every game in the prefix that has it.
   const bool kept = std::ranges::any_of(games, [&](const model::Game& other) {
     return other.id != game.id && !other.data_dir.empty() && OnGame(other, manager) &&
-           SamePath(library::PrefixRoot(other.data_dir), prefix);
+           paths::Same(library::PrefixRoot(other.data_dir), prefix);
   });
   if (!kept) {
     PlanRegistry(plan, manager, prefix / "user.reg");
@@ -398,6 +428,11 @@ Result<model::Game> PurgeFromGame(store::GameStore& games, const ModManager& man
                                   const std::string& game_id) {
   const auto game = games.Find(game_id);
   if (!game) return Err("game_not_found", "no such game");
+  // Its deployment records name Windows paths, which need the prefix to find.
+  if (manager.id == "vortex" && game->data_dir.empty() && HasManifest(game->install_path)) {
+    return Err("no_prefix", "the game has no prefix to find what Vortex deployed in",
+               "Set the game's prefix again, then remove Vortex.");
+  }
   if (auto purged = Purge(PlanPurge(manager, *game, games.All())); !purged)
     return std::unexpected(purged.error());
   return RemoveFromGame(games, manager, game_id);

@@ -14,7 +14,7 @@ namespace mira::runner {
 Command EmulatorCommand(const std::filesystem::path& program, const emulators::Emulator& emulator) {
   emulators::Prefill(emulator);
   Command command;
-  command.argv.push_back(program.string());
+  command.argv = emulators::LaunchArgv(program, emulator);
   if (strings::ToLower(program.extension().string()) == ".appimage" && !HasFuse())
     command.argv.push_back("--appimage-extract-and-run");
   for (const auto& [key, value] : emulators::Environment(emulator)) command.env[key] = value;

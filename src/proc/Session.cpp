@@ -1,6 +1,7 @@
 #include "proc/Session.h"
 
 #include <format>
+#include <json.hpp>
 
 #include "store/Database.h"
 

@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "core/Result.h"
+#include "core/Strings.h"
 #include "model/Types.h"
 #include "proc/Cgroup.h"
 #include "proc/Session.h"
@@ -340,7 +341,9 @@ int main(int argc, char** argv) {
           shown.replace(start, (end == std::string::npos ? shown.size() : end) - start, "***");
         }
       }
-      argv_line += " " + shown;
+      // Quoted where needed, so the line reads as the arguments it ran with.
+      const bool plain = !shown.empty() && shown.find_first_of(" \t\n'\"\\$`") == std::string::npos;
+      argv_line += " " + (plain ? shown : strings::ShellQuote(shown));
     }
     argv_line += "\n";
     WriteLogLine(log_fd, argv_line);

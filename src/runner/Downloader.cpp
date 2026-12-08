@@ -632,14 +632,19 @@ fs::path ToolDir(const config::Config& config, const std::string& tool_name) {
 // .version: the release tag, the binary's path in the tool's folder, and when it was published.
 Result<fs::path> Recorded(const fs::path& tool_dir, const ReleaseAsset& asset,
                           const fs::path& binary) {
-  std::ofstream out(tool_dir / ".version", std::ios::trunc);
+  const fs::path record = tool_dir / ".version";
+  const fs::path pending = tool_dir / ".version.tmp";
+  std::ofstream out(pending, std::ios::trunc);
   out << asset.tag << "\n"
       << binary.lexically_relative(tool_dir).string() << "\n"
       << asset.published_at << "\n";
   out.close();  // so a failed flush counts too
-  if (!out)
-    return Err("download_failed",
-               std::format("couldn't write {}", (tool_dir / ".version").string()));
+  std::error_code ec;
+  if (out) fs::rename(pending, record, ec);
+  if (!out || ec) {
+    fs::remove(pending, ec);
+    return Err("download_failed", std::format("couldn't write {}", record.string()));
+  }
   return binary;
 }
 
@@ -735,16 +740,21 @@ Result<fs::path> InstallToolBinary(const config::Config& config, const std::stri
     fs::remove_all(staging, ec);
     if (!moved) return std::unexpected(moved.error());
     const fs::path binary = tool_dir / found->lexically_relative(staging);
+    // Recorded first: a binary that can't be made executable then reads as not installed.
+    const Result<fs::path> recorded = Recorded(tool_dir, asset, binary);
+    if (!recorded) return recorded;
     if (auto chmodded = Chmod(binary); !chmodded) return std::unexpected(chmodded.error());
-    return Recorded(tool_dir, asset, binary);
+    return recorded;
   }
 
   fs::rename(downloaded, target, ec);
   const std::error_code renamed = ec;
   fs::remove_all(download_dir, ec);
   if (renamed) return Err("install_failed", renamed.message());
+  const Result<fs::path> recorded = Recorded(tool_dir, asset, target);
+  if (!recorded) return recorded;
   if (auto chmodded = Chmod(target); !chmodded) return std::unexpected(chmodded.error());
-  return Recorded(tool_dir, asset, target);
+  return recorded;
 }
 
 }  // namespace mira::runner

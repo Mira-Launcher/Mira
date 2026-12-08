@@ -74,6 +74,11 @@ class RunnerRegistry {
   // Nothing while the build is installed, for "auto"/"latest", or when no build of the line is.
   std::optional<model::RunnerBuild> StandIn(const std::string& runner_ref) const;
 
+  // The installed Proton build another launcher recorded by name ("lutris-GE-Proton8-26",
+  // "Proton - GE-Proton9-1"), ignoring case, punctuation and GE-Proton/Proton-GE order, as a
+  // "kind:name" reference; empty when none matches.
+  std::string RefForRecordedName(std::string_view recorded) const;
+
   // Turns game.runner_ref into a concrete "kind:name" string, without
   // provisioning anything: empty -> default_runner.<platform>, "auto" ->
   // best available windows runner. Used by launch paths that must not

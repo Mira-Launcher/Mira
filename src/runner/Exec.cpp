@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -19,7 +20,9 @@
 #include <format>
 #include <map>
 #include <mutex>
+#include <set>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "core/Lane.h"
@@ -163,7 +166,10 @@ std::vector<std::string> MergedEnv(const Command& command) {
 // async-signal-safe calls are legal in the child: a malloc there deadlocks
 // forever if another thread happened to hold the arena lock at fork time, and
 // the parent then blocks too, waiting for an EOF the wedged child never sends.
+thread_local int child_umask = -1;  // ChildUmask's, for what this thread starts
+
 struct PreparedCommand {
+  int child_umask = -1;
   std::vector<std::string> env_strings;
   std::vector<char*> argv;
   std::vector<char*> envp;
@@ -173,6 +179,7 @@ struct PreparedCommand {
 
 PreparedCommand Prepare(const Command& command) {
   PreparedCommand prepared;
+  prepared.child_umask = child_umask;
   prepared.env_strings = MergedEnv(command);
   prepared.argv.reserve(command.argv.size() + 1);
   for (const std::string& arg : command.argv) {
@@ -227,12 +234,17 @@ Result<pid_t> ForkWithPipe(int pipe_fds[2]) {
 
 }  // namespace
 
-std::optional<std::string> WaylandDisplay() {
-  if (const char* display = std::getenv("WAYLAND_DISPLAY")) return display;
+std::optional<std::string> SessionVar(const std::string& name) {
+  if (const char* value = std::getenv(name.c_str())) return value;
+  const std::string prefix = name + "=";
   for (const std::string& entry : UserSessionEnv()) {
-    if (entry.starts_with("WAYLAND_DISPLAY=")) return entry.substr(entry.find('=') + 1);
+    if (entry.starts_with(prefix)) return entry.substr(prefix.size());
   }
   return std::nullopt;
+}
+
+std::optional<std::string> WaylandDisplay() {
+  return SessionVar("WAYLAND_DISPLAY");
 }
 
 Result<pid_t> SpawnDetached(const Command& command, int output_fd) {
@@ -270,6 +282,7 @@ Result<pid_t> SpawnDetached(const Command& command, int output_fd) {
       dup2(output_fd, 2);
     }
     int failure[2] = {0, 0};  // {stage (1 chdir, 2 exec), errno}
+    if (prepared.child_umask >= 0) ::umask(static_cast<mode_t>(prepared.child_umask));
     if (!prepared.cwd.empty() && chdir(prepared.cwd.c_str()) != 0) {
       failure[0] = 1;
     } else {
@@ -338,6 +351,7 @@ Result<pid_t> SpawnDetachedWithStatus(const Command& command, int& status_read_f
       dup2(null_fd, 2);
       if (null_fd > 3) close(null_fd);
     }
+    if (prepared.child_umask >= 0) ::umask(static_cast<mode_t>(prepared.child_umask));
     if (!prepared.cwd.empty() && chdir(prepared.cwd.c_str()) != 0) _exit(127);
     execvpe(prepared.exec_path.c_str(), prepared.argv.data(), prepared.envp.data());
     _exit(127);
@@ -397,6 +411,7 @@ Result<ExecResult> RunAndWait(const Command& command, const OutputFn& on_output)
       dup2(null_fd, STDIN_FILENO);
       close(null_fd);
     }
+    if (prepared.child_umask >= 0) ::umask(static_cast<mode_t>(prepared.child_umask));
     if (!prepared.cwd.empty() && chdir(prepared.cwd.c_str()) != 0) _exit(127);
     execvpe(prepared.exec_path.c_str(), prepared.argv.data(), prepared.envp.data());
     _exit(127);  // only reached if exec failed
@@ -575,12 +590,13 @@ std::optional<std::string> InnoExtract(const std::filesystem::path& archive) {
 }
 
 // An installer 7-Zip unwrapped into one Inno Setup installer (Name.exe, Name-1.bin...) that
-// innoextract can open; nothing when out_dir holds anything else but hidden entries.
-std::optional<std::filesystem::path> WrappedInno(const std::filesystem::path& out_dir) {
+// innoextract can open; nothing when out_dir holds anything else but hidden entries and `before`.
+std::optional<std::filesystem::path> WrappedInno(const std::filesystem::path& out_dir,
+                                                 const std::set<std::filesystem::path>& before) {
   std::optional<std::filesystem::path> exe;
   std::vector<std::filesystem::path> rest;
   for (const std::filesystem::path& entry : paths::ListDir(out_dir)) {
-    if (entry.filename().string().starts_with(".")) continue;
+    if (entry.filename().string().starts_with(".") || before.contains(entry)) continue;
     if (strings::ToLower(entry.extension().string()) == ".exe") {
       if (exe) return std::nullopt;
       exe = entry;
@@ -599,9 +615,15 @@ std::optional<std::filesystem::path> WrappedInno(const std::filesystem::path& ou
 Result<void> Extract(const std::filesystem::path& archive, const std::filesystem::path& out_dir,
                      const std::string& password,
                      const std::function<void(int percent)>& on_progress) {
+  const std::vector<std::filesystem::path> listed = paths::ListDir(out_dir);
+  const std::set<std::filesystem::path> before(listed.begin(), listed.end());
   Command command;
   if (IsTarball(archive)) {
     command.argv = {"tar", "-xf", archive.string(), "-C", out_dir.string()};
+#ifndef __APPLE__
+    // GNU tar reads a colon in the name as a remote host; bsdtar doesn't, nor takes this.
+    command.argv.insert(command.argv.begin() + 1, "--force-local");
+#endif
   } else if (const std::optional<std::string> inno = InnoExtract(archive)) {
     // The program's own files land in out_dir/app, as the installer would put them.
     command.argv = {*inno, "--silent",       "--include",     "app",
@@ -643,19 +665,25 @@ Result<void> Extract(const std::filesystem::path& archive, const std::filesystem
                std::format("{} exited {}: {}", command.argv[0], result->exit_code, result->output));
   }
   if (strings::ToLower(archive.extension().string()) != ".exe") return {};
-  const std::optional<std::filesystem::path> inner = WrappedInno(out_dir);
+  const std::optional<std::filesystem::path> inner = WrappedInno(out_dir, before);
   if (!inner || !InnoExtract(*inner)) return {};
   const std::filesystem::path wrapper = out_dir / ".wrapper";
   std::error_code ec;
   std::filesystem::create_directory(wrapper, ec);
   for (const std::filesystem::path& entry : paths::ListDir(out_dir))
-    if (!entry.filename().string().starts_with("."))
+    if (!entry.filename().string().starts_with(".") && !before.contains(entry))
       std::filesystem::rename(entry, wrapper / entry.filename(), ec);
   if (ec)
     return Err("io_error", std::format("couldn't unwrap {}: {}", archive.string(), ec.message()));
   Result<void> unwrapped = Extract(wrapper / inner->filename(), out_dir, password, on_progress);
   std::filesystem::remove_all(wrapper, ec);
   return unwrapped;
+}
+
+ChildUmask::ChildUmask(int mask) : before_(std::exchange(child_umask, mask)) {}
+
+ChildUmask::~ChildUmask() {
+  child_umask = before_;
 }
 
 }  // namespace mira::runner

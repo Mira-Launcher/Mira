@@ -77,7 +77,7 @@ Result<fs::path> ResolveWineBinary(const RunnerRegistry& runners, const model::G
   }
   if (kind == "steam") {
     if (game.data_dir.empty()) {
-      return Err("not_windows",
+      return Err("not_windows_game",
                  "this Steam game is native, and winetricks needs a Wine/Proton prefix");
     }
     const auto info = steam::ResolveProtonCompatInfo(game.data_dir);

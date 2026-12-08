@@ -114,3 +114,24 @@ TEST_CASE("A tool a game opens is an error without a systemd scope, else open un
   // Nothing left open: stopping again is the usual not_running.
   CHECK(json::parse(client.Post("/v1/games/fir/stop")->body)["status"] == "not_running");
 }
+
+TEST_CASE("Adding a launch option keeps the others as stored and skips a repeat") {
+  test::LiveServer server(test::TempDir("launch-add"));
+  model::Game game;
+  game.id = "fir";
+  game.name = "Fir";
+  game.platform = model::Platform::Native;
+  game.status = model::GameStatus::Ready;
+  REQUIRE(server.games().Upsert(game).has_value());
+  auto client = server.Client();
+  const std::string body = R"({"name": "Tool", "exe": "/t", "mode": "alongside"})";
+  CHECK(client.Post("/v1/games/fir/launch/options", body, "application/json")->status == 200);
+  CHECK(client.Post("/v1/games/fir/launch/options", body, "application/json")->status == 200);
+  const auto stored = server.games().Find("fir");
+  REQUIRE(stored);
+  REQUIRE(stored->launch["options"].size() == 1);
+  CHECK(stored->launch["options"][0]["id"] == "tool");
+  CHECK(
+      client.Post("/v1/games/fir/launch/options", R"({"name": "x"})", "application/json")->status ==
+      400);
+}

@@ -29,9 +29,9 @@ std::optional<bool> State(const std::string& value) {
 
 // Plasma on Wayland, where kscreen-doctor sets modes and HDR.
 bool Supported() {
-  const char* desktop = std::getenv("XDG_CURRENT_DESKTOP");
-  return desktop != nullptr && std::string(desktop).find("KDE") != std::string::npos &&
-         std::getenv("WAYLAND_DISPLAY") != nullptr && runner::FindOnPath("kscreen-doctor");
+  const auto desktop = runner::SessionVar("XDG_CURRENT_DESKTOP");
+  return desktop && desktop->find("KDE") != std::string::npos && runner::WaylandDisplay() &&
+         runner::FindOnPath("kscreen-doctor");
 }
 
 Result<std::string> Doctor(const std::vector<std::string>& args) {
@@ -181,7 +181,11 @@ std::string Switcher::Start(const std::string& game_id, bool hdr, const std::str
     if (want_mode == output->mode) want_mode.clear();
   }
   const std::vector<std::string> args = Settings(output->name, want_mode, want_hdr, want_wcg);
-  if (args.empty()) return message;
+  if (args.empty()) {
+    // Already as wanted by a leftover a restart couldn't put back: its exit still restores it.
+    if (!games_.Secret(kRestoreKey).empty()) active_.push_back(game_id);
+    return message;
+  }
 
   // A leftover a restart couldn't put back still holds the monitor's own settings: kept.
   if (!games_.Secret(kRestoreKey).empty()) {
