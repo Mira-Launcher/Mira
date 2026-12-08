@@ -9,6 +9,7 @@
 #include "core/Files.h"
 #include "core/Json.h"
 #include "core/Log.h"
+#include "net/Http.h"
 #include "runner/Curl.h"
 #include "runner/Exec.h"
 #include "steam/BinaryVdf.h"
@@ -129,20 +130,23 @@ GameAchievements FromLocalFiles(Node& schema, std::optional<Node>& progress,
   return set;
 }
 
-// The Web API's answer to `method` for this game, its key kept off curl's command line.
+// The Web API's answer to `method` for this game.
 Result<json> WebApi(const std::string& key, const std::string& method,
                     const std::vector<std::string>& query) {
-  std::vector<std::string> args = {"-sSL", "-f", "--max-time", "15", "--get"};
+  net::Params params;
   for (const std::string& pair : query) {
-    args.push_back("--data-urlencode");
-    args.push_back(pair);
+    const size_t equals = pair.find('=');
+    params.emplace_back(pair.substr(0, equals),
+                        equals == std::string::npos ? std::string() : pair.substr(equals + 1));
   }
-  args.push_back(std::format("{}/ISteamUserStats/{}", ApiBase(), method));
-  const auto result =
-      runner::RunCurlWithSecrets(args, runner::CurlConfigLine("data-urlencode", "key=" + key));
-  if (!result) return std::unexpected(result.error());
-  const json parsed = json::parse(result->output, nullptr, false);
-  if (result->exit_code != 0 || parsed.is_discarded()) {
+  params.emplace_back("key", key);
+  net::Request request;
+  request.url = net::WithQuery(std::format("{}/ISteamUserStats/{}", ApiBase(), method), params);
+  request.timeout = std::chrono::seconds(15);
+  request.fail_on_error = true;
+  const auto result = net::Fetch(request);
+  const json parsed = result ? json::parse(result->body, nullptr, false) : json();
+  if (!result || parsed.is_discarded()) {
     return Err("steam_web_api_error", "Steam's Web API didn't return achievements",
                kConnectionHint);
   }

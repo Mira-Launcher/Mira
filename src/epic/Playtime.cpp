@@ -11,7 +11,7 @@
 #include "core/Json.h"
 #include "core/Log.h"
 #include "epic/Legendary.h"
-#include "runner/Exec.h"
+#include "net/Http.h"
 
 namespace mira::epic {
 namespace {
@@ -65,7 +65,7 @@ std::string PlaytimeUrl(const Session& session, std::string_view what) {
 }
 
 std::string Bearer(const Session& session) {
-  return runner::CurlConfigLine("header", "Authorization: Bearer " + session.token);
+  return "Authorization: Bearer " + session.token;
 }
 
 // One id for this mirad, as the Epic Games Launcher sends one per machine.
@@ -85,9 +85,13 @@ const std::string& MachineId() {
 std::optional<AccountPlaytime> Playtime(const config::Config& config) {
   const auto session = SignedIn(config);
   if (!session) return std::nullopt;
-  const auto answer = runner::RunCurlWithSecrets(
-      {"-sSfL", "--max-time", "15", PlaytimeUrl(*session, "/all")}, Bearer(*session));
-  const json items = answer ? json::parse(answer->output, nullptr, false) : json();
+  net::Request request;
+  request.url = PlaytimeUrl(*session, "/all");
+  request.headers = {Bearer(*session)};
+  request.timeout = std::chrono::seconds(15);
+  request.fail_on_error = true;
+  const auto answer = net::Fetch(request);
+  const json items = answer ? json::parse(answer->body, nullptr, false) : json();
   if (!items.is_array()) {
     log::Warn("Epic's playtime wasn't readable{}",
               answer ? "" : std::format(": {}", answer.error().message));
@@ -163,11 +167,14 @@ void SendPlaytime(const config::Config& config, store::GameStore& games, const s
     sent += played.duration_seconds;
     through = std::max(through, played.ended_at);
   }
-  const auto answer = runner::RunCurlWithSecrets(
-      {"-sSfL", "--max-time", "30", "-X", "PUT", "-H", "Content-Type: application/json",
-       "--data-binary", json{{"playtimeAddList", pieces}}.dump(), PlaytimeUrl(*session, "/bulk")},
-      Bearer(*session));
-  if (!answer || answer->exit_code != 0) {
+  net::Request request;
+  request.url = PlaytimeUrl(*session, "/bulk");
+  request.method = "PUT";
+  request.headers = {Bearer(*session), "Content-Type: application/json"};
+  request.body = json{{"playtimeAddList", pieces}}.dump();
+  request.fail_on_error = true;
+  const auto answer = net::Fetch(request);
+  if (!answer) {
     log::Warn("couldn't send {}'s playtime to Epic{}", id,
               answer ? "" : std::format(": {}", answer.error().message));
     return;

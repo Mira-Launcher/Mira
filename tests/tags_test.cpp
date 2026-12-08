@@ -1,6 +1,7 @@
 #include <doctest.h>
 #include <httplib.h>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -210,24 +211,22 @@ TEST_CASE("Fetching Steam tags fills in the games whose metadata has none") {
   config::Config& config = server.MutableConfig();
   REQUIRE(config.Set("tags.steam", true).has_value());
   REQUIRE(config.Set("metadata.steam_by_name", true).has_value());
-  // Steam's three public endpoints, as a stand-in curl: the last argument is the URL.
-  const fs::path bin = TempDir("tags-fetch-bin");
-  Touch(bin / "curl",
-        "#!/bin/sh\n"
-        "for a; do url=\"$a\"; done\n"
-        "echo \"$url\" >> \"$(dirname \"$0\")/requests.log\"\n"
-        "case \"$url\" in\n"
-        "*GetTagList*) echo '{\"response\":{\"tags\":[{\"tagid\":1,\"name\":\"Metroidvania\"},"
-        "{\"tagid\":2,\"name\":\"Platformer\"}]}}' ;;\n"
-        "*GetItems*) echo '{\"response\":{\"store_items\":[{\"appid\":10,\"success\":1,\"tags\":["
-        "{\"tagid\":2,\"weight\":9},{\"tagid\":1,\"weight\":5}]},{\"appid\":20,\"success\":1,"
-        "\"tags\":["
-        "{\"tagid\":1,\"weight\":3}]}]}}' ;;\n"
-        "*storesearch*) echo '{\"items\":[{\"type\":\"app\",\"id\":20,\"name\":\"Hollow Game\"}]}' "
-        ";;\n"
-        "esac\n",
-        /*executable=*/true);
-  test::PathPrepend path(bin);
+  // Steam's three public endpoints.
+  std::atomic<int> name_lists = 0;
+  const test::FakeNet net([&name_lists](const std::string& url) -> std::optional<std::string> {
+    if (url.contains("GetTagList")) {
+      ++name_lists;
+      return R"({"response":{"tags":[{"tagid":1,"name":"Metroidvania"},)"
+             R"({"tagid":2,"name":"Platformer"}]}})";
+    }
+    if (url.contains("GetItems"))
+      return R"({"response":{"store_items":[{"appid":10,"success":1,"tags":[)"
+             R"({"tagid":2,"weight":9},{"tagid":1,"weight":5}]},{"appid":20,"success":1,)"
+             R"("tags":[{"tagid":1,"weight":3}]}]}})";
+    if (url.contains("storesearch"))
+      return R"({"items":[{"type":"app","id":20,"name":"Hollow Game"}]})";
+    return "";
+  });
   const fs::path games = TempDir("tags-fetch-games");
   AddGame(server.games(), "steam-10", games / "S", {}, "steam:10");
   AddGame(server.games(), "hollow", games / "H");
@@ -263,10 +262,6 @@ TEST_CASE("Fetching Steam tags fills in the games whose metadata has none") {
   REQUIRE(AwaitJob(client, client.Post("/v1/tags/fetch"))["state"] == "finished");
   CHECK(metadata::StoredSteamTags(server.games().Metadata()).at("later") ==
         std::vector<std::string>{"Metroidvania"});
-  std::ifstream log(bin / "requests.log");
-  int name_lists = 0;
-  for (std::string line; std::getline(log, line);)
-    name_lists += line.find("GetTagList") != std::string::npos;
   CHECK(name_lists == 1);
 }
 

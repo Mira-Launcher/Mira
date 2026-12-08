@@ -20,8 +20,7 @@ namespace mira::metadata {
 // paths::UserDir() (never in games.toml, since it's always re-fetchable).
 // Steam-owned games use Steam's store API + ProtonDB + Steam's CDN, all
 // keyless; everything else uses SteamGridDB (needs steamgriddb.api_key, or
-// fails with no_steamgriddb_key). Shells out to curl rather than linking
-// libcurl, same as runner/Downloader.cpp. Synchronous; see
+// fails with no_steamgriddb_key). Synchronous; see
 // metadata/FetchQueue.h for the background-safe wrapper.
 Result<void> Fetch(const config::Config& config, store::MetadataStore& cache,
                    const model::Game& game);

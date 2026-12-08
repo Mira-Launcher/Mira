@@ -14,11 +14,9 @@ using achievements::GameAchievements;
 using nlohmann::json;
 
 Result<json> GetList(const std::string& url, const std::string& token, const std::string& locale) {
-  const auto result =
-      CurlWithToken(token, {"-f", "--max-time", "15", "-H", "X-Gog-Lc: " + locale, url});
-  if (!result) return std::unexpected(result.error());
-  const json parsed = json::parse(result->output, nullptr, false);
-  if (result->exit_code != 0 || !parsed.is_object()) {
+  const auto result = GetWithToken(token, url, std::chrono::seconds(15), {"X-Gog-Lc: " + locale});
+  const json parsed = result ? json::parse(*result, nullptr, false) : json();
+  if (!parsed.is_object()) {
     return Err("gog_api_error", "GOG didn't return the game's achievements", kConnectionHint);
   }
   return parsed;

@@ -13,6 +13,7 @@
 #include "api/EventBus.h"
 #include "config/Config.h"
 #include "core/Command.h"
+#include "net/Http.h"
 #include "store/GameStore.h"
 
 // Shared test setup. New tests should start from TestEnv rather than
@@ -72,6 +73,16 @@ class PathPrepend {
 
  private:
   std::string old_;
+};
+
+// For its lifetime, mirad's HTTP requests are answered by `answer` from their URL and never reach
+// the network: a body (status 200), or nullopt for a failed request.
+class FakeNet {
+ public:
+  explicit FakeNet(std::function<std::optional<std::string>(const std::string& url)> answer);
+  ~FakeNet();
+  FakeNet(const FakeNet&) = delete;
+  FakeNet& operator=(const FakeNet&) = delete;
 };
 
 // Sets an environment variable (unsets it for null) for its lifetime, restoring it afterwards.

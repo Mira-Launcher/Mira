@@ -43,7 +43,7 @@ void RegisterConfigRoutes(Router& http, Services& s) {
                    {"commit", updates::BuiltCommit()}});
   });
 
-  // ?for=core|wine|winetricks|archives|performance|controllers|vulkan; every tool without it.
+  // ?for=wine|winetricks|archives|performance|controllers|vulkan; every tool without it.
   http.Get("/v1/system/packages", [&s](const Request& req, Response& res) {
     const std::string feature = Param(req, "for");
     if (!feature.empty() && system::ToolsFor(feature).empty()) {

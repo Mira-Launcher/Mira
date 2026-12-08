@@ -10,7 +10,7 @@
 #include "core/Log.h"
 #include "core/Strings.h"
 #include "model/Types.h"
-#include "runner/Exec.h"
+#include "net/Http.h"
 
 namespace mira::saves {
 namespace {
@@ -83,25 +83,6 @@ std::string ReadFile(const fs::path& file) {
   std::stringstream buffer;
   buffer << in.rdbuf();
   return buffer.str();
-}
-
-// The status and ETag of the last response in a curl -D file (a redirect writes one block per
-// hop). Status 0 when there's none, as for file://.
-std::pair<int, std::string> LastResponse(const fs::path& headers) {
-  int status = 0;
-  std::string etag;
-  std::istringstream lines(ReadFile(headers));
-  for (std::string line; std::getline(lines, line);) {
-    if (!line.empty() && line.back() == '\r') line.pop_back();
-    if (line.starts_with("HTTP/")) {
-      const auto space = line.find(' ');
-      status = space == std::string::npos ? 0 : std::atoi(line.c_str() + space + 1);
-      etag.clear();
-    } else if (strings::ToLower(line.substr(0, 5)) == "etag:") {
-      etag = strings::Trim(line.substr(5));
-    }
-  }
-  return {status, etag};
 }
 
 }  // namespace
@@ -211,29 +192,26 @@ Result<json> UpdateManifest(const config::Config& config, store::MetadataStore& 
   std::error_code ec;
   fs::create_directories(work_dir, ec);
   const fs::path file = work_dir / "save-locations.yaml";
-  const fs::path headers = work_dir / "save-locations.headers";
-  const auto clean_up = [&] {
-    fs::remove(file, ec);
-    fs::remove(headers, ec);
-  };
+  const auto clean_up = [&] { fs::remove(file, ec); };
 
-  Command command;
-  command.argv = {"curl",       "-sSLf", "--compressed", "--connect-timeout", "20",
-                  "--max-time", "600",   "-D",           headers.string(),    "-o",
-                  file.string()};
+  net::Request request;
+  request.url = strings::EscapeUrl(url);
+  request.timeout = std::chrono::seconds(600);
+  request.connect_timeout = std::chrono::seconds(20);
+  request.fail_on_error = true;
+  request.out = file;
   if (indexed && !state.value("etag", "").empty())
-    command.argv.insert(command.argv.end(), {"-H", "If-None-Match: " + state.value("etag", "")});
-  command.argv.insert(command.argv.end(), {"--url", strings::EscapeUrl(url)});
-  const auto ran = runner::RunAndWait(command);
-  if (!ran || ran->exit_code != 0) {
+    request.headers.push_back("If-None-Match: " + state.value("etag", ""));
+  const auto got = net::Fetch(request);
+  if (!got) {
     clean_up();
     return Err("download_failed",
                std::format("couldn't download the save-location list from {}: {}", url,
-                           !ran ? ran.error().message
-                                : std::format("curl exited {}: {}", ran->exit_code, ran->output)),
+                           got.error().message),
                kConnectionHint);
   }
-  const auto [status, etag] = LastResponse(headers);
+  const long status = got->status;
+  const std::string etag = got->Header("etag");
   const auto unchanged = [&](std::string why) -> Result<json> {
     clean_up();
     state["checked_at"] = model::NowSeconds();

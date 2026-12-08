@@ -16,11 +16,11 @@ namespace mira::gog {
 namespace {
 // Whether GOG lists a Linux build of the game; false when it can't tell.
 bool HasLinuxBuild(const std::string& id) {
-  const auto result = CurlWithToken(
-      {}, {"-f", "--max-time", "10",
-           achievements::Endpoint("GOG_API", "https://api.gog.com") + "/products/" + id});
-  if (!result || result->exit_code != 0) return false;
-  const nlohmann::json parsed = nlohmann::json::parse(result->output, nullptr, false);
+  const auto result =
+      GetWithToken({}, achievements::Endpoint("GOG_API", "https://api.gog.com") + "/products/" + id,
+                   std::chrono::seconds(10));
+  if (!result) return false;
+  const nlohmann::json parsed = nlohmann::json::parse(*result, nullptr, false);
   return core::JsonBool(core::JsonObject(parsed, "content_system_compatibility"), "linux");
 }
 

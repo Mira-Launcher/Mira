@@ -42,11 +42,6 @@ Result<std::string> ResolveSteamId(const config::Config& config);
 // both unset by default: with either missing this returns
 // Err("no_steam_web_api_key"/"no_steamid64", ...) rather than guessing, and
 // callers treat that as "this source contributes nothing", not a failure.
-//
-// Shells out to curl rather than linking libcurl, same as everything else
-// that talks to the network here (see metadata/MetadataFetcher.cpp,
-// runner/Downloader.cpp) -- occasional, human-triggered traffic, not a hot
-// path.
 Result<std::vector<OwnedGame>> ListOwnedGames(const config::Config& config);
 
 }  // namespace mira::steam

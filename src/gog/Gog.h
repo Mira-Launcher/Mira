@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -74,8 +75,9 @@ Result<void> Logout(const config::Config& config);
 // refreshing doesn't produce a usable token either.
 Result<std::string> AccessToken(const config::Config& config);
 
-// Runs curl -sSL with `args`, signed in with `token` (none when empty), which goes through curl's
-// config file so it stays off the process list.
-Result<runner::ExecResult> CurlWithToken(const std::string& token, std::vector<std::string> args);
+// GETs `url`, signed in with `token` when given: the body, or an error for no answer or a refusal.
+Result<std::string> GetWithToken(const std::string& token, const std::string& url,
+                                 std::chrono::seconds timeout,
+                                 std::vector<std::string> headers = {});
 
 }  // namespace mira::gog

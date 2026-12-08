@@ -3,14 +3,12 @@
 #include <algorithm>
 #include <filesystem>
 #include <format>
-#include <random>
 #include <regex>
 
 #include "achievements/Achievements.h"
 #include "core/Log.h"
 #include "core/Strings.h"
-#include "runner/Curl.h"
-#include "runner/Exec.h"
+#include "net/Http.h"
 
 namespace mira::downloads {
 namespace {
@@ -59,33 +57,35 @@ class TorBox : public Service {
     // The service is given the real address, not a wrapper around it it can't read.
     const std::string link = Unwrapped(given);
     const bool torrent = Classify(link) == LinkKind::Torrent;
-    std::vector<std::string> args;
-    fs::path torrent_file;
+    net::Request request;
+    request.method = "POST";
     if (!torrent) {
-      args = {"--data-urlencode", "link=" + link};
-      if (only_if_cached) args.insert(args.end(), {"--data-urlencode", "add_only_if_cached=true"});
+      net::Params params = {{"link", link}};
+      if (only_if_cached) params.emplace_back("add_only_if_cached", "true");
+      request.body = net::Encode(params);
+      request.headers = {"Content-Type: application/x-www-form-urlencoded"};
     } else {
       if (strings::ToLower(link).starts_with("magnet:")) {
-        args = {"--form-string", "magnet=" + link};
+        request.form = {{.name = "magnet", .value = link}};
       } else {
-        std::random_device random;
-        torrent_file = fs::temp_directory_path() / std::format("mira-{:08x}.torrent", random());
-        auto fetched = runner::CurlDownload(link, torrent_file, kMaxTorrentFile);
-        if (!fetched) {
-          std::error_code ec;
-          fs::remove(torrent_file, ec);
-          return std::unexpected(fetched.error());
-        }
-        args = {"-F", "file=@" + torrent_file.string()};
+        net::Request download;
+        download.url = strings::EscapeUrl(link);
+        download.timeout = std::chrono::seconds(60);
+        download.max_bytes = kMaxTorrentFile;
+        download.fail_on_error = true;
+        download.retries = 2;
+        auto fetched = net::Fetch(download);
+        if (!fetched)
+          return Err("download_failed",
+                     std::format("couldn't download {}: {}", link, fetched.error().message),
+                     kConnectionHint);
+        request.form = {
+            {.name = "file", .value = std::move(fetched->body), .filename = "link.torrent"}};
       }
-      if (only_if_cached) args.insert(args.end(), {"--form-string", "add_only_if_cached=true"});
+      if (only_if_cached) request.form.push_back({.name = "add_only_if_cached", .value = "true"});
     }
     const auto answer =
-        Call(torrent ? "/torrents/createtorrent" : "/webdl/createwebdownload", std::move(args));
-    if (!torrent_file.empty()) {
-      std::error_code ec;
-      fs::remove(torrent_file, ec);
-    }
+        Call(torrent ? "/torrents/createtorrent" : "/webdl/createwebdownload", std::move(request));
     if (!answer) return std::unexpected(answer.error());
     const char* id_key = torrent ? "torrent_id" : "webdownload_id";
     if (!answer->is_object() || !answer->contains(id_key) || !(*answer)[id_key].is_number())
@@ -95,7 +95,7 @@ class TorBox : public Service {
 
   Result<ServiceStatus> Status(const std::string& job) override {
     const auto [kind, id] = Split(job);
-    const auto item = Call(std::format("/{}/mylist?id={}&bypass_cache=true", kind, id), {});
+    const auto item = Call(std::format("/{}/mylist?id={}&bypass_cache=true", kind, id));
     if (!item) return std::unexpected(item.error());
     if (!item->is_object()) return Err("service_failed", "TorBox no longer has that download");
     return ParseTorBoxItem(*item);
@@ -104,8 +104,7 @@ class TorBox : public Service {
   Result<std::string> FileAddress(const std::string& job, const std::string& file) override {
     const auto [kind, id] = Split(job);
     const auto address = Call(std::format("/{}/requestdl?token={}&{}={}&file_id={}", kind, key_,
-                                          kind == "torrents" ? "torrent_id" : "web_id", id, file),
-                              {});
+                                          kind == "torrents" ? "torrent_id" : "web_id", id, file));
     if (!address) return std::unexpected(address.error());
     if (!address->is_string())
       return Err("service_failed", "TorBox didn't give a download address");
@@ -139,18 +138,15 @@ class TorBox : public Service {
   }
 
   // Calls the API and answers its `data`. Messages never carry the address, which may hold the key.
-  Result<json> Call(const std::string& route, std::vector<std::string> args) const {
-    std::vector<std::string> argv = {"-sS", "--connect-timeout", "10", "--max-time", "60"};
-    argv.insert(argv.end(), args.begin(), args.end());
-    const std::string secrets =
-        runner::CurlConfigLine("header", "Authorization: Bearer " + key_) +
-        runner::CurlConfigLine("user-agent", "Mira") +
-        runner::CurlConfigLine(
-            "url", achievements::Endpoint("TORBOX_API", "https://api.torbox.app/v1/api") + route);
-    const auto result = runner::RunCurlWithSecrets(argv, secrets);
-    if (!result || result->exit_code != 0)
-      return Err("service_unreachable", "couldn't reach TorBox", kConnectionHint);
-    const json answer = json::parse(result->output, nullptr, false);
+  Result<json> Call(const std::string& route, net::Request request = {}) const {
+    request.url = achievements::Endpoint("TORBOX_API", "https://api.torbox.app/v1/api") + route;
+    request.headers.push_back("Authorization: Bearer " + key_);
+    request.headers.push_back("User-Agent: Mira");
+    request.timeout = std::chrono::seconds(60);
+    request.follow = false;
+    const auto result = net::Fetch(request);
+    if (!result) return Err("service_unreachable", "couldn't reach TorBox", kConnectionHint);
+    const json answer = json::parse(result->body, nullptr, false);
     if (!answer.is_object()) return Err("service_failed", "TorBox gave an unreadable answer");
     if (answer.value("success", false)) return answer.value("data", json());
     const std::string code = TextOf(answer, "error");

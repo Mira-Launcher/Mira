@@ -3,9 +3,10 @@
 // The static libstdc++ was built against a newer glibc than an LTS distro has: it calls the
 // glibc 2.38 __isoc23_strto* functions and glibc 2.36's arc4random. Defining them here makes the
 // linker use these instead, so the binaries ask only for glibc 2.35. The strto* ones forward to
-// the original functions; arc4random reads the kernel's random pool. The static libgcc's unwinder
-// finds a frame's unwind info through glibc 2.35's _dl_find_object and has no fallback when it
-// fails, so it's answered here from dl_iterate_phdr, and the binaries then run on glibc 2.34 too.
+// glibc's older internal ones; arc4random reads the kernel's random pool. The static libgcc's
+// unwinder finds a frame's unwind info through glibc 2.35's _dl_find_object and has no fallback
+// when it fails, so it's answered here from dl_iterate_phdr, and the binaries then run on
+// glibc 2.34 too.
 #include <dlfcn.h>
 #include <link.h>
 #include <sys/random.h>
@@ -14,22 +15,24 @@
 
 extern "C" {
 
-long old_strtol(const char*, char**, int) __asm__("strtol");
-long long old_strtoll(const char*, char**, int) __asm__("strtoll");
-unsigned long old_strtoul(const char*, char**, int) __asm__("strtoul");
-unsigned long long old_strtoull(const char*, char**, int) __asm__("strtoull");
+// Through glibc's __strto*_internal (2.2.5), not strto*: with lld, glibc_compat.h's .symver
+// can bind strtoull to the shim itself, which then recurses until it crashes.
+long __strtol_internal(const char*, char**, int, int);
+long long __strtoll_internal(const char*, char**, int, int);
+unsigned long __strtoul_internal(const char*, char**, int, int);
+unsigned long long __strtoull_internal(const char*, char**, int, int);
 
 long __isoc23_strtol(const char* s, char** end, int base) {
-  return old_strtol(s, end, base);
+  return __strtol_internal(s, end, base, 0);
 }
 long long __isoc23_strtoll(const char* s, char** end, int base) {
-  return old_strtoll(s, end, base);
+  return __strtoll_internal(s, end, base, 0);
 }
 unsigned long __isoc23_strtoul(const char* s, char** end, int base) {
-  return old_strtoul(s, end, base);
+  return __strtoul_internal(s, end, base, 0);
 }
 unsigned long long __isoc23_strtoull(const char* s, char** end, int base) {
-  return old_strtoull(s, end, base);
+  return __strtoull_internal(s, end, base, 0);
 }
 
 std::uint32_t arc4random(void) {

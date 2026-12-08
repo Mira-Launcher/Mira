@@ -15,6 +15,7 @@
 #include "core/Json.h"
 #include "core/Strings.h"
 #include "model/Types.h"
+#include "net/Http.h"
 #include "runner/Exec.h"
 #include "saves/remote/Revisions.h"
 #include "system/Packages.h"
@@ -108,13 +109,14 @@ Result<std::string> SignIn(const config::Config& config, const std::string& prov
 // OneDrive's own drive, which rclone's config names.
 Result<void> AddDrive(RemoteRequest& request) {
   const json token = json::parse(request.values["token"], nullptr, false);
-  const auto answer = runner::RunCurlWithSecrets(
-      {"-sS", "--proto", "=https", "--max-time", "20",
-       "https://graph.microsoft.com/v1.0/me/drive?$select=id,driveType"},
-      runner::CurlConfigLine("header",
-                             "Authorization: Bearer " + core::JsonString(token, "access_token")));
+  net::Request drive_request;
+  drive_request.url = "https://graph.microsoft.com/v1.0/me/drive?$select=id,driveType";
+  drive_request.headers = {"Authorization: Bearer " + core::JsonString(token, "access_token")};
+  drive_request.timeout = std::chrono::seconds(20);
+  drive_request.allow_file = false;
+  const auto answer = net::Fetch(drive_request);
   if (!answer) return std::unexpected(answer.error());
-  const json drive = json::parse(answer->output, nullptr, false);
+  const json drive = json::parse(answer->body, nullptr, false);
   const std::string id = drive.is_object() ? core::JsonString(drive, "id") : std::string();
   const std::string type = drive.is_object() ? core::JsonString(drive, "driveType") : std::string();
   if (id.empty() || type.empty())

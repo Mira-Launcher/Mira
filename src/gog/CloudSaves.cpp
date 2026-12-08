@@ -30,15 +30,8 @@ std::unexpected<Error> Unreachable(std::string what) {
 // GETs `url` into a private temp file and returns its body, signed in with `token` when given.
 Result<std::string> Fetch(const std::string& url, const std::string& token = std::string()) {
   if (!achievements::FetchableUrl(url)) return Unreachable("a usable address");
-  std::string path = (fs::temp_directory_path() / "mira-gog-XXXXXX").string();
-  const int fd = mkostemp(path.data(), O_CLOEXEC);
-  if (fd < 0) return Unreachable("anything (no temp file)");
-  close(fd);
-  const auto run = CurlWithToken(
-      token, {"-f", "--max-time", "20", "-H", "Accept: application/json", "-o", path, url});
-  auto body = files::ReadFile(path);
-  unlink(path.c_str());
-  if (!run || run->exit_code != 0 || !body) return Unreachable(url);
+  auto body = GetWithToken(token, url, std::chrono::seconds(20), {"Accept: application/json"});
+  if (!body) return Unreachable(url);
   return std::move(*body);
 }
 

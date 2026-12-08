@@ -54,14 +54,6 @@ std::optional<std::string> WaylandDisplay();
 // mtime, since tool status and every store call ask for it.
 std::string ToolVersion(const std::string& path);
 
-// One `name = "value"` line of a curl config file (curl -K).
-std::string CurlConfigLine(std::string_view name, std::string_view value);
-
-// Runs curl with `args`, passing `secret_config` (curl -K lines) through a
-// private temp file so keys and tokens stay off the process list.
-Result<ExecResult> RunCurlWithSecrets(const std::vector<std::string>& args,
-                                      std::string_view secret_config);
-
 // `output_fd` (if not -1) becomes the child's stdout and stderr.
 Result<pid_t> SpawnDetached(const Command& command, int output_fd = -1);
 // SpawnDetached for a child nobody tracks: a thread reaps it, so it never stays a zombie.

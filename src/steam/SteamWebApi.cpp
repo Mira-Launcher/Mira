@@ -2,11 +2,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <format>
 #include <json.hpp>
 
 #include "core/Json.h"
-#include "runner/Exec.h"
+#include "net/Http.h"
 #include "steam/SteamDetector.h"
 
 namespace mira::steam {
@@ -15,7 +16,7 @@ using nlohmann::json;
 
 // Same ceiling every other outbound call here uses: this runs off a user
 // request, and an unreachable endpoint must not park a thread indefinitely.
-constexpr std::string_view kMaxTime = "10";
+constexpr auto kMaxTime = std::chrono::seconds(10);
 
 bool AllDigits(std::string_view text) {
   return !text.empty() && std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; });
@@ -105,13 +106,13 @@ Result<std::string> ResolveSteamId(const config::Config& config) {
                "Add a free key from steamcommunity.com/dev/apikey, or use the 17-digit ID.",
                Fix::Setting("steam.web_api_key"));
   }
-  const Result<runner::ExecResult> result =
-      runner::RunCurlWithSecrets({"-sSL", "--max-time", std::string(kMaxTime), "--get",
-                                  "--data-urlencode", "vanityurl=" + parsed.vanity,
-                                  "https://api.steampowered.com/ISteamUser/ResolveVanityURL/v1/"},
-                                 runner::CurlConfigLine("data-urlencode", "key=" + key));
+  net::Request request;
+  request.url = net::WithQuery("https://api.steampowered.com/ISteamUser/ResolveVanityURL/v1/",
+                               {{"vanityurl", parsed.vanity}, {"key", key}});
+  request.timeout = kMaxTime;
+  const auto result = net::Fetch(request);
   if (!result) return std::unexpected(result.error());
-  const json response = json::parse(result->output, nullptr, false);
+  const json response = json::parse(result->body, nullptr, false);
   const json& body =
       response.is_object() && response.contains("response") ? response["response"] : response;
   if (!body.is_object() || core::JsonInt(body, "success") != 1 ||
@@ -134,14 +135,18 @@ Result<std::vector<OwnedGame>> ListOwnedGames(const config::Config& config) {
   if (!resolved) return std::unexpected(resolved.error());
   const std::string& steamid = *resolved;
 
-  const Result<runner::ExecResult> result = runner::RunCurlWithSecrets(
-      {"-sSL", "--max-time", std::string(kMaxTime), "--get", "--data-urlencode",
-       "steamid=" + steamid, "--data", "include_appinfo=1&include_played_free_games=1&format=json",
-       "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/"},
-      runner::CurlConfigLine("data-urlencode", "key=" + key));
+  net::Request request;
+  request.url = net::WithQuery("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/",
+                               {{"steamid", steamid},
+                                {"include_appinfo", "1"},
+                                {"include_played_free_games", "1"},
+                                {"format", "json"},
+                                {"key", key}});
+  request.timeout = kMaxTime;
+  const auto result = net::Fetch(request);
   if (!result) return std::unexpected(result.error());
 
-  const json parsed = json::parse(result->output, nullptr, false);
+  const json parsed = json::parse(result->body, nullptr, false);
   if (parsed.is_discarded() || !parsed.contains("response") || !parsed["response"].is_object()) {
     return Err("steam_web_api_error", "Steam's Web API didn't return a usable response");
   }

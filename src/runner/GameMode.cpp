@@ -19,8 +19,7 @@ constexpr char kObjectPath[] = "/com/feralinteractive/GameMode";
 // One D-Bus method call, translated into whichever session-bus CLI is
 // available -- doesn't assume Qt/GTK/a particular toolkit, just a session
 // bus. `gdbus` needs glib2 (not guaranteed on a Qt-only system); `dbus-send`
-// ships with dbus itself. Neither is linked, matching the shell-out
-// convention used for curl/sqlite3/flatpak elsewhere; neither present just
+// ships with dbus itself. Neither is linked; neither present just
 // means GameMode integration no-ops cleanly.
 struct DBusCall {
   std::string dest;

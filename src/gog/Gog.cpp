@@ -17,6 +17,7 @@
 #include "core/Log.h"
 #include "core/StoreErrors.h"
 #include "core/Strings.h"
+#include "net/Http.h"
 #include "runner/Exec.h"
 
 namespace mira::gog {
@@ -203,11 +204,17 @@ Result<std::string> AccessToken(const config::Config& config) {
   return (*stored)["access_token"].get<std::string>();
 }
 
-Result<runner::ExecResult> CurlWithToken(const std::string& token, std::vector<std::string> args) {
-  args.insert(args.begin(), "-sSL");
-  return runner::RunCurlWithSecrets(
-      args, token.empty() ? std::string()
-                          : runner::CurlConfigLine("header", "Authorization: Bearer " + token));
+Result<std::string> GetWithToken(const std::string& token, const std::string& url,
+                                 std::chrono::seconds timeout, std::vector<std::string> headers) {
+  if (!token.empty()) headers.push_back("Authorization: Bearer " + token);
+  net::Request request;
+  request.url = url;
+  request.headers = std::move(headers);
+  request.timeout = timeout;
+  request.fail_on_error = true;
+  auto got = net::Fetch(request);
+  if (!got) return std::unexpected(got.error());
+  return std::move(got->body);
 }
 
 }  // namespace mira::gog

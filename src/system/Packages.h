@@ -39,9 +39,9 @@ struct Tool {
   std::string_view icd = {};
 };
 
-// Every tool Mira knows but an emulator's, or those `feature` needs ("core", "wine", "winetricks",
-// "adobe", "archives", "performance", "controllers", "vulkan", "browser", or an emulator's id).
-// Empty for an unknown feature.
+// Every tool Mira knows but an emulator's, or those `feature` needs ("wine", "winetricks", "adobe",
+// "archives", "performance", "controllers", "vulkan", "browser", or an emulator's id). Empty for an
+// unknown feature.
 std::vector<Tool> ToolsFor(std::string_view feature = {});
 
 // What games need to draw with Vulkan on a PC with GPUs from `vendors` (runner::GpuVendors): the

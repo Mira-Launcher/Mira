@@ -3,70 +3,42 @@
 #include <format>
 
 #include "core/Strings.h"
-#include "runner/Exec.h"
+#include "net/Http.h"
 
 namespace mira::runner {
 
-Command CurlDownloadCommand(const std::string& url, const std::filesystem::path& dest,
-                            std::uintmax_t max_bytes) {
-  Command command;
-  // -f: an HTTP error must fail here, not get saved as the file. --retry-all-errors: a dropped
-  // network shows up as a timeout, a refused or reset connection or a DNS failure, none of which
-  // curl retries by default.
-  command.argv = {"curl",
-                  "-sSLf",
-                  "--connect-timeout",
-                  "20",
-                  "--retry",
-                  "20",
-                  "--retry-delay",
-                  "3",
-                  "--retry-max-time",
-                  "600",
-                  "--retry-all-errors",
-                  "--speed-limit",
-                  "1024",
-                  "--speed-time",
-                  "60",
-                  "-o",
-                  dest.string(),
-                  "--url",
-                  strings::EscapeUrl(url)};
-  if (max_bytes > 0)
-    command.argv.insert(command.argv.end(), {"--max-filesize", std::to_string(max_bytes)});
-  return command;
-}
-
 Result<void> CurlDownload(const std::string& url, const std::filesystem::path& dest,
                           std::uintmax_t max_bytes) {
-  const Command command = CurlDownloadCommand(url, dest, max_bytes);
-  const Result<ExecResult> result = RunAndWait(command);
-  if (result && result->exit_code == 0) return {};
+  // Waits out a network that drops and comes back (for up to ten minutes), continuing what's on
+  // disk; a transfer that stalls under 1 KB/s for a minute ends early.
+  net::Request request;
+  request.url = strings::EscapeUrl(url);
+  request.timeout = std::chrono::seconds(0);
+  request.connect_timeout = std::chrono::seconds(20);
+  request.max_bytes = max_bytes;
+  request.fail_on_error = true;
+  request.compressed = false;
+  request.retries = 20;
+  request.retry_for = std::chrono::minutes(10);
+  request.stall_after = std::chrono::seconds(60);
+  request.out = dest;
+  const auto got = net::Fetch(request);
+  if (got) return {};
   std::error_code ec;
   std::filesystem::remove(dest, ec);
-  if (result && result->exit_code == 23)  // curl's write error
-    return Err("disk_full", "not enough disk space to save the download");
-  return Err(
-      "download_failed",
-      std::format("couldn't download {}: {}", url,
-                  !result ? result.error().message
-                          : std::format("curl exited {}: {}", result->exit_code, result->output)),
-      kConnectionHint);
+  if (got.error().code == "disk_full") return std::unexpected(got.error());
+  return Err("download_failed", std::format("couldn't download {}: {}", url, got.error().message),
+             kConnectionHint);
 }
 
 Result<std::string> CurlText(const std::string& url, int max_time_s) {
-  Command command;
-  command.argv = {"curl",
-                  "-sSL",
-                  "--connect-timeout",
-                  "10",
-                  "--max-time",
-                  std::to_string(max_time_s),
-                  "--url",
-                  strings::EscapeUrl(url)};
-  Result<ExecResult> result = RunAndWait(command);
-  if (!result) return std::unexpected(result.error());
-  return std::move(result->output);
+  net::Request request;
+  request.url = strings::EscapeUrl(url);
+  request.timeout = std::chrono::seconds(max_time_s);
+  request.connect_timeout = std::chrono::seconds(10);
+  auto got = net::Fetch(request);
+  if (!got) return std::unexpected(got.error());
+  return std::move(got->body);
 }
 
 Result<nlohmann::json> CurlJson(const std::string& url, int max_time_s) {
