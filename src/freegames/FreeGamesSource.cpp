@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <set>
 #include <thread>
 
 #include "core/AtomicFile.h"
@@ -30,6 +31,8 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr const char* kVersionFile = ".mira-version";
+constexpr const char* kFilesFile =
+    ".mira-files";  // what the last install put here, one path a line
 
 fs::path InstallDir(const config::Config& config, const Game& game) {
   return config.GetPath("free.install_root") / game.id;
@@ -175,6 +178,29 @@ Result<void> MergeInto(const fs::path& from, const fs::path& to) {
   return {};
 }
 
+// Relative paths of everything under `root`, so a later update can drop what it no longer ships.
+std::vector<std::string> ListFiles(const fs::path& root) {
+  std::vector<std::string> out;
+  std::error_code ec;
+  for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+    if (it->is_directory(ec) && !it->is_symlink(ec)) continue;
+    out.push_back(it->path().lexically_relative(root).generic_string());
+  }
+  return out;
+}
+
+// Removes what the last install put in `dir` and `keep` no longer holds; saves were never listed.
+void DropRemovedFiles(const fs::path& dir, const std::set<std::string>& keep) {
+  const auto old = files::ReadFile(dir / kFilesFile);
+  if (!old) return;
+  std::error_code ec;
+  for (const std::string& line : strings::Split(*old, '\n')) {
+    if (line.empty() || keep.contains(line)) continue;
+    const fs::path path = (dir / line).lexically_normal();
+    if (paths::IsWithin(path, {dir})) fs::remove(path, ec);
+  }
+}
+
 Result<void> Fetch(const Game& game, const File& file, std::size_t index, const fs::path& downloads,
                    fs::path& saved, Progress& progress, std::int64_t done) {
   std::string url = file.url;
@@ -207,7 +233,7 @@ Result<void> Fetch(const Game& game, const File& file, std::size_t index, const 
         std::format("couldn't download {} for {}: {}", name, game.title, got.error().message),
         "The download may have moved. Try again later, or after updating the list.");
   }
-  if (file.extract && fs::path(name).extension().empty()) {
+  if (file.extract && !IsArchiveName(name) && !runner::IsTarball(name)) {
     if (const std::string suffix = SniffSuffix(saved); !suffix.empty()) {
       std::error_code ec;
       const fs::path renamed = saved.string() + suffix;
@@ -269,11 +295,20 @@ Result<void> InstallFiles(const Game& game, const fs::path& dir, api::EventBus& 
     }
   }
   if (!game.exe.empty()) MakeExecutable(staging / game.exe);
+  const std::vector<std::string> listed = ListFiles(staging);
+  DropRemovedFiles(dir, {listed.begin(), listed.end()});
   if (auto merged = MergeInto(staging, dir); !merged) {
     cleanup();
-    return merged;
+    // Half new, half old: no version means it counts as not up to date.
+    fs::remove(dir / kVersionFile, ec);
+    return Err(merged.error().code, merged.error().message,
+               "The install is incomplete. Install it again to repair it.");
   }
   cleanup();
+  std::string manifest;
+  for (const std::string& path : listed) manifest += path + "\n";
+  if (auto written = WriteFileAtomic(dir / kFilesFile, manifest, "io_error"); !written)
+    return written;
   return WriteFileAtomic(dir / kVersionFile, game.version + "\n", "io_error");
 }
 
@@ -327,6 +362,7 @@ Result<void> InstallGame(config::Config& config, store::GameStore& games, api::E
   if (!existed) game.created_at = game.updated_at;
   const model::Game provisioned = runner::RunnerRegistry(config).ProvisionGame(game);
   runner::TakeRunner(game, provisioned);
+  game.runner_config["free_packages"] = PackagesJson(entry);
   game.data_dir = provisioned.data_dir;
   game.status = provisioned.status;
   game.last_error = provisioned.last_error;

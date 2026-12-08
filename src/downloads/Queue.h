@@ -29,7 +29,7 @@ struct QueuedFile {
 };
 
 // The same file pasted from several hosts is one file with mirrors: same name, and sizes that don't
-// disagree. A different file with the same name gets a name of its own.
+// disagree, from different hosts. A different file with the same name gets a name of its own.
 std::vector<QueuedFile> MergeMirrors(std::vector<QueuedFile> files);
 
 // One game's links. Downloaded into a hidden folder in the first Mira folder, extracted there, then
@@ -94,6 +94,8 @@ class Queue {
   Result<void> Resume(const std::string& id);
   // Removes it and everything it downloaded. A finished one only leaves the list.
   Result<void> Remove(const std::string& id);
+  // Removes the unfinished downloads of `game_id` that aren't extracting yet, for a removed game.
+  void CancelForGame(const std::string& game_id);
   // Moves a queued one ahead of the others waiting.
   Result<void> MoveToFront(const std::string& id);
   // Tries `password` on one waiting for it, or keeps it for when it's downloaded; download.changed
