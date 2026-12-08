@@ -113,7 +113,8 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
     const std::int64_t candidate_id = b["candidate_id"].get<std::int64_t>();
     s.StartJob(
         req, res, "artwork", id, "Choosing artwork",
-        [&s, id, slot, candidate_id](JobRegistry::Progress&) -> Result<json> {
+        [&s, id, slot, candidate_id](JobRegistry::Progress& progress) -> Result<json> {
+          progress.Uncancellable();
           if (auto selected =
                   metadata::SelectArtwork(s.config, s.games.Metadata(), id, slot, candidate_id);
               !selected) {
@@ -138,7 +139,8 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
     const std::string slot = req.get_param_value("type");
     s.StartJob(
         req, res, "artwork", id, "Using your image",
-        [&s, id, slot, bytes = req.body](JobRegistry::Progress&) -> Result<json> {
+        [&s, id, slot, bytes = req.body](JobRegistry::Progress& progress) -> Result<json> {
+          progress.Uncancellable();
           if (auto uploaded =
                   metadata::UploadArtwork(s.config, s.games.Metadata(), id, slot, bytes);
               !uploaded) {
@@ -160,7 +162,8 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
     const std::string slot = req.get_param_value("type");
     s.StartJob(
         req, res, "artwork", id, "Removing artwork",
-        [&s, id, slot](JobRegistry::Progress&) -> Result<json> {
+        [&s, id, slot](JobRegistry::Progress& progress) -> Result<json> {
+          progress.Uncancellable();
           if (auto removed = metadata::RemoveArtwork(s.config, s.games.Metadata(), id, slot);
               !removed) {
             s.events.Publish("game.artwork_select_failed",
@@ -319,8 +322,8 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
     }
     const json& match = (*matches)[next];
     const json patch = {{"metadata.steamgriddb_id", match.value("id", std::int64_t{0})}};
-    auto updated = s.games.Update(
-        game->id, [&](model::Game& g) { library::ApplyOverridesPatch(g, patch, s.config); });
+    auto updated =
+        s.games.Update(game->id, [&](model::Game& g) { library::ApplyOverridesPatch(g, patch); });
     if (!updated) return SendError(res, 500, updated.error());
     s.fetches.Enqueue(s.config, s.events, *updated, /*force=*/true, /*announce=*/true);
     SendJson(res, {{"status", "fetching"}, {"match", match}}, 202);
@@ -346,8 +349,8 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
       return SendJson(res, {{"status", "matched"}, {"steamgriddb_id", id}});
     }
     const json patch = {{"metadata.steamgriddb_id", id == 0 ? json(nullptr) : json(id)}};
-    auto game = s.games.Update(
-        req.matches[1], [&](model::Game& g) { library::ApplyOverridesPatch(g, patch, s.config); });
+    auto game = s.games.Update(req.matches[1],
+                               [&](model::Game& g) { library::ApplyOverridesPatch(g, patch); });
     if (!game) return SendStoreError(res, game.error());
     s.fetches.Enqueue(s.config, s.events, *game, /*force=*/true, /*announce=*/true);
     SendJson(res, {{"status", "fetching"}, {"steamgriddb_id", id}}, 202);

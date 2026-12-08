@@ -3,12 +3,14 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <initializer_list>
 #include <json.hpp>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
 
 #include "api/EventBus.h"
 #include "core/Lane.h"
@@ -24,7 +26,8 @@ namespace mira::api {
 // Events: job.started {id, kind, target, label}, job.progress {id, done,
 // total, message}, then job.finished {id, kind, target, result} or
 // job.failed {id, kind, target, error: {code, message, hint?, fix?}}, whose
-// code is "cancelled" after Cancel().
+// code is "cancelled" after Cancel(). job.progress carries "cancellable": false once the work says
+// it can't be stopped.
 class JobRegistry {
  public:
   // What a job's work gets: a way to say how far along it is.
@@ -32,6 +35,9 @@ class JobRegistry {
    public:
     Progress(JobRegistry& registry, std::string id) : registry_(registry), id_(std::move(id)) {}
     void Report(int done, int total, const std::string& message = std::string());
+    // Work that can't stop part way (a delete, an import) says so as it starts: a cancel then
+    // errs not_cancellable, and clients don't offer one. Queued, it can still be cancelled.
+    void Uncancellable();
 
    private:
     JobRegistry& registry_;
@@ -62,8 +68,11 @@ class JobRegistry {
   Result<void> Cancel(const std::string& id);
   // How many jobs are still running.
   int RunningCount() const;
-  // The id of the job still running for `target`, if any.
-  std::optional<std::string> RunningFor(const std::string& target) const;
+  // The running jobs as GET /v1/jobs/{id} shows them.
+  nlohmann::json Running() const;
+  // The running job for `target`, of one of `kinds` when given.
+  std::optional<std::string> RunningFor(const std::string& target,
+                                        std::initializer_list<std::string_view> kinds = {}) const;
 
  private:
   void Update(const std::string& id, const std::function<void(nlohmann::json&)>& change);

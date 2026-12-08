@@ -86,6 +86,14 @@ int main(int argc, char** argv) {
     return 2;
   }
 
+  // Block SIGINT/SIGTERM on every thread before any is created, so only the
+  // dedicated WaitForShutdownSignal() call at the end ever receives them.
+  sigset_t block_set;
+  sigemptyset(&block_set);
+  sigaddset(&block_set, SIGINT);
+  sigaddset(&block_set, SIGTERM);
+  pthread_sigmask(SIG_BLOCK, &block_set, nullptr);
+
   // Settings with API keys, the library and logs: only their owner may look in.
   std::error_code ec;
   std::filesystem::create_directories(mira::paths::UserDir(), ec);
@@ -141,6 +149,7 @@ int main(int argc, char** argv) {
         game.platform == mira::model::Platform::Windows && !mira::launchers::ForGame(game))
       services.ProvisionLater(game);
   }
+  services.ResumeInstalls();
   // Left over if the last GUI never got to clear them (killed, or crashed).
   mira::metadata::ClearCandidateThumbs(config);
   services.artwork_selects.Post([&config, &games, &services, &events] {
@@ -166,14 +175,6 @@ int main(int argc, char** argv) {
   const std::filesystem::path socket_path =
       socket_override.empty() ? mira::paths::Expand(config.GetString("socket_path"))
                               : socket_override;
-
-  // Block SIGINT/SIGTERM on every thread before any is created, so only the
-  // dedicated WaitForShutdownSignal() call below ever receives them.
-  sigset_t block_set;
-  sigemptyset(&block_set);
-  sigaddset(&block_set, SIGINT);
-  sigaddset(&block_set, SIGTERM);
-  pthread_sigmask(SIG_BLOCK, &block_set, nullptr);
 
   // A game folder that already existed before mirad started produces no
   // inotify event: inotify only reports changes from here on, not existing

@@ -21,6 +21,7 @@
 #include "library/FolderTags.h"
 #include "library/GameIdentity.h"
 #include "library/GamePatch.h"
+#include "library/LaunchOptions.h"
 #include "library/PrefixNaming.h"
 #include "library/Relocate.h"
 #include "library/SourceRemoval.h"
@@ -107,6 +108,13 @@ void PatchGame(Services& s, const std::string& id, const json& b, Response& res,
   const bool turned = before && library::ParseGamePatch(*before, b).platform != before->platform;
   const bool was_unknown = before && before->platform == model::Platform::Unknown;
   bool provision = false;
+  // Pointing it at another folder or prefix waits for a move, delete or setup that would undo it.
+  std::optional<proc::ProcessSupervisor::Reservation> claim;
+  if (before && (b.contains("install_path") || b.contains("data_dir"))) {
+    auto held = s.Claim(id, "changed");
+    if (!held && held.error().code != "game_running") return SendError(res, 409, held.error());
+    if (held) claim.emplace(std::move(*held));
+  }
   auto result = s.games.Update(id, [&](model::Game& game) {
     game = library::ParseGamePatch(game, b);
     if (more) more(game);
@@ -116,6 +124,7 @@ void PatchGame(Services& s, const std::string& id, const json& b, Response& res,
                  (was_unknown && model::WaitsFor(game, model::SetupStep::Failed)));
     if (provision) game.status = model::GameStatus::SettingUp;
   });
+  claim.reset();
   if (!result) return SendStoreError(res, result.error());
   s.SyncDesktopEntry(id);
   SendJson(res, s.events.Publish("game.updated", s.Record(*result)).payload);
@@ -241,6 +250,30 @@ void RegisterGameRoutes(Router& http, Services& s) {
     PatchGame(s, id, *body, res);
   });
 
+  // Adds one launch option, so an add can't bring back one removed since the client last read.
+  // An option for the same program and name is already there: left as it is.
+  http.Post(R"(/v1/games/([^/]+)/launch/options)", [&s](const Request& req, Response& res) {
+    const std::string id = req.matches[1];
+    const auto body = BodyObject(req, res, R"({"name", "exe", "mode"?, "args"?, "native"?})");
+    if (!body) return;
+    json option = *body;
+    option.erase("id");  // made from the name
+    if (const auto problem = library::LaunchProblem({{"options", json::array({option})}}))
+      return SendError(res, 400, "invalid_body", *problem);
+    if (!s.games.Find(id)) return SendError(res, 404, "game_not_found", "no such game");
+    PatchGame(s, id, json::object(), res, [&](model::Game& game) {
+      json launch = game.launch.is_object() ? game.launch : json::object();
+      if (!launch.contains("options") || !launch["options"].is_array())
+        launch["options"] = json::array();
+      const bool there = std::ranges::any_of(launch["options"], [&](const json& have) {
+        return have.value("exe", std::string()) == option.value("exe", std::string()) &&
+               have.value("name", std::string()) == option.value("name", std::string());
+      });
+      if (!there) launch["options"].push_back(option);
+      game.launch = library::WithLaunchIds(std::move(launch));
+    });
+  });
+
   // Detects the game's program again from scratch: the old candidates are dropped and the program
   // stays when it's still found. A game no program was found for then waits to be confirmed.
   http.Post(R"(/v1/games/([^/]+)/detect)", [&s](const Request& req, Response& res) {
@@ -330,7 +363,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
         game.folder_tag = pick;
       }
       library::DropStalePick(game);
-      library::ApplyOverridesPatch(game, config, s.config);
+      library::ApplyOverridesPatch(game, config);
       return game.tags != old_tags || game.folder_tag != old_pick ||
              game.overrides != old_overrides;
     });
@@ -385,7 +418,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
     }
     const auto before = s.games.Find(id);
     auto result = s.games.Update(id, [&](model::Game& game) {
-      library::ApplyOverridesPatch(game, *body, s.config);
+      library::ApplyOverridesPatch(game, *body);
       // Written against the game's folders, so they follow it when it or its prefix moves.
       const auto extra = game.overrides.find("saves.extra_paths");
       if (body->contains("saves.extra_paths") && extra != game.overrides.end() &&
@@ -414,7 +447,8 @@ void RegisterGameRoutes(Router& http, Services& s) {
       return s.StartJob(
           req, res, "delete", game->id, "Uninstalling " + game->name,
           [&s, game = *game, backups,
-           metadata = flag("delete_metadata")](JobRegistry::Progress&) -> Result<json> {
+           metadata = flag("delete_metadata")](JobRegistry::Progress& progress) -> Result<json> {
+            progress.Uncancellable();
             if (auto handed = s.UninstallThroughSteam({&game, 1}, backups, metadata); !handed)
               return std::unexpected(handed.error());
             return json{{"handed_to", "steam"}};
@@ -427,7 +461,8 @@ void RegisterGameRoutes(Router& http, Services& s) {
       const bool metadata = flag("delete_metadata");
       return s.StartJob(req, res, "delete", id, "Removing " + game->name,
                         [&s, id, files = flag("delete_files"), prefix = flag("delete_prefix"),
-                         metadata, backups](JobRegistry::Progress&) -> Result<json> {
+                         metadata, backups](JobRegistry::Progress& progress) -> Result<json> {
+                          progress.Uncancellable();
                           auto folders_lock = s.games.LockFolders();
                           const auto current = s.games.Find(id);
                           if (!current) return Err("game_not_found", "the game was removed");
@@ -443,6 +478,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
                             return std::unexpected(removed.error());
                           folders_lock.unlock();
                           s.SyncDesktopEntry(id);
+                          s.downloads.CancelForGame(id);
                           s.events.Publish("game.removed", {{"id", id}});
                           return json::object();
                         });
@@ -462,6 +498,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
     auto result = s.games.Remove(req.matches[1], flag("delete_metadata"));
     if (!result) return SendStoreError(res, result.error());
     s.SyncDesktopEntry(req.matches[1]);
+    s.downloads.CancelForGame(req.matches[1]);
     s.events.Publish("game.removed", {{"id", req.matches[1].str()}});
     SendJson(res, json::object());
   });
@@ -534,6 +571,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
     const bool history = body->value("history", false);
     s.StartJob(req, res, "delete", "", "Forgetting removed games",
                [&s, ids = *ids, history](JobRegistry::Progress& progress) -> Result<json> {
+                 progress.Uncancellable();
                  json forgotten = json::array();
                  json failed = json::array();
                  // In a prefixes folder, or kept in the game's own folder on a library disk.
@@ -584,6 +622,10 @@ void RegisterGameRoutes(Router& http, Services& s) {
     const auto ids = StringList(*body, "ids");
     if (!ids) return SendError(res, 400, "invalid_body", std::format("expected {}", kShape));
     const std::vector<model::Game> library = s.games.All();
+    // A prefix is shared only with games that stay, not with ones removed in the same batch.
+    std::vector<model::Game> staying = library;
+    std::erase_if(staying,
+                  [&](const model::Game& game) { return std::ranges::contains(*ids, game.id); });
     json plans = json::array();
     for (const std::string& id : *ids) {
       const auto game = std::ranges::find(library, id, &model::Game::id);
@@ -591,7 +633,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
         plans.push_back(UnknownGame(id));
         continue;
       }
-      const library::GameRemoval plan = library::PlanGameRemoval(s.config, *game, library);
+      const library::GameRemoval plan = library::PlanGameRemoval(s.config, *game, staying);
       plans.push_back({{"id", plan.id},
                        {"name", plan.name},
                        {"kind", plan.kind},
@@ -649,7 +691,8 @@ void RegisterGameRoutes(Router& http, Services& s) {
     if (!ids) return SendError(res, 400, "invalid_body", std::format("expected {}", kShape));
     s.StartJob(
         req, res, "removal-sizes", "", "Measuring games",
-        [&s, ids = *ids](JobRegistry::Progress&) -> Result<json> {
+        [&s, ids = *ids](JobRegistry::Progress& progress) -> Result<json> {
+          progress.Uncancellable();
           const std::vector<model::Game> library = s.games.All();
           json sizes = json::object();
           for (const std::string& id : ids) {
@@ -688,6 +731,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
         req, res, "delete", "", "Removing games",
         [&s, ids = *ids, files, prefix, metadata,
          backups](JobRegistry::Progress& progress) -> Result<json> {
+          progress.Uncancellable();
           std::vector<std::string> deletable;
           json failed = json::array();
           json handed_to_steam = json::array();
@@ -741,7 +785,10 @@ void RegisterGameRoutes(Router& http, Services& s) {
           }
           if (!removed) return std::unexpected(removed.error());
           if (!removed->empty()) {
-            for (const std::string& removed_id : *removed) s.SyncDesktopEntry(removed_id);
+            for (const std::string& removed_id : *removed) {
+              s.SyncDesktopEntry(removed_id);
+              s.downloads.CancelForGame(removed_id);
+            }
             s.events.Publish("games.removed", {{"ids", *removed}});
           }
           return json{{"removed", *removed},
@@ -766,7 +813,9 @@ void RegisterGameRoutes(Router& http, Services& s) {
         b["exe_path"].get<std::string>().empty()) {
       return SendError(res, 400, "invalid_body", std::format("expected {}", kShape));
     }
-    const std::filesystem::path install_path = b["install_path"].get<std::string>();
+    std::filesystem::path install_path =
+        std::filesystem::path(b["install_path"].get<std::string>()).lexically_normal();
+    if (!install_path.has_filename()) install_path = install_path.parent_path();  // "dir/"
     const std::string exe_path = library::StoredExePath(install_path.string(), b["exe_path"]);
     const bool is_installer = b.value("is_installer", false);
 

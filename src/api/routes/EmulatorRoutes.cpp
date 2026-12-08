@@ -106,7 +106,8 @@ void RegisterEmulatorRoutes(Router& http, Services& s) {
     const emulators::Emulator* emulator = FindEmulator(req, res);
     if (!emulator) return;
     s.StartJob(req, res, "import", emulator->id, "Importing " + emulator->name + " games",
-               [&s, emulator](JobRegistry::Progress&) -> Result<json> {
+               [&s, emulator](JobRegistry::Progress& progress) -> Result<json> {
+                 progress.Uncancellable();
                  const auto summary = emulators::Import(s.config, s.games, s.events, *emulator);
                  if (!summary) return std::unexpected(summary.error());
                  SourceAdded(s, *emulator, true);
@@ -124,7 +125,9 @@ void RegisterEmulatorRoutes(Router& http, Services& s) {
         json::parse(req.body).value("move", emulators::MovesAdded(s.config, *emulator));
     s.StartJob(
         req, res, "import", emulator->id, "Adding " + emulator->name + " games",
-        [&s, emulator, files = std::move(files), move](JobRegistry::Progress&) -> Result<json> {
+        [&s, emulator, files = std::move(files),
+         move](JobRegistry::Progress& progress) -> Result<json> {
+          progress.Uncancellable();
           const auto summary =
               emulators::AddFiles(s.config, s.games, s.events, *emulator, files, move);
           if (!summary) return std::unexpected(summary.error());
@@ -199,7 +202,8 @@ void RegisterEmulatorRoutes(Router& http, Services& s) {
     if (!body) return;
     const bool move = body->value("move", emulators::MovesAdded(s.config, *emulator));
     s.StartJob(req, res, "import", emulator->id, "Adding " + emulator->name + "'s games",
-               [&s, emulator, move](JobRegistry::Progress&) -> Result<json> {
+               [&s, emulator, move](JobRegistry::Progress& progress) -> Result<json> {
+                 progress.Uncancellable();
                  const auto summary =
                      emulators::AdoptExisting(s.config, s.games, s.events, *emulator, move);
                  if (!summary) return std::unexpected(summary.error());

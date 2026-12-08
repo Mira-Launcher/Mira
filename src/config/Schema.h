@@ -96,8 +96,9 @@ struct Entry {
   std::string shown_in = {};
   // A list whose choices pair with this one's (Choice::pair), e.g. a step and its undo.
   std::string paired_key = {};
-  std::string unit = {};  // what a number counts, shown beside it: "s", "MB", "days"
-  Applies applies = {};   // per-game settings only
+  std::string unit = {};       // what a number counts, shown beside it: "s", "MB", "days"
+  std::string zero_text = {};  // shown for 0, when 0 means something other than none
+  Applies applies = {};        // per-game settings only
   DependsOn depends_on = {};
   // Defaults it had before. Older versions wrote every default to settings.toml, so in a file from
   // then a stored one of these was never chosen, and is dropped when the file is cleaned.

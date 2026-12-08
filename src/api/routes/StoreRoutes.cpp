@@ -38,9 +38,11 @@ json StatusJson(const library::Store& store, const runner::AuthStatus& status,
                 const config::Config& config) {
   json reply = {{"id", store.id},
                 {"name", store.name},
-                {"tool", runner::ToJson(status.tool)},
-                {"authenticated", status.authenticated},
+                {"installed", status.tool.installed},
+                {"signed_in", status.authenticated},
                 {"account", status.account}};
+  reply["tool"] = runner::ToJson(status.tool);
+  reply["tool"].erase("installed");
   if (store.helper_status) {
     reply["helper"] = runner::ToJson(store.helper_status(config));
     reply["helper"]["name"] = store.helper;
@@ -107,7 +109,7 @@ void RegisterStoreRoutes(Router& http, Services& s) {
     for (const library::Store& store : library::AllStores()) {
       out.push_back({{"id", store.id},
                      {"name", store.name},
-                     {"tool_name", store.tool},
+                     {"tool", store.tool},
                      {"can_import", store.import != nullptr},
                      {"can_logout", store.logout != nullptr}});
     }

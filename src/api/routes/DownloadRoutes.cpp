@@ -85,7 +85,7 @@ void AddItchGames(Services& s, const Request& req, Response& res,
     if (title.empty()) title = free->title;
   }
   const auto added = s.downloads.Add(name.empty() ? title : name, links, {}, folder);
-  if (!added) return SendError(res, 400, added.error());
+  if (!added) return SendError(res, StatusFor(added.error()), added.error());
   SendJson(res, *added, 201);
 }
 
@@ -145,7 +145,7 @@ void RegisterDownloadRoutes(Router& http, Services& s) {
     const auto added = s.downloads.Add(body->value("name", std::string()), *links,
                                        body->value("password", std::string()),
                                        body->value("folder", std::string()));
-    if (!added) return SendError(res, 400, added.error());
+    if (!added) return SendError(res, StatusFor(added.error()), added.error());
     SendJson(res, *added, 201);
   });
 

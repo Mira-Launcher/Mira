@@ -255,7 +255,7 @@ void RegisterRunnerRoutes(Router& http, Services& s) {
         !deleted) {
       // A partly deleted build is still listed, so lists re-read what is left.
       s.events.Publish("runners.removed", {{"kind", kind}, {"name", name}});
-      return SendError(res, 400, deleted.error());
+      return SendError(res, StatusFor(deleted.error()), deleted.error());
     }
     s.events.Publish("runners.removed", {{"kind", kind}, {"name", name}});
     s.RepointRemovedRunners();

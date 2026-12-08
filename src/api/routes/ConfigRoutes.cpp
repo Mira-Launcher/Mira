@@ -16,9 +16,8 @@ using nlohmann::json;
 }  // namespace
 
 void RegisterConfigRoutes(Router& http, Services& s) {
-  // Only a count: a job's target can be a hidden game.
   http.Get("/v1/jobs", [&s](const Request&, Response& res) {
-    SendJson(res, {{"running", s.jobs.RunningCount()}});
+    SendJson(res, {{"running", s.jobs.RunningCount()}, {"jobs", s.jobs.Running()}});
   });
 
   http.Get("/v1/jobs/([A-Za-z0-9_-]+)", [&s](const Request& req, Response& res) {
@@ -41,14 +40,16 @@ void RegisterConfigRoutes(Router& http, Services& s) {
   });
 
   // ?for=core|wine|winetricks|archives|performance|controllers; every tool without it.
-  http.Get("/v1/system/packages", [](const Request& req, Response& res) {
+  http.Get("/v1/system/packages", [&s](const Request& req, Response& res) {
     const std::string feature = Param(req, "for");
     if (!feature.empty() && system::ToolsFor(feature).empty()) {
       return SendError(
           res, 400, "invalid_feature",
           "?for= must be core, wine, winetricks, archives, performance or controllers");
     }
-    SendJson(res, system::Report(feature));
+    const json report = system::Report(feature);
+    system::RecordOffered(s.config.File().parent_path() / "offered-packages.json", feature, report);
+    SendJson(res, report);
   });
 
   http.Get("/v1/gamemode/status", [](const Request&, Response& res) {
@@ -114,6 +115,7 @@ void RegisterConfigRoutes(Router& http, Services& s) {
       if (!entry.constraint.option_labels.empty())
         entries.back()["option_labels"] = entry.constraint.option_labels;
       if (!entry.unit.empty()) entries.back()["unit"] = entry.unit;
+      if (!entry.zero_text.empty()) entries.back()["zero_text"] = entry.zero_text;
       if (!entry.item.empty()) {
         entries.back()["item"] = entry.item;
         entries.back()["item_label"] = entry.item_label;

@@ -43,17 +43,20 @@ TEST_CASE("Cancelling a job kills what it runs and ends it as cancelled") {
   CHECK(jobs.Cancel("no-such-job").error().code == "job_not_found");
 }
 
-TEST_CASE("A job cancelled while it waits its turn never runs, and its cleanup does") {
+TEST_CASE("A job cancelled while it waits its turn never runs, and one that can't stop refuses") {
   api::EventBus events;
   api::JobRegistry jobs(events);
   Lane lane("jobs-test", 1);
   std::atomic<bool> release = false;
   std::atomic<bool> ran = false;
   std::atomic<bool> cleaned = false;
+  std::atomic<bool> running = false;
   const auto ok = [](api::JobRegistry::Progress&) -> Result<nlohmann::json> { return {}; };
   const std::string blocker = jobs.Start(
       "delete", "a", "Busy",
-      [&](api::JobRegistry::Progress&) -> Result<nlohmann::json> {
+      [&](api::JobRegistry::Progress& progress) -> Result<nlohmann::json> {
+        progress.Uncancellable();
+        running = true;
         while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         return {};
       },
@@ -66,6 +69,9 @@ TEST_CASE("A job cancelled while it waits its turn never runs, and its cleanup d
       },
       "", &lane, [&] { cleaned = true; });
   REQUIRE(jobs.Cancel(queued).has_value());
+  REQUIRE(test::WaitUntil([&] { return running.load(); }));
+  CHECK(jobs.Cancel(blocker).error().code == "not_cancellable");
+  CHECK_FALSE(jobs.Find(blocker)->value("cancellable", true));
   release = true;
   CHECK(test::WaitUntil([&] { return jobs.Find(queued)->value("state", "") != "running"; }));
   CHECK(jobs.Find(queued)->at("error").value("code", "") == "cancelled");

@@ -32,6 +32,17 @@ void JobRegistry::Progress::Report(int done, int total, const std::string& messa
                             {{"id", id_}, {"done", done}, {"total", total}, {"message", message}});
 }
 
+void JobRegistry::Progress::Uncancellable() {
+  json progress = json::object();
+  registry_.Update(id_, [&](json& job) {
+    job["cancellable"] = false;
+    progress = job.value("progress", json{{"done", 0}, {"total", 0}, {"message", ""}});
+  });
+  progress["id"] = id_;
+  progress["cancellable"] = false;
+  registry_.events_.Publish("job.progress", std::move(progress));
+}
+
 std::string JobRegistry::Start(const std::string& kind, const std::string& target,
                                const std::string& label, Work work, const std::string& requested,
                                Lane* lane, std::function<void()> cancelled) {
@@ -47,8 +58,12 @@ std::string JobRegistry::Start(const std::string& kind, const std::string& targe
                                std::chrono::system_clock::now().time_since_epoch())
                                .count(),
                            next_++);
-    jobs_.push_back(
-        {{"id", id}, {"kind", kind}, {"target", target}, {"label", label}, {"state", "running"}});
+    jobs_.push_back({{"id", id},
+                     {"kind", kind},
+                     {"target", target},
+                     {"label", label},
+                     {"state", "running"},
+                     {"cancellable", true}});
     cancels_[id] = std::stop_source();
     // Oldest ended job first: a running one must stay findable.
     while (jobs_.size() > kKeptJobs) {
@@ -117,6 +132,10 @@ std::string JobRegistry::Start(const std::string& kind, const std::string& targe
 Result<void> JobRegistry::Cancel(const std::string& id) {
   std::lock_guard lock(mutex_);
   if (const auto found = cancels_.find(id); found != cancels_.end()) {
+    const auto job =
+        std::ranges::find_if(jobs_, [&](const json& entry) { return entry.value("id", "") == id; });
+    if (job != jobs_.end() && !job->value("cancellable", true))
+      return Err("not_cancellable", "it can't be stopped part way", "Wait for it to finish.");
     found->second.request_stop();
     return {};
   }
@@ -132,10 +151,21 @@ int JobRegistry::RunningCount() const {
       jobs_, [](const json& job) { return job.value("state", "") == "running"; }));
 }
 
-std::optional<std::string> JobRegistry::RunningFor(const std::string& target) const {
+json JobRegistry::Running() const {
+  std::lock_guard lock(mutex_);
+  json running = json::array();
+  for (const json& job : jobs_) {
+    if (job.value("state", "") == "running") running.push_back(job);
+  }
+  return running;
+}
+
+std::optional<std::string> JobRegistry::RunningFor(
+    const std::string& target, std::initializer_list<std::string_view> kinds) const {
   std::lock_guard lock(mutex_);
   for (const json& job : jobs_) {
-    if (job.value("target", "") == target && job.value("state", "") == "running")
+    if (job.value("target", "") == target && job.value("state", "") == "running" &&
+        (kinds.size() == 0 || std::ranges::contains(kinds, job.value("kind", ""))))
       return job.value("id", "");
   }
   return std::nullopt;

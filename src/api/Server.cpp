@@ -124,11 +124,19 @@ void Server::RegisterRoutes() {
       [](const httplib::Request& req, httplib::Response& res, std::exception_ptr error) {
         try {
           std::rethrow_exception(error);
-        } catch (const nlohmann::json::exception& e) {
-          log::Debug("invalid body for {}: {}", req.path, e.what());
+        } catch (const nlohmann::json::parse_error& e) {
+          log::Warn("unreadable body for {}: {}", req.path, e.what());
+          SendError(res, 400, "invalid_body", "the request body isn't valid JSON");
+        } catch (const nlohmann::json::type_error& e) {
+          // A body field read as the wrong type; stored data is read without throwing.
+          log::Warn("invalid body for {}: {}", req.path, e.what());
           SendError(res, 400, "invalid_body", "a field in the request has the wrong type");
         } catch (const std::exception& e) {
+          log::Warn("{} failed: {}", req.path, e.what());
           SendError(res, 500, "internal_error", e.what());
+        } catch (...) {
+          log::Warn("{} failed", req.path);
+          SendError(res, 500, "internal_error", "an unknown error");
         }
       });
   // Unknown paths and wrong methods arrive with no body.

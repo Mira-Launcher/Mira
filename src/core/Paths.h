@@ -38,6 +38,9 @@ std::filesystem::path Expand(std::string_view raw);
 // `path` as Wine programs see it through drive Z: ("Z:\\home\\...").
 std::string ZDrivePath(const std::filesystem::path& path);
 
+// Whether `a` and `b` resolve (symlinks included) to the same path; false when either is empty.
+bool Same(const std::filesystem::path& a, const std::filesystem::path& b);
+
 // Whether `target` resolves (symlinks included) inside one of `roots`. A root
 // itself only counts with `allow_equal`. Empty roots never match.
 bool IsWithin(const std::filesystem::path& target, const std::vector<std::filesystem::path>& roots,

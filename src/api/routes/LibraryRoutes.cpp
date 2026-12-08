@@ -44,6 +44,7 @@
 #include "steam/QuietInstall.h"
 #include "steam/Shortcuts.h"
 #include "steam/SteamDetector.h"
+#include "steam/SteamWebApi.h"
 
 namespace mira::api {
 namespace {
@@ -80,13 +81,6 @@ void StartLibraryInstall(Services& s, const Request& req, Response& res,
       req, res, is_update ? "update" : "install", source + "-" + ref,
       (is_update ? "Updating " : "Installing ") + ref,
       [&s, src = &src, source, ref, is_update](JobRegistry::Progress&) -> Result<json> {
-        // An update writes over the game's folder, where some games keep their saves.
-        if (is_update && s.games.Contains(source + "-" + ref)) {
-          if (const auto backed = s.BackUpSaves(source + "-" + ref, saves::kBeforeUpdate);
-              !backed && backed.error().code != "saves_not_found")
-            log::Warn("couldn't back up the saves of {} before its update: {}", source + "-" + ref,
-                      backed.error().message);
-        }
         // No launch, delete, move or saves restore while the store tool writes its files.
         // A resume right after a pause waits for the paused run to let go of it.
         const auto claim = [&] {
@@ -98,11 +92,24 @@ void StartLibraryInstall(Services& s, const Request& req, Response& res,
             std::this_thread::sleep_for(std::chrono::seconds(1));
           }
         }();
+        if (!claim && s.paused_installs.Contains(source + "-" + ref)) {
+          // Paused while it waited: still paused, not failed.
+          s.events.Publish("library.install.paused",
+                           {{"source", source}, {"ref", ref}, {"update", is_update}});
+          return std::unexpected(claim.error());
+        }
         if (!claim) {
           s.events.Publish("library.install.failed",
                            FailedEvent({{"source", source}, {"ref", ref}, {"update", is_update}},
                                        claim.error()));
           return std::unexpected(claim.error());
+        }
+        // An update writes over the game's folder, where some games keep their saves.
+        if (is_update && s.games.Contains(source + "-" + ref)) {
+          if (const auto backed = s.BackUpSavesHeld(source + "-" + ref, saves::kBeforeUpdate);
+              !backed && backed.error().code != "saves_not_found")
+            log::Warn("couldn't back up the saves of {} before its update: {}", source + "-" + ref,
+                      backed.error().message);
         }
         const Result<void> result =
             is_update ? src->Update(s.config, s.games, s.events, s.downloads, ref)
@@ -143,7 +150,8 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
 
   http.Post("/v1/library/scan", [&s](const Request& req, Response& res) {
     s.StartJob(req, res, "scan", "", "Scanning your library",
-               [&s](JobRegistry::Progress&) -> Result<json> {
+               [&s](JobRegistry::Progress& progress) -> Result<json> {
+                 progress.Uncancellable();
                  const library::ScanSummary summary = s.Scan();
                  return json{{"added", summary.added},
                              {"missing", summary.missing},
@@ -307,7 +315,8 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     }
     s.StartJob(req, res, "sort_drop", path,
                "Sorting " + std::filesystem::path(path).filename().string(),
-               [&s, path, choice](JobRegistry::Progress&) -> Result<json> {
+               [&s, path, choice](JobRegistry::Progress& progress) -> Result<json> {
+                 progress.Uncancellable();
                  if (auto settled = s.drops.Settle(path, choice); !settled)
                    return std::unexpected(settled.error());
                  return json::object();
@@ -399,30 +408,39 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     // Taken now, so a second request or a new folder of its name doesn't touch it.
     if (!s.found_archives.Take(archive->path))
       return SendError(res, 404, "archive_not_found", "no archive waits there");
-    s.StartJob(req, res, "extract_archive", archive->path.string(),
-               "Extracting " + archive->path.filename().string(),
-               [&s, archive = *archive, options, passwords,
-                given](JobRegistry::Progress& progress) mutable -> Result<json> {
-                 const auto run = [&]() -> Result<std::filesystem::path> {
-                   const auto password = library::FindPassword(archive.path, passwords);
-                   if (!password) return std::unexpected(password.error());
-                   if (!*password) return Err("password_needed", "No saved password opens it.");
-                   options.password = **password;
-                   if (!given.empty() && given == options.password)
-                     s.downloads.RememberPassword(given);
-                   return library::ExtractFound(s.config, archive, options, [&](int percent) {
-                     progress.Report(percent, 100);
-                   });
-                 };
-                 const auto placed = run();
-                 if (!placed) {
-                   // Still there to try again.
-                   std::error_code ec;
-                   if (std::filesystem::exists(archive.path, ec)) s.found_archives.Offer(archive);
-                   return std::unexpected(placed.error());
-                 }
-                 return json{{"folder", placed->string()}};
-               });
+    // A job cancelled before its turn never runs: the archive is offered again once it's dropped.
+    const std::shared_ptr<bool> started(new bool(false), [&s, archive = *archive](bool* ran) {
+      std::error_code ec;
+      if (!*ran && !s.stopping.load() && std::filesystem::exists(archive.path, ec))
+        s.found_archives.Offer(archive);
+      delete ran;
+    });
+    s.StartJob(
+        req, res, "extract_archive", archive->path.string(),
+        "Extracting " + archive->path.filename().string(),
+        [&s, archive = *archive, options, passwords, given,
+         started](JobRegistry::Progress& progress) mutable -> Result<json> {
+          *started = true;
+          const auto run = [&]() -> Result<std::filesystem::path> {
+            const auto password = library::FindPassword(archive.path, passwords);
+            if (!password) return std::unexpected(password.error());
+            if (!*password)
+              return Err("password_needed", given.empty() ? "No saved password opens it."
+                                                          : "That password doesn't open it.");
+            options.password = **password;
+            if (!given.empty() && given == options.password) s.downloads.RememberPassword(given);
+            return library::ExtractFound(s.config, archive, options,
+                                         [&](int percent) { progress.Report(percent, 100); });
+          };
+          const auto placed = run();
+          if (!placed) {
+            // Still there to try again.
+            std::error_code ec;
+            if (std::filesystem::exists(archive.path, ec)) s.found_archives.Offer(archive);
+            return std::unexpected(placed.error());
+          }
+          return json{{"folder", placed->string()}};
+        });
   });
 
   // Another app extracts it: its folder is picked up like any other.
@@ -492,7 +510,8 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     }
     s.StartJob(
         req, res, "import_path", path, "Adding " + std::filesystem::path(path).filename().string(),
-        [&s, path, kind = *kind](JobRegistry::Progress&) -> Result<json> {
+        [&s, path, kind = *kind](JobRegistry::Progress& progress) -> Result<json> {
+          progress.Uncancellable();
           const Result<std::filesystem::path> target = library::ImportInto(s.config, path, kind);
           if (!target) return std::unexpected(target.error());
           return json{{"path", target->string()}};
@@ -503,12 +522,15 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
 
   http.Post("/v1/steam/scan", [&s](const Request& req, Response& res) {
     s.StartJob(req, res, "import", "steam", "Importing from Steam",
-               [&s](JobRegistry::Progress&) { return s.ScanSteam(); });
+               [&s](JobRegistry::Progress& progress) {
+                 progress.Uncancellable();
+                 return s.ScanSteam();
+               });
   });
 
   http.Get("/v1/steam/accounts", [&s](const Request&, Response& res) {
     json accounts = json::array();
-    std::string selected = s.config.GetString("steam.steamid64");
+    std::string selected = steam::LocalSteamId(s.config);
     const auto root = steam::FindSteamRoot(s.config);
     if (root) {
       for (const steam::SteamAccount& account : steam::Accounts(*root)) {
@@ -546,7 +568,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
   http.Get("/v1/steam/installed", [&s](const Request&, Response& res) {
     const auto root = steam::FindSteamRoot(s.config);
     if (!root) return SendJson(res, {{"found", false}, {"games", json::array()}});
-    const auto activity = steam::ReadAppActivity(*root, s.config.GetString("steam.steamid64"));
+    const auto activity = steam::ReadAppActivity(*root, steam::LocalSteamId(s.config));
     const auto played = [&activity](const std::string& appid) {
       const auto it = activity.find(appid);
       return it == activity.end() ? std::int64_t{0} : it->second.last_played_at;
@@ -610,7 +632,8 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
 
   http.Post("/v1/lutris/import", [&s](const Request& req, Response& res) {
     s.StartJob(req, res, "import", "lutris", "Importing from Lutris",
-               [&s](JobRegistry::Progress&) -> Result<json> {
+               [&s](JobRegistry::Progress& progress) -> Result<json> {
+                 progress.Uncancellable();
                  lutris::LutrisImporter importer(s.config, s.games, s.events);
                  auto summary = importer.Import();
                  if (!summary) return std::unexpected(summary.error());
@@ -630,7 +653,8 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
 
   http.Post("/v1/heroic/import", [&s](const Request& req, Response& res) {
     s.StartJob(req, res, "import", "heroic", "Importing from Heroic",
-               [&s](JobRegistry::Progress&) -> Result<json> {
+               [&s](JobRegistry::Progress& progress) -> Result<json> {
+                 progress.Uncancellable();
                  heroic::HeroicImporter importer(s.config, s.games, s.events);
                  auto summary = importer.Import();
                  if (!summary) return std::unexpected(summary.error());
@@ -685,6 +709,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                       source));
     // A mod manager's games are purged, so none may be open in it, running or busy meanwhile.
     auto held = std::make_shared<std::vector<proc::ProcessSupervisor::Reservation>>();
+    std::set<std::string> claimed;
     if (const modmanagers::ModManager* manager = modmanagers::Find(source)) {
       for (const library::RemovalGame& game : plan->purged) {
         if (std::ranges::contains(s.supervisor.Tools(game.id), manager->id,
@@ -693,6 +718,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
         auto claim = s.Claim(game.id, "removing a mod manager");
         if (!claim) return SendError(res, 409, claim.error());
         held->push_back(std::move(*claim));
+        claimed.insert(game.id);
       }
     }
     // Its games leave the library, and may lose their files: none may be running or busy.
@@ -701,6 +727,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
       auto claim = s.Claim(game.id, "removing its source");
       if (!claim) return SendError(res, 409, claim.error());
       held->push_back(std::move(*claim));
+      claimed.insert(game.id);
     }
     const json body = json::parse(req.body, nullptr, false);
     const bool delete_data = body.is_object() && body.value("delete_data", false);
@@ -711,9 +738,11 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
       roms.delete_rom_folder = body.value("delete_rom_folder", false);
     }
     s.StartJob(req, res, "remove_source", source, "Removing " + source,
-               [&s, source, delete_data, roms, held](JobRegistry::Progress&) -> Result<json> {
-                 auto removed =
-                     library::RemoveSource(s.config, s.games, s.events, source, delete_data, roms);
+               [&s, source, delete_data, roms, held,
+                claimed = std::move(claimed)](JobRegistry::Progress& progress) -> Result<json> {
+                 progress.Uncancellable();
+                 auto removed = library::RemoveSource(s.config, s.games, s.events, source,
+                                                      delete_data, roms, claimed);
                  if (!removed) return std::unexpected(removed.error());
                  s.SyncDesktopEntries();
                  s.events.Publish("sources.changed", json::object());
@@ -802,20 +831,23 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     const auto hidden = body->find("in_hidden_sidebar");
     const bool hidden_change = hidden != body->end() && hidden->is_boolean();
     if (hidden_change && s.games.HiddenSidebarMirrors()) copy_sidebar();
-    store::SourceState state = s.games.Source(id);
-    if (hidden_change) state.in_hidden_sidebar = hidden->get<bool>();
-    const auto flag = [&body](const char* key, bool& field) {
-      if (body->contains(key) && (*body)[key].is_boolean()) field = (*body)[key].get<bool>();
-    };
-    const bool was_added = state.added;
-    flag("added", state.added);
-    if (state.added && !was_added) {
-      state.enabled = true;  // setting a source up means wanting its games
-      state.in_library = true;
-    }
-    flag("in_library", state.in_library);
-    flag("in_sidebar", state.in_sidebar);
-    s.games.SaveSource(state);
+    bool was_added = false;
+    const store::SourceState state = s.games.UpdateSource(id, [&](store::SourceState& state) {
+      if (hidden_change) state.in_hidden_sidebar = hidden->get<bool>();
+      const auto flag = [&body](const char* key, bool& field) {
+        if (body->contains(key) && (*body)[key].is_boolean()) field = (*body)[key].get<bool>();
+      };
+      was_added = state.added;
+      flag("added", state.added);
+      if (state.added && !was_added) {
+        state.enabled = true;  // setting a source up means wanting its games
+        state.in_library = true;
+        state.in_sidebar = true;  // added back, it shows again like a new one
+      }
+      if (was_added && !state.added) state.enabled = false;  // taken off, it's off
+      flag("in_library", state.in_library);
+      flag("in_sidebar", state.in_sidebar);
+    });
     // Steam added before it's installed is looked for from now on.
     if (id == "steam" && state.added != was_added && s.on_roots_changed) s.on_roots_changed();
     SendJson(res, source_json(s.games.CountBySource(s.hidden.Locked()), state));
@@ -1098,7 +1130,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                        std::format("{} installs can't be paused, only cancelled", source));
     }
     const std::string target = source + "-" + ref;
-    const auto job = s.jobs.RunningFor(target);
+    const auto job = s.jobs.RunningFor(target, {"install", "update"});
     if (!job) return SendError(res, 409, "not_running", "no install of that title is running");
     const bool update = s.jobs.Find(*job).value_or(json::object()).value("kind", "") == "update";
     s.paused_installs.Add(target, {{"source", source}, {"ref", ref}, {"update", update}});

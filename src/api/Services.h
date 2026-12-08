@@ -110,12 +110,17 @@ class Services {
   library::FoundArchives found_archives{events};
 
   // Store installs stopped by POST /v1/library/install/pause, by "<source>-<ref>". Their files
-  // stay and installing again continues them. Kept in memory only.
+  // stay and installing again continues them. Kept in the state DB, so they outlast a restart.
   class PausedInstalls {
    public:
+    explicit PausedInstalls(store::GameStore& games) : games_(games) {
+      const nlohmann::json kept = nlohmann::json::parse(games_.Secret(kKey), nullptr, false);
+      if (kept.is_object()) installs_ = kept.get<std::map<std::string, nlohmann::json>>();
+    }
     void Add(const std::string& target, nlohmann::json install) {
       std::lock_guard lock(mutex_);
       installs_[target] = std::move(install);
+      Save();
     }
     bool Remove(const std::string& target) { return Take(target).has_value(); }
     std::optional<nlohmann::json> Take(const std::string& target) {
@@ -124,6 +129,7 @@ class Services {
       if (it == installs_.end()) return std::nullopt;
       nlohmann::json install = std::move(it->second);
       installs_.erase(it);
+      Save();
       return install;
     }
     bool Contains(const std::string& target) const {
@@ -138,9 +144,15 @@ class Services {
     }
 
    private:
+    static constexpr const char* kKey = "installs.paused";
+    void Save() {
+      // Best effort: a failed save only loses the paused list across a restart.
+      (void)games_.SetSecret(kKey, nlohmann::json(installs_).dump());
+    }
+    store::GameStore& games_;
     mutable std::mutex mutex_;
     std::map<std::string, nlohmann::json> installs_;
-  } paused_installs;
+  } paused_installs{games};
 
   // Called after a request changes the library folders, so the watcher can follow.
   std::function<void()> on_roots_changed;
@@ -207,13 +219,21 @@ class Services {
   void StartJob(const httplib::Request& req, httplib::Response& res, const std::string& kind,
                 const std::string& target, const std::string& label, JobRegistry::Work work,
                 Lane* lane = nullptr, std::function<void()> cancelled = {});
+  // Runs a game's installer as a job. The request is kept until the install starts, so one still
+  // queued when mirad stops runs at the next start (ResumeInstalls). After library::BeginInstall.
+  std::string QueueInstall(const std::string& id, bool interactive,
+                           const std::optional<std::filesystem::path>& installer,
+                           const std::optional<std::filesystem::path>& target,
+                           const std::string& requested_job = std::string());
+  // Queues again the installs a stopped mirad left queued.
+  void ResumeInstalls();
   // Queues a full metadata fetch for each game and reports as each finishes,
   // for a job: {refreshed, failed} once all have.
   Result<nlohmann::json> RefreshMetadata(std::vector<model::Game> games,
                                          JobRegistry::Progress& progress);
   // Sets up a Windows game's prefix as a job: it can take minutes (umu fetches its runtime the
   // first time). The caller stores the game `setting_up` first; game.updated says how it went.
-  void ProvisionLater(const model::Game& game);
+  void ProvisionLater(const model::Game& game, bool sort_after = false);
   // A game just turned native (`windows` is its record from before): backs up its saves from the
   // prefix, pinned, then deletes the prefix and clears its data_dir, as a job. A failed backup
   // keeps the prefix; so does a Steam game's or a shared one.
@@ -282,12 +302,15 @@ class Services {
   // Snapshots a game's saves (saves::TakeSnapshot) holding its claim, publishing
   // game.saves_changed when one was taken. Errs game_running or game_busy as Claim does.
   Result<nlohmann::json> BackUpSaves(const std::string& id, std::string_view reason);
+  // The same for a caller that already holds the game's claim.
+  Result<nlohmann::json> BackUpSavesHeld(const std::string& id, std::string_view reason);
   // Puts a snapshot's files back holding the game's claim, after a before_restore snapshot of
   // what's there now. {restored, files, undo}: `undo` is the snapshot holding what was replaced
   // (null when there were no saves). Errs snapshot_not_found and saves::RestoreSnapshot's errors.
   Result<nlohmann::json> RestoreSaves(const std::string& id, const std::string& snapshot);
   // SyncCloud holding the game's claim.
-  Result<nlohmann::json> SyncCloudSaves(const std::string& id, saves::CloudAction action);
+  Result<nlohmann::json> SyncCloudSaves(const std::string& id, saves::CloudAction action,
+                                        std::string_view leaf = {});
   // Whether `game`'s saves may be synced with the user's own remote: one is connected and no
   // store's cloud keeps them.
   bool RemoteEligible(const model::Game& game) const;
@@ -358,10 +381,11 @@ class Services {
   // saves::RunCloud, or RunRemote when RemoteEligible, with a before_cloud_download snapshot before
   // anything local is overwritten, once `before_download` agreed. Publishes game.saves_changed when
   // done. `uploading` runs as a remote upload starts, from then on reading nothing of the game's,
-  // so a caller can let go of its claim there.
+  // so a caller can let go of its claim there. `leaf` is a remote revision id for a Download.
   Result<nlohmann::json> SyncCloud(const model::Game& game, saves::CloudAction action,
                                    const std::function<Result<void>()>& before_download,
-                                   const std::function<void()>& uploading = {});
+                                   const std::function<void()>& uploading = {},
+                                   std::string_view leaf = {});
   // Whether `game`'s saves are synced with its store's cloud, as far as is known without asking.
   bool CloudSyncs(const model::Game& game) const;
   // Copies the game's saves to the mirror, on the saves lane.
@@ -370,6 +394,9 @@ class Services {
   saves::remote::Device RemoteDevice();
   // Notes that `game`'s saves are owed to the remote, so a failed upload is tried again.
   void OweRemote(const model::Game& game);
+  // Notes that the store's own cloud owes `id` a sync (or clears the note), so a failed one is
+  // tried again.
+  void OweCloud(const std::string& id, bool owed);
   // Says once per outage that saves wait to be uploaded: quietly at first, then on the desktop
   // once it has lasted a day.
   void NoteRemote(const model::Game& game, const Result<nlohmann::json>& synced);
@@ -400,6 +427,9 @@ class Services {
   void MarkLeftRootsMissing();
   std::mutex roots_mutex_;
   std::vector<std::filesystem::path> library_roots_;  // as of the last MarkLeftRootsMissing
+  std::vector<std::filesystem::path> mira_folders_;   // as of the last ResetInstallRootsOfRemoved
+  // A store install folder inside a Mira folder that was removed goes back to its default.
+  void ResetInstallRootsOfRemoved();
 
   std::mutex save_manifest_mutex_;  // so two requests don't both start an update
   // One remote sync per game at a time: an upload goes on after its claim is let go, and the next
@@ -433,6 +463,9 @@ class Services {
 
   // One import of a source at a time: two at once would each add the same new games.
   std::mutex import_locks_mutex_;
+  std::mutex queued_installs_mutex_;
+  // Sets or, with null, clears the kept request for `id`.
+  void KeepQueuedInstall(const std::string& id, const nlohmann::json& request);
   std::map<std::string, std::shared_ptr<std::mutex>> import_locks_;
   JobRegistry::Work OneImportAtATime(const std::string& target, JobRegistry::Work work);
 
@@ -448,7 +481,8 @@ class Services {
   // while any are still waited for.
   std::atomic<bool> steam_rescan_ = false;  // a Steam change seen while a scan ran
   std::mutex steam_others_mutex_;
-  std::set<std::string> steam_others_;  // Steam games another account owns, by game id
+  std::set<std::string> steam_others_;    // Steam games another account owns, by game id
+  std::set<std::string> steam_updating_;  // Steam games with an update waiting or running
   bool CheckSteamUninstalls();
 
   std::mutex stop_mutex_;

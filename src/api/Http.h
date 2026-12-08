@@ -19,10 +19,13 @@ namespace mira::api {
 // {"error": {code, message, hint?, fix?}}
 nlohmann::json ErrorBody(const Error& error);
 
+// 500 for a code that says Mira's own work failed ("config_write_failed"), else `fallback`.
+int StatusFor(const Error& error, int fallback = 400);
+
 void SendError(httplib::Response& res, int status, std::string_view code, std::string_view message);
 void SendError(httplib::Response& res, int status, const Error& error);
 void SendJson(httplib::Response& res, nlohmann::json body, int status = 200);
-// {} on success, 400 with the error otherwise.
+// {} on success, else the error with StatusFor its code.
 void SendResult(httplib::Response& res, const Result<void>& result);
 // A GameStore failure: an unknown id is 404, a failed save is the daemon's fault.
 void SendStoreError(httplib::Response& res, const Error& error);

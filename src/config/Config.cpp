@@ -472,6 +472,12 @@ Result<std::vector<std::string>> Config::Reload() {
   {
     std::lock_guard lock(mutex_);
     synced = SyncLocked();
+    if (synced) {
+      // What an app save adopted before this saw it is reported here too.
+      for (std::string& key : swept_keys_)
+        if (!std::ranges::contains(*synced, key)) synced->push_back(std::move(key));
+      swept_keys_.clear();
+    }
   }
   Flush();
   return synced;
@@ -485,7 +491,11 @@ Result<void> Config::ChangeAndSave(const std::function<void()>& change) {
 
 Result<void> Config::ChangeAndSaveHeld(const std::function<void()>& change) {
   std::lock_guard lock(mutex_);
-  if (auto synced = SyncLocked(); !synced) {
+  auto synced = SyncLocked();
+  if (synced) {
+    for (const std::string& key : *synced)
+      if (!std::ranges::contains(swept_keys_, key)) swept_keys_.push_back(key);
+  } else {
     // The app's change is saved over a broken hand edit, which is kept as <file>.bad.
     if (const auto broken = SetAside(file_)) {
       log::Warn("{}; kept it as {} and saved the settings before it with this change",
