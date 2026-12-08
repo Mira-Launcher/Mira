@@ -201,7 +201,7 @@ std::vector<const GameSummary*> GameLibraryModel::RecentlyPlayed(int count, bool
   std::vector<const GameSummary*> running;
   std::vector<const GameSummary*> played;
   for (const GameSummary& game : games_) {
-    if (IsHidden(game) != hidden) continue;
+    if (IsHidden(game) != hidden || !InLibrary(game)) continue;
     if (game.running || !game.tools.empty()) {  // anything open shows, apps and tools included
       running.push_back(&game);
     } else if (!IsApp(game) && game.last_played_at) {
@@ -493,7 +493,8 @@ bool GameFilterProxy::Accepts(const GameSummary& game) const {
   if (!source_.empty()) return InSource(game, source_);
   if (!library_->InLibrary(game)) return false;
   // Apps kept out of the library still turn up in a search.
-  if (apps_ == AppsIn::Search && IsApp(game) && !search_.isEmpty()) return true;
+  if (apps_ == AppsIn::Search && IsApp(game) && !search_.isEmpty())
+    return key_ == "all" || MatchesKey(game, key_, AppsIn::All);
   return MatchesKey(game, key_, apps_);
 }
 

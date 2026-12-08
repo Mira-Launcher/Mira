@@ -34,9 +34,10 @@ class GogImporter {
   // `id`, GOG's product id), and what `mira gog import <id> <path>` uses
   // for an install living somewhere else. A missing/unparseable title
   // falls back to `id`, same as every other source here. `refresh` false
-  // skips gogdl for a game already imported from this folder with an exe.
+  // skips gogdl for a game already imported from this folder with an exe. `existed` says whether
+  // it was already in the library, after adopting a row a scan made for the folder.
   Result<model::Game> ImportPath(const std::string& id, const std::filesystem::path& path,
-                                 bool refresh = true);
+                                 bool refresh = true, bool* existed = nullptr);
 
  private:
   config::Config& config_;

@@ -30,11 +30,16 @@ QString Counted(qsizetype count, const QString& item, const QString& plural) {
                                                             : plural);
 }
 
+QString CountedOf(qsizetype count, qsizetype of, const QString& item) {
+  if (of <= 0) return Counted(count, item);
+  return QString("%1 of %2 %3").arg(count).arg(of).arg(item + (of == 1 ? "" : "s"));
+}
+
 QString ShownOf(qsizetype shown, qsizetype games, qsizetype apps) {
   const qsizetype total = games + apps;
-  const QString noun = apps == 0    ? (total == 1 ? "game" : "games")
-                       : games == 0 ? (total == 1 ? "app" : "apps")
-                                    : "games and apps";
+  // Both kinds go without a noun: the footer has room for one line.
+  if (apps > 0 && games > 0) return QString("%1 of %2").arg(shown).arg(total);
+  const QString noun = apps == 0 ? (total == 1 ? "game" : "games") : (total == 1 ? "app" : "apps");
   return QString("%1 of %2 %3").arg(shown).arg(total).arg(noun);
 }
 

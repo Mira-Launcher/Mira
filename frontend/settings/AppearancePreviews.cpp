@@ -70,7 +70,7 @@ ThemeChoice::ThemeChoice(const QString& theme, const QString& label, std::vector
   setCursor(Qt::PointingHandCursor);
   setFocusPolicy(Qt::StrongFocus);
   setAccessibleName(label);
-  // Three to a row in Settings' 470 px column: the built-in themes and Follow the desktop.
+  // Three to a row in Settings' 470 px column: the built-in themes and Follow the system.
   setFixedSize(148, 116);
   connect(artwork_, &ArtworkStore::CoverChanged, this, qOverload<>(&QWidget::update));
   LoadTokens();

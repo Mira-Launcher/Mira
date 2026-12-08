@@ -22,6 +22,7 @@ inline QColor StatusColor(const std::string& status) {
   if (status == "running") return tokens.running;  // not a mirad status: "playing right now"
   if (status == "ready") return tokens.status_ready;
   if (status == "setting_up") return tokens.status_setting_up;
+  if (status == "updating") return tokens.status_setting_up;
   if (status == "missing") return tokens.status_missing;
   if (status == "not_set_up") return tokens.status_not_set_up;
   return tokens.text_muted;

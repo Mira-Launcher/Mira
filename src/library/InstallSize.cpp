@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <format>
 #include <json.hpp>
 #include <map>
 #include <mutex>
@@ -114,6 +115,23 @@ std::int64_t EstimatedInstallBytes(const json& metadata) {
     largest = std::max(largest, static_cast<std::int64_t>(std::stod(number) * scale));
   }
   return largest;
+}
+
+Result<void> CheckFreeSpace(const config::Config& config, const std::string& source,
+                            const std::string& ref, std::filesystem::path dir) {
+  const auto size = FetchInstallSize(config, source, ref);
+  if (!size) return {};
+  const std::int64_t need = size->install_bytes > 0 ? size->install_bytes : size->download_bytes;
+  if (need <= 0) return {};
+  // The folder may not exist yet; its nearest existing parent is on the same disk.
+  std::error_code ec;
+  while (!dir.empty() && !std::filesystem::exists(dir, ec) && dir != dir.parent_path())
+    dir = dir.parent_path();
+  const auto space = std::filesystem::space(dir, ec);
+  if (ec || static_cast<std::int64_t>(space.available) >= need) return {};
+  return Err("not_enough_space",
+             std::format("{} needs {} MB free in {}", ref, need / (1024 * 1024), dir.string()),
+             "Free up space, or pick another install folder.");
 }
 
 std::optional<InstallSize> KnownInstallSize(const std::string& source, const std::string& ref) {

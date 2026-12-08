@@ -501,3 +501,17 @@ TEST_CASE("remote save state round-trips per slot and is kept on a removal unles
   CHECK_FALSE(store.RemoteSyncOf("celeste", "primary").has_value());
   CHECK(store.RemoteSyncOf("celeste", "mirror").has_value());
 }
+
+TEST_CASE("removing a Lutris game moved into Mira leaves its slug dropped until forgotten") {
+  store::GameStore store(TempFile("games-lutris-dropped.db"));
+  store.Load();
+  model::Game game = MakeGame("moved", "Moved");
+  game.source = "manual";
+  game.source_ref = "lutris:some-slug";
+  REQUIRE(store.Upsert(game).has_value());
+  CHECK_FALSE(store.LutrisDropped("some-slug"));
+  REQUIRE(store.Remove("moved").has_value());
+  CHECK(store.LutrisDropped("some-slug"));
+  REQUIRE(store.ForgetLutrisDropped("some-slug").has_value());
+  CHECK_FALSE(store.LutrisDropped("some-slug"));
+}

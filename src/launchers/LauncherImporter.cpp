@@ -211,11 +211,13 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
     if (std::ranges::count(found, item.dir, &Found::dir) == 1 &&
         !library::AdoptGameAt(config, games, events, id, item.dir.string()))
       continue;
-    // Its id, or one given beside a game of another source that had it (<id>-2).
+    // Its id, or one given beside a game of another source or ref that had it (<id>-2).
     std::optional<model::Game> existing = games.Find(id);
     const bool adopted = existing && (existing->source == "scan" || existing->source == "manual") &&
                          fs::path(existing->install_path) == item.dir;
-    if (existing && existing->source != launcher.id && !adopted) {
+    const bool other_ref = existing && existing->source == launcher.id &&
+                           !existing->source_ref.empty() && existing->source_ref != item.ref;
+    if (existing && (existing->source != launcher.id || other_ref) && !adopted) {
       existing.reset();
       for (const model::Game& known : *games.Snapshot()) {
         if (known.source == launcher.id && known.source_ref == item.ref &&
@@ -237,8 +239,10 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
     for (const auto& [key, value] : launcher.env) game.env.try_emplace(key, value);
     if (!launcher.umu_store.empty()) game.runner_config["store"] = launcher.umu_store;
     if (!item.exe.empty()) game.exe_path = item.exe;
-    // Launched through the launcher; the exe is only for art and menus.
-    if (game.exe_path.empty()) {
+    // Launched through the launcher; the exe is only for art and menus. Found again once an update
+    // renamed it, or the game would count as gone.
+    std::error_code exe_ec;
+    if (game.exe_path.empty() || !fs::exists(item.dir / game.exe_path, exe_ec)) {
       const library::Detector::Result detected = detector.Detect(item.dir);
       game.candidates = detected.candidates;
       const auto exe =
@@ -267,7 +271,9 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
       continue;
     // A prefix whose own folder is gone is on a drive that isn't mounted: marked missing, not
     // removed. A prefix deleted by hand still removes its games.
-    const bool reachable = fs::is_directory(prefix.parent_path(), ec);
+    // An empty prefix folder is an unmounted mount point.
+    const bool reachable = fs::is_directory(prefix.parent_path(), ec) &&
+                           (!fs::exists(prefix, ec) || fs::is_directory(prefix / "drive_c", ec));
     if (config.GetBool("library.remove_missing") && reachable) {
       if (games.Remove(game.id)) events.Publish("game.removed", {{"id", game.id}});
       continue;

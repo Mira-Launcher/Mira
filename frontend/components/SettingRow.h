@@ -32,6 +32,9 @@ class SettingRow : public QWidget {
   // field's, or narrower down to 160 px, but never narrower than its text), else on a line of its
   // own under the label, starting where the label does: e.g. a path field with its buttons.
   void AddControlBelow(QWidget* control);
+  // A line of muted small text under the label: the one style for a row's hint. `style` only for a
+  // hint that is an error.
+  void SetCaption(const QString& text, TextStyle style = text::kDetail);
   // Full width under the label, e.g. a folder list.
   void SetBelow(QWidget* widget);
   // Under the row from one edge of its card to the other, e.g. a list's items as rows of their own.

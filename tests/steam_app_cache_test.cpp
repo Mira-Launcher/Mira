@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdint>
 #include <format>
+#include <fstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -297,4 +298,21 @@ TEST_CASE("Steam closed for an install when mirad stopped is started again as it
   // Once done, nothing more.
   steam::RecoverSteamRestart(env.config);
   CHECK(files::ReadFile(log).value_or("") == "-no-cef-sandbox -silent\n");
+}
+
+TEST_CASE("Steam signs in by itself as the AutoLogin account when none is marked most recent") {
+  const fs::path root = test::TempDir("steam-login-users");
+  fs::create_directories(root / "config");
+  const auto users = [&root](const char* first_remembers) {
+    std::ofstream(root / "config" / "loginusers.vdf") << (std::format(R"("users"
+{{
+  "1" {{ "RememberPassword" "{}" "AutoLogin" "1" "timestamp" "100" }}
+  "2" {{ "RememberPassword" "0" "AutoLogin" "0" "timestamp" "200" }}
+}})",
+                                                                      first_remembers));
+  };
+  users("1");
+  CHECK(steam::SignsInByItself(root));
+  users("0");
+  CHECK_FALSE(steam::SignsInByItself(root));
 }

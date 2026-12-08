@@ -1,7 +1,9 @@
 #include "itch/Itch.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <chrono>
 #include <format>
 #include <fstream>
 #include <json.hpp>
@@ -66,6 +68,40 @@ std::filesystem::path ApiKeyFile(const config::Config& config) {
   return config.File().parent_path() / "itch-api-key";
 }
 
+// Whether itch.io has refused the stored key. Asked of butler at most every 10 minutes per key;
+// offline and other failures count as accepted.
+bool KeyRejected(const config::Config& config) {
+  const Result<std::string> key = ApiKey(config);
+  if (!key || key->empty()) return false;
+  static std::mutex mutex;
+  static std::string checked_key;
+  static std::chrono::steady_clock::time_point checked_at;
+  static bool rejected = false;
+  {
+    const std::lock_guard lock(mutex);
+    if (checked_key == *key &&
+        std::chrono::steady_clock::now() - checked_at < std::chrono::minutes(10))
+      return rejected;
+  }
+  const Result<nlohmann::json> result = Call(config, "Profile.LoginWithAPIKey", {{"apiKey", *key}});
+  bool refused = false;
+  if (!result && result.error().code == "butlerd_error") {
+    std::string message = result.error().message;
+    std::ranges::transform(message, message.begin(),
+                           [](unsigned char c) { return std::tolower(c); });
+    refused =
+        std::ranges::any_of(std::array<std::string_view, 6>{"invalid", "unauthorized", "forbidden",
+                                                            "401", "403", "revoked"},
+                            [&](std::string_view word) { return message.contains(word); });
+  }
+  if (!result && !refused) return false;  // not an answer about the key; ask again next time
+  const std::lock_guard lock(mutex);
+  checked_key = *key;
+  checked_at = std::chrono::steady_clock::now();
+  rejected = refused;
+  return refused;
+}
+
 runner::AuthStatus Status(const config::Config& config) {
   runner::AuthStatus status;
   status.tool = DetectButler(config);
@@ -74,6 +110,7 @@ runner::AuthStatus Status(const config::Config& config) {
   std::error_code ec;
   status.authenticated =
       fs::exists(ApiKeyFile(config), ec) && fs::file_size(ApiKeyFile(config), ec) > 0;
+  if (status.authenticated && KeyRejected(config)) status.authenticated = false;
   return status;
 }
 
@@ -190,6 +227,16 @@ Result<ItchCollection> FetchCollection(const config::Config& config, std::int64_
   const Result<nlohmann::json> fetched =
       Call(config, "Fetch.Collection",
            {{"profileId", profile_id}, {"collectionId", id}, {"fresh", true}});
+  if (!fetched && fetched.error().code == "butlerd_error") {
+    // itch.io answered: the collection is deleted or private, not a network problem.
+    std::string text = fetched.error().message;
+    std::ranges::transform(text, text.begin(), [](unsigned char c) { return std::tolower(c); });
+    for (const char* gone : {"not found", "404", "forbidden", "403", "not allowed", "private"}) {
+      if (text.contains(gone)) {
+        return Err("collection_gone", "that collection was deleted or is private");
+      }
+    }
+  }
   if (!fetched || !fetched->contains("collection") || !(*fetched)["collection"].is_object()) {
     return Err("collection_unreadable",
                "couldn't read that collection. Check the link, or it may be another account's "
@@ -198,7 +245,69 @@ Result<ItchCollection> FetchCollection(const config::Config& config, std::int64_
   return FromButler((*fetched)["collection"], false);
 }
 
+// The collections of the account and those it added, and the added ones itch.io says are gone.
+Result<std::vector<ItchCollection>> ReadCollections(const config::Config& config,
+                                                    std::vector<std::int64_t>& gone) {
+  const Result<std::int64_t> profile_id = CurrentProfileId(config);
+  if (!profile_id) return std::unexpected(profile_id.error());
+
+  std::vector<ItchCollection> collections;
+  const Result<nlohmann::json> own =
+      Call(config, "Fetch.ProfileCollections", {{"profileId", *profile_id}, {"fresh", true}});
+  // Those added by link are listed even when the account's own can't be.
+  if (!own) log::Warn("couldn't list the account's itch collections: {}", own.error().message);
+  for (const nlohmann::json& item :
+       own ? own->value("items", nlohmann::json::array()) : nlohmann::json::array()) {
+    collections.push_back(FromButler(item, true));
+  }
+  for (const std::string& added : AccountEntries(config, "itch.collections", *profile_id)) {
+    const std::optional<std::int64_t> id = ParseCollectionLink(added);
+    if (!id || std::ranges::contains(collections, *id, &ItchCollection::id)) continue;
+    if (const Result<ItchCollection> collection = FetchCollection(config, *profile_id, *id)) {
+      collections.push_back(*collection);
+    } else if (collection.error().code == "collection_gone") {
+      gone.push_back(*id);
+    } else {
+      log::Warn("couldn't fetch itch collection {}: {}", *id, collection.error().message);
+    }
+  }
+  return collections;
+}
+
 }  // namespace
+
+// Added collections and games are saved as "<profile id>:<id>"; a bare id is from before and
+// belongs to every account.
+std::string AccountEntry(std::int64_t profile_id, std::int64_t id) {
+  return std::format("{}:{}", profile_id, id);
+}
+
+std::vector<std::string> AccountEntries(const config::Config& config, const std::string& key,
+                                        std::int64_t profile_id) {
+  std::vector<std::string> out;
+  const std::string prefix = std::format("{}:", profile_id);
+  for (const std::string& entry : config.GetStringArray(key)) {
+    if (entry.starts_with(prefix)) {
+      out.push_back(entry.substr(prefix.size()));
+    } else if (!entry.contains(':')) {
+      out.push_back(entry);
+    }
+  }
+  return out;
+}
+
+Result<void> DropEntry(config::Config& config, const std::string& key, std::int64_t profile_id,
+                       std::int64_t id) {
+  std::vector<std::string> entries = config.GetStringArray(key);
+  const std::string prefix = std::format("{}:", profile_id);
+  const auto removed = std::ranges::remove_if(entries, [&](const std::string& entry) {
+    const std::string bare = entry.starts_with(prefix) ? entry.substr(prefix.size()) : entry;
+    return ParseCollectionLink(bare) == std::optional(id);
+  });
+  if (removed.begin() == entries.end()) return Err("not_found", "no such entry");
+  entries.erase(removed.begin(), removed.end());
+  return config.Set(key, entries);
+}
 
 std::optional<std::int64_t> ParseCollectionLink(std::string_view link) {
   static const std::regex kLink(
@@ -210,23 +319,20 @@ std::optional<std::int64_t> ParseCollectionLink(std::string_view link) {
 }
 
 Result<std::vector<ItchCollection>> ListCollections(const config::Config& config) {
-  const Result<std::int64_t> profile_id = CurrentProfileId(config);
-  if (!profile_id) return std::unexpected(profile_id.error());
+  std::vector<std::int64_t> gone;
+  return ReadCollections(config, gone);
+}
 
-  std::vector<ItchCollection> collections;
-  const Result<nlohmann::json> own =
-      Call(config, "Fetch.ProfileCollections", {{"profileId", *profile_id}, {"fresh", true}});
-  if (!own) return std::unexpected(own.error());
-  for (const nlohmann::json& item : own->value("items", nlohmann::json::array())) {
-    collections.push_back(FromButler(item, true));
-  }
-  for (const std::string& added : config.GetStringArray("itch.collections")) {
-    const std::optional<std::int64_t> id = ParseCollectionLink(added);
-    if (!id || std::ranges::contains(collections, *id, &ItchCollection::id)) continue;
-    if (const Result<ItchCollection> collection = FetchCollection(config, *profile_id, *id)) {
-      collections.push_back(*collection);
-    } else {
-      log::Warn("couldn't fetch itch collection {}: {}", *id, collection.error().message);
+Result<std::vector<ItchCollection>> ListCollections(config::Config& config) {
+  std::vector<std::int64_t> gone;
+  Result<std::vector<ItchCollection>> collections = ReadCollections(config, gone);
+  if (!collections || gone.empty()) return collections;
+  const Result<std::int64_t> profile_id = CurrentProfileId(config);
+  for (const std::int64_t id : gone) {
+    log::Warn("itch collection {} is deleted or private; dropping it", id);
+    if (profile_id) {
+      if (auto dropped = DropEntry(config, "itch.collections", *profile_id, id); !dropped)
+        log::Warn("couldn't drop itch collection {}: {}", id, dropped.error().message);
     }
   }
   return collections;
@@ -248,7 +354,7 @@ Result<ItchCollection> AddCollection(config::Config& config, std::string_view li
   if (!collection) return collection;
 
   std::vector<std::string> added = config.GetStringArray("itch.collections");
-  const std::string key = std::to_string(*id);
+  const std::string key = AccountEntry(*profile_id, *id);
   if (!std::ranges::contains(added, key)) {
     added.push_back(key);
     if (auto saved = config.Set("itch.collections", added); !saved)
@@ -258,16 +364,13 @@ Result<ItchCollection> AddCollection(config::Config& config, std::string_view li
 }
 
 Result<void> RemoveCollection(config::Config& config, std::int64_t id) {
-  std::vector<std::string> added = config.GetStringArray("itch.collections");
-  const auto removed = std::ranges::remove_if(added, [id](const std::string& entry) {
-    return ParseCollectionLink(entry) == std::optional(id);
-  });
-  if (removed.begin() == added.end()) {
+  const Result<std::int64_t> profile_id = CurrentProfileId(config);
+  if (!profile_id) return std::unexpected(profile_id.error());
+  if (!DropEntry(config, "itch.collections", *profile_id, id)) {
     return Err("not_found",
                "that collection wasn't added by link (your own collections can't be removed)");
   }
-  added.erase(removed.begin(), removed.end());
-  return config.Set("itch.collections", added);
+  return {};
 }
 
 Result<AddedGame> AddGameByLink(config::Config& config, std::string_view link) {
@@ -276,8 +379,11 @@ Result<AddedGame> AddGameByLink(config::Config& config, std::string_view link) {
     return Err("invalid_link", "expected an itch.io game link like https://author.itch.io/game");
   const Result<FreePage> free = ReadFreePage(*page);
   if (!free) return std::unexpected(free.error());
+  const Result<std::int64_t> profile_id = CurrentProfileId(config);
+  if (!profile_id) return std::unexpected(profile_id.error());
   std::vector<std::string> added = config.GetStringArray("itch.games");
-  if (const std::string key = std::to_string(free->game_id); !std::ranges::contains(added, key)) {
+  if (const std::string key = AccountEntry(*profile_id, free->game_id);
+      !std::ranges::contains(added, key)) {
     added.push_back(key);
     if (auto saved = config.Set("itch.games", added); !saved) return std::unexpected(saved.error());
   }

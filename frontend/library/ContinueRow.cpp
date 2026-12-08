@@ -11,6 +11,7 @@
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
 #include "ArtworkStore.h"
+#include "GameLibraryModel.h"
 #include "GamePresentation.h"
 
 namespace mira_gui {
@@ -22,8 +23,8 @@ constexpr int kCardSpacing = 12;
 
 }  // namespace
 
-ContinueRow::ContinueRow(ArtworkStore* artwork, QWidget* parent)
-    : QWidget(parent), artwork_(artwork) {
+ContinueRow::ContinueRow(ArtworkStore* artwork, GameLibraryModel* library, QWidget* parent)
+    : QWidget(parent), artwork_(artwork), library_(library) {
   // Its cards don't hold the window wide: fewer show when the row is narrower (FitCards).
   setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
   auto* layout = new QVBoxLayout(this);
@@ -35,6 +36,7 @@ ContinueRow::ContinueRow(ArtworkStore* artwork, QWidget* parent)
   cards_ = new QHBoxLayout();
   cards_->setSpacing(kCardSpacing);
   layout->addLayout(cards_);
+  connect(library_, &QAbstractItemModel::dataChanged, this, &ContinueRow::UpdatePlays);
 }
 
 void ContinueRow::resizeEvent(QResizeEvent* event) {
@@ -61,13 +63,26 @@ void ContinueRow::SetGames(const std::vector<const GameSummary*>& games) {
   }
   shown_.clear();
   covers_.clear();
+  plays_.clear();
   for (const GameSummary* game : games) {
     shown_.push_back(*game);
     cards_->addWidget(MakeCard(*game, game->running));
   }
   cards_->addStretch(1);  // cards pack to the left
   FitCards();
+  UpdatePlays();
   setVisible(!games.empty());
+}
+
+void ContinueRow::UpdatePlays() {
+  for (const GameSummary& game : shown_) {
+    const auto play = plays_.find(game.id);
+    if (play == plays_.end()) continue;
+    const QString doing = game.running ? QString() : SavesDoingLabel(library_->SavesDoing(game.id));
+    play->second->setText(game.running ? "Stop" : !doing.isEmpty() ? doing : RunVerb(game));
+    play->second->setEnabled(doing.isEmpty() && CanPlayOrStop(game) &&
+                             (game.running || !library_->IsLaunching(game.id)));
+  }
 }
 
 void ContinueRow::RefreshCover(const std::string& id) {
@@ -115,7 +130,7 @@ QWidget* ContinueRow::MakeCard(const GameSummary& game, bool running) {
   auto* play = new QPushButton(running ? "Stop" : RunVerb(game), card);
   icons::Follow(play, running ? icons::Glyph::Stop : icons::Glyph::Play,
                 running ? &theme::Tokens::error : &theme::Tokens::text);
-  play->setEnabled(CanPlayOrStop(game));
+  plays_[game.id] = play;
   connect(play, &QPushButton::clicked, this, [this, id] { emit PlayToggled(id); });
   auto* actions = new QHBoxLayout();
   actions->addWidget(play);

@@ -220,6 +220,8 @@ std::string Seg(std::string_view text) {
   return out;
 }
 
+volatile std::sig_atomic_t g_interrupted = 0;
+
 // A long request's reply is 202 {job}: waits for that job (docs/api.md, Jobs)
 // and fills `result` with what it returned. Prints why and returns false if
 // the request or the job failed.
@@ -236,10 +238,20 @@ bool AwaitJob(httplib::Client& client, const httplib::Result& res, json& result,
     return true;
   }
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::hours(1);
+  g_interrupted = 0;
+  const auto previous = std::signal(SIGINT, [](int) { g_interrupted = 1; });
+  const auto restore = [&] { std::signal(SIGINT, previous); };
   while (std::chrono::steady_clock::now() < deadline) {
+    if (g_interrupted) {
+      client.Post("/v1/jobs/" + id + "/cancel", "", "application/json");
+      std::fputs("mira: cancelled\n", stderr);
+      restore();
+      return false;
+    }
     auto job = client.Get("/v1/jobs/" + id);
     if (!Ok(job)) {
       PrintError(job);
+      restore();
       return false;
     }
     const json state = json::parse(job->body, nullptr, false);
@@ -247,6 +259,7 @@ bool AwaitJob(httplib::Client& client, const httplib::Result& res, json& result,
     const std::string done = state.value("state", std::string());
     if (done == "finished") {
       result = state.value("result", json::object());
+      restore();
       return true;
     }
     if (done == "failed") {
@@ -257,10 +270,12 @@ bool AwaitJob(httplib::Client& client, const httplib::Result& res, json& result,
       const std::string command = error.contains("fix") ? FixCommand(error["fix"]) : std::string();
       if (!hint.empty()) std::fprintf(stderr, "      %s\n", hint.c_str());
       if (!command.empty()) std::fprintf(stderr, "      Try: %s\n", command.c_str());
+      restore();
       return false;
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
   }
+  restore();
   std::fprintf(stderr, "mira: gave up waiting for job %s; it may still be running\n", id.c_str());
   return false;
 }
@@ -365,9 +380,10 @@ int CmdRunnersTools(int argc, char** argv) {
   }
   if (argc == 2) {
     auto client = Connect();
-    if (!Reply(client.Post(std::format("/v1/runners/tools/{}/setup", Seg(argv[1]))))) return 1;
-    std::printf("installing %s: watch `mira watch` for %s.setup.finished/failed\n", argv[1],
-                argv[1]);
+    const auto reply = Reply(client.Post(std::format("/v1/runners/tools/{}/setup", Seg(argv[1]))));
+    if (!reply) return 1;
+    std::printf("installing %s (job %s): watch `mira watch` for %s.setup.finished/failed\n",
+                argv[1], reply->value("job", "").c_str(), argv[1]);
     return 0;
   }
   return PrintList("/v1/runners/tools", "", [](const json& t) {
@@ -429,9 +445,11 @@ int CmdRunnersDownload(int argc, char** argv) {
   }
   auto client = Connect();
   const json body = {{"kind", kind}, {"tag", tag}, {"source", source}};
-  if (!Reply(client.Post("/v1/runners/download", body.dump(), "application/json"))) return 1;
-  std::printf("downloading %s %s: watch `mira watch` for runners.download.finished/failed\n",
-              kind.c_str(), tag.c_str());
+  const auto reply = Reply(client.Post("/v1/runners/download", body.dump(), "application/json"));
+  if (!reply) return 1;
+  std::printf(
+      "downloading %s %s (job %s): watch `mira watch` for runners.download.finished/failed\n",
+      kind.c_str(), tag.c_str(), reply->value("job", "").c_str());
   return 0;
 }
 
@@ -502,6 +520,10 @@ int CmdLaunch(int argc, char** argv) {
       }
       body["saves"] = argv[++i];
       continue;
+    }
+    if (std::string_view(argv[i]).starts_with("--")) {
+      std::fprintf(stderr, "mira: unknown launch option \"%s\"\n%s", argv[i], kUsage);
+      return 2;
     }
     files.push_back(std::filesystem::absolute(argv[i]).string());
   }
@@ -663,6 +685,11 @@ int CmdInstall(int argc, char** argv) {
       std::fprintf(stderr, "mira: unknown install option \"%s\"\n", argv[i]);
       return 2;
     }
+  }
+  if ((info && progress) || (progress && (interactive || !installer.empty() || !into.empty())) ||
+      (info && (interactive || !into.empty()))) {
+    std::fprintf(stderr, "mira: --info and --progress each go alone (--info takes --installer)\n");
+    return 2;
   }
 
   auto client = Connect();
@@ -1005,13 +1032,13 @@ int CmdStoreStatus(httplib::Client& client, const std::string& id) {
   if (!reply) return 1;
   const json status = *reply;
   const json& tool = status["tool"];
-  if (!tool.value("installed", false)) {
+  if (!status.value("installed", false)) {
     std::printf("%s: tool not installed, run \"mira store %s setup\"\n", id.c_str(), id.c_str());
     return 0;
   }
   std::printf("tool: installed (%s, %s) at %s\n", tool.value("source", "").c_str(),
               tool.value("version", "").c_str(), tool.value("path", "").c_str());
-  if (!status.value("authenticated", false)) {
+  if (!status.value("signed_in", false)) {
     std::printf("not authenticated, run \"mira store %s login\"\n", id.c_str());
   } else if (const std::string account = status.value("account", std::string()); !account.empty()) {
     std::printf("authenticated as %s\n", account.c_str());
@@ -1115,7 +1142,7 @@ int CmdStore(int argc, char** argv) {
     if (!reply) return 1;
     for (const json& store : *reply) {
       std::printf("%-8s %-16s %s\n", store.value("id", "").c_str(), store.value("name", "").c_str(),
-                  store.value("tool_name", "").c_str());
+                  store.value("tool", "").c_str());
     }
     return 0;
   }
@@ -1150,7 +1177,7 @@ int CmdStore(int argc, char** argv) {
                "       mira store <epic|gog|itch|amazon|humble> status|setup|login|logout|import\n"
                "       mira store itch collections [list | add <link> | remove <id>]\n"
                "       mira store humble bundles | download <bundle-key> [item-numbers]\n"
-               "       (installing is source-generic: mira library install <source> <id>)\n");
+               "       (installing is source-generic: mira library install <source> <ref>)\n");
   return 2;
 }
 
@@ -1185,11 +1212,11 @@ int CmdLibraryInstallOrUpdate(int argc, char** argv, bool is_update) {
   auto client = Connect();
   json body = {{"source", argv[0]}, {"ref", argv[1]}};
   if (argc == 3) body["library"] = argv[2];  // which Steam library
-  if (!Reply(client.Post(is_update ? "/v1/library/update" : "/v1/library/install", body.dump(),
-                         "application/json")))
-    return 1;
-  std::printf("%s: watch `mira watch` for library.install.finished\n",
-              is_update ? "updating" : "installing");
+  const auto reply = Reply(client.Post(is_update ? "/v1/library/update" : "/v1/library/install",
+                                       body.dump(), "application/json"));
+  if (!reply) return 1;
+  std::printf("%s (job %s): watch `mira watch` for library.install.finished\n",
+              is_update ? "updating" : "installing", reply->value("job", "").c_str());
   return 0;
 }
 
@@ -1421,7 +1448,10 @@ int CmdSavesRemote(int argc, char** argv) {
       std::fflush(stdout);
       std::string answer;
       std::getline(std::cin, answer);
-      if (answer != "y" && answer != "Y") return 1;
+      if (answer != "y" && answer != "Y") {
+        std::fprintf(stderr, "mira: host key not trusted; nothing connected\n");
+        return 1;
+      }
       body["host_keys"] = keys.value("host_keys", std::string());
     }
     body["values"] = std::move(values);
@@ -2114,8 +2144,13 @@ int CmdConfig(int argc, char** argv) {
   }
 
   if (sub == "reset") {
+    const bool all = argc > 1 && std::string_view(argv[1]) == "--all";
+    if (argc < 2) {
+      std::fprintf(stderr, "mira: name the setting to reset, or --all for every one\n");
+      return 2;
+    }
     const std::string path =
-        argc > 1 ? std::format("/v1/config/reset?key={}", Seg(argv[1])) : "/v1/config/reset";
+        all ? "/v1/config/reset" : std::format("/v1/config/reset?key={}", Seg(argv[1]));
     if (!Reply(client.Post(path))) return 1;
     std::puts("ok");
     return 0;

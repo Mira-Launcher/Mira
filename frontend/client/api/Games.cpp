@@ -307,6 +307,23 @@ void PatchGameAsync(QObject* context, const std::string& id, const GamePatch& pa
   async::Run(context, [id, patch] { return PatchGameSync(id, patch); }, std::move(callback));
 }
 
+void AddLaunchOptionAsync(QObject* context, const std::string& id, const LaunchOption& option,
+                          std::function<void(PatchGameResult)> callback) {
+  async::Run(
+      context,
+      [id, option] {
+        const json body = {{"name", option.name},
+                           {"mode", option.mode},
+                           {"exe", option.exe},
+                           {"args", option.args},
+                           {"native", option.native}};
+        const transport::Reply reply =
+            transport::PostJson("/v1/games/" + PercentEncode(id) + "/launch/options", body);
+        return PatchGameResult{reply.ok, reply.error};
+      },
+      std::move(callback));
+}
+
 void DetectGameAsync(QObject* context, const std::string& id,
                      std::function<void(PatchGameResult)> callback) {
   async::Run(context, [id] { return DetectGameSync(id); }, std::move(callback), async::Lane::Slow);

@@ -105,7 +105,7 @@ void GamePage::Open(const Item& item, Page* from) {
         if (key != item_.key || !result.ok) return;
         for (const RunnerInfo& runner : result.runners) {
           if (runner.reference != ref) continue;
-          runner_name_ = QString::fromStdString(runner.name);
+          runner_name_ = QString::fromStdString(RunnerChoiceLabel(runner));
           update();
           return;
         }

@@ -225,6 +225,10 @@ ProcessSupervisor::ProcessSupervisor(store::GameStore& games, api::EventBus& eve
     : games_(games), events_(events), stop_timeout_s_(stop_timeout_s) {}
 
 ProcessSupervisor::~ProcessSupervisor() {
+  Stop();
+}
+
+void ProcessSupervisor::Stop() {
   {
     const std::lock_guard lock(stop_mutex_);
     stopping_.store(true, std::memory_order_relaxed);
@@ -328,18 +332,14 @@ Result<void> ProcessSupervisor::Stop(const std::string& game_id, std::int64_t ti
       return Err("not_running", std::format("\"{}\" is not running", game_id));
     }
     pid = it->second;
+    // Reserved, process not found yet (TrackSteamLaunch's 0): stopped once it is, never kill(0).
+    if (pid <= 0) {
+      stop_pending_.insert(game_id);
+      return {};
+    }
     if (const auto external = external_.find(game_id); external != external_.end()) {
       match = external->second;
     }
-  }
-  // 0 is TrackSteamLaunch's "reserved, not confirmed yet" sentinel: kill(0,
-  // ...)/kill(-0, ...) both mean "signal every process in the caller's own
-  // group" per POSIX, which would hit mirad itself. A real pid is always > 0.
-  if (pid <= 0) {
-    return Err(
-        "not_yet_confirmed",
-        std::format("\"{}\" was launched but its process isn't confirmed yet. Try again shortly",
-                    game_id));
   }
   if (match) {
     // Group (see runner::SpawnDetached's setpgid note) plus every pid FindSteamProcesses
@@ -380,24 +380,26 @@ Result<void> ProcessSupervisor::Stop(const std::string& game_id, std::int64_t ti
 
 std::optional<ProcessSupervisor::Reservation> ProcessSupervisor::Reserve(const std::string& game_id,
                                                                          std::string purpose) {
-  {
-    std::lock_guard lock(mutex_);
-    if (running_.contains(game_id) || !reserved_.emplace(game_id, std::move(purpose)).second) {
-      return std::nullopt;
-    }
-  }
-  return Reservation(*this, game_id);
+  // Under mutex_, so a launch registering as running can't slip between the check and the hold.
+  std::lock_guard lock(mutex_);
+  if (running_.contains(game_id)) return std::nullopt;
+  return GameClaims::Shared().Take(game_id, std::move(purpose));
+}
+
+bool ProcessSupervisor::Exiting(const std::string& game_id) const {
+  std::lock_guard lock(mutex_);
+  const auto it = exiting_.find(game_id);
+  return it != exiting_.end() && model::NowSeconds() < it->second;
+}
+
+void ProcessSupervisor::RunExitHook(const std::string& game_id) {
+  if (exit_hook_) exit_hook_(game_id);
+  std::lock_guard lock(mutex_);
+  exiting_.erase(game_id);
 }
 
 std::string ProcessSupervisor::ReservedFor(const std::string& game_id) const {
-  std::lock_guard lock(mutex_);
-  const auto found = reserved_.find(game_id);
-  return found != reserved_.end() ? found->second : std::string();
-}
-
-void ProcessSupervisor::Release(const std::string& game_id) {
-  std::lock_guard lock(mutex_);
-  reserved_.erase(game_id);
+  return GameClaims::Shared().HeldFor(game_id);
 }
 
 namespace {
@@ -492,7 +494,8 @@ void ProcessSupervisor::WatchTool(std::string game_id, std::string unit, pid_t p
   bool program_seen = false;
   const std::string program = strings::ToLower(exited.program);
   const auto call_exited = [&] {
-    if (exited.call) std::exchange(exited.call, nullptr)();
+    if (exited.call && !stopping_.load(std::memory_order_relaxed))
+      std::exchange(exited.call, nullptr)();
   };
   while (!stopping_.load(std::memory_order_relaxed)) {
     if (!group) {
@@ -655,7 +658,9 @@ bool ProcessSupervisor::Forget(const std::string& game_id) {
       launch_tag_.erase(it);
     }
     running_.erase(game_id);
+    exiting_[game_id] = model::NowSeconds() + 30;  // ended by RunExitHook; this is a backstop
     external_.erase(game_id);
+    stop_pending_.erase(game_id);
     kill_deadlines_.erase(game_id);
     requested_stop = stop_requested_.erase(game_id) > 0;
   }
@@ -712,7 +717,7 @@ void ProcessSupervisor::FinalizeWrappedSession(const std::string& game_id,
   json event = updated ? model::ToJson(*updated) : json{{"id", game_id}};
   AddExit(event, outcome, info, game_id, updated && updated->platform == model::Platform::Windows);
   events_.Publish("game.state", std::move(event));
-  if (exit_hook_) exit_hook_(game_id);
+  RunExitHook(game_id);
 }
 
 void ProcessSupervisor::WatchReconciledLive(std::string game_id, pid_t wrapper_pid,
@@ -777,13 +782,15 @@ void ProcessSupervisor::Reconcile() {
 
 Result<void> ProcessSupervisor::TrackSteamLaunch(const model::Game& game, const std::string& appid,
                                                  std::string post_script,
-                                                 std::int64_t post_timeout_s) {
+                                                 std::int64_t post_timeout_s,
+                                                 std::function<void()> on_undetected) {
   // Steam has real startup latency (client wakeup, update checks, Proton's
   // own prefix work) before the game process exists at all.
   ExternalMatch match;
   match.appid = appid;
   match.detect_timeout_s = 600;  // a Steam update or sign-in can hold the game back for minutes
   match.post_timeout_s = post_timeout_s;
+  match.on_undetected = std::move(on_undetected);
   return TrackExternal(game, std::move(match), std::move(post_script));
 }
 
@@ -841,6 +848,7 @@ void ProcessSupervisor::WatchExternal(std::string game_id, ExternalMatch match,
                 match.detect_timeout_s);
       Forget(game_id);
       EndUnrecorded(game_id, "Mira never saw the game start, so its play time isn't counted.");
+      if (match.on_undetected) match.on_undetected();
       RunScript(post_script, game_id, match.post_timeout_s);
       return;
     }
@@ -854,6 +862,14 @@ void ProcessSupervisor::WatchExternal(std::string game_id, ExternalMatch match,
     if (const std::int64_t began = StartedAt(pid); began > 0)
       started_at = std::min(started_at, began);
   }
+  // Suspend isn't played time: measure from a monotonic start, as mira-run does.
+  const auto monotonic_start =
+      std::chrono::steady_clock::now() - std::chrono::seconds(model::NowSeconds() - started_at);
+  const auto monotonic_elapsed = [&] {
+    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() -
+                                                            monotonic_start)
+        .count();
+  };
   {
     std::lock_guard lock(mutex_);
     running_[game_id] = *matched.begin();
@@ -863,9 +879,19 @@ void ProcessSupervisor::WatchExternal(std::string game_id, ExternalMatch match,
   if (!stamped)
     log::Error("failed to record launch time for {}: {}", game_id, stamped.error().message);
   log::Info("detected {} running ({} process(es))", game_id, matched.size());
+  bool stop_now = false;
+  {
+    std::lock_guard lock(mutex_);
+    stop_now = stop_pending_.erase(game_id) > 0;
+  }
   json running_event = stamped ? model::ToJson(*stamped) : json{{"id", game_id}};
   running_event["state"] = "running";
   events_.Publish("game.state", std::move(running_event));
+  if (stop_now) {
+    log::Info("stopping {}, as asked before it was found", game_id);
+    if (auto stopped = Stop(game_id); !stopped)
+      log::Warn("couldn't stop {}: {}", game_id, stopped.error().message);
+  }
 
   // Liveness phase: re-match every tick rather than just poll the pids
   // already found, since the process tree can reshape early on.
@@ -897,7 +923,7 @@ void ProcessSupervisor::WatchExternal(std::string game_id, ExternalMatch match,
       for (pid_t found : FindExternal(match)) ::kill(found, SIGKILL);
     }
 
-    const std::int64_t elapsed = model::NowSeconds() - started_at;
+    const std::int64_t elapsed = monotonic_elapsed();
     if (elapsed - credited >= kCheckpointSeconds) {
       const std::int64_t delta = elapsed - credited;
       auto checkpoint =
@@ -908,8 +934,7 @@ void ProcessSupervisor::WatchExternal(std::string game_id, ExternalMatch match,
   }
   if (stopping_.load(std::memory_order_relaxed)) return;  // daemon going away
 
-  const std::int64_t ended_at = model::NowSeconds();
-  const std::int64_t played = ended_at > started_at ? ended_at - started_at : 0;
+  const std::int64_t played = std::max<std::int64_t>(monotonic_elapsed(), 0);
 
   Forget(game_id);
 
@@ -929,7 +954,7 @@ void ProcessSupervisor::WatchExternal(std::string game_id, ExternalMatch match,
   events_.Publish("game.state", std::move(event));
 
   RunScript(post_script, game_id, match.post_timeout_s);
-  if (exit_hook_) exit_hook_(game_id);
+  RunExitHook(game_id);
 }
 
 // Clients still show it running until told it ended.
@@ -939,7 +964,7 @@ void ProcessSupervisor::EndUnrecorded(const std::string& game_id, const std::str
   event["state"] = "exited";
   event["error"] = error;
   events_.Publish("game.state", std::move(event));
-  if (exit_hook_) exit_hook_(game_id);
+  RunExitHook(game_id);
 }
 
 }  // namespace mira::proc

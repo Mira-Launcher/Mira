@@ -27,6 +27,7 @@
 #include "core/Strings.h"
 #include "display/Display.h"
 #include "emulators/Emulators.h"
+#include "freegames/FreeGames.h"
 #include "launchers/Launchers.h"
 #include "launchers/Office.h"
 #include "library/AutoInstall.h"
@@ -170,6 +171,20 @@ void ApplyShaderCache(Command& command, const config::Resolver& resolver, const 
   }
 }
 
+// The environment settings every way of starting a game applies: launch.env, MangoHud, shader
+// cache, HDR, GPU choice and GPU flags.
+void ApplyGameEnv(Command& command, const config::Resolver& resolver, const config::Config& config,
+                  const model::Game& game, bool proton) {
+  const bool game_mangohud = command.env.contains("MANGOHUD");
+  ApplyLaunchEnv(command, resolver.GetStringArray("launch.env"));
+  ApplyMangoHud(command, resolver, game, game_mangohud);
+  ApplyShaderCache(command, resolver, game);
+  ApplyHdr(command, resolver);
+  const std::string gpu_choice = resolver.GetString("launch.gpu");
+  for (const auto& [name, value] : runner::GpuEnv(gpu_choice)) command.env.try_emplace(name, value);
+  ApplyGpuFlags(command, resolver, config, game, runner::GameGpuFor(gpu_choice), proton);
+}
+
 // Used by the Steam handoff; otherwise mira-run runs the script.
 Result<void> RunPreScriptInline(const std::string& pre_script, int timeout_s) {
   if (pre_script.empty()) return {};
@@ -185,6 +200,15 @@ Result<void> RunPreScriptInline(const std::string& pre_script, int timeout_s) {
         "Fix or clear the pre-launch script.", Fix::Setting("launch.pre_script"));
   }
   return {};
+}
+
+// Undoes a pre-launch script that ran inline when the start after it failed.
+void RunPostScriptInline(const std::string& post_script, std::int64_t timeout_s) {
+  if (post_script.empty()) return;
+  Command post;
+  post.argv = {"sh", "-c", post_script};
+  post.timeout_s = static_cast<int>(timeout_s);
+  [[maybe_unused]] auto undone = runner::RunAndWait(post);
 }
 
 struct WrapperStatus {
@@ -299,6 +323,7 @@ Result<Command> PrepareCommand(Services& s, model::Game& game,
   }
   // A free game's packages removed since its install would fail with a bare loader error.
   if (game.source == "free") {
+    freegames::RememberPackages(game);
     if (auto ready = system::RequireFeature("free:" + game.source_ref, game.name); !ready)
       return std::unexpected(ready.error());
   }
@@ -334,16 +359,7 @@ Result<Command> PrepareCommand(Services& s, model::Game& game,
   const std::vector<std::string> wrappers = resolver.GetStringArray("command_wrappers");
   if (auto checked = CheckCommandWrappers(wrappers); !checked)
     return std::unexpected(checked.error());
-  const bool game_mangohud = command->env.contains("MANGOHUD");
-  ApplyLaunchEnv(*command, resolver.GetStringArray("launch.env"));
-  ApplyMangoHud(*command, resolver, game, game_mangohud);
-  ApplyShaderCache(*command, resolver, game);
-  ApplyHdr(*command, resolver);
-  const std::string gpu_choice = resolver.GetString("launch.gpu");
-  for (const auto& [name, value] : runner::GpuEnv(gpu_choice))
-    command->env.try_emplace(name, value);
-  ApplyGpuFlags(*command, resolver, s.config, game, runner::GameGpuFor(gpu_choice),
-                resolved->runner->kind() == "proton");
+  ApplyGameEnv(*command, resolver, s.config, game, resolved->runner->kind() == "proton");
   if (resolved->runner->kind() == "proton") {
     auto runtimes = runner::AntiCheatRuntimeEnv(s.config, game);
     if (!runtimes) {
@@ -447,6 +463,13 @@ library::LaunchExtras StoreExtras(Services& s, const model::Game& game, bool sig
   if (!extras) {
     log::Warn("starting {} without {}'s launch parameters: {}", game.id, game.source,
               extras.error().message);
+    if (extras.error().code == "not_authenticated") {
+      s.events.PublishNotification(
+          model::NotifyLevel::Warning,
+          std::format("{} started without signing in to {}; it may not work online.", game.name,
+                      game.source),
+          api::FailedEvent({{"id", game.id}}, extras.error()));
+    }
     return {};
   }
   return std::move(*extras);
@@ -672,6 +695,17 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
                                    model::ToString(game->status)));
     }
 
+    // No program: open its folder.
+    if (game->platform == model::Platform::Folder) {
+      Command open;
+      open.argv = {"xdg-open", game->install_path};
+      if (auto spawned = runner::SpawnReaped(open); !spawned)
+        return SendError(res, 500, spawned.error());
+      [[maybe_unused]] auto _ =
+          s.games.Update(game->id, [](model::Game& g) { g.last_played_at = model::NowSeconds(); });
+      return SendJson(res, {{"status", "opened"}, {"tracked", false}});
+    }
+
     // Documents to open, as absolute paths: a Microsoft 365 app opened from a file manager.
     const json body = req.body.empty() ? json::object() : json::parse(req.body, nullptr, false);
     const auto files = body.is_object() ? StringList(body, "files") : std::nullopt;
@@ -807,10 +841,13 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
           return SendError(res, 409, ran.error());
         }
       }
-      const bool game_mangohud = command->env.contains("MANGOHUD");
-      ApplyLaunchEnv(*command, resolver.GetStringArray("launch.env"));
-      ApplyMangoHud(*command, resolver, *game, game_mangohud);
-      ApplyShaderCache(*command, resolver, *game);
+      ApplyGameEnv(*command, resolver, s.config, *game, command->env.contains("PROTONPATH"));
+      const std::vector<std::string> wrappers = resolver.GetStringArray("command_wrappers");
+      if (auto checked = CheckCommandWrappers(wrappers); !checked) {
+        if (reservation) RunPostScriptInline(post_script, post_timeout_s);  // its pre script ran
+        return SendError(res, 409, checked.error());
+      }
+      ApplyCommandWrappers(*command, wrappers);
       // Its output goes to the game's log, where the live log reads it, not to mirad's own stdout.
       const std::filesystem::path launch_log = proc::GameLogPath(s.games.Dir(), game->id);
       std::error_code log_ec;
@@ -819,7 +856,10 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
       // Tracked by path, not waited on: reaped, or its zombie keeps it looking alive.
       auto spawned = runner::SpawnReaped(*command, log_fd);
       if (log_fd >= 0) ::close(log_fd);
-      if (!spawned) return SendError(res, 500, spawned.error());
+      if (!spawned) {
+        if (reservation) RunPostScriptInline(post_script, post_timeout_s);  // its pre script ran
+        return SendError(res, 500, spawned.error());
+      }
       [[maybe_unused]] auto _ =
           s.games.Update(game->id, [](model::Game& g) { g.last_played_at = model::NowSeconds(); });
       if (!reservation)
@@ -859,20 +899,23 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
         if (resolver.GetBool("steam.launch_silent")) command.argv.push_back("-silent");
         command.argv.insert(command.argv.end(), {"-applaunch", appid});
         if (auto spawned = runner::SpawnReaped(command); !spawned) {
-          if (track && !post_script.empty()) {  // nothing else will undo the pre-script
-            Command post;
-            post.argv = {"sh", "-c", post_script};
-            post.timeout_s = static_cast<int>(post_timeout_s);
-            [[maybe_unused]] auto undone = runner::RunAndWait(post);
-          }
+          if (track) RunPostScriptInline(post_script, post_timeout_s);  // nothing else will
           return SendError(res, 500, spawned.error());
         }
         [[maybe_unused]] auto _ = s.games.Update(
             game->id, [](model::Game& g) { g.last_played_at = model::NowSeconds(); });
         s.events.Publish("game.launched", {{"id", game->id}, {"via", "steam"}, {"tracked", track}});
         if (track) {
-          if (auto started =
-                  s.supervisor.TrackSteamLaunch(*game, appid, post_script, post_timeout_s);
+          // Never seen starting while Steam sat at its sign-in window: say so.
+          auto unseen = [&s, name = game->name] {
+            const auto root = steam::FindSteamRoot(s.config);
+            if (root && steam::NeedsSignIn(*root))
+              s.events.PublishNotification(
+                  model::NotifyLevel::Warning,
+                  std::format("{} didn't start: Steam needs you to sign in first.", name));
+          };
+          if (auto started = s.supervisor.TrackSteamLaunch(*game, appid, post_script,
+                                                           post_timeout_s, std::move(unseen));
               !started) {
             log::Warn("couldn't start tracking {}: {}", game->id, started.error().message);
           }
@@ -1143,25 +1186,9 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
       return SendError(res, 409, "install_running", "an install is already running for this game");
     }
 
-    s.StartJob(
-        req, res, "install", game->id, "Installing " + game->name,
-        [&s, id = game->id, interactive, installer,
-         target](JobRegistry::Progress&) -> Result<json> {
-          if (ThisTaskStop().stop_requested()) {  // mirad stopping
-            library::CancelInstall(id);
-            return std::unexpected(Error{"cancelled", "Cancelled", "", {}});
-          }
-          if (auto done = library::RunInstall(
-                  s.config, s.games, s.events, &s.fetches, id,
-                  interactive ? library::InstallMode::kInteractive : library::InstallMode::kAuto,
-                  installer, target);
-              !done) {
-            return std::unexpected(done.error());
-          }
-          return json{{"id", id}};
-        },
-        // Stopped before it ran: its queued state ends here, as RunInstall would.
-        &s.operations, [id = game->id] { library::CancelInstall(id); });
+    const std::string job =
+        s.QueueInstall(game->id, interactive, installer, target, req.get_param_value("job"));
+    SendJson(res, {{"status", "running"}, {"job", job}}, 202);
   });
 
   // The user's answers for a game that isn't set up: what starts it, its name, which title it is.
@@ -1219,8 +1246,11 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
     if (moved) library::AnnounceInstallerLeftover(s.config, s.events, *result);
     // Its art and store info were looked up by the guess, and its Steam tags wait for this.
     s.fetches.EnqueueNew(s.config, s.events, *result);
-    if (result->status == model::GameStatus::SettingUp) s.ProvisionLater(*result);
-    if (moved || game->tags != result->tags) s.SortByTags({result->id});
+    const bool sort = moved || game->tags != result->tags;
+    if (result->status == model::GameStatus::SettingUp)
+      s.ProvisionLater(*result, sort);  // sorts once its prefix is set up
+    else if (sort)
+      s.SortByTags({result->id});
   });
 
   http.Delete(R"(/v1/games/([^/]+)/installer)", [&s](const Request& req, Response& res) {
@@ -1269,10 +1299,12 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
                  if (!relocated) return std::unexpected(relocated.error());
                  auto saved = s.games.Update(id, [&](model::Game& g) {
                    g.install_path = relocated->install_path;
-                   g.exe_path = relocated->exe_path;
                    g.data_dir = relocated->data_dir;
-                   g.source = relocated->source;
-                   g.source_ref = relocated->source_ref;
+                   // Only what the move changed: a program picked meanwhile stays.
+                   if (relocated->exe_path != game->exe_path) g.exe_path = relocated->exe_path;
+                   if (relocated->source != game->source) g.source = relocated->source;
+                   if (relocated->source_ref != game->source_ref)
+                     g.source_ref = relocated->source_ref;
                    g.updated_at = model::NowSeconds();
                  });
                  if (saved)

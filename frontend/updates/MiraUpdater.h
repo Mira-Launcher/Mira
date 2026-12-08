@@ -41,7 +41,7 @@ class MiraUpdater : public QObject {
   void SetState(State state, const QString& error = {});
   void Install(const std::vector<std::string>& command);
   void CloseGames();
-  void WaitForGames(int attempts_left);
+  void WaitForGames(int games_left, int saves_left);
   void Restart();
   void WaitForDaemon(int attempts_left);
 

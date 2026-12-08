@@ -20,8 +20,10 @@
 #include "core/Strings.h"
 #include "library/Detector.h"
 #include "library/FolderTags.h"
+#include "library/ImportSummary.h"
 #include "library/Relocate.h"
 #include "runner/Exec.h"
+#include "runner/RunnerRegistry.h"
 
 namespace mira::lutris {
 namespace {
@@ -46,7 +48,7 @@ struct LutrisRow {
 // Runs one query and returns its rows. An empty result set prints nothing at all, not "[]".
 Result<json> Query(const std::string& sqlite3_bin, const fs::path& pga_db, const std::string& sql) {
   Command command;
-  command.argv = {sqlite3_bin, "-json", pga_db.string(), sql};
+  command.argv = {sqlite3_bin, "-cmd", ".timeout 3000", "-json", pga_db.string(), sql};
   const Result<runner::ExecResult> result = runner::RunAndWait(command);
   if (!result || result->exit_code != 0) {
     return Err("lutris_db_read_failed",
@@ -71,7 +73,8 @@ std::string TagForCategory(const std::string& category) {
   return strings::TitleCase(category);
 }
 
-// The games with their categories and play history in one query. Older
+// The games Lutris has installed (it keeps uninstalled ones listed), with their categories and play
+// history in one query. Older
 // Lutris versions lack the categories tables or the playtime column, and
 // each missing piece degrades to "none" rather than failing the whole import.
 Result<std::vector<LutrisRow>> ReadCatalog(const std::string& sqlite3_bin, const fs::path& pga_db) {
@@ -80,13 +83,15 @@ Result<std::vector<LutrisRow>> ReadCatalog(const std::string& sqlite3_bin, const
       "SELECT games.id AS id, games.name AS name, games.slug AS slug, games.runner AS runner, "
       "games.configpath AS configpath, json_group_array(categories.name) AS categories FROM games "
       "LEFT JOIN games_categories ON games_categories.game_id = games.id "
-      "LEFT JOIN categories ON categories.id = games_categories.category_id GROUP BY games.id;";
+      "LEFT JOIN categories ON categories.id = games_categories.category_id "
+      "WHERE games.installed = 1 GROUP BY games.id;";
   constexpr char kWithPlay[] =
       "SELECT games.id AS id, games.name AS name, games.slug AS slug, games.runner AS runner, "
       "games.configpath AS configpath, games.lastplayed AS lastplayed, games.playtime AS playtime, "
       "json_group_array(categories.name) AS categories FROM games "
       "LEFT JOIN games_categories ON games_categories.game_id = games.id "
-      "LEFT JOIN categories ON categories.id = games_categories.category_id GROUP BY games.id;";
+      "LEFT JOIN categories ON categories.id = games_categories.category_id "
+      "WHERE games.installed = 1 GROUP BY games.id;";
   Result<json> parsed = Query(sqlite3_bin, pga_db, kWithPlay);
   if (!parsed) parsed = Query(sqlite3_bin, pga_db, kWithCategories);
   if (!parsed) parsed = Query(sqlite3_bin, pga_db, kPlain);
@@ -119,10 +124,14 @@ Result<std::vector<LutrisRow>> ReadCatalog(const std::string& sqlite3_bin, const
 
 // Union, not replace: a re-import must keep tags the user added by hand,
 // same contract as every other field Lutris doesn't own (see Import()'s
-// comment below).
+// comment below). A tag Lutris gave on an earlier import (`seen`) and the user removed stays off.
 std::vector<std::string> MergeTags(std::vector<std::string> existing,
-                                   const std::vector<std::string>& lutris_tags) {
+                                   const std::vector<std::string>& lutris_tags, const json& seen) {
   for (const std::string& tag : lutris_tags) {
+    if (seen.is_array() && std::ranges::any_of(seen, [&](const json& old) {
+          return old.is_string() && library::SameTag(old.get<std::string>(), tag);
+        }))
+      continue;
     if (std::ranges::none_of(existing,
                              [&](const std::string& e) { return library::SameTag(e, tag); }))
       existing.push_back(tag);
@@ -142,6 +151,7 @@ struct LutrisGameConfig {
   std::string exe;
   std::string prefix;  // empty for a native-Linux ("linux" runner) row -- no prefix concept at all
   std::string args;
+  std::string wine_version;  // the runner build Lutris recorded, "" when it follows its default
   std::map<std::string, std::string> env;
 };
 
@@ -166,6 +176,10 @@ std::optional<LutrisGameConfig> ReadGameConfig(const fs::path& yaml_path, bool r
       cfg.prefix = game["prefix"].get_value<std::string>();
     if (game.contains("args") && game["args"].is_string())
       cfg.args = game["args"].get_value<std::string>();
+
+    if (root.contains("wine") && root["wine"].is_mapping() && root["wine"].contains("version") &&
+        root["wine"]["version"].is_string())
+      cfg.wine_version = root["wine"]["version"].get_value<std::string>();
 
     if (root.contains("system") && root["system"].is_mapping() && root["system"].contains("env") &&
         root["system"]["env"].is_mapping()) {
@@ -195,6 +209,7 @@ std::optional<fs::path> FindLutrisDataDir(const config::Config& config) {
   }
   candidates.push_back(paths::EnvOr("XDG_DATA_HOME", paths::Home() / ".local" / "share") /
                        "lutris");
+  candidates.push_back(paths::Home() / ".var/app/net.lutris.Lutris/data/lutris");  // Flatpak
 
   std::error_code ec;
   for (const fs::path& candidate : candidates) {
@@ -238,6 +253,7 @@ Result<LutrisImportSummary> LutrisImporter::Import() {
     std::erase_if(library, [&](const model::Game& known) { return known.id == saved.id; });
     library.push_back(saved);
   };
+  const runner::RunnerRegistry runners(config_);
   for (const LutrisRow& row : *rows) {
     // "wine" is a Windows game; "linux" is Lutris's own native-Linux runner
     // (a .sh script or an AppImage, pointed at directly, no prefix at all).
@@ -275,7 +291,8 @@ Result<LutrisImportSummary> LutrisImporter::Import() {
       ++summary.incomplete;
       continue;
     }
-    const fs::path exe_abs = exe_raw.is_absolute() ? exe_raw : prefix / exe_raw;
+    const fs::path exe_abs =
+        (exe_raw.is_absolute() ? exe_raw : prefix / exe_raw).lexically_normal();
 
     const std::string install_path = exe_abs.parent_path().string();
     const std::string exe_path = exe_abs.filename().string();
@@ -307,6 +324,12 @@ Result<LutrisImportSummary> LutrisImporter::Import() {
           return known.source_ref == claimed;
         })) {
       continue;
+    }
+    // Moved into Mira and removed there: back only once Lutris has the game at a folder again.
+    if (!row.slug.empty() && games_.LutrisDropped(row.slug)) {
+      std::error_code gone_ec;
+      if (!fs::exists(exe_abs, gone_ec)) continue;
+      (void)games_.ForgetLutrisDropped(row.slug);  // a failure retries next import
     }
 
     // By slug first: a game moved into Mira's folders no longer sits at Lutris's path, and two
@@ -374,8 +397,13 @@ Result<LutrisImportSummary> LutrisImporter::Import() {
     game.runner_config["lutris_env"] = cfg->env;
     if (!existing || existing->data_dir.empty() || !fs::exists(existing->data_dir, ec))
       game.data_dir = data_dir_path;
+    library::ReplaceLostPrefix(game, config_, games_);
     // Lutris names one executable; the folder's others are offered to pick from,
     // unless the folder holds other games too.
+    // A changed program or folder from Lutris leaves the old candidates pointing nowhere.
+    if (!own_program && existing &&
+        (existing->install_path != game.install_path || existing->exe_path != game.exe_path))
+      game.candidates.clear();
     if (game.candidates.empty() && library::SharedFolder(config_, game, library).empty()) {
       game.candidates = library::Detector(library::SettingsFromConfig(config_))
                             .Detect(game.install_path)
@@ -400,11 +428,14 @@ Result<LutrisImportSummary> LutrisImporter::Import() {
       if (row.playtime_hours > 0) game.play_seconds = std::llround(row.playtime_hours * 3600);
       if (row.lastplayed > 0) game.last_played_at = row.lastplayed;
     }
-    game.tags = MergeTags(game.tags, row.categories);
-    // Lutris's own wine.version is often a generic alias ("ge-proton"), not
-    // an exact installed build name Mira can resolve, so leave runner_ref
-    // alone (empty for a new game) and let default_runner.windows pick one.
+    game.tags =
+        MergeTags(game.tags, row.categories,
+                  existing ? existing->runner_config.value("lutris_categories", json()) : json());
+    game.runner_config["lutris_categories"] = row.categories;
+    // Lutris's build, when an installed one matches by name; else default_runner.windows picks.
     // A native row needs no runner_ref at all (NativeRunner has no builds).
+    if (!is_native && game.runner_ref.empty())
+      game.runner_ref = runners.RefForRecordedName(cfg->wine_version);
     game.status = model::GameStatus::Ready;  // Lutris already installed and configured it
     game.last_error.clear();
     game.updated_at = model::NowSeconds();
@@ -414,6 +445,7 @@ Result<LutrisImportSummary> LutrisImporter::Import() {
     if (library::SaveImported(summary, events_, games_, existing, game, "lutris")) keep(game);
   }
   library::MarkGoneMissing(events_, games_, "lutris");
+  summary.lists_installed = true;  // a game it no longer lists was uninstalled there
   return summary;
 }
 

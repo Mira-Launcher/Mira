@@ -558,9 +558,9 @@ void TagsPage::RefreshSoon() {
 }
 
 void TagsPage::Refresh() {
-  const int serial = ++refresh_serial_;
+  const auto serial = refresh_serial_.Next();
   api::GetTagsAsync(this, [this, serial](TagsResult result) {
-    if (serial != refresh_serial_) return;  // a newer refresh is in flight
+    if (!serial.Current()) return;  // a newer refresh is in flight
     if (!result.ok) return Failed("Could not list the tags", result.error);
     tags_ = std::move(result);
     tags_loaded_ = true;

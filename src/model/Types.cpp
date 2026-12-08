@@ -17,6 +17,8 @@ std::string_view ToString(Platform platform) {
       return "native";
     case Platform::Web:
       return "web";
+    case Platform::Folder:
+      return "folder";
     case Platform::Unknown:
       return "unknown";
   }
@@ -76,6 +78,7 @@ Platform PlatformFromString(std::string_view text) {
   if (text == "windows") return Platform::Windows;
   if (text == "native") return Platform::Native;
   if (text == "web") return Platform::Web;
+  if (text == "folder") return Platform::Folder;
   return Platform::Unknown;
 }
 

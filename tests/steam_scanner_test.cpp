@@ -5,6 +5,7 @@
 
 #include "steam/SteamDetector.h"
 #include "steam/SteamScanner.h"
+#include "steam/SteamWebApi.h"
 #include "support/TestEnv.h"
 
 using namespace mira;
@@ -182,6 +183,54 @@ TEST_CASE(
   REQUIRE(apps.size() == 1);
   CHECK(apps[0].name == "New");
   CHECK_FALSE(apps[0].is_native);
+}
+
+TEST_CASE("A Steam game with an update waiting or running is listed as updating") {
+  test::TestEnv env("steam-updating");
+  const fs::path steam = env.config.GetPath("steam.root");
+  InstallApp(steam, "400", "Portal");
+  InstallApp(steam, "620", "Portal 2");
+  Touch(
+      steam / "steamapps" / "appmanifest_620.acf",
+      R"("AppState" { "appid" "620" "name" "Portal 2" "installdir" "Portal 2" "StateFlags" "6" })");
+
+  for (const steam::SteamApp& app : steam::ListApps(steam))
+    CHECK(app.updating == (app.appid == "620"));
+}
+
+TEST_CASE("The Steam ID setting takes an ID, a profile link or a profile name") {
+  CHECK(steam::ParseSteamIdText("76561198000000001").id == "76561198000000001");
+  CHECK(steam::ParseSteamIdText("https://steamcommunity.com/profiles/76561198000000001/").id ==
+        "76561198000000001");
+  CHECK(steam::ParseSteamIdText("https://steamcommunity.com/id/gaben/").vanity == "gaben");
+  CHECK(steam::ParseSteamIdText(" gaben ").vanity == "gaben");
+  const steam::SteamIdText junk = steam::ParseSteamIdText("http://example.com/x");
+  CHECK(junk.id.empty());
+  CHECK(junk.vanity.empty());
+
+  test::TestEnv env("steam-id-login");
+  const fs::path steam = env.config.GetPath("steam.root");
+  fs::create_directories(steam / "steamapps");
+  Touch(steam / "config" / "loginusers.vdf",
+        std::format(R"("users" {{ "{}" {{ "MostRecent" "1" "Timestamp" "100" }} }})", kRecentUser));
+  const auto signed_in = steam::ResolveSteamId(env.config);
+  REQUIRE(signed_in.has_value());
+  CHECK(*signed_in == kRecentUser);
+  REQUIRE(env.config.Set("steam.steamid64", "https://steamcommunity.com/profiles/76561198000000002")
+              .has_value());
+  CHECK(*steam::ResolveSteamId(env.config) == kOtherUser);
+}
+
+TEST_CASE("Steam needs a sign-in unless its last account keeps its password") {
+  test::TestEnv env("steam-needs-sign-in");
+  const fs::path steam = env.config.GetPath("steam.root");
+  CHECK(steam::NeedsSignIn(steam));
+  Touch(steam / "config" / "loginusers.vdf",
+        R"("users" { "1" { "MostRecent" "1" "RememberPassword" "0" } })");
+  CHECK(steam::NeedsSignIn(steam));
+  Touch(steam / "config" / "loginusers.vdf",
+        R"("users" { "1" { "MostRecent" "1" "RememberPassword" "1" } })");
+  CHECK_FALSE(steam::NeedsSignIn(steam));
 }
 
 TEST_CASE("Snap Steam's folder is found") {

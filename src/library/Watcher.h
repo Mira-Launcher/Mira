@@ -107,7 +107,8 @@ class Watcher {
   void WatchRoots();
   void Rewatch();  // WatchRoots, keeping the copies still under way
   // Watches `dir` for changes in `root`, and the sorting folders inside it (FolderTags.h).
-  void WatchFolder(const std::filesystem::path& root, const std::filesystem::path& dir);
+  void WatchFolder(const std::filesystem::path& root, const std::filesystem::path& dir,
+                   bool via_link = false);
   // Drops the watches on `dir` and the sorting folders inside it, never a root's.
   void Unwatch(const std::filesystem::path& dir);
   // Whether `dir` is a sorting folder under `root` rather than a game of that name.

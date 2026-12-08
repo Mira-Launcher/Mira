@@ -97,6 +97,13 @@ std::string ZDrivePath(const std::filesystem::path& path) {
   return out;
 }
 
+bool Same(const std::filesystem::path& a, const std::filesystem::path& b) {
+  if (a.empty() || b.empty()) return false;
+  std::error_code ec;
+  const std::filesystem::path left = std::filesystem::weakly_canonical(a, ec);
+  return !ec && left == std::filesystem::weakly_canonical(b, ec) && !ec;
+}
+
 bool IsWithin(const std::filesystem::path& target, const std::vector<std::filesystem::path>& roots,
               bool allow_equal) {
   std::error_code ec;

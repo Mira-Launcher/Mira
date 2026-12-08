@@ -247,6 +247,13 @@ void RegisterTagsRoutes(Router& http, Services& s) {
     const bool folder_renamed = std::ranges::any_of(
         folders, [&](const std::string& f) { return library::SameTag(f, from); });
     if (folder_renamed) {
+      // Onto another folder tag, the two merge: `from` leaves the list.
+      const bool merges =
+          !library::SameTag(from, to) && std::ranges::any_of(folders, [&](const std::string& f) {
+            return library::SameTag(f, to);
+          });
+      if (merges)
+        std::erase_if(folders, [&](const std::string& f) { return library::SameTag(f, from); });
       for (std::string& f : folders) {
         if (library::SameTag(f, from)) f = to;
       }

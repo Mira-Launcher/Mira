@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "../client/Async.h"
 #include "../client/Types.h"
 
 class QBoxLayout;
@@ -64,6 +65,7 @@ class RunnersPage : public QWidget {
   QBoxLayout* columns_ = nullptr;  // side by side, or stacked on a narrow window
   Card* installed_ = nullptr;
   bool installed_error_ = false;  // the status shows a failed runner list
+  async::Latest updates_reply_, tools_reply_, default_reply_, runners_reply_;
   QLabel* default_note_ = nullptr;
   Card* catalog_ = nullptr;
   QComboBox* source_ = nullptr;

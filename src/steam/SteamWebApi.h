@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "config/Config.h"
@@ -17,6 +18,22 @@ struct OwnedGame {
   std::string name;
   std::int64_t play_seconds = 0;  // playtime_forever, which Steam reports in minutes
 };
+
+// What steam.steamid64 holds: a 17-digit ID, a profile URL or a vanity name. `id` is set when the
+// text names the ID itself, `vanity` when it names a custom profile URL; both empty for other text.
+struct SteamIdText {
+  std::string id;
+  std::string vanity;
+};
+SteamIdText ParseSteamIdText(std::string_view text);
+
+// steam.steamid64 as a 64-bit ID without going online: a profile name matches an account signed in
+// here; "" when unset or unknown, which on-disk readers take as the last signed-in account.
+std::string LocalSteamId(const config::Config& config);
+
+// The 64-bit ID steam.steamid64 stands for: a vanity name or profile URL is looked up through the
+// Web API (needs steam.web_api_key); unset, it's the account Steam here signed in last.
+Result<std::string> ResolveSteamId(const config::Config& config);
 
 // IPlayerService/GetOwnedGames. Needs steam.web_api_key + steam.steamid64,
 // both unset by default: with either missing this returns

@@ -36,6 +36,9 @@ std::vector<InstalledTitle> ParseInstalled(const json& parsed) {
       continue;
     title.title = core::JsonString(entry, "title");
     title.install_path = core::JsonString(entry, "install_path");
+    // Legendary keeps a removed game's entry.
+    std::error_code ec;
+    if (!std::filesystem::is_directory(title.install_path, ec)) continue;
     title.executable = core::JsonString(entry, "executable");
     title.platform = core::JsonString(entry, "platform");
     out.push_back(std::move(title));
@@ -61,9 +64,10 @@ Result<library::ImportSummary> EpicImporter::Import() {
 
   for (const InstalledTitle& title : ParseInstalled(*installed_json)) {
     const std::string id = "epic-" + title.app_name;
-    if (!library::AdoptGameAt(config_, games_, events_, id, title.install_path)) continue;
+    if (!library::AdoptGameAt(config_, games_, events_, id, title.install_path,
+                              /*from_heroic=*/true))
+      continue;
     const auto existing = games_.Find(id);
-
     // Preserve anything the user already configured across a re-import,
     // only the fields Legendary itself owns get overwritten, same contract
     // as SteamScanner::Scan/LutrisImporter::Import.
@@ -92,8 +96,9 @@ Result<library::ImportSummary> EpicImporter::Import() {
     // after a failed attempt, not on every re-import.
     library::ProvisionOnImport(game, existing, config_, games_, provisioner);
 
-    auto result = games_.Merge(existing, game);
-    if (!result) {
+    if (library::Unchanged(existing, game)) {
+      game = *existing;
+    } else if (auto result = games_.Merge(existing, game); !result) {
       log::Error("failed to save epic game {}: {}", id, result.error().message);
       summary.listed.insert(id);  // still installed, only not saved
       continue;
@@ -107,6 +112,10 @@ Result<library::ImportSummary> EpicImporter::Import() {
         TakePlaytime(games_, id, epic_playtime->account, listed ? it->second : 0);
       SendPlaytime(config_, games_, id);                      // what an earlier send couldn't
       if (const auto fresh = games_.Find(id)) game = *fresh;  // announced with its playtime
+    }
+    if (library::Unchanged(existing, game)) {
+      summary.listed.insert(id);  // nothing new to announce
+      continue;
     }
     library::RecordImported(summary, events_, game, existing.has_value());
   }

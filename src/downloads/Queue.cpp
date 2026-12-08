@@ -149,7 +149,11 @@ std::vector<QueuedFile> MergeMirrors(std::vector<QueuedFile> files) {
     }
     const std::int64_t a = found->status.total;
     const std::int64_t b = file.status.total;
-    if (a <= 0 || b <= 0 || a == b) {
+    const std::string host = HostOf(file.url);
+    bool other_host = HostOf(found->url) != host;
+    for (const std::string& mirror : found->mirrors)
+      other_host = other_host && HostOf(mirror) != host;
+    if (other_host && (a <= 0 || b <= 0 || a == b)) {
       if (a <= 0) found->status.total = b;
       found->mirrors.push_back(std::move(file.url));
       continue;
@@ -257,10 +261,20 @@ void Queue::Start() {
         // what's there; with no work folder left, it had finished.
         if (download.state == "extracting") {
           std::error_code ec;
-          if (!fs::exists(WorkDir(download), ec))
-            download.state = "done";
-          else
+          const fs::path work = WorkDir(download);
+          if (fs::exists(work, ec)) {
             extract_again.push_back(download.id);
+          } else if (fs::is_directory(work.parent_path().parent_path(), ec)) {
+            download.state = "done";
+          } else {
+            // Its Mira folder is gone (a drive unplugged): nothing was placed, so it's retried.
+            download.state = "failed";
+            download.error = {"download_failed",
+                              std::format("{} isn't there, so it couldn't be extracted",
+                                          work.parent_path().parent_path().string()),
+                              "Plug its drive in, then retry.",
+                              {}};
+          }
         } else if (IsLive(download.state)) {
           download.state = "queued";
         }
@@ -703,9 +717,13 @@ Result<void> Queue::ExtractInto(const Download& download, const std::vector<fs::
   for (const fs::path& archive : archives) {
     const auto found = library::FindPassword(archive, candidates);
     if (!found) return std::unexpected(found.error());
-    if (!*found)
-      return Err("password_needed",
+    if (!*found) {
+      // The typed password opened an earlier archive, so it wasn't a wrong one.
+      const bool typed_opened =
+          !download.password.empty() && std::ranges::contains(chosen, download.password);
+      return Err(typed_opened ? "another_password_needed" : "password_needed",
                  std::format("{} needs a password", archive.filename().string()));
+    }
     chosen.push_back(**found);
     // Kept now, so it isn't lost when a later archive still needs its own.
     if (!chosen.back().empty()) RememberPassword(chosen.back());
@@ -755,6 +773,8 @@ Result<void> Queue::ExtractAndPlace(const Download& download, const fs::path& di
 
   // Nothing to extract: an installer, a ROM or a folder of files.
   if (archives.empty()) {
+    // Placed already by a run that ended before marking it: nothing left to do.
+    if (entries.empty()) return {};
     if (entries.size() == 1) return Place(download, dir, entries.front());
     fs::remove_all(extracted, ec);
     fs::create_directories(extracted, ec);
@@ -842,8 +862,16 @@ Result<void> Queue::Extract(const Download& download, const fs::path& dir) {
       fs::rename(path, dest, ec);
       // Another disk.
       if (ec) fs::copy_file(path, dest, ec);
+      // The game is placed already: a failure only costs the kept archive.
+      if (ec) {
+        log::Warn("couldn't keep the archive {} of {}: {}", path.filename().string(), download.name,
+                  ec.message());
+        std::error_code ignored;
+        fs::remove(dest, ignored);
+        continue;
+      }
+      fs::remove(path, ec);
     }
-    if (ec) log::Warn("couldn't keep the archives of {}: {}", download.name, ec.message());
   }
   return {};
 }
@@ -954,10 +982,12 @@ void Queue::Finish(const std::string& id) {
   // Stopped by shutdown: stays "extracting", extracted again at the next start.
   if (!extracted && extracted.error().code == "shutting_down") return;
   if (!extracted) {
-    const bool needs_password = extracted.error().code == "password_needed";
+    const bool another = extracted.error().code == "another_password_needed";
+    const bool needs_password = another || extracted.error().code == "password_needed";
     // Back to waiting; `error` says a tried password was wrong.
     if (needs_password && !download->password.empty()) {
       download->password.clear();
+      if (another) return SetState(*download, "password", extracted.error());
       return SetState(*download, "password",
                       {"wrong_password", "That password didn't open it.", ""});
     }
@@ -1059,6 +1089,11 @@ Result<nlohmann::json> Queue::Add(const std::string& name, const std::vector<std
   if (auto valid = OnlyWebLinks(links); !valid) return std::unexpected(valid.error());
   if (!folder.empty() && !config::IsMiraFolder(config_, folder))
     return Err("invalid_folder", std::format("{} isn't one of the Mira folders", folder));
+  std::lock_guard lock(mutex_);
+  for (const Download& other : downloads_) {
+    if (other.links == links && other.state != "done" && other.state != "failed")
+      return Err("already_downloading", std::format("{} is already downloading", other.name));
+  }
   Download download;
   download.id = NewId();
   download.name = name;
@@ -1074,7 +1109,6 @@ Result<nlohmann::json> Queue::Add(const std::string& name, const std::vector<std
   download.game_id = game_id;
   download.state = "queued";
   download.password = password;
-  std::lock_guard lock(mutex_);
   downloads_.push_back(download);
   Announce(download);
   Save();
@@ -1216,6 +1250,22 @@ Result<void> Queue::Remove(const std::string& id) {
   return {};
 }
 
+void Queue::CancelForGame(const std::string& game_id) {
+  if (game_id.empty()) return;
+  std::vector<std::string> ids;
+  {
+    std::lock_guard lock(mutex_);
+    for (const Download& download : downloads_) {
+      if (download.game_id == game_id && download.state != "extracting" && download.state != "done")
+        ids.push_back(download.id);
+    }
+  }
+  for (const std::string& id : ids) {
+    if (auto removed = Remove(id); !removed)
+      log::Warn("couldn't cancel the download of {}: {}", game_id, removed.error().message);
+  }
+}
+
 Result<void> Queue::MoveToFront(const std::string& id) {
   std::lock_guard lock(mutex_);
   const auto found = std::ranges::find(downloads_, id, &Download::id);
@@ -1299,6 +1349,7 @@ void Queue::RememberPassword(const std::string& password) {
   std::vector<std::string> passwords = Passwords();
   std::erase(passwords, password);
   passwords.insert(passwords.begin(), password);
+  if (passwords.size() > 20) passwords.resize(20);
   if (auto saved = SetPasswords(passwords); !saved) log::Warn("{}", saved.error().message);
 }
 

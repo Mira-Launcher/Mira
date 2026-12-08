@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "core/Json.h"
+#include "core/Lane.h"
 #include "core/Log.h"
 #include "core/StoreErrors.h"
 #include "itch/Itch.h"
@@ -98,7 +99,7 @@ Result<Spawned> SpawnCapturingStdout(const std::vector<std::string>& argv) {
   if (pid < 0) {
     close(pipe_fds[0]);
     close(pipe_fds[1]);
-    return Err("fork_failed", std::strerror(errno));
+    return Err("exec_fork_failed", std::strerror(errno));
   }
   if (pid == 0) {
     close(pipe_fds[0]);
@@ -473,8 +474,17 @@ Result<json> Send(const config::Config& config, const std::string& method, const
     connection.pending.erase(id);
     return std::unexpected(sent.error());
   }
-  const bool answered =
-      connection.replied.wait_for(lock, timeout, [&call] { return call.reply.has_value(); });
+  // In slices, so a cancelled install stops waiting; the caller tells butlerd to cancel it.
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  bool answered = false;
+  while (!answered && std::chrono::steady_clock::now() < deadline) {
+    answered = connection.replied.wait_for(lock, std::chrono::milliseconds(250),
+                                           [&call] { return call.reply.has_value(); });
+    if (!answered && ThisTaskStop().stop_requested()) {
+      connection.pending.erase(id);
+      return Err("cancelled", "The install was cancelled.");
+    }
+  }
   connection.pending.erase(id);
   if (!answered) return Err("timeout", "butlerd didn't answer " + method + " in time");
   return *call.reply;

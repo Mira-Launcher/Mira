@@ -652,12 +652,14 @@ LookPage::LookPage(const SetupContext& context) : context_(context) {
   grid->setVerticalSpacing(0);
   corners_ =
       new Segmented({{"square", "Square"}, {"default", "Default"}, {"round", "Round"}}, card);
+  // A row each: side by side, the Spacing label ran into the corners' buttons.
   grid->addWidget(SetupRow(card, "Corners", "How round covers, cards and buttons are", corners_), 0,
                   0);
   spacing_ =
       new Segmented({{"compact", "Compact"}, {"default", "Default"}, {"roomy", "Roomy"}}, card);
-  grid->addWidget(SetupRow(card, "Spacing", "Space between covers", spacing_), 0, 1);
-  grid->addWidget(MakeDivider(card, Qt::Horizontal), 1, 0, 1, 2);
+  grid->addWidget(MakeDivider(card, Qt::Horizontal), 1, 0);
+  grid->addWidget(SetupRow(card, "Spacing", "Space between covers", spacing_), 2, 0);
+  grid->addWidget(MakeDivider(card, Qt::Horizontal), 3, 0);
   connect(corners_, &Segmented::Changed, this, [this](const QString& corners) {
     FrontendPrefs change;
     if (corners == "default") {
@@ -702,7 +704,7 @@ LookPage::LookPage(const SetupContext& context) : context_(context) {
       SetupRow(games_switches_, "Source on tiles",
                "Name the store or launcher a game came from under its title.", source_),
       1);
-  grid->addWidget(games_switches_, 2, 0, 1, 2);
+  grid->addWidget(games_switches_, 4, 0);
   apps_switches_ = new QWidget(card);
   auto* apps = new QHBoxLayout(apps_switches_);
   apps->setContentsMargins(0, 0, 0, 0);
@@ -716,9 +718,7 @@ LookPage::LookPage(const SetupContext& context) : context_(context) {
   apps->addWidget(SetupRow(apps_switches_, "Status on tiles",
                            "Show Installing, Missing, Running and the like on a tile", app_status_),
                   1);
-  grid->addWidget(apps_switches_, 2, 0, 1, 2);
-  grid->setColumnStretch(0, 1);
-  grid->setColumnStretch(1, 1);
+  grid->addWidget(apps_switches_, 4, 0);
   layout->addWidget(card);
 
   const auto saved = [this](Switch* toggle, auto field) {

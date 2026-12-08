@@ -37,11 +37,15 @@ void SendJson(httplib::Response& res, json body, int status) {
   res.set_content(Dump(body), "application/json");
 }
 
+int StatusFor(const Error& error, int fallback) {
+  return error.code.ends_with("_failed") ? 500 : fallback;
+}
+
 void SendResult(httplib::Response& res, const Result<void>& result) {
   if (result) {
     SendJson(res, json::object());
   } else {
-    SendError(res, 400, result.error());
+    SendError(res, StatusFor(result.error()), result.error());
   }
 }
 

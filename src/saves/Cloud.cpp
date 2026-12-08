@@ -374,13 +374,15 @@ Result<json> RunCloud(const config::Config& config, store::MetadataStore& cache,
           !moved)
         return std::unexpected(moved.error());
       auto listing = side->List(config, game, *info, look.location);
-      // A download leaves the cloud as it was listed, so its state is kept even when asking
-      // again fails; otherwise the next check would read the new files as a conflict.
-      if (!listing && *direction == Direction::Upload) return std::unexpected(listing.error());
+      // Kept even when asking again fails, or the next check would read the moved files as a
+      // conflict: a download left the cloud as listed, and an upload's files are no newer than now.
       if (!listing)
-        log::Warn("couldn't list {}'s cloud saves after downloading: {}", game.id,
+        log::Warn("couldn't list {}'s cloud saves after moving them: {}", game.id,
                   listing.error().message);
-      const std::int64_t newest = listing ? listing->newest_ns : look.cloud.newest_ns;
+      const std::int64_t newest = listing ? listing->newest_ns
+                                  : *direction == Direction::Upload
+                                      ? model::NowSeconds() * 1'000'000'000
+                                      : look.cloud.newest_ns;
       look.files = FilesIn(look.location, look.folder, roots);
       store::CloudSync row{.location = look.location.name,
                            .state = std::string(kSynced),

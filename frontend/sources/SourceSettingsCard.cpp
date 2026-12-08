@@ -16,6 +16,7 @@
 #include "../components/Button.h"
 #include "../components/FlatCombo.h"
 #include "../components/Format.h"
+#include "../components/Labels.h"
 #include "../components/Metrics.h"
 #include "../components/SettingRow.h"
 #include "../components/Switch.h"
@@ -51,16 +52,25 @@ SourceSettingsCard::SourceSettingsCard(const SourceInfo& source, QWidget* parent
   connect(EventHub::Instance(), &EventHub::RunnersChanged, this,
           &SourceSettingsCard::RunnersChanged);
 
+  // The link on its own line, the buttons apart under a divider.
   footer_ = new QWidget(this);
-  auto* footer = new QHBoxLayout(footer_);
-  footer->setContentsMargins(12, 8, kRowPaddingX, 6);
-  auto* all = new Button("All settings…", ButtonKind::Link, footer_);
+  auto* stack = new QVBoxLayout(footer_);
+  stack->setContentsMargins(0, 0, 0, 0);
+  stack->setSpacing(0);
+  auto* all = new Button("All settings", ButtonKind::Link, footer_);
   all->setCursor(Qt::PointingHandCursor);
   connect(all, &QPushButton::clicked, this, [this] {
     emit OpenSettingsRequested(
         settings_.empty() ? QString() : QString::fromStdString(settings_.front().entry.key));
   });
-  footer->addWidget(all);
+  auto* link_line = new QHBoxLayout();
+  link_line->setContentsMargins(12, 8, kRowPaddingX, 6);
+  link_line->addWidget(all);
+  link_line->addStretch(1);
+  stack->addLayout(link_line);
+  stack->addWidget(MakeDivider(footer_, Qt::Horizontal));
+  auto* footer = new QHBoxLayout();
+  footer->setContentsMargins(12, 8, kRowPaddingX, 6);
   footer->addStretch(1);
   // Same pair, and names, as the settings screen's change bar.
   discard_ = new QPushButton("Discard", footer_);
@@ -70,6 +80,7 @@ SourceSettingsCard::SourceSettingsCard(const SourceInfo& source, QWidget* parent
   save_->setDefault(true);
   connect(save_, &QPushButton::clicked, this, &SourceSettingsCard::Save);
   footer->addWidget(save_);
+  stack->addLayout(footer);
   AddRow(footer_);
 
   UpdateButtons();
@@ -134,7 +145,7 @@ void SourceSettingsCard::SaveRunner() {
     FinishSave(true);
     return;
   }
-  ++runner_serial_;  // an older load would show the runner from before this save
+  runner_serial_.Skip();  // an older load would show the runner from before this save
   api::SetSourceRunnerAsync(
       this, id_, runner_->currentData().toString().toStdString(),
       /*apply_to_games=*/false, [this](SourceRunnerResult result) {
@@ -211,7 +222,7 @@ void SourceSettingsCard::BuildRunnerRow() {
   runner_apply_ = new QPushButton(note);
   runner_apply_->setVisible(false);
   connect(runner_apply_, &QPushButton::clicked, this, [this] {
-    ++runner_serial_;
+    runner_serial_.Skip();
     runner_apply_->setEnabled(false);
     api::SetSourceRunnerAsync(this, id_, runner_ref_.toStdString(), /*apply_to_games=*/true,
                               [this](SourceRunnerResult result) {
@@ -234,9 +245,10 @@ void SourceSettingsCard::BuildRunnerRow() {
 
 void SourceSettingsCard::LoadRunner() {
   if (runner_ == nullptr) return;
-  api::GetSourceRunnerAsync(this, id_, [this, serial = runner_serial_](SourceRunnerResult runner) {
-    if (serial == runner_serial_) ShowRunner(runner);
-  });
+  api::GetSourceRunnerAsync(this, id_,
+                            [this, serial = runner_serial_.Now()](SourceRunnerResult runner) {
+                              if (serial.Current()) ShowRunner(runner);
+                            });
 }
 
 void SourceSettingsCard::SelectRunner(const QString& runner_ref) {
@@ -287,6 +299,8 @@ void SourceSettingsCard::ShowRunner(const SourceRunnerResult& runner) {
     runner_->setEnabled(false);
     runner_note_->setText(source_.kind == SourceInfo::Kind::Launcher
                               ? "Install " + source_.name + " to choose its runner."
+                          : runner.error.code == "no_runner"
+                              ? "Its games don't need one."
                               : "Could not ask mirad: " + error_help::Describe(runner.error));
     return;
   }

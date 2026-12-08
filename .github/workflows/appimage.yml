@@ -1,6 +1,6 @@
-# Builds each PR's AppImage and links it from one comment on the PR, updated on every push. Builds on main
-# keep the compiler cache warm for new PRs and keep the next version's draft release and the dev build up to
-# date (.github/scripts/draft-release.sh, dev-release.sh).
+# Builds each PR's packages and links its AppImage from one comment on the PR, updated on every push. A push
+# to main keeps the next version's draft release and the dev build up to date (.github/scripts/draft-release.sh,
+# dev-release.sh), with a PR build of the same files when there is one, so a merge doesn't build them again.
 name: AppImage
 
 on:
@@ -16,6 +16,7 @@ concurrency:
 
 permissions:
   contents: write  # the draft release
+  actions: read  # a PR build's packages
   pull-requests: write
 
 jobs:
@@ -26,6 +27,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # A PR builds GitHub's merge of it into main: once merged without main moving on, it's these files.
+      - id: built
+        name: Find a PR build of these files
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(git rev-parse "HEAD^{tree}")
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=packages-$tree" \
+            -q '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty')
+          if [ -n "$run" ] && gh run download "$run" -n "packages-$tree" -D out &&
+            gh run download "$run" -n Mira-x86_64.AppImage -D out; then
+            echo "Reusing run $run's packages"
+            echo "commit=$(cat out/commit)" >> "$GITHUB_OUTPUT"
+            rm out/commit
+          else
+            rm -rf out
+          fi
+
       - name: Claim draft release
         if: github.event_name == 'push'
         env:
@@ -33,8 +53,7 @@ jobs:
         run: .github/scripts/draft-release.sh claim
 
       - uses: ./.github/actions/packages
-        with:
-          appimage-only: ${{ github.event_name == 'pull_request' }}
+        if: steps.built.outputs.commit == ''
 
       - id: upload
         uses: actions/upload-artifact@v4
@@ -42,6 +61,22 @@ jobs:
           name: Mira-x86_64.AppImage
           path: out/Mira-x86_64.AppImage
           retention-days: ${{ github.event_name == 'push' && 90 || 14 }}
+
+      # The .deb and .rpm, and the commit the build has as its own, for main to reuse.
+      - name: Keep packages for the merge
+        if: github.event_name == 'pull_request'
+        run: |
+          echo "tree=$(git rev-parse "HEAD^{tree}")" >> "$GITHUB_ENV"
+          git rev-parse HEAD > out/commit
+      - if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ env.tree }}
+          path: |
+            out/*.deb
+            out/*.rpm
+            out/commit
+          retention-days: 14
 
       - name: Draft release
         if: github.event_name == 'push'
@@ -53,6 +88,7 @@ jobs:
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
+          BUILT_SHA: ${{ steps.built.outputs.commit }}
         run: .github/scripts/dev-release.sh
 
       - name: Comment

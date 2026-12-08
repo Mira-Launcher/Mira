@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "../client/Async.h"
 #include "../client/Types.h"
 
 namespace mira_gui {
@@ -48,6 +49,7 @@ class LinkDownloads : public QObject {
 
   std::vector<DownloadInfo> downloads_;
   int events_ = 0;  // download events seen, so Load can tell its reply is older
+  async::Latest loads_;
   std::set<std::string> skipped_;
   std::set<std::string> seen_failures_;
 };

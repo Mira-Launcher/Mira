@@ -170,7 +170,7 @@ void SettingsPanel::FollowConfigChanges() {
 
 void SettingsPanel::ReloadValues() {
   if (!values_loaded_) return;  // the first load is still coming
-  api::GetConfigAsync(this, [this](ConfigResult config) {
+  api::GetConfigAsync(this, reloads_.Wrap([this](ConfigResult config) {
     if (!config.ok) return;
     ShowMiraFolders(config);
     const QScopedValueRollback quiet(setting_values_, true);
@@ -186,7 +186,7 @@ void SettingsPanel::ReloadValues() {
       if (edited) field.SetText(*edited);
     }
     Refresh();
-  });
+  }));
 }
 
 void SettingsPanel::LoadDone() {
@@ -323,7 +323,7 @@ void SettingsPanel::BuildSchemaPages() {
 
     if (category == "Advanced") {
       AddToggle(
-          page->AddCard("System packages"), "Show commands instead of asking for your password",
+          page->AddCard("System packages"), "Show install commands instead of a password prompt",
           "When Mira needs to install or remove a system package, it shows the command to "
           "run in a terminal instead of the system's password prompt.",
           "sudo pkexec terminal package install root polkit", &FrontendPrefs::copy_commands, false);
@@ -723,9 +723,9 @@ QStringList ListValue(const ConfigResult& config, const std::string& key) {
 // What removed games left on disk: their prefixes and save backups, kept for when a game comes
 // back, and files still there to add back.
 void SettingsPanel::ShowRemovedGames() {
-  const int request = ++removed_request_;  // only the newest reply is shown
+  const auto request = removed_request_.Next();  // only the newest reply is shown
   api::GetRemovedGamesAsync(this, /*all=*/false, [this, request](RemovedGamesResult result) {
-    if (removed_card_ == nullptr || request != removed_request_) return;
+    if (removed_card_ == nullptr || !request.Current()) return;
     removed_card_->ClearRows();
     removed_card_->setVisible(result.ok && !result.games.empty());
     for (const RemovedGame& game : result.games) {

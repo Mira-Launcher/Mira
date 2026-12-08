@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "../app/Shortcuts.h"
+#include "../client/Async.h"
 #include "../client/Types.h"
 #include "../components/WindowCards.h"
 #include "../library/GameActions.h"
@@ -373,6 +374,7 @@ class LibraryWindow : public QMainWindow,
   mira_gui::HoverCard* hover_card_ = nullptr;
 
   mira_gui::GameLibraryModel* library_ = nullptr;
+  std::set<std::string> library_ids_;  // the games last seen, to tell when one comes or goes
   mira_gui::GameMenus* menus_ = nullptr;
   mira_gui::DownloadTracker* downloads_ = nullptr;
   QSet<QString> package_retries_;  // store titles reinstalled after a package prompt
@@ -384,11 +386,12 @@ class LibraryWindow : public QMainWindow,
   int refresh_round_ = 0;        // which refresh those parts are of
   bool stream_dropped_ = false;  // the event stream lost mirad; its return resyncs the list
   // Bumped per RefreshGames, so an older reply landing late can't undo a newer one.
-  int games_request_ = 0;
+  mira_gui::async::Latest games_request_;
   std::set<std::string>
       settled_;          // card keys settled since the unclear and archive lists were asked
   int game_events_ = 0;  // game records applied from events, so a list reply can tell it is old
-  int games_retry_ = 0;  // the request that asked again, which doesn't ask again itself
+  mira_gui::async::Latest::Ticket
+      games_retry_;  // the request that asked again, which doesn't ask again itself
   // While the retry is out: the game events since, applied again over its list.
   std::optional<std::vector<std::function<void()>>> replay_;
   std::vector<std::function<void()>>

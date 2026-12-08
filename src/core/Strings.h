@@ -40,7 +40,8 @@ std::string FolderName(std::string name);
 std::string Slugify(std::string_view input);
 
 // A game's id from its name: letters of any script kept and lowercased, accents on Latin letters
-// dropped, anything else a dash ("Ведьмак 3" -> "ведьмак-3", "Pokémon Café" -> "pokemon-cafe").
+// dropped, anything else a dash ("Ведьмак 3" -> "ведьмак-3", "Pokémon Café" -> "pokemon-cafe"). A
+// name with no letters gets "game-<hash>".
 std::string IdSlug(std::string_view name);
 
 // `id` as a systemd unit name part, which takes ASCII only: as it is when it's plain, else its

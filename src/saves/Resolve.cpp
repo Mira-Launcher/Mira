@@ -203,8 +203,17 @@ struct Walker {
   }
 
   // A matched path: the file, or every file under the folder without following its symlinks.
+  // A restore's or sync's temporary copy that a crash left beside a save: not the game's.
+  static bool Leftover(const fs::path& path) {
+    const std::string name = path.filename().string();
+    return name.starts_with('.') &&
+           (name.ends_with(".mira-restore") || name.ends_with(".mira-sync") ||
+            name.ends_with(".mira-before"));
+  }
+
   void Collect(const fs::path& path) {
     std::error_code ec;
+    if (Leftover(path)) return;
     if (fs::is_regular_file(path, ec)) {
       files.insert(path);
       return;
@@ -216,7 +225,7 @@ struct Walker {
       if (it->is_symlink(ec)) {
         skipped.insert(it->path());
         it.disable_recursion_pending();
-      } else if (it->is_regular_file(ec)) {
+      } else if (it->is_regular_file(ec) && !Leftover(it->path())) {
         files.insert(it->path());
       }
     }
@@ -511,6 +520,10 @@ fs::path CoveredBy(std::string_view location, const Roots& roots, const fs::path
     if (TooBroad(pattern, roots)) continue;
     const std::vector<std::string> parts = Components(pattern);
     if (MatchedDepth(parts, 0, names, 0, roots.windows) == 0) continue;
+    // A file pattern ("*.sav") covers those files, not folders made below one.
+    const bool file_pattern = !parts.empty() && HasWildcard(parts.back()) &&
+                              parts.back().contains('.') && !std::ranges::contains(parts, "**");
+    if (file_pattern && names.size() != parts.size()) continue;
     const std::size_t depth = std::ranges::find_if(parts, HasWildcard) - parts.begin();
     fs::path covered = "/";
     for (std::size_t i = 0; i < depth; ++i) covered /= names[i];

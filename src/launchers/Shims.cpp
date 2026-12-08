@@ -103,7 +103,7 @@ Result<fs::path> Dir(const config::Config& config, const fs::path& downloads,
   fs::remove_all(old, ec);
   const auto found = find();
   if (!found) return Err("shims_missing", "the shims download has no DLLs in it");
-  std::ofstream(marker) << latest << "\n";
+  if (!latest.empty()) std::ofstream(marker) << latest << "\n";  // not after a failed lookup
   if (version) *version = latest;
   return *found;
 }

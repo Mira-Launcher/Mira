@@ -116,6 +116,21 @@ std::vector<SteamAccount> Accounts(const fs::path& steam_root) {
   return accounts;
 }
 
+bool NeedsSignIn(const fs::path& steam_root) {
+  const auto text = files::ReadFile(steam_root / "config" / "loginusers.vdf");
+  if (!text) return true;
+  const auto parsed = ParseVdf(*text);
+  const VdfValue* users = parsed ? parsed->Get({"users"}) : nullptr;
+  if (users == nullptr) return true;
+  const auto flag = [](const VdfValue& user, const char* key) {
+    const VdfValue* value = user.Get({key});
+    return value != nullptr && value->scalar && *value->scalar == "1";
+  };
+  return std::ranges::none_of(users->children, [&](const auto& entry) {
+    return flag(entry.second, "MostRecent") && flag(entry.second, "RememberPassword");
+  });
+}
+
 std::vector<fs::path> LibraryFolders(const fs::path& steam_root) {
   // steam_root is very commonly a symlink to one of the paths
   // libraryfolders.vdf itself lists (~/.steam/steam -> ~/.local/share/Steam
@@ -206,12 +221,12 @@ std::vector<SteamApp> ListApps(const fs::path& steam_root) {
     std::error_code ec;
     if (!fs::is_directory(steamapps, ec)) continue;
 
-    for (const auto& entry :
-         fs::directory_iterator(steamapps, fs::directory_options::skip_permission_denied, ec)) {
-      const std::string filename = entry.path().filename().string();
+    // Listed without throwing, as a drive unplugged mid-scan would.
+    for (const fs::path& entry : paths::ListDir(steamapps)) {
+      const std::string filename = entry.filename().string();
       if (!filename.starts_with("appmanifest_") || !filename.ends_with(".acf")) continue;
 
-      const auto text = files::ReadFile(entry.path());
+      const auto text = files::ReadFile(entry);
       if (!text) continue;
       const auto parsed = ParseVdf(*text);
       if (!parsed) continue;
@@ -243,6 +258,7 @@ std::vector<SteamApp> ListApps(const fs::path& steam_root) {
       app.install_dir = steamapps / "common" / *installdir->scalar;
       app.steam_root = steam_root;
       app.library_root = library;
+      app.updating = (value & (2 | 1024)) != 0;  // update required or running
 
       if (!fs::is_directory(app.install_dir, ec))
         continue;  // manifest with no actual content on disk
@@ -287,12 +303,10 @@ std::set<std::string> OwnedByOthers(const fs::path& steam_root, std::string_view
   const std::string account = steamid64.empty() ? LastSignedIn(steam_root) : std::string(steamid64);
   if (account.empty()) return others;
   for (const fs::path& library : LibraryFolders(steam_root)) {
-    std::error_code ec;
-    for (const auto& entry : fs::directory_iterator(
-             library / "steamapps", fs::directory_options::skip_permission_denied, ec)) {
-      const std::string filename = entry.path().filename().string();
+    for (const fs::path& entry : paths::ListDir(library / "steamapps")) {
+      const std::string filename = entry.filename().string();
       if (!filename.starts_with("appmanifest_") || !filename.ends_with(".acf")) continue;
-      const auto text = files::ReadFile(entry.path());
+      const auto text = files::ReadFile(entry);
       const auto parsed = text ? ParseVdf(*text) : Result<VdfValue>(std::unexpected(Error{}));
       if (!parsed) continue;
       const VdfValue* appid = parsed->Get({"appstate", "appid"});

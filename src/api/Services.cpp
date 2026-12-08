@@ -4,13 +4,16 @@
 #include <httplib.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <condition_variable>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <random>
+#include <thread>
 
 #include "achievements/Achievements.h"
 #include "api/Http.h"
@@ -56,6 +59,7 @@
 #include "steam/Shortcuts.h"
 #include "steam/SteamDetector.h"
 #include "steam/SteamScanner.h"
+#include "steam/SteamWebApi.h"
 
 namespace mira::api {
 namespace {
@@ -130,6 +134,7 @@ Services::Services(config::Config& config_in, store::GameStore& games_in, EventB
            std::ranges::any_of(games.Removed(), [&](const auto& gone) { return gone.id == id; });
   });
   library_roots_ = config::LibraryRoots(config);
+  mira_folders_ = config.GetPathArray("mira_folders");
 }
 
 void Services::TagFromSteam(const std::string& id) {
@@ -179,6 +184,7 @@ Services::~Services() {
   events.SetFilter(nullptr);
   BeginStopping();
   if (external_watch_.joinable()) external_watch_.join();
+  supervisor.Stop();  // a tool's exit callback uses members destroyed before it
   // Their tasks report to `jobs`, which is destroyed before the lanes are.
   for (Lane* lane : {&tricks, &artwork_selects, &artwork_thumbs, &operations, &installs,
                      &achievements, &achievement_icons, &saves})
@@ -325,6 +331,7 @@ void Services::SettingsChanged(const std::vector<std::string>& keys) {
         return key == "other_folders" || key == "mira_folders";
       }))
     MarkLeftRootsMissing();
+  if (std::ranges::contains(keys, std::string("mira_folders"))) ResetInstallRootsOfRemoved();
   if (std::ranges::contains(keys, std::string("log.level")))
     log::SetLevel(config.GetString("log.level"));
   if (std::ranges::contains(keys, std::string("launch.stop_timeout_s")))
@@ -340,12 +347,16 @@ void Services::SettingsChanged(const std::vector<std::string>& keys) {
     SortingChanged();
   }
   // A new SteamGridDB key, or fetching turned back on: the games still without a cover get one.
-  if ((std::ranges::contains(keys, std::string("steamgriddb.api_key")) &&
-       !config.GetString("steamgriddb.api_key").empty()) ||
-      (std::ranges::contains(keys, std::string("metadata.fetch")) &&
-       config.GetBool("metadata.fetch"))) {
+  const bool new_key = std::ranges::contains(keys, std::string("steamgriddb.api_key")) &&
+                       !config.GetString("steamgriddb.api_key").empty();
+  if (new_key || (std::ranges::contains(keys, std::string("metadata.fetch")) &&
+                  config.GetBool("metadata.fetch"))) {
     for (const model::Game& game : games.All()) {
-      if (!games.Metadata().ArtVersions(game.id).contains("cover"))
+      // A cover Steam's CDN stood in for (no key yet) is replaced; a picked one is kept.
+      const nlohmann::json art = games.Metadata().Read(game.id).value("artwork", nlohmann::json{});
+      const bool stand_in = new_key && art.is_object() && art.value("source", "") == "steam_cdn" &&
+                            !art.value("chosen", false);
+      if (stand_in || !games.Metadata().ArtVersions(game.id).contains("cover"))
         fetches.Enqueue(config, events, game, /*force=*/true, /*announce=*/false);
     }
   }
@@ -448,11 +459,26 @@ nlohmann::json Services::FinishImport(const std::string& source,
       continue;
     }
     if (game.status != model::GameStatus::Ready || game.exe_path.empty()) continue;
-    if (auto missing =
-            games.Update(game.id, [](model::Game& g) { g.status = model::GameStatus::Missing; })) {
-      events.Publish("game.updated", model::ToJson(*missing));
+    // Rechecked under the store lock: an install may have started on it since the snapshot.
+    const auto still = [&](const model::Game& g) {
+      return g.status == game.status && g.install_path == game.install_path &&
+             g.exe_path == game.exe_path;
+    };
+    if (auto missing = games.UpdateMany({game.id},
+                                        [&](model::Game& g) {
+                                          if (!still(g)) return false;
+                                          g.status = model::GameStatus::Missing;
+                                          return true;
+                                        });
+        missing && !missing->empty()) {
+      events.Publish("game.updated", model::ToJson(missing->front()));
     }
   }
+  std::erase_if(uninstalled, [&](const std::string& id) {
+    const auto now = games.Find(id);
+    return !now ||
+           (now->status != model::GameStatus::Ready && now->status != model::GameStatus::Missing);
+  });
   if (auto removed = games.RemoveMany(uninstalled); removed && !removed->empty()) {
     for (const std::string& id : *removed) SyncDesktopEntry(id);
     events.Publish("games.removed", {{"ids", *removed}});
@@ -523,6 +549,9 @@ void Services::AddRecordFields(json& record, const model::Game& game,
   if (game.source == "steam") {
     const std::lock_guard lock(steam_others_mutex_);
     if (steam_others_.contains(game.id)) record["owned_by_other_account"] = true;
+    // Steam is updating it or has an update waiting; it still launches, through Steam.
+    if (steam_updating_.contains(game.id) && game.status == model::GameStatus::Ready)
+      record["status"] = "updating";
   }
 }
 
@@ -727,6 +756,8 @@ Result<json> Services::RefreshMetadata(std::vector<model::Game> games,
     if (stopping.load(std::memory_order_relaxed)) {
       return Err("shutting_down", "mirad stopped before the refresh finished");
     }
+    // Cancelled: the fetches already queued still land; the job stops waiting on them.
+    if (ThisTaskStop().stop_requested()) return Err("cancelled", "Cancelled");
     tally->changed.wait_for(lock, std::chrono::milliseconds(250));
     if (tally->done == reported) continue;
     reported = tally->done;
@@ -747,11 +778,22 @@ Result<json> Services::ScanSteam() {
     if (!summary) return std::unexpected(summary.error());
     if (const auto root = steam::FindSteamRoot(config)) {
       std::set<std::string> others;
-      for (const std::string& appid :
-           steam::OwnedByOthers(*root, config.GetString("steam.steamid64")))
+      for (const std::string& appid : steam::OwnedByOthers(*root, steam::LocalSteamId(config)))
         others.insert("steam-" + appid);
-      const std::lock_guard lock(steam_others_mutex_);
-      steam_others_ = std::move(others);
+      std::set<std::string> updating;
+      for (const steam::SteamApp& app : steam::ListApps(*root))
+        if (app.updating) updating.insert("steam-" + app.appid);
+      std::set<std::string> changed;
+      {
+        const std::lock_guard lock(steam_others_mutex_);
+        std::ranges::set_symmetric_difference(updating, steam_updating_,
+                                              std::inserter(changed, changed.end()));
+        steam_others_ = std::move(others);
+        steam_updating_ = std::move(updating);
+      }
+      // Their status reads Updating or Ready again.
+      for (const std::string& id : changed)
+        if (const auto game = games.Find(id)) events.Publish("game.updated", Record(*game));
     }
     auto finished = FinishImport("steam", *summary);
     // A change seen while this one ran may have come after Steam's folders were read.
@@ -765,21 +807,99 @@ void Services::ScanSteamLater() {
     return;
   }
   jobs.Start("import", "steam", "Importing from Steam",
-             OneImportAtATime("steam", [this](JobRegistry::Progress&) { return ScanSteam(); }));
+             OneImportAtATime("steam", [this](JobRegistry::Progress& progress) {
+               progress.Uncancellable();
+               return ScanSteam();
+             }));
 }
 
-void Services::ProvisionLater(const model::Game& game) {
+namespace {
+constexpr const char* kQueuedInstallsKey = "installs.queued";
+}  // namespace
+
+void Services::KeepQueuedInstall(const std::string& id, const json& request) {
+  const std::lock_guard lock(queued_installs_mutex_);
+  json kept = json::parse(games.Secret(kQueuedInstallsKey), nullptr, false);
+  if (!kept.is_object()) kept = json::object();
+  if (request.is_null()) {
+    kept.erase(id);
+  } else {
+    kept[id] = request;
+  }
+  if (auto done = games.SetSecret(kQueuedInstallsKey, core::Dump(kept)); !done)
+    log::Warn("couldn't save the queued installs: {}", done.error().message);
+}
+
+std::string Services::QueueInstall(const std::string& id, bool interactive,
+                                   const std::optional<std::filesystem::path>& installer,
+                                   const std::optional<std::filesystem::path>& target,
+                                   const std::string& requested_job) {
+  const auto game = games.Find(id);
+  KeepQueuedInstall(id, {{"interactive", interactive},
+                         {"installer", installer ? json(installer->string()) : json(nullptr)},
+                         {"target", target ? json(target->string()) : json(nullptr)}});
+  return jobs.Start(
+      "install", id, "Installing " + (game ? game->name : id),
+      [this, id, interactive, installer, target](JobRegistry::Progress&) -> Result<json> {
+        if (ThisTaskStop().stop_requested()) {  // mirad stopping: stays queued for the next start
+          library::CancelInstall(id);
+          return std::unexpected(Error{"cancelled", "Cancelled", "", {}});
+        }
+        KeepQueuedInstall(id, nullptr);
+        if (auto done = library::RunInstall(
+                config, games, events, &fetches, id,
+                interactive ? library::InstallMode::kInteractive : library::InstallMode::kAuto,
+                installer, target);
+            !done) {
+          return std::unexpected(done.error());
+        }
+        return json{{"id", id}};
+      },
+      requested_job, &operations, [this, id] {  // cancelled before it ran
+        KeepQueuedInstall(id, nullptr);
+        library::CancelInstall(id);
+      });
+}
+
+void Services::ResumeInstalls() {
+  json kept;
+  {
+    const std::lock_guard lock(queued_installs_mutex_);
+    kept = json::parse(games.Secret(kQueuedInstallsKey), nullptr, false);
+  }
+  if (!kept.is_object()) return;
+  for (const auto& [id, request] : kept.items()) {
+    const auto game = games.Find(id);
+    const bool installer = request.is_object() && request.value("installer", json()).is_string();
+    const bool waits = game && (model::WaitsFor(*game, model::SetupStep::Install) ||
+                                (installer && game->status == model::GameStatus::NotSetUp));
+    if (!waits || !library::BeginInstall(id)) {
+      KeepQueuedInstall(id, nullptr);
+      continue;
+    }
+    const auto path = [&](const char* key) -> std::optional<std::filesystem::path> {
+      const json value = request.value(key, json());
+      if (!value.is_string()) return std::nullopt;
+      return std::filesystem::path(value.get<std::string>());
+    };
+    QueueInstall(id, request.value("interactive", false), path("installer"), path("target"));
+  }
+}
+
+void Services::ProvisionLater(const model::Game& game, bool sort_after) {
   jobs.Start(
       "provision", game.id, "Setting up " + game.name,
-      [this, id = game.id](JobRegistry::Progress&) -> Result<json> {
+      [this, id = game.id, sort_after](JobRegistry::Progress&) -> Result<json> {
         const auto current = games.Find(id);
         if (!current) return Err("game_not_found", "the game was removed");
         // Stopped by mirad stopping: still Setting up, so the next start sets it up.
         if (ThisTaskStop().stop_requested()) return Err("cancelled", "Cancelled");
-        // A scan is setting it up already.
-        if (!library::StartProvisioning(id)) return Record(*current);
-        const std::unique_ptr<const std::string, void (*)(const std::string*)> provisioning(
-            &id, [](const std::string* done) { library::EndProvisioning(*done); });
+        // A scan is setting it up already, or it's being moved or deleted.
+        const auto hold = library::HoldForSetup(id);
+        if (!hold) return Record(*current);
+        // A move, sort or delete waits out the setup, or the prefix would split.
+        std::optional<proc::ProcessSupervisor::Reservation> claim;
+        if (auto taken = Claim(id, "set up"); taken) claim.emplace(std::move(*taken));
         const model::Game provisioned = runner::RunnerRegistry(config).ProvisionGame(*current);
         auto saved = games.Update(id, [&](model::Game& g) {
           runner::TakeRunner(g, provisioned);
@@ -790,6 +910,8 @@ void Services::ProvisionLater(const model::Game& game) {
         SyncDesktopEntry(id);
         json record = Record(*saved);
         events.Publish("game.updated", record);
+        claim.reset();
+        if (sort_after) SortByTags({id});
         if (saved->status != model::GameStatus::Ready)
           return Err("provision_failed", saved->last_error);
         return record;
@@ -850,8 +972,6 @@ void Services::DropPrefixLater(const model::Game& windows) {
 
 Result<proc::ProcessSupervisor::Reservation> Services::Claim(const std::string& game_id,
                                                              const std::string& purpose) {
-  // Its installer may be writing in its folder and prefix.
-  if (library::Installing(game_id)) return std::unexpected(GameBusyError(game_id, "installed"));
   if (auto claim = supervisor.Reserve(game_id, purpose)) return std::move(*claim);
   if (supervisor.IsRunning(game_id)) return std::unexpected(GameRunningError(game_id));
   return std::unexpected(GameBusyError(game_id, supervisor.ReservedFor(game_id)));
@@ -930,12 +1050,18 @@ void Services::PublishAllGames() {
 void Services::MarkLeftRootsMissing() {
   const std::vector<std::filesystem::path> roots = config::LibraryRoots(config);
   std::vector<std::filesystem::path> left;
+  bool gained = false;
   {
     const std::lock_guard lock(roots_mutex_);
     for (const std::filesystem::path& root : library_roots_)
       if (!std::ranges::contains(roots, root)) left.push_back(root);
+    gained = std::ranges::any_of(roots, [&](const std::filesystem::path& root) {
+      return !std::ranges::contains(library_roots_, root);
+    });
     library_roots_ = roots;
   }
+  // A folder added back already holds games, which the watcher alone wouldn't revisit.
+  if (gained) operations.Post([this] { Scan(); });
   if (left.empty()) return;
   for (const model::Game& game : games.All()) {
     // Only what a library folder holds: a store keeps its own games wherever they are, and a game
@@ -951,6 +1077,26 @@ void Services::MarkLeftRootsMissing() {
       events.Publish("game.updated", model::ToJson(*missing));
       log::Info("{} is no longer in a library folder, marking missing", game.install_path);
     }
+  }
+}
+
+void Services::ResetInstallRootsOfRemoved() {
+  const std::vector<std::filesystem::path> now = config.GetPathArray("mira_folders");
+  std::vector<std::filesystem::path> removed;
+  {
+    const std::lock_guard lock(roots_mutex_);
+    for (const std::filesystem::path& folder : mira_folders_)
+      if (!std::ranges::contains(now, folder)) removed.push_back(folder);
+    mira_folders_ = now;
+  }
+  if (removed.empty()) return;
+  for (const char* key : {"epic.install_root", "gog.install_root", "itch.install_root",
+                          "amazon.install_root", "free.install_root", "humble.download_root"}) {
+    const std::filesystem::path root = config.GetPath(key);
+    if (config.GetString(key).empty() || !paths::IsWithin(root, removed, /*allow_equal=*/true))
+      continue;
+    if (auto reset = config.Reset(key); !reset)
+      log::Warn("couldn't reset {}: {}", key, reset.error().message);
   }
 }
 
@@ -1024,11 +1170,6 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
     if (auto purged = modmanagers::PurgeBeforeDelete(game, others, files, prefix); !purged)
       return purged;
   }
-  // Its link in a library folder goes with it, whatever else is kept.
-  if (!game.library_link.empty()) {
-    library::RemoveLink(game);
-    library::PruneEmptyContainers(config, library::SortingFolderOf(config, game), others);
-  }
   // Through the store's own tool where it has one, so its records stay in sync.
   if (files && game.source == "office") {
     // The apps share one folder, so Office's own installer takes just this one out.
@@ -1045,6 +1186,12 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
     // Asked for this game, so its own folder outside Mira's folders goes too.
     if (auto deleted = library::DeleteGameFiles(config, game, staying, /*outside=*/true); !deleted)
       return deleted;
+    library::PruneEmptyContainers(config, library::SortingFolderOf(config, game), others);
+  }
+  // Its link in a library folder goes with it, whatever else is kept; after the file delete, which
+  // can refuse.
+  if (!game.library_link.empty()) {
+    library::RemoveLink(game);
     library::PruneEmptyContainers(config, library::SortingFolderOf(config, game), others);
   }
   // The installer it came from, still in a library folder, would be scanned back in as a game.
@@ -1326,7 +1473,8 @@ Result<json> Services::RefreshAchievements(const std::string& id) {
   achievements::PruneIcons(cache.ArtworkDir(id) / "achievements", *fetched);
   const json counts = achievements::ApiJson(*fetched);
   json result = {{"id", id}, {"total", counts["total"]}, {"unlocked", counts["unlocked"]}};
-  if (changed) events.Publish("game.achievements_ready", result);
+  // An empty set has nothing to show: the card stays hidden.
+  if (changed && !fetched->items.empty()) events.Publish("game.achievements_ready", result);
   result["changed"] = changed;
   return result;
 }
@@ -1389,7 +1537,8 @@ Services::SavesWork::~SavesWork() {
     }
     services_.events.Publish("game.saves_activity", {{"id", id_}, {"doing", doing}});
   }
-  if (doing.empty()) services_.saves_done_.notify_all();
+  // A launch waits only for work that isn't an upload, so one left uploading wakes it too.
+  if (doing.empty() || doing == "uploading") services_.saves_done_.notify_all();
 }
 
 std::string Services::SavesDoing(const std::string& id) {
@@ -1399,14 +1548,22 @@ std::string Services::SavesDoing(const std::string& id) {
 }
 
 Services::SavesWait Services::WaitForSavesWork(const std::string& id) {
+  // At most a minute in all, so a stuck backup can't hold a launch for ever.
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  // Just exited: the after-play work isn't registered yet.
+  while (supervisor.Exiting(id) && std::chrono::steady_clock::now() < deadline &&
+         !stopping.load(std::memory_order_relaxed))
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
   std::unique_lock lock(saves_doing_mutex_);
   const auto uploading = [&] {
     const auto found = saves_doing_.find(id);
     return found != saves_doing_.end() && found->second.back().second == "uploading";
   };
-  saves_done_.wait(lock, [&] {
-    return !saves_doing_.contains(id) || uploading() || stopping.load(std::memory_order_relaxed);
-  });
+  if (!saves_done_.wait_until(lock, deadline, [&] {
+        return !saves_doing_.contains(id) || uploading() ||
+               stopping.load(std::memory_order_relaxed);
+      }))
+    log::Warn("starting {} while its saves work from the last session still runs", id);
   if (stopping.load(std::memory_order_relaxed)) return SavesWait::kStopping;
   return uploading() ? SavesWait::kUploading : SavesWait::kFree;
 }
@@ -1414,6 +1571,10 @@ Services::SavesWait Services::WaitForSavesWork(const std::string& id) {
 Result<json> Services::BackUpSaves(const std::string& id, std::string_view reason) {
   const auto claim = Claim(id, "saves");
   if (!claim) return std::unexpected(claim.error());
+  return BackUpSavesHeld(id, reason);
+}
+
+Result<json> Services::BackUpSavesHeld(const std::string& id, std::string_view reason) {
   const auto game = games.Find(id);
   if (!game) return Err("game_not_found", "no such game");
   const SavesWork work(*this, id, "backing_up");
@@ -1449,17 +1610,18 @@ Result<json> Services::RestoreSaves(const std::string& id, const std::string& sn
               {"undo", before ? (*before)["snapshot"]["id"] : json(nullptr)}};
 }
 
-Result<json> Services::SyncCloudSaves(const std::string& id, saves::CloudAction action) {
+Result<json> Services::SyncCloudSaves(const std::string& id, saves::CloudAction action,
+                                      std::string_view leaf) {
   auto claim = Claim(id, "saves");
   if (!claim) return std::unexpected(claim.error());
   const auto game = games.Find(id);
   if (!game) return Err("game_not_found", "no such game");
-  return SyncCloud(*game, action, [] { return Result<void>(); }, Releasing(*claim));
+  return SyncCloud(*game, action, [] { return Result<void>(); }, Releasing(*claim), leaf);
 }
 
 Result<json> Services::SyncCloud(const model::Game& game, saves::CloudAction action,
                                  const std::function<Result<void>()>& before_download,
-                                 const std::function<void()>& uploading) {
+                                 const std::function<void()>& uploading, std::string_view leaf) {
   const SavesWork work(*this, game.id, "syncing");
   const auto snapshot = [&] {
     if (auto ready = before_download(); !ready) return ready;
@@ -1481,11 +1643,13 @@ Result<json> Services::SyncCloud(const model::Game& game, saves::CloudAction act
     return mutex;
   }();
   std::unique_lock running(*one_at_a_time);
-  auto synced = saves::remote::RunRemote(config, games.Metadata(), games, game, RemoteDevice(),
-                                         action, snapshot, [&] {
-                                           work.Now("uploading");
-                                           if (uploading) uploading();
-                                         });
+  auto synced = saves::remote::RunRemote(
+      config, games.Metadata(), games, game, RemoteDevice(), action, snapshot,
+      [&] {
+        work.Now("uploading");
+        if (uploading) uploading();
+      },
+      leaf);
   NoteRemote(game, synced);
   if (synced) MirrorSaves(game.id);
   events.Publish("game.saves_changed", {{"id", game.id}});
@@ -1615,6 +1779,12 @@ void Services::OweRemote(const model::Game& game) {
     log::Warn("couldn't note {}'s saves to upload: {}", game.id, stored.error().message);
 }
 
+void Services::OweCloud(const std::string& id, bool owed) {
+  if (!owed && !games.RemoteSyncOf(id, "cloud")) return;
+  if (auto stored = games.SetRemoteSync(id, {.slot = "cloud", .pending = owed}); !stored)
+    log::Warn("couldn't note {}'s cloud saves to sync: {}", id, stored.error().message);
+}
+
 void Services::NoteRemote(const model::Game& game, const Result<json>& synced) {
   const std::lock_guard lock(remote_mutex_);
   if (synced) {
@@ -1644,6 +1814,17 @@ void Services::RetryRemoteSyncs() {
   const auto now = std::chrono::steady_clock::now();
   if (now < remote_retry_at_) return;
   remote_retry_at_ = now + std::chrono::minutes(15);
+  for (const std::string& id : games.PendingRemoteSyncs("cloud"))
+    saves.Post([this, id] {
+      const auto game = games.Find(id);
+      if (!game || !CloudSyncs(*game)) return OweCloud(id, false);
+      auto claim = Claim(id, "saves");
+      if (!claim) return;
+      const auto synced = SyncCloud(
+          *game, saves::CloudAction::Sync, [] { return Result<void>(); }, Releasing(*claim));
+      // A conflict waits for the user.
+      if (synced || synced.error().code == "saves_conflict") OweCloud(id, false);
+    });
   if (!saves::remote::FindRemote(config, "primary")) return;
   for (const std::string& id : games.PendingRemoteSyncs("mirror")) MirrorSaves(id);
   for (const std::string& id : games.PendingRemoteSyncs("primary"))
@@ -1758,6 +1939,8 @@ void Services::SavesAfterPlay(const std::string& id, std::function<void()> then)
     if (!claim) return;
     auto synced = SyncCloud(
         *game, saves::CloudAction::Sync, [] { return Result<void>(); }, Releasing(*claim));
+    OweCloud(id, !synced && synced.error().code != "saves_conflict" &&
+                     synced.error().code != "cancelled" && CloudSyncs(*game));
     if (synced) return;
     log::Warn("couldn't sync {}'s cloud saves after playing: {}", id, synced.error().message);
     // Saves changed on another computer while this one played: neither side is overwritten, and

@@ -9,6 +9,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHash>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
@@ -42,7 +43,6 @@
 #include "../components/Chip.h"
 #include "../components/Dot.h"
 #include "../components/FlatCombo.h"
-#include "../components/FlowLayout.h"
 #include "../components/Format.h"
 #include "../components/IconButton.h"
 #include "../components/Labels.h"
@@ -113,6 +113,13 @@ SourcePage::SourcePage(const SourceInfo& source, GameLibraryModel* library, Artw
   auto* outer = new QVBoxLayout(this);
   outer->setContentsMargins(0, 0, 0, 0);
 
+  // The toolbar stays put while the page scrolls.
+  auto* top = new QWidget(this);
+  auto* top_layout = new QVBoxLayout(top);
+  top_layout->setContentsMargins(22, 14, 22, 0);
+  top_layout->addWidget(BuildTopRow());
+  outer->addWidget(top);
+
   auto* scroll = new QScrollArea(this);
   scroll->setWidgetResizable(true);
   scroll->setFrameShape(QFrame::NoFrame);
@@ -125,13 +132,6 @@ SourcePage::SourcePage(const SourceInfo& source, GameLibraryModel* library, Artw
   // The right side reaches as far as the top bar: the Filter field ends under the close button.
   content_layout_->setContentsMargins(kPageStart, kPageTop, kTopBarEnd - 1, 16);
   content_layout_->setSpacing(14);
-  content_layout_->addWidget(BuildTopRow());
-  if (id_ == "free") {
-    categories_ = new QWidget(content);
-    new FlowLayout(categories_, 6);
-    categories_->hide();  // until the list says what groups there are
-    content_layout_->addWidget(categories_);
-  }
   setup_card_ = new SourceSetupCard(source_, this);
   connect(setup_card_, &SourceSetupCard::StatusChanged, this, &SourcePage::RefreshStatus);
   connect(setup_card_, &SourceSetupCard::LauncherInstallStarted, this, [this] {
@@ -201,6 +201,12 @@ SourcePage::SourcePage(const SourceInfo& source, GameLibraryModel* library, Artw
     if (connected) RefreshStatus();
   });
   connect(downloads_, &DownloadTracker::Changed, this, [this](const QString& key) {
+    // A link that finished before it was seen live ends its re-download's "Downloading…".
+    if (id_ == "local" && key.startsWith("link:")) {
+      const DownloadTracker::Entry* link = downloads_->Find(key);
+      if (link != nullptr && link->state == DownloadTracker::State::Finished)
+        owned_state_.remove(link->link_game);
+    }
     if (owned_grid_ != nullptr && (key.isEmpty() || key.startsWith(source_.id + ":") ||
                                    (id_ == "local" && key.startsWith("link:"))))
       RebuildOwnedTiles();
@@ -235,6 +241,21 @@ SourcePage::SourcePage(const SourceInfo& source, GameLibraryModel* library, Artw
 }
 
 bool SourcePage::eventFilter(QObject* watched, QEvent* event) {
+  // Enter on the current tile: plays a library game, does what a not-installed tile's button does.
+  if ((watched == library_grid_ || watched == owned_grid_) && watched != nullptr &&
+      event->type() == QEvent::KeyPress) {
+    const auto* key = static_cast<QKeyEvent*>(event);
+    const auto* grid = static_cast<TileGrid*>(watched);
+    const QModelIndex current = grid->currentIndex();
+    if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) &&
+        (key->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier && current.isValid()) {
+      if (grid == library_grid_)
+        emit PlayRequested(current.data(GameTileDelegate::IdRole).toString());
+      else if (current.data(GameTileDelegate::ActionEnabledRole).toBool() && owned_grid_->on_action)
+        owned_grid_->on_action(current);
+      return true;
+    }
+  }
   if (watched == modal_card_ && modal_card_ != nullptr && event->type() == QEvent::LayoutRequest &&
       SettingsModalOpen()) {
     QMetaObject::invokeMethod(this, &SourcePage::FitSettingsModal, Qt::QueuedConnection);
@@ -310,7 +331,18 @@ QWidget* SourcePage::BuildTopRow() {
   status_line_ = new StatusLine(tabs_);
   status_line_->Label()->setObjectName("page_status");
   status_line_->setToolTip(CopyFor(id_).blurb);
-  tabs_->SetTrailing(status_line_);
+  // The source's logo, as in the sidebar, leads the status.
+  auto* heading = new QWidget(tabs_);
+  auto* heading_layout = new QHBoxLayout(heading);
+  heading_layout->setContentsMargins(0, 0, 0, 0);
+  heading_layout->setSpacing(8);
+  if (const QPixmap logo = SourceLogo(source_, 20, devicePixelRatioF()); !logo.isNull()) {
+    auto* mark = new QLabel(heading);
+    mark->setPixmap(logo);
+    heading_layout->addWidget(mark);
+  }
+  heading_layout->addWidget(status_line_);
+  tabs_->SetTrailing(heading);
 
   // Launchers: open it. Stores: sign out.
   banner_primary_ = new QPushButton(tabs_);
@@ -402,6 +434,20 @@ QWidget* SourcePage::BuildTopRow() {
 
   filter_ = new SearchField("Filter…", tabs_);
   connect(filter_, &QLineEdit::textChanged, this, &SourcePage::ApplyFilter);
+  // Enter goes to the first game shown, where Enter again plays or installs it.
+  connect(filter_, &QLineEdit::returnPressed, this, [this] {
+    for (TileGrid* grid : {library_grid_, owned_grid_}) {
+      if (grid == nullptr || !grid->isVisible()) continue;
+      for (int row = 0; row < grid->model()->rowCount(); ++row) {
+        if (grid->isRowHidden(row)) continue;
+        const QModelIndex first = grid->model()->index(row, 0);
+        grid->setFocus(Qt::OtherFocusReason);
+        grid->selectionModel()->setCurrentIndex(first, QItemSelectionModel::ClearAndSelect);
+        grid->scrollTo(first);
+        return;
+      }
+    }
+  });
   tabs_->SetSearch(filter_);
   return tabs_;
 }
@@ -585,9 +631,7 @@ void SourcePage::FillMoreMenu(QMenu* menu) {
                                                                : true);
   if (removable) {
     if (!menu->isEmpty()) menu->addSeparator();
-    const QString label = IsLauncher() ? "Uninstall " + source_.name + "…"
-                          : IsStore()  ? "Remove " + source_.name + "…"
-                                       : "Remove from Mira…";
+    const QString label = (IsLauncher() ? "Uninstall " : "Remove ") + source_.name + "…";
     menu->addAction(icons::For(icons::Glyph::Trash, theme::Current().error), label, this,
                     [this] { RemoveSource(this, source_, [this] { emit Removed(); }); });
   }
@@ -676,6 +720,7 @@ QWidget* SourcePage::BuildLibrarySection() {
   library_grid_ = new TileGrid(tile_, artwork_, section);
   static_cast<GameTileDelegate*>(library_grid_->itemDelegate())->SetShowSource(false);
   library_grid_->setModel(games_);
+  library_grid_->installEventFilter(this);  // Enter plays
   library_grid_->setContextMenuPolicy(Qt::CustomContextMenu);
   connect(library_grid_, &QWidget::customContextMenuRequested, this,
           [this](const QPoint& pos) { ShowLibraryMenu(library_grid_, pos); });
@@ -829,6 +874,7 @@ QWidget* SourcePage::BuildOwnedSection() {
     chips_ = new RatingChips(owned_section_);
     chips_->setVisible(false);
     connect(chips_, &RatingChips::Changed, this, &SourcePage::ApplyFilter);
+    connect(chips_, &RatingChips::CategoriesChanged, this, [this] { ShowOwned(owned_result_); });
     connect(clear_filters_, &QPushButton::clicked, chips_, &RatingChips::Clear);
     layout->addWidget(chips_);
   }
@@ -885,6 +931,7 @@ QWidget* SourcePage::BuildOwnedSection() {
   // The page already says which source these are from.
   static_cast<GameTileDelegate*>(owned_grid_->itemDelegate())->SetShowSource(false);
   owned_grid_->setModel(owned_model_);
+  owned_grid_->installEventFilter(this);  // Enter installs
   owned_grid_->on_hover = [this](const QModelIndex& index) { ShowHoverCard(owned_grid_, index); };
   owned_grid_->setContextMenuPolicy(Qt::CustomContextMenu);
   connect(owned_grid_, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
@@ -944,6 +991,13 @@ QWidget* SourcePage::BuildOwnedSection() {
 }
 
 void SourcePage::LibraryUpdated() {
+  // A game installed or removed outside a download Mira follows (Steam's own dialog, an import):
+  // the not-installed list asks again, so it stops or starts listing it.
+  std::set<std::string> own;
+  for (const GameSummary& game : library_->Games())
+    if (IsOwnGame(game)) own.insert(game.id);
+  if (own != own_ids_ && owned_section_ != nullptr && !owned_result_.titles.empty()) RefreshOwned();
+  own_ids_ = std::move(own);
   library_count_ =
       static_cast<int>(std::ranges::count_if(library_->Games(), [this](const GameSummary& game) {
         return IsOwnGame(game) && library_->Shown(game);
@@ -1034,7 +1088,7 @@ void SourcePage::showEvent(QShowEvent* event) {
 }
 
 void SourcePage::RefreshStatus() {
-  const int request = ++status_request_;  // an older reply may predate a sign-out or install
+  const auto request = status_request_.Next();  // an older reply may predate a sign-out or install
   if (id_ == "free") {
     // Nothing to set up or sign in to.
     StoreStatusResult ready;
@@ -1044,11 +1098,11 @@ void SourcePage::RefreshStatus() {
     ApplyStoreStatus(ready);
   } else if (IsStore()) {
     api::GetStoreStatusAsync(this, id_, [this, request](StoreStatusResult s) {
-      if (request == status_request_) ApplyStoreStatus(s);
+      if (request.Current()) ApplyStoreStatus(s);
     });
   } else if (IsLauncher()) {
     api::GetLaunchersAsync(this, [this, request](LaunchersResult result) {
-      if (request != status_request_) return;
+      if (!request.Current()) return;
       if (!result.ok) {
         setup_card_->ShowError("Could not ask mirad about " + source_.name + ".", result.error);
         return;
@@ -1059,7 +1113,7 @@ void SourcePage::RefreshStatus() {
     });
   } else if (IsEmulator()) {
     api::GetEmulatorsAsync(this, [this, request](EmulatorsResult result) {
-      if (request != status_request_) return;
+      if (!request.Current()) return;
       if (!result.ok) {
         setup_card_->ShowError("Could not ask mirad about " + source_.name + ".", result.error);
         return;
@@ -1070,7 +1124,7 @@ void SourcePage::RefreshStatus() {
     });
   } else if (id_ == "steam") {
     api::GetSteamAccountsAsync(this, [this, request](SteamAccountsResult result) {
-      if (request != status_request_) return;
+      if (!request.Current()) return;
       if (!result.ok) {
         setup_card_->ShowError("Could not ask mirad about Steam.", result.error);
         steam_unasked_ = true;
@@ -1080,7 +1134,8 @@ void SourcePage::RefreshStatus() {
       ApplySteam(result);
     });
   } else if (IsModManager()) {
-    api::GetModManagersAsync(this, [this](ModManagersResult result) {
+    api::GetModManagersAsync(this, [this, request](ModManagersResult result) {
+      if (!request.Current()) return;
       manager_unknown_ = !result.ok;
       if (!result.ok) {
         UpdateStatusLine();
@@ -1313,6 +1368,8 @@ void SourcePage::UpdateStatusLine() {
   if (IsStore() && id_ != "free") {  // free has no account or tool
     if (tool_updating_) {
       state(Tone::Info, "Updating " + ToolNames() + "…");
+    } else if (!status_known_) {
+      state(Tone::Info, "Checking…");
     } else if (!tool_installed_) {
       state(Tone::Warning, "Not set up");
     } else if (!authenticated_) {
@@ -1355,7 +1412,9 @@ void SourcePage::UpdateStatusLine() {
     parts << "On " + Counted(library_count_, "game");
   } else if (id_ != "humble") {
     const QString item = CopyFor(id_).item;
-    parts << Counted(library_count_, item) + " in your library";
+    // "No games" when empty, as the sidebar says it.
+    parts << (library_count_ == 0 ? "No " + item + "s" : Counted(library_count_, item)) +
+                 " in your library";
   }
   if (tone) {
     status_line_->Set(*tone, parts.join("  ·  "));
@@ -1509,7 +1568,7 @@ void SourcePage::UpdateOwnedCount() {
   owned_count_->setText(total == 0       ? QString()
                         : shown == total ? QString::number(total)
                                          : QString("%1 of %2").arg(shown).arg(total));
-  clear_filters_->setVisible(chips_ != nullptr && !chips_->Filter().Empty());
+  clear_filters_->setVisible(chips_ != nullptr && !chips_->Empty());
 }
 
 void SourcePage::ShowOwned(const StoreLibraryResult& result) {
@@ -1531,17 +1590,30 @@ void SourcePage::ShowOwned(const StoreLibraryResult& result) {
     return;
   }
   std::vector<StoreTitle> uninstalled;
-  if (categories_ != nullptr) ShowCategories(result.titles);
-  // The category picked narrows the games in the library too.
-  if (categories_ != nullptr) {
-    std::optional<std::set<std::string>> picked;
-    if (!category_filter_.isEmpty()) {
-      picked.emplace();
+  // The categories picked narrow the games in the library too; none picked is all.
+  std::vector<std::pair<QString, int>> categories;
+  for (const StoreTitle& title : result.titles) {
+    if (title.category.empty()) continue;
+    const QString name = QString::fromStdString(title.category);
+    auto at = std::ranges::find(categories, name, &std::pair<QString, int>::first);
+    if (at == categories.end()) at = categories.emplace(categories.end(), name, 0);
+    // Counts what the list shows, so a chip never promises more than it holds.
+    if (!title.installed && title.hidden == library_->ShowingHidden()) ++at->second;
+  }
+  if (chips_ != nullptr) chips_->SetCategories(categories);
+  const std::set<QString> none;
+  const std::set<QString>& picked = chips_ != nullptr ? chips_->Categories() : none;
+  const auto in_picked = [&picked](const StoreTitle& title) {
+    return picked.empty() || picked.contains(QString::fromStdString(title.category));
+  };
+  if (!categories.empty()) {
+    std::optional<std::set<std::string>> only;
+    if (!picked.empty()) {
+      only.emplace();
       for (const StoreTitle& title : result.titles)
-        if (QString::fromStdString(title.category) == category_filter_)
-          picked->insert(id_ + "-" + title.ref);
+        if (in_picked(title)) only->insert(id_ + "-" + title.ref);
     }
-    games_->SetOnly(std::move(picked));
+    games_->SetOnly(std::move(only));
   }
   off_category_.clear();
   for (const StoreTitle& title : result.titles) {
@@ -1549,8 +1621,7 @@ void SourcePage::ShowOwned(const StoreLibraryResult& result) {
                           QString::fromStdString(title.title));
     if (!title.installed && title.hidden == library_->ShowingHidden()) {
       // Kept but filtered out, so a search still finds it outside the category.
-      if (!category_filter_.isEmpty() && QString::fromStdString(title.category) != category_filter_)
-        off_category_.insert(QString::fromStdString(title.ref));
+      if (!in_picked(title)) off_category_.insert(QString::fromStdString(title.ref));
       owned_.emplace_back(QString::fromStdString(title.ref), QString::fromStdString(title.title));
       if (!title.owned) not_owned_.insert(QString::fromStdString(title.ref));
       if (!title.store_url.empty()) {
@@ -1732,42 +1803,9 @@ void SourcePage::RebuildOwnedTiles() {
       rated.push_back({tiers_.value(ref).toStdString(), reviews_.value(ref).toStdString()});
     }
     chips_->SetTitles(rated);
-    chips_->setVisible(!owned_.empty());
+    chips_->setVisible(!owned_.empty() || !chips_->Categories().empty());
   }
   ApplyFilter();
-}
-
-// "All" and a chip per group, in the list's order, each with how many games it has.
-void SourcePage::ShowCategories(const std::vector<StoreTitle>& titles) {
-  QStringList names;
-  QHash<QString, int> counts;
-  for (const StoreTitle& title : titles) {
-    const QString category = QString::fromStdString(title.category);
-    if (category.isEmpty()) continue;
-    if (!names.contains(category)) names.push_back(category);
-    ++counts[category];
-  }
-  if (!names.contains(category_filter_)) category_filter_.clear();  // its group is gone
-  if (names != category_names_) {
-    category_names_ = names;
-    qDeleteAll(categories_->findChildren<Chip*>(Qt::FindDirectChildrenOnly));
-    for (const QString& name : QStringList{QString()} + names) {
-      auto* chip = new Chip(name.isEmpty() ? QString("All") : name, categories_);
-      chip->setCheckable(true);
-      chip->setProperty("category", name);
-      categories_->layout()->addWidget(chip);
-      connect(chip, &Chip::clicked, this, [this, name] {
-        category_filter_ = name;
-        ShowOwned(owned_result_);
-      });
-    }
-  }
-  for (Chip* chip : categories_->findChildren<Chip*>(Qt::FindDirectChildrenOnly)) {
-    const QString name = chip->property("category").toString();
-    chip->setChecked(name == category_filter_);
-    chip->SetCount(name.isEmpty() ? static_cast<int>(titles.size()) : counts.value(name));
-  }
-  categories_->setVisible(!names.isEmpty());
 }
 
 void SourcePage::StartInstall(const QString& ref, bool update) {

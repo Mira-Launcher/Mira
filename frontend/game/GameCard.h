@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "../client/Async.h"
 #include "HeroBackdrop.h"
 
 class QHBoxLayout;
@@ -14,6 +15,7 @@ class QPushButton;
 class QStackedWidget;
 
 namespace mira_gui {
+class ClampedLabel;
 
 class Button;
 class IconButton;
@@ -44,6 +46,8 @@ class GameCard : public CardBackdrop {
            QWidget* parent = nullptr);
 
   const std::string& id() const { return id_; }
+  // A store title that isn't installed (the cover-only card).
+  bool IsTitle() const { return title_info_.has_value(); }
   bool IsDirty() const;
   // Saves the form's edits; Saved follows on success.
   void Save();
@@ -110,7 +114,7 @@ class GameCard : public CardBackdrop {
   ArtworkStore* artwork_ = nullptr;
   GameEditForm* form_ = nullptr;
   CoverChip* cover_ = nullptr;
-  QLabel* title_ = nullptr;
+  ClampedLabel* title_ = nullptr;
   QLabel* status_ = nullptr;
   // The form, and the art picker once first opened.
   QStackedWidget* stack_ = nullptr;
@@ -123,8 +127,9 @@ class GameCard : public CardBackdrop {
   std::optional<AchievementsResult> achievements_;
   SavesPage* saves_page_ = nullptr;
   std::optional<SavesResult> saves_;
-  int saves_request_ = 0;  // the newest LoadSaves: an older answer arriving after it is dropped
-  int achievements_request_ = 0;  // the same for LoadAchievements
+  async::Latest
+      saves_request_;  // the newest LoadSaves: an older answer arriving after it is dropped
+  async::Latest achievements_request_;  // the same for LoadAchievements
   bool open_saves_when_loaded_ = false;
   QPushButton* art_button_ = nullptr;
   Button* play_ = nullptr;

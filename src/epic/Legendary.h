@@ -35,7 +35,8 @@ std::filesystem::path ManagedLegendaryPath(const config::Config& config);
 // epic.legendary_bin, which only overrides where the binary lives.
 std::filesystem::path LegendaryMetadataFile(const std::string& app_name);
 
-// Legendary's own config folder: $LEGENDARY_CONFIG_PATH, else the one described above.
+// Legendary's config folder: $LEGENDARY_CONFIG_PATH, else the one described above, else Heroic's
+// when only it has a sign-in.
 std::filesystem::path LegendaryConfigDir();
 
 // Detects legendary in this order: epic.legendary_bin override, Mira's own

@@ -252,7 +252,7 @@ TEST_CASE(
                                [](model::Game& game) { game.exe_path = "bin/Launcher.exe"; }));
   const auto second = importer.Import();
   REQUIRE(second);
-  CHECK(second->updated == 2);
+  CHECK(second->updated == 0);  // the exe picked by hand stays
   CHECK(fixture.games.Find("itch-202")->exe_path == "bin/Launcher.exe");
   // One gone from disk is looked for again.
   fs::remove(ripples / "bin" / "Launcher.exe");
@@ -350,7 +350,7 @@ TEST_CASE("The itch.io build that installs is the game for this system, from itc
     return itch::PlanInstall(itch::ParseUploads(uploads));
   };
 
-  // A Windows build on itch.io beats a Linux one elsewhere; Linux beats Windows; a patch, a
+  // A Linux build, on itch.io or elsewhere, beats a Windows one; a patch, a
   // translation and a soundtrack are never the game.
   auto chosen = plan({upload(1, "external", "Celeste - PC (Pixeldrain)", both),
                       upload(2, "hosted", "Celeste - Update patch (1.0 to 1.1)", both),
@@ -363,9 +363,9 @@ TEST_CASE("The itch.io build that installs is the game for this system, from itc
   CHECK(chosen.for_linux);
   chosen =
       plan({upload(1, "external", "Celeste - PC", linux), upload(5, "hosted", "Win", windows)});
-  REQUIRE(chosen.hosted);
-  CHECK(chosen.hosted->id == 5);
-  CHECK_FALSE(chosen.for_linux);
+  CHECK_FALSE(chosen.hosted);
+  CHECK(chosen.external.size() == 1);
+  CHECK(chosen.for_linux);
 
   // The full game before its demo; an HTML game when that's all there is.
   auto demo = upload(7, "hosted", "Celeste demo", linux);
@@ -386,9 +386,14 @@ TEST_CASE("The itch.io build that installs is the game for this system, from itc
   CHECK(chosen.external[0].id == 10);
   CHECK(chosen.external[1].id == 13);
   CHECK(plan({upload(12, "external", "Mac", {{"osx", "all"}})}).external.empty());
+
+  // A name like an update is still the game when it's the only build.
+  chosen = plan({upload(20, "hosted", "Game-Update-Linux", linux)});
+  REQUIRE(chosen.hosted);
+  CHECK(chosen.hosted->id == 20);
 }
 
-TEST_CASE("An itch.io game hosted on other sites installs from its first mirror that works") {
+TEST_CASE("An itch.io game hosted on other sites installs each of its builds") {
   Fixture fixture("itch-external");
   if (!test::Has(runner::FindOnPath("aria2c").has_value(), "aria2c")) return;
   if (!test::Has(runner::FindOnPath("7z").has_value(), "7z")) return;
@@ -402,18 +407,15 @@ TEST_CASE("An itch.io game hosted on other sites installs from its first mirror 
   pack.argv = {"7z", "a", (src / "game.zip").string(), (src / "Hollow Knight").string()};
   REQUIRE(runner::RunAndWait(pack)->exit_code == 0);
 
-  // itch.io's API sends a build's download to its site; the first site is only a web page.
+  // itch.io's API sends a build's download to its site.
   test::WebServer server;
   std::string base;
   server.routes.Get(R"(/uploads/(\d+)/download)",
                     [&](const httplib::Request& req, httplib::Response& res) {
                       if (req.get_header_value("Authorization") != "Bearer good-key")
                         return void(res.status = 401);
-                      res.set_redirect(base + (req.matches[1] == "71" ? "/page" : "/game.zip"));
+                      res.set_redirect(base + "/game.zip");
                     });
-  server.routes.Get("/page", [](const httplib::Request&, httplib::Response& res) {
-    res.set_content("<html>a host's page</html>", "text/html");
-  });
   server.routes.Get("/game.zip", [&](const httplib::Request&, httplib::Response& res) {
     res.set_content(*files::ReadFile(src / "game.zip"), "application/zip");
   });

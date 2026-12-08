@@ -1,5 +1,7 @@
 #include "runner/StoreTool.h"
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <format>
 
@@ -16,16 +18,23 @@ nlohmann::json ToJson(const ToolStatus& status) {
           {"version", status.version}};
 }
 
+namespace {
+bool Runnable(const fs::path& path) {
+  std::error_code ec;
+  return fs::is_regular_file(path, ec) && access(path.c_str(), X_OK) == 0;
+}
+}  // namespace
+
 ToolStatus DetectTool(const config::Config& config, const StoreTool& tool) {
   const auto found = [](const char* source, const std::string& path) {
     return ToolStatus{
         .installed = true, .source = source, .path = path, .version = ToolVersion(path)};
   };
   const fs::path override_path = config.GetPath(tool.override_key);  // `~/bin/legendary` too
-  if (!override_path.empty() && fs::exists(override_path))
+  if (!override_path.empty() && Runnable(override_path))
     return found("override", override_path.string());
   const fs::path managed = tool.managed_path(config);
-  if (fs::exists(managed)) {
+  if (Runnable(managed)) {
     // The release Mira downloaded names the version; `--version` output is free-form
     // (`legendary version "0.21.1", codename "Lowlife"`).
     const fs::path folder = managed.lexically_relative(config.File().parent_path() / "tools");

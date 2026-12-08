@@ -63,16 +63,20 @@ TEST_CASE(
   game = {};
   game.install_path = dir.string();
 
-  // A .sh runs through sh, with or without its execute bit.
+  // A .sh runs through its #! line's interpreter, with or without its execute bit; sh without one.
   const fs::path script = dir / "start.sh";
-  std::ofstream(script) << "#!/bin/sh\necho hi\n";
+  std::ofstream(script) << "#!/usr/bin/env bash\necho hi\n";
   game.exe_path = "start.sh";
   for (const fs::perms perms : {plain, fs::perms::owner_all}) {
     fs::permissions(script, perms);
     command = native.BuildCommand(game, std::nullopt);
     REQUIRE(command.has_value());
-    CHECK(command->argv == std::vector<std::string>{"sh", script.string()});
+    CHECK(command->argv == std::vector<std::string>{"/usr/bin/env", "bash", script.string()});
   }
+  std::ofstream(script) << "echo hi\n";
+  command = native.BuildCommand(game, std::nullopt);
+  REQUIRE(command.has_value());
+  CHECK(command->argv == std::vector<std::string>{"sh", script.string()});
 
   // Any other exe with no execute bit is rejected.
   const fs::path exe = dir / "game";

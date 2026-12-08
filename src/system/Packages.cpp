@@ -2,6 +2,7 @@
 
 #include <dlfcn.h>
 
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <format>
@@ -9,6 +10,7 @@
 #include <optional>
 #include <sstream>
 
+#include "core/Json.h"
 #include "runner/BrowserRunner.h"
 #include "runner/Exec.h"
 
@@ -171,6 +173,21 @@ std::string_view FamilyName(Family family) {
   return "unknown";
 }
 
+// Arch's 32-bit repository, which Steam and Wine come from, is off until pacman.conf names it.
+bool MultilibOff(const std::filesystem::path& pacman_conf) {
+  std::ifstream in(pacman_conf);
+  if (!in) return false;  // not one to change
+  for (std::string line; std::getline(in, line);) {
+    if (line.find_first_not_of(" \t") == std::string::npos) continue;
+    if (line.substr(line.find_first_not_of(" \t")).starts_with("[multilib]")) return false;
+  }
+  return true;
+}
+
+bool FromMultilib(std::string_view package) {
+  return package == "steam" || package == "wine" || package.starts_with("lib32-");
+}
+
 std::string Join(const std::vector<std::string>& parts, std::string_view separator) {
   std::string out;
   for (const std::string& part : parts) out += (out.empty() ? "" : std::string(separator)) + part;
@@ -291,12 +308,42 @@ std::vector<std::string> InstallCommand(Family family, const std::vector<std::st
   return argv;
 }
 
-std::vector<std::string> InstalledPackages(std::string_view feature) {
+void RecordOffered(const std::filesystem::path& file, std::string_view feature,
+                   const json& report) {
+  if (feature.empty() || report["missing"].empty()) return;
+  json all = json::object();
+  if (std::ifstream in(file); in) {
+    const json parsed = json::parse(in, nullptr, false);
+    if (parsed.is_object()) all = parsed;
+  }
+  json& listed = all[std::string(feature)];
+  if (!listed.is_array()) listed = json::array();
+  bool changed = false;
+  for (const json& item : report["missing"]) {
+    if (std::find(listed.begin(), listed.end(), item["package"]) != listed.end()) continue;
+    listed.push_back(item["package"]);
+    changed = true;
+  }
+  if (!changed) return;
+  std::error_code ec;
+  std::filesystem::create_directories(file.parent_path(), ec);
+  std::ofstream(file) << all.dump(2);
+}
+
+std::vector<std::string> InstalledPackages(std::string_view feature,
+                                           const std::filesystem::path& offered) {
   const Family family = DetectDistro().family;
   std::vector<std::string> packages;
+  json listed = json::array();
+  if (std::ifstream in(offered); in) {
+    const json parsed = json::parse(in, nullptr, false);
+    if (parsed.is_object()) listed = core::JsonArray(parsed, std::string(feature).c_str());
+  }
   for (const Tool& tool : ToolsFor(feature)) {
     if (tool.binary.empty() || !Installed(tool)) continue;
-    if (auto package = Choose(PackageFor(tool, family), family); package && !package->empty())
+    if (auto package = Choose(PackageFor(tool, family), family);
+        package && !package->empty() &&
+        std::find(listed.begin(), listed.end(), *package) != listed.end())
       packages.push_back(std::move(*package));
   }
   return packages;
@@ -358,11 +405,24 @@ json Report(std::string_view feature) {
     missing.push_back({{"tool", tool.id}, {"package", package}, {"purpose", tool.purpose}});
     packages.push_back(package);
   }
+  std::vector<std::string> install = InstallCommand(distro.family, packages);
+  // Turned on first, with the whole system updated as Arch needs; the packages stay last.
+  const bool multilib = distro.family == Family::Arch &&
+                        std::ranges::any_of(packages, FromMultilib) &&
+                        MultilibOff("/etc/pacman.conf");
+  if (multilib) {
+    install = {"sh", "-c",
+               "sed -i '/^#\\[multilib\\]/,/^#Include/ s/^#//' /etc/pacman.conf && "
+               "exec pacman -Syu --needed --noconfirm \"$@\"",
+               std::string(kMultilibScript)};
+    install.insert(install.end(), packages.begin(), packages.end());
+  }
   return {{"distro", distro.name.empty() ? distro.id : distro.name},
           {"family", FamilyName(distro.family)},
           {"missing", std::move(missing)},
           {"unavailable", std::move(unavailable)},
-          {"install", InstallCommand(distro.family, packages)},
+          {"install", std::move(install)},
+          {"multilib", multilib},
           {"restart", distro.family == Family::Ostree && !packages.empty()}};
 }
 
@@ -383,7 +443,9 @@ Result<void> RequireFeature(std::string_view feature, std::string_view what) {
                   : std::format("{} has no package for it that Mira knows; install it another way.",
                                 report["distro"].get<std::string>());
     return Err("missing_tools",
-               std::format("{} needs {}, which isn't installed", what, Join(tools, " and ")), hint);
+               std::format("{} needs {}, which {} installed", what, Join(tools, " and "),
+                           tools.size() == 1 ? "isn't" : "aren't"),
+               hint);
   }
   std::vector<std::string> packages;
   for (const json& item : report["missing"]) packages.push_back(item["package"].get<std::string>());
@@ -391,10 +453,12 @@ Result<void> RequireFeature(std::string_view feature, std::string_view what) {
   const std::string hint =
       install.empty()
           ? std::format("Install {} with your system's package manager.", Join(packages, " and "))
-          : std::format("Install it with: sudo {}", Join(install, " "));
+          : std::format("Install {} with: sudo {}", packages.size() == 1 ? "it" : "them",
+                        Join(install, " "));
   return Err("missing_packages",
-             std::format("{} needs {}, which isn't installed", what, Join(packages, " and ")), hint,
-             Fix{"packages", std::string(feature), {}});
+             std::format("{} needs {}, which {} installed", what, Join(packages, " and "),
+                         packages.size() == 1 ? "isn't" : "aren't"),
+             hint, Fix{"packages", std::string(feature), {}});
 }
 
 }  // namespace mira::system

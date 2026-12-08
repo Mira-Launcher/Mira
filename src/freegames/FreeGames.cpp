@@ -4,12 +4,14 @@
 #include <chrono>
 #include <filesystem>
 #include <json.hpp>
+#include <map>
 #include <mutex>
 #include <regex>
 #include <set>
 
 #include "core/AtomicFile.h"
 #include "core/Files.h"
+#include "core/Json.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "runner/Curl.h"
@@ -54,7 +56,9 @@ std::optional<File> ParseFile(const json& item) {
   file.into = Str(item, "into");
   file.name = Str(item, "name");
   file.extract = item.value("extract", true);
+  // A download link, or an itch upload, never both.
   if (file.url.empty() == (file.itch.empty() || file.upload == 0)) return std::nullopt;
+  if (!file.url.empty() && !file.itch.empty()) return std::nullopt;
   if (!file.url.empty() && !file.url.starts_with("https://")) return std::nullopt;
   return file;
 }
@@ -167,6 +171,7 @@ Result<Manifest> Parse(std::string_view text) {
   if (!parsed.value("schema", json(0)).is_number_integer() || parsed["schema"].get<int>() > kSchema)
     return Err("bad_manifest", "the free games list needs a newer Mira");
   Manifest manifest;
+  manifest.version = Str(parsed, "version");
   manifest.categories = Strings(parsed, "categories");
   for (const json& item : parsed["games"]) {
     std::optional<Game> game;
@@ -195,7 +200,7 @@ std::shared_ptr<const Manifest> Current() {
   state.cached_at = modified;
   const auto text = files::ReadFile(file);
   auto parsed = text ? Parse(*text) : Result<Manifest>(Err("bad_manifest", "unreadable"));
-  if (!parsed || parsed->games.empty()) {
+  if (!parsed || parsed->games.empty() || parsed->version < Bundled()->version) {
     state.manifest = Bundled();
   } else {
     state.manifest = std::make_shared<const Manifest>(std::move(*parsed));
@@ -245,19 +250,62 @@ std::string Feature(const Game& game) {
   return "free:" + game.id;
 }
 
-std::vector<system::Tool> Tools(std::string_view feature) {
+namespace {
+struct Remembered {
+  std::string title;
+  std::vector<Package> packages;
+};
+std::mutex remembered_mutex;
+std::map<std::string, Remembered, std::less<>> remembered;
+
+std::vector<system::Tool> ToolsOf(const std::string& title, const std::vector<Package>& packages) {
   std::vector<system::Tool> tools;
-  if (!feature.starts_with("free:")) return tools;
-  const auto manifest = Current();
-  const Game* game = Find(*manifest, feature.substr(5));
-  if (game == nullptr) return tools;
-  for (const Package& package : game->packages) {
+  for (const Package& package : packages) {
     const std::string_view id = Intern(package.arch.empty() ? package.binary : package.arch);
-    tools.push_back({id, Intern(package.binary), Intern(package.library),
-                     Intern("Runs " + game->title), Intern(package.arch), Intern(package.debian),
-                     Intern(package.fedora), Intern(package.suse)});
+    tools.push_back({id, Intern(package.binary), Intern(package.library), Intern("Runs " + title),
+                     Intern(package.arch), Intern(package.debian), Intern(package.fedora),
+                     Intern(package.suse)});
   }
   return tools;
+}
+}  // namespace
+
+json PackagesJson(const Game& game) {
+  json list = json::array();
+  for (const Package& p : game.packages) {
+    list.push_back({{"binary", p.binary},
+                    {"library", p.library},
+                    {"arch", p.arch},
+                    {"debian", p.debian},
+                    {"fedora", p.fedora},
+                    {"suse", p.suse}});
+  }
+  return list;
+}
+
+void RememberPackages(const model::Game& game) {
+  const auto saved = game.runner_config.find("free_packages");
+  if (saved == game.runner_config.end() || !saved->is_array()) return;
+  Remembered entry{game.name, {}};
+  for (const json& item : *saved) {
+    entry.packages.push_back({core::JsonString(item, "binary"), core::JsonString(item, "library"),
+                              core::JsonString(item, "arch"), core::JsonString(item, "debian"),
+                              core::JsonString(item, "fedora"), core::JsonString(item, "suse")});
+  }
+  const std::lock_guard lock(remembered_mutex);
+  remembered[game.source_ref] = std::move(entry);
+}
+
+std::vector<system::Tool> Tools(std::string_view feature) {
+  if (!feature.starts_with("free:")) return {};
+  const auto manifest = Current();
+  if (const Game* game = Find(*manifest, feature.substr(5)))
+    return ToolsOf(game->title, game->packages);
+  // Left the list since its install: the packages saved on the game still apply.
+  const std::lock_guard lock(remembered_mutex);
+  const auto it = remembered.find(feature.substr(5));
+  return it == remembered.end() ? std::vector<system::Tool>{}
+                                : ToolsOf(it->second.title, it->second.packages);
 }
 
 }  // namespace mira::freegames

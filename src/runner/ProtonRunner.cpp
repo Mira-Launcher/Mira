@@ -74,8 +74,9 @@ std::vector<model::RunnerBuild> ProtonRunner::Discover(const config::Config& con
 
   for (const fs::path& search_dir : search_dirs) {
     if (!fs::is_directory(search_dir, ec)) continue;
-    for (const auto& entry :
-         fs::directory_iterator(search_dir, fs::directory_options::skip_permission_denied, ec)) {
+    fs::directory_iterator it(search_dir, fs::directory_options::skip_permission_denied, ec);
+    for (; !ec && it != fs::directory_iterator(); it.increment(ec)) {
+      const auto& entry = *it;
       if (!entry.is_directory(ec)) continue;
       const fs::path& dir = entry.path();
       if (!fs::exists(dir / "proton", ec) || !fs::exists(dir / "toolmanifest.vdf", ec)) continue;

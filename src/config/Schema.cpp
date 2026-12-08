@@ -1073,7 +1073,7 @@ Schema::Schema() {
          .depends_on = {.key = "saves.enabled", .fold = true}});
 
   s.Add({.key = "saves.remote_key",
-         .label = "Folder name on the remote",
+         .label = "Remote folder",
          .type = Type::String,
          .default_value = "",
          .scope = Scope::GameOnly,
@@ -1218,9 +1218,10 @@ Schema::Schema() {
          .label = "Steam ID (64-bit)",
          .type = Type::String,
          .default_value = "",
-         .doc = "Your 64-bit Steam ID, a 17-digit number. It appears in your Steam profile URL or "
-                "on a Steam ID lookup site. Needed together with the Steam Web API key. It also "
-                "picks whose playtime to read when several Steam accounts use this computer.",
+         .doc = "Your 64-bit Steam ID (17 digits), or your Steam profile link or name; a name or "
+                "custom link needs the Steam Web API key to look up. Empty uses the account Steam "
+                "here signs in with. It picks whose playtime to read when several Steam accounts "
+                "use this computer.",
          .link = "https://store.steampowered.com/account/",
          .keywords = "steamid account user number"});
 
@@ -1370,6 +1371,14 @@ Schema::Schema() {
          .doc = "Install the DLC you own for a GOG game along with it. Updating a game also adds "
                 "DLC bought since it was installed.",
          .keywords = "dlc expansion add-on"});
+
+  s.Add({.key = "gog.language",
+         .label = "Game language",
+         .type = Type::String,
+         .default_value = "",
+         .doc = "The language GOG games are downloaded in, as a code like en-US or de-DE. Empty "
+                "follows the system language.",
+         .keywords = "locale lang"});
 
   s.Add({.key = "gog.comet",
          .label = "Unlock achievements",
@@ -1739,6 +1748,7 @@ Schema::Schema() {
                 "database or its name; -1 says it isn't on Steam.",
          .constraint = Range(-1, 1e12),
          .keywords = "steam app id appid protondb reviews match wrong identify",
+         .zero_text = "Automatic",
          .applies = {.except_sources = {"steam"}}});
 
   s.Add(
@@ -1791,7 +1801,8 @@ Schema::Schema() {
                 "the game's steamgriddb.com page address when that's the wrong game; -1 says it "
                 "isn't on SteamGridDB.",
          .constraint = Range(-1, 1e12),
-         .keywords = "sgdb"});
+         .keywords = "sgdb",
+         .zero_text = "Automatic"});
 
   s.Add({.key = "steamgriddb.nsfw",
          .label = "Include adult art",
@@ -2079,7 +2090,7 @@ Schema::Schema() {
   s.Section("Advanced", "Updates");
 
   s.Add({.key = "updates.every_commit",
-         .label = "Update to every commit",
+         .label = "Get development builds",
          .type = Type::Bool,
          .default_value = false,
          .doc = "Not recommended. Mira updates to the build of each change made to it, not only to "

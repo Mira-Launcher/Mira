@@ -165,12 +165,16 @@ void RegisterSaveRoutes(Router& http, Services& s) {
       return SendError(res, 404, "snapshot_not_found", "no such backup");
     s.StartJob(
         req, res, "saves", id, std::format("Restoring {}'s saves", game->name),
-        [&s, id, snapshot](JobRegistry::Progress&) { return s.RestoreSaves(id, snapshot); },
+        [&s, id, snapshot](JobRegistry::Progress& progress) {
+          progress.Uncancellable();
+          return s.RestoreSaves(id, snapshot);
+        },
         &s.saves);
   });
 
   http.Post(R"(/v1/games/([^/]+)/saves/cloud)", [&s](const Request& req, Response& res) {
-    constexpr std::string_view kShape = R"({"action": "check" | "sync" | "download" | "upload"})";
+    constexpr std::string_view kShape =
+        R"({"action": "check" | "sync" | "download" | "upload", "leaf"?: "<revision id>"})";
     const std::string id = req.matches[1];
     const auto game = s.games.Find(id);
     if (!game) return SendError(res, 404, "game_not_found", "no such game");
@@ -189,9 +193,8 @@ void RegisterSaveRoutes(Router& http, Services& s) {
                        std::format("{} has no cloud saves Mira syncs.", game->name));
     s.StartJob(
         req, res, "saves", id, std::format("Syncing {}'s saves", game->name),
-        [&s, id, action = action->second](JobRegistry::Progress&) {
-          return s.SyncCloudSaves(id, action);
-        },
+        [&s, id, action = action->second, leaf = core::JsonString(*body, "leaf")](
+            JobRegistry::Progress&) { return s.SyncCloudSaves(id, action, leaf); },
         &s.saves);
   });
 

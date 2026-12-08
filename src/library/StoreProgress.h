@@ -36,6 +36,8 @@ class StoreProgress {
   void Feed(std::string_view chunk);
 
  private:
+  void Publish();
+
   // The log of this install: "install:<source>:<ref>".
   std::string channel() const { return "install:" + source_ + ":" + ref_; }
 
@@ -45,6 +47,7 @@ class StoreProgress {
   std::string partial_;  // a line still being written
   DownloadProgress progress_;
   std::chrono::steady_clock::time_point last_sent_{};
+  bool pending_ = false;  // progress changed since the last event
 };
 
 }  // namespace mira::library

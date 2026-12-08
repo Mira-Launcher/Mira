@@ -44,25 +44,25 @@ SourceCopy CopyFor(const std::string& id) {
   }
   if (id == "battlenet") {
     return {"Battle.net runs in its own Wine prefix. Games you install in it show up here.", "",
-            "Import games"};
+            "Import installed games"};
   }
   if (id == "ubisoft") {
     return {"Ubisoft Connect runs in its own Wine prefix. Games you install in it show up here.",
-            "", "Import games"};
+            "", "Import installed games"};
   }
   if (id == "office") {
     return {
         "Word, Excel, PowerPoint and the other Microsoft 365 apps, in their own Wine prefix. They "
         "show up under Apps. Sign in to your Microsoft account in any app; it needs a Microsoft "
         "365 subscription.",
-        "", "Import apps", "app"};
+        "", "Import installed apps", "app"};
   }
   if (id == "adobe") {
     return {
         "Photoshop, Illustrator and the other Creative Cloud apps, in their own Wine prefix on "
         "AdobeWine by le-birnes. "
         "Install them from Creative Cloud and they show up under Apps. It needs an Adobe account.",
-        "", "Import apps", "app"};
+        "", "Import installed apps", "app"};
   }
   if (id == "fusion" || id == "autocad" || id == "inventor" || id == "3dsmax" || id == "revit") {
     return {
@@ -92,16 +92,16 @@ SourceCopy CopyFor(const std::string& id) {
   }
   if (id == "ea") {
     return {"The EA app runs in its own Wine prefix. Games you install in it show up here.", "",
-            "Import games"};
+            "Import installed games"};
   }
   if (id == "heroic") {
     return {
         "The Epic, GOG, Amazon and sideloaded games Heroic installed, run in Heroic's prefixes. "
         "Nothing is moved; they stay playable in Heroic too.",
-        "", "Import Heroic games"};
+        "", "Import installed games"};
   }
   return {"Lutris's Wine and native games. Nothing is moved; they stay playable in Lutris too.", "",
-          "Import Lutris games"};
+          "Import installed games"};
 }
 
 void ShowLine(QLabel* label, const QString& text, TextStyle style) {

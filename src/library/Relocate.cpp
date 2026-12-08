@@ -83,10 +83,15 @@ Result<void> MoveTree(const fs::path& from, const fs::path& to, bool allow_copy)
   // install_path may be on different drives. Copy the whole tree, then
   // remove the source, same fallback any "move a directory" tool needs
   // once that's possible.
-  fs::copy(from, to, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+  // Copied beside it first, so a copy cut short (mirad killed) never sits at `to` and blocks a
+  // retry; one left by an earlier try is cleared.
+  const fs::path partial = to.string() + ".mira-moving";
+  fs::remove_all(partial, ec);
+  fs::copy(from, partial, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+  if (!ec) fs::rename(partial, to, ec);
   if (ec) {
     const std::string message = ec.message();
-    fs::remove_all(to, ec);  // a half copy would block a retry and leave two copies
+    fs::remove_all(partial, ec);
     return Err("move_failed", message);
   }
   // The copy is whole, so the move succeeded; what's left of the source is only clutter.
@@ -186,11 +191,12 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
   // A store launcher's prefix holds the launcher and every game installed in it.
   const bool shared_prefix = launchers::ForGame(game) != nullptr;
   // Another game using the same prefix would lose it if it moved.
-  const auto sharer = game.data_dir.empty()
-                          ? library.end()
-                          : std::ranges::find_if(library, [&](const model::Game& other) {
-                              return other.id != game.id && other.data_dir == game.data_dir;
-                            });
+  const auto sharer =
+      game.data_dir.empty()
+          ? library.end()
+          : std::ranges::find_if(library, [&](const model::Game& other) {
+              return other.id != game.id && paths::Same(other.data_dir, game.data_dir);
+            });
   const bool prefix_shared = sharer != library.end();
   // TrackedByStore covers launcher games too.
   const bool store_managed = !TrackedByStore(game).empty() || emulators::ForGame(game) != nullptr;
@@ -256,7 +262,7 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
                         game.install_path);
     }
     if (target.empty()) {
-      return Err("no_library_roots", "there's no library folder to move it into",
+      return Err("no_library_root", "there's no library folder to move it into",
                  "Add a library folder.", Fix::Setting("other_folders"));
     }
     if (!paths::IsWithin(target, library_roots)) {
@@ -365,9 +371,15 @@ Result<model::Game> Relocate(const config::Config& config, model::Game game,
 
 void UndoRelocate(const model::Game& before, const model::Game& after) {
   std::error_code ec;
-  for (const auto& [from, to] :
-       {std::pair<fs::path, fs::path>{after.install_path, before.install_path},
-        std::pair<fs::path, fs::path>{after.data_dir, before.data_dir}}) {
+  // A lone AppImage moved without its folder, so only the file goes back.
+  fs::path installed = after.install_path;
+  fs::path original = before.install_path;
+  if (installed != original && RunsFromAppImage(after)) {
+    installed /= after.exe_path;
+    original /= after.exe_path;
+  }
+  for (const auto& [from, to] : {std::pair<fs::path, fs::path>{installed, original},
+                                 std::pair<fs::path, fs::path>{after.data_dir, before.data_dir}}) {
     if (from == to || from.empty() || !fs::exists(from, ec)) continue;
     if (auto back = MovePath(from, to, /*allow_copy=*/true); !back)
       log::Warn("couldn't move {} back to {}: {}", from.string(), to.string(),

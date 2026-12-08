@@ -44,4 +44,4 @@ Each emulator's own icon, from its project's repository and under that project's
 | xenia | github.com/xenia-canary/xenia-canary `assets/icon/256.png` |
 | ymir | github.com/StrikerX3/Ymir `apps/ymir-sdl3/res/ymir.png` |
 
-Stores and launchers are white glyphs from Simple Icons (CC0) on the source's color: steam, epicgames, gogdotcom, itchdotio, humblebundle, battledotnet, ubisoft, ea, lutris (v15.0.0), amazongames, adobecreativecloud (v13.0.0), microsoftoffice (v9.0.0). Local is Lucide's `monitor` (ISC).
+Stores and launchers are white glyphs from Simple Icons (CC0) on the source's color: steam, epicgames, gogdotcom, itchdotio, humblebundle, battledotnet, ubisoft, ea, lutris (v15.0.0), amazongames, adobecreativecloud (v13.0.0), microsoftoffice (v9.0.0). Local is Lucide's `monitor` (ISC). Free games is Mira's own logo.

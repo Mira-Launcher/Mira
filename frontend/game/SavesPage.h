@@ -5,9 +5,11 @@
 #include <optional>
 #include <string>
 
+#include "../client/Async.h"
 #include "../client/Types.h"
 
 class QGridLayout;
+class QHBoxLayout;
 class QLabel;
 class QPushButton;
 class QScrollArea;
@@ -61,18 +63,19 @@ class SavesPage : public QWidget {
   void AddFiles();
   void AddPicked(bool every_of_type);
   void RemoveFolder(const std::string& pattern);
-  // Whether a backup, restore or sync from here is running, which disables the others.
-  void SetBusy(bool busy);
-  bool Busy() const { return busy_ || !doing_.empty(); }
+  // A backup, restore or sync from here starting (+1) or ending (-1); while any runs the others
+  // are disabled.
+  void SetBusy(int change = 0);
+  bool Busy() const { return jobs_ > 0 || !doing_.empty(); }
   // Moves focus off the page's buttons before they're disabled or rebuilt.
   void HoldFocus();
 
   std::string id_;
   SavesResult saves_;
-  bool busy_ = false;
+  int jobs_ = 0;
   bool running_ = false;
   // The newest LoadSettings: an older answer arriving after it is dropped.
-  int settings_request_ = 0;
+  async::Latest settings_request_;
   std::string doing_;
   // After a restore: what was restored and the backup that undoes it, until the next action.
   struct Restored {

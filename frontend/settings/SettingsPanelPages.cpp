@@ -16,6 +16,7 @@
 
 #include "../app/Display.h"
 #include "../app/KeyBindings.h"
+#include "../app/Notify.h"
 #include "../bigscreen/Choices.h"
 #include "../components/Card.h"
 #include "../components/FlatCombo.h"
@@ -232,11 +233,10 @@ void SettingsPanel::AddDisplayRows(Card* card) {
       [](const QVariant& value) { display::SetServer(value.toString()); });
   // Wayland needs a Wayland session.
   server->setEnabled(display::SystemServer() == "wayland" || display::Server() != "desktop");
-  if (const QString hint = display::StretchHint(); !hint.isEmpty()) {
-    auto* label = new QLabel(hint, server);
-    label->setWordWrap(true);
-    SetTextStyle(label, text::kError);
-    server->SetBelow(label);
+  if (!server->isEnabled()) {
+    server->SetCaption("This desktop has no Wayland session, so Mira uses X11.");
+  } else if (const QString hint = display::StretchHint(); !hint.isEmpty()) {
+    server->SetCaption(hint, text::kError);
   }
 }
 
@@ -262,8 +262,12 @@ void SettingsPanel::BuildInterfacePage() {
   QStringList names{"auto"};
   names << theme::Available();
   for (const QString& name : names) {
-    auto* choice = new ThemeChoice(name, name == "auto" ? QString("Follow the desktop") : name,
-                                   games, previews_.artwork, tiles);
+    // The built-in ones as first-run setup names them; a user's own by its file name.
+    const QString label = name == "auto"         ? QString("Follow the system")
+                          : name == "mira-dark"  ? QString("Dark")
+                          : name == "mira-light" ? QString("Light")
+                                                 : name;
+    auto* choice = new ThemeChoice(name, label, games, previews_.artwork, tiles);
     themes_->addButton(choice);
     tiles_layout->addWidget(choice);
   }
@@ -728,7 +732,7 @@ void SettingsPanel::BuildSidebarCards() {
             "Show a few of each source's games next to its name. Off shows a colored dot instead.",
             "sidebar source covers colors icons", &FrontendPrefs::sidebar_source_covers, true);
   auto* sources_row = new SettingRow("Sources", "Which sources show, their order, and adding more");
-  auto* open = new QPushButton("Open Sources", sources_row);
+  auto* open = new QPushButton("Manage", sources_row);
   connect(open, &QPushButton::clicked, this, &SettingsPanel::SourcesPageRequested);
   sources_row->AddControl(open);
   sources_card_->AddRow(sources_row);
@@ -765,6 +769,21 @@ void SettingsPanel::BuildShortcutsPage() {
     }
     auto* edit = new ShortcutEdit(current, row);
     edit->setAccessibleName(binding.label);
+    // Two actions on one key would leave both dead: refused, naming the one that has it.
+    edit->accept = [this, edit](const QKeySequence& keys) {
+      const QList<keybindings::Binding> all = keybindings::All();
+      for (size_t i = 0; i < static_cast<size_t>(all.size()) && i < shortcuts_.size(); ++i) {
+        if (shortcuts_[i].edit == edit) continue;
+        if (shortcuts_[i].edit->Keys() == keys || all[i].extra_aliases.contains(keys)) {
+          notify::Notice(this,
+                         keys.toString(QKeySequence::NativeText) + " is already the shortcut for " +
+                             all[i].label + ".",
+                         notify::Level::Warning);
+          return false;
+        }
+      }
+      return true;
+    };
     row->AddControl(edit);
     card->AddRow(row);
     nav_->RegisterRow(row, QString("%1 shortcut keyboard keys").arg(binding.label));

@@ -8,6 +8,7 @@
 #include <system_error>
 #include <vector>
 
+#include "core/Paths.h"
 #include "steam/SteamDetector.h"
 
 namespace mira::steam {
@@ -26,13 +27,13 @@ inline std::vector<std::filesystem::path> AccountFolders(const std::filesystem::
   }
   std::vector<std::filesystem::path> accounts;
   std::error_code ec;
-  for (const auto& account : std::filesystem::directory_iterator(steam_root / "userdata", ec)) {
-    const std::string id = account.path().filename().string();
+  for (const std::filesystem::path& account : paths::ListDir(steam_root / "userdata")) {
+    const std::string id = account.filename().string();
     // "0" is Steam's placeholder before anyone signs in.
     if (id == "0" || (!signed_in.empty() && !signed_in.contains(id)) ||
-        !std::filesystem::is_directory(account.path() / "config", ec))
+        !std::filesystem::is_directory(account / "config", ec))
       continue;
-    accounts.push_back(account.path());
+    accounts.push_back(account);
   }
   return accounts;
 }

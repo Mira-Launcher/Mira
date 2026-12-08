@@ -35,6 +35,7 @@ const std::vector<Emulator>& All() {
   static const std::vector<Emulator> emulators = {
       {.id = "duckstation",
        .name = "DuckStation",
+       .flatpak = "org.duckstation.DuckStation",
        .consoles = {"ps1"},
        .extensions = {".cue", ".chd", ".m3u", ".pbp", ".iso", ".img", ".bin", ".ecm", ".mds"},
        .args = {"-batch", "--", "{rom}"},
@@ -42,10 +43,12 @@ const std::vector<Emulator>& All() {
        .release_url = GitHub("stenzek/duckstation"),
        .asset = "DuckStation-x64.AppImage",
        .binary = "duckstation.AppImage",
+       .alternate_binaries = {"duckstation-qt"},
        .firmware = {{.id = "bios",
                      .label = "PlayStation BIOS",
                      .dir = "$XDG_CONFIG_HOME/duckstation/bios|~/.local/share/duckstation/bios",
-                     .patterns = {"*.bin", "*.BIN"}}},
+                     .patterns = {"*.bin", "*.BIN"},
+                     .max_size = 1 << 20}},
        .prefill =
            {{"$XDG_CONFIG_HOME/duckstation/settings.ini|~/.local/share/duckstation/settings.ini",
              "[Main]\nSetupWizardIncomplete = false\nNoDesktopFile = true\n"
@@ -55,6 +58,7 @@ const std::vector<Emulator>& All() {
                        R"(^(?:Recursive)?Paths\s*=\s*(.+)$)"}}},
       {.id = "pcsx2",
        .name = "PCSX2",
+       .flatpak = "net.pcsx2.PCSX2",
        .consoles = {"ps2"},
        .extensions = {".iso", ".chd", ".cso", ".zso", ".gz", ".bin", ".cue", ".m3u", ".mdf",
                       ".elf"},
@@ -63,10 +67,12 @@ const std::vector<Emulator>& All() {
        .release_url = GitHub("PCSX2/pcsx2"),
        .asset = "pcsx2-*-linux-appimage-x64-Qt.AppImage",
        .binary = "pcsx2.AppImage",
+       .alternate_binaries = {"pcsx2-qt", "PCSX2"},
        .firmware = {{.id = "bios",
                      .label = "PlayStation 2 BIOS",
                      .dir = "~/.config/PCSX2/bios",
-                     .patterns = {"*.bin", "*.BIN"}}},
+                     .patterns = {"*.bin", "*.BIN"},
+                     .max_size = 8 << 20}},
        .prefill = {{"~/.config/PCSX2/inis/PCSX2.ini",
                     "[UI]\nSettingsVersion = 1\nSetupWizardIncomplete = "
                     "false\n[AutoUpdater]\nCheckAtStartup = false\n"}},
@@ -74,6 +80,7 @@ const std::vector<Emulator>& All() {
        .known_dirs = {{"~/.config/PCSX2/inis/PCSX2.ini", R"(^(?:Recursive)?Paths\s*=\s*(.+)$)"}}},
       {.id = "ppsspp",
        .name = "PPSSPP",
+       .flatpak = "org.ppsspp.PPSSPP",
        .consoles = {"psp"},
        .extensions = {".iso", ".cso", ".chd", ".pbp", ".elf", ".prx"},
        .fullscreen = {"--fullscreen"},
@@ -83,6 +90,7 @@ const std::vector<Emulator>& All() {
        .data = {"~/.config/ppsspp"}},
       {.id = "rpcs3",
        .name = "RPCS3",
+       .flatpak = "net.rpcs3.RPCS3",
        .consoles = {"ps3"},
        .extensions = {".elf", ".self"},
        .folder_game = "PS3_GAME/USRDIR/EBOOT.BIN",
@@ -111,6 +119,7 @@ const std::vector<Emulator>& All() {
        .data = {"~/.local/share/shadPS4"}},
       {.id = "azahar",
        .name = "Azahar",
+       .flatpak = "org.azahar_emu.Azahar",
        .consoles = {"3ds"},
        .extensions = {".3ds", ".cci", ".cxi", ".3dsx", ".app", ".elf", ".axf"},
        .fullscreen = {"-f"},
@@ -158,6 +167,7 @@ const std::vector<Emulator>& All() {
        .data = {"~/.config/Ryujinx"}},
       {.id = "cemu",
        .name = "Cemu",
+       .flatpak = "info.cemu.Cemu",
        .consoles = {"wiiu"},
        .extensions = {".wud", ".wux", ".wua", ".rpx", ".iso"},
        .args = {"-g", "{rom}"},
@@ -176,6 +186,7 @@ const std::vector<Emulator>& All() {
        .known_dirs = {{"~/.config/Cemu/settings.xml", R"(<Entry>(.+)</Entry>)"}}},
       {.id = "xemu",
        .name = "xemu",
+       .flatpak = "app.xemu.xemu",
        .consoles = {"xbox"},
        .extensions = {".iso", ".xiso"},
        .args = {"-dvd_path", "{rom}"},
@@ -187,6 +198,7 @@ const std::vector<Emulator>& All() {
        .data = {"~/.local/share/xemu"}},
       {.id = "flycast",
        .name = "Flycast",
+       .flatpak = "org.flycast.Flycast",
        .consoles = {"dreamcast"},
        .extensions = {".gdi", ".cdi", ".chd", ".cue", ".bin"},
        .release_url = GitHub("flyinghead/flycast"),
@@ -202,6 +214,7 @@ const std::vector<Emulator>& All() {
                        ';'}}},
       {.id = "melonds",
        .name = "melonDS",
+       .flatpak = "net.kuribo64.melonDS",
        .consoles = {"nds"},
        .extensions = {".nds", ".dsi", ".ids", ".srl", ".zip"},
        .fullscreen = {"-f"},
@@ -211,12 +224,14 @@ const std::vector<Emulator>& All() {
        .data = {"~/.config/melonDS"}},
       {.id = "desmume",
        .name = "DeSmuME",
+       .flatpak = "org.desmume.DeSmuME",
        .consoles = {"nds"},
        .extensions = {".nds", ".srl", ".zip"},
        .binary = "desmume",
        .data = {"~/.config/desmume"}},
       {.id = "dolphin",
        .name = "Dolphin",
+       .flatpak = "org.DolphinEmu.dolphin-emu",
        .consoles = {"gamecube", "wii"},
        .extensions = {".iso", ".gcm", ".gcz", ".rvz", ".wbfs", ".wia", ".ciso", ".dol", ".elf",
                       ".wad", ".tgc"},
@@ -244,12 +259,14 @@ const std::vector<Emulator>& All() {
        .data = {"~/.config/Mesen2"}},
       {.id = "snes9x",
        .name = "Snes9x",
+       .flatpak = "com.snes9x.Snes9x",
        .consoles = {"snes"},
        .extensions = {".sfc", ".smc", ".fig", ".swc", ".bs", ".st", ".zip"},
        .binary = "snes9x-gtk",
        .data = {"~/.config/snes9x"}},
       {.id = "bsnes",
        .name = "bsnes",
+       .flatpak = "dev.bsnes.bsnes",
        .consoles = {"snes"},
        .extensions = {".sfc", ".smc", ".bs", ".st", ".zip"},
        .fullscreen = {"--fullscreen"},
@@ -259,6 +276,7 @@ const std::vector<Emulator>& All() {
        .data = {"~/.local/share/bsnes"}},
       {.id = "ares",
        .name = "ares",
+       .flatpak = "dev.ares.ares",
        .consoles = {"nes", "snes", "n64", "genesis", "32x", "sms", "gg", "sg1000", "gb", "gbc",
                     "gba", "pce", "ngp", "ws", "colecovision", "atari2600"},
        .extensions = {".nes", ".fds", ".sfc", ".smc", ".n64", ".z64", ".v64", ".md",  ".gen",
@@ -278,6 +296,7 @@ const std::vector<Emulator>& All() {
        .data = {"~/.config/blastem", "~/.local/share/blastem"}},
       {.id = "mgba",
        .name = "mGBA",
+       .flatpak = "io.mgba.mGBA",
        .consoles = {"gb", "gbc", "gba"},
        .extensions = {".gba", ".gb", ".gbc", ".sgb", ".agb", ".zip", ".7z"},
        .fullscreen = {"-f"},
@@ -287,6 +306,7 @@ const std::vector<Emulator>& All() {
        .data = {"~/.config/mgba"}},
       {.id = "rmg",
        .name = "RMG",
+       .flatpak = "com.github.Rosalie241.RMG",
        .consoles = {"n64"},
        .extensions = {".z64", ".n64", ".v64", ".zip", ".7z"},
        .args = {"-q", "{rom}"},
@@ -345,6 +365,7 @@ const std::vector<Emulator>& All() {
        .binary = "xenia_canary"},
       {.id = "dosbox",
        .name = "DOSBox Staging",
+       .flatpak = "io.github.dosbox-staging",
        .consoles = {"dos"},
        .extensions = {".exe", ".com", ".bat"},
        .folders = true,
@@ -355,6 +376,7 @@ const std::vector<Emulator>& All() {
        .data = {"~/.config/dosbox"}},
       {.id = "scummvm",
        .name = "ScummVM",
+       .flatpak = "org.scummvm.ScummVM",
        .consoles = {"adventure"},
        .folders = true,
        .args = {"-p", "{dir}", "--auto-detect"},
@@ -377,6 +399,7 @@ const std::vector<Emulator>& All() {
        .data = {"~/.mednafen"}},
       {.id = "stella",
        .name = "Stella",
+       .flatpak = "io.github.stella_emu.Stella",
        .consoles = {"atari2600"},
        .extensions = {".a26", ".bin", ".zip"},
        .fullscreen = {"-fullscreen", "1"},
@@ -424,6 +447,7 @@ const std::vector<Emulator>& All() {
                 "~/FS-UAE/Data", "~/FS-UAE/Cache"}},
       {.id = "vice",
        .name = "VICE",
+       .flatpak = "net.sf.VICE",
        .consoles = {"c64"},
        .extensions = {".d64", ".g64", ".t64", ".prg", ".p00", ".crt", ".tap"},
        .fullscreen = {"-fullscreen"},
@@ -431,6 +455,7 @@ const std::vector<Emulator>& All() {
        .data = {"~/.config/vice"}},
       {.id = "openmsx",
        .name = "openMSX",
+       .flatpak = "org.openmsx.openMSX",
        .consoles = {"msx"},
        .extensions = {".rom", ".mx1", ".mx2", ".dsk", ".cas"},
        .fullscreen = {"-command", "set fullscreen on"},
@@ -450,6 +475,7 @@ const std::vector<Emulator>& All() {
        .data = {"~/.config/uzdoom"}},
       {.id = "easyrpg",
        .name = "EasyRPG Player",
+       .flatpak = "org.easyrpg.player",
        .consoles = {"rpgmaker"},
        .folder_game = "RPG_RT.ldb",
        .args = {"--project-path", "{dir}"},
@@ -461,6 +487,7 @@ const std::vector<Emulator>& All() {
       // Arcade sets keep their zip's name, which MAME looks up in the folder.
       {.id = "mame",
        .name = "MAME",
+       .flatpak = "org.mamedev.MAME",
        .consoles = {"arcade"},
        .extensions = {".zip", ".7z", ".chd"},
        .args = {"-skip_gameinfo", "-rompath", "{dir}", "{stem}"},
@@ -614,11 +641,20 @@ std::vector<fs::path> Named(const fs::path& file, int depth = 0) {
     // Only files beside it or below: never another game's, and one named but missing is skipped.
     const fs::path rel = fs::path(name).lexically_normal();
     std::error_code ec;
-    if (name.empty() || rel.is_absolute() || *rel.begin() == ".." ||
-        !fs::is_regular_file(file.parent_path() / rel, ec)) {
-      continue;
+    if (name.empty() || rel.is_absolute() || *rel.begin() == "..") continue;
+    fs::path target = file.parent_path() / rel;
+    // A cue written as "Game.BIN" beside game.bin.
+    if (!fs::is_regular_file(target, ec) && rel.filename() == rel) {
+      for (const fs::path& entry : paths::ListDir(file.parent_path())) {
+        if (strings::ToLower(entry.filename().string()) == strings::ToLower(rel.string()) &&
+            fs::is_regular_file(entry, ec)) {
+          target = entry;
+          break;
+        }
+      }
     }
-    named.push_back(file.parent_path() / rel);
+    if (!fs::is_regular_file(target, ec)) continue;
+    named.push_back(target);
     if (ext == ".m3u") std::ranges::move(Named(named.back(), depth + 1), std::back_inserter(named));
   }
   return named;
@@ -828,6 +864,19 @@ fs::path RomDir(const config::Config& config, const Emulator& emulator) {
   return config.GetPath("emulators.roms_root") / emulator.name;
 }
 
+void EnsureRomDir(const config::Config& config, const Emulator& emulator) {
+  std::error_code ec;
+  // Not on a drive that isn't mounted, where it'd be made on the system disk and look reachable:
+  // beside other folders, in the home folder, or in a Mira folder that's there.
+  if (const fs::path rom_root = config.GetPath("emulators.roms_root");
+      !paths::ListDir(rom_root.parent_path()).empty() ||  // not an empty, unmounted mount point
+      paths::IsWithin(rom_root, {paths::Home()}, true) ||
+      std::ranges::any_of(config.GetPathArray("mira_folders"), [&](const fs::path& folder) {
+        return paths::IsWithin(rom_root, {folder}, true) && fs::is_directory(folder, ec);
+      }))
+    fs::create_directories(RomDir(config, emulator), ec);
+}
+
 std::vector<fs::path> GameRoots(const config::Config& config, const Emulator& emulator) {
   std::vector<fs::path> roots = {RomDir(config, emulator)};
   // Its folder in the other Mira folders, from while one of them was the default.
@@ -846,14 +895,31 @@ fs::path Binary(const config::Config& config, const Emulator& emulator) {
   std::error_code ec;
   if (const fs::path chosen = config.GetPath(std::format("emulators.{}.bin", emulator.id));
       !chosen.empty())
-    return fs::is_regular_file(chosen, ec) ? chosen : fs::path();
+    if (fs::is_regular_file(chosen, ec)) return chosen;
   if (Downloads(emulator)) {
     // An archive may keep it in a folder of its own.
     const auto installed = runner::InstalledToolOf(config, emulator.id);
     if (installed && fs::is_regular_file(installed->binary, ec)) return installed->binary;
   }
   if (auto found = runner::FindOnPath(emulator.binary)) return *found;
+  for (const std::string& name : emulator.alternate_binaries) {
+    if (auto found = runner::FindOnPath(name)) return *found;
+  }
+  // A Flatpak the user installed themselves, started through `flatpak run`.
+  if (!emulator.flatpak.empty()) {
+    const auto flatpak = runner::FindOnPath("flatpak");
+    for (const fs::path& base :
+         {paths::Home() / ".local/share/flatpak/app", fs::path("/var/lib/flatpak/app")}) {
+      if (flatpak && fs::is_directory(base / emulator.flatpak, ec)) return *flatpak;
+    }
+  }
   return {};
+}
+
+std::vector<std::string> LaunchArgv(const fs::path& binary, const Emulator& emulator) {
+  if (!emulator.flatpak.empty() && binary.filename() == "flatpak")
+    return {binary.string(), "run", emulator.flatpak};
+  return {binary.string()};
 }
 
 std::vector<fs::path> DataPaths(const Emulator& emulator) {
@@ -936,14 +1002,13 @@ Result<fs::path> Install(const config::Config& config, const Emulator& emulator)
       installing.erase(id);
     }
   } done{emulator.id};
-  const Result<runner::ReleaseAsset> asset = Latest(config, emulator);
-  if (!asset) return std::unexpected(asset.error());
-  auto installed = runner::InstallToolBinary(config, emulator.id, *asset, emulator.binary);
-  if (!installed) return installed;
-  // Libraries the download doesn't carry (bsnes's libao).
+  // Libraries the download doesn't carry (bsnes's libao), first: a failure leaves nothing
+  // installed.
   if (auto ready = system::RequireFeature(emulator.id, emulator.name); !ready)
     return std::unexpected(ready.error());
-  return installed;
+  const Result<runner::ReleaseAsset> asset = Latest(config, emulator);
+  if (!asset) return std::unexpected(asset.error());
+  return runner::InstallToolBinary(config, emulator.id, *asset, emulator.binary);
 }
 
 std::vector<FirmwareState> FirmwareStatus(const Emulator& emulator) {
@@ -951,8 +1016,12 @@ std::vector<FirmwareState> FirmwareStatus(const Emulator& emulator) {
   for (const Firmware& firmware : emulator.firmware) {
     const auto entries = paths::ListDir(Expand(firmware.dir));
     const bool present = std::ranges::any_of(entries, [&](const fs::path& entry) {
+      std::error_code ec;
+      if (firmware.max_size > 0 && std::cmp_greater(fs::file_size(entry, ec), firmware.max_size))
+        return false;
+      const std::string name = strings::ToLower(entry.filename().string());
       return std::ranges::any_of(firmware.patterns, [&](const std::string& pattern) {
-        return strings::GlobMatch(pattern, entry.filename().string());
+        return strings::GlobMatch(strings::ToLower(pattern), name);
       });
     });
     states.push_back({&firmware, present});
@@ -978,7 +1047,9 @@ Result<void> AddFirmware(const config::Config& config, const Emulator& emulator,
         return Err("emulator_missing",
                    std::format("Install {} first, then add its firmware.", emulator.name));
       Command command;
-      command.argv = {binary.string(), firmware.install_flag, file.string()};
+      command.argv = LaunchArgv(binary, emulator);
+      command.argv.push_back(firmware.install_flag);
+      command.argv.push_back(file.string());
       const Result<runner::ExecResult> ran = runner::RunAndWait(command);
       // RPCS3 exits non-zero once its done dialog is closed, so its files have the last word.
       const auto states = FirmwareStatus(emulator);
@@ -992,7 +1063,25 @@ Result<void> AddFirmware(const config::Config& config, const Emulator& emulator,
     }
     fs::create_directories(dir, ec);
     if (ext == ".zip") {
-      if (auto extracted = runner::Extract(file, dir); !extracted) return extracted;
+      // Beside the firmware first, so a file already there is only replaced when asked.
+      const fs::path staging = dir / (file.filename().string() + ".mira-partial");
+      fs::remove_all(staging, ec);
+      const auto placed = [&]() -> Result<void> {
+        if (auto extracted = runner::Extract(file, staging); !extracted) return extracted;
+        const std::vector<fs::path> entries = paths::ListDir(staging);
+        for (const fs::path& entry : entries)
+          if (auto free = CheckFree(entry, dir / entry.filename()); !free && !replace) return free;
+        for (const fs::path& entry : entries) {
+          if (replace) fs::remove_all(dir / entry.filename(), ec);
+          fs::rename(entry, dir / entry.filename(), ec);
+          if (ec)
+            return Err("copy_failed", std::format("couldn't place {}: {}",
+                                                  entry.filename().string(), ec.message()));
+        }
+        return {};
+      }();
+      fs::remove_all(staging, ec);
+      if (!placed) return placed;
       continue;
     }
     // Through a temporary name, so a copy cut short isn't taken for the firmware.
@@ -1147,7 +1236,12 @@ Result<library::ImportSummary> AddFiles(config::Config& config, store::GameStore
     });
   }
   if (auto done = TransferAll(copies, false); !done) return std::unexpected(done.error());
-  if (auto done = TransferAll(transfers, move); !done) return std::unexpected(done.error());
+  if (auto done = TransferAll(transfers, move); !done) {
+    // The shared tracks copied above would make a retry refuse them as already there.
+    std::error_code ec;
+    for (const auto& copy : copies) fs::remove(copy.second, ec);
+    return std::unexpected(done.error());
+  }
   if (!refused.empty() && refused.size() == files.size()) {
     std::string names;
     for (const std::string& name : refused) names += (names.empty() ? "" : ", ") + name;
@@ -1271,15 +1365,7 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
   // Not halfway through a move to another emulator, whose files are gone from here already.
   const auto folders_lock = games.LockFolders();
   std::error_code ec;
-  // Not on a drive that isn't mounted, where it'd be made on the system disk and look reachable:
-  // beside other folders, in the home folder, or in a Mira folder that's there.
-  if (const fs::path rom_root = config.GetPath("emulators.roms_root");
-      !paths::ListDir(rom_root.parent_path()).empty() ||  // not an empty, unmounted mount point
-      paths::IsWithin(rom_root, {paths::Home()}, true) ||
-      std::ranges::any_of(config.GetPathArray("mira_folders"), [&](const fs::path& folder) {
-        return paths::IsWithin(rom_root, {folder}, true) && fs::is_directory(folder, ec);
-      }))
-    fs::create_directories(RomDir(config, emulator), ec);
+  EnsureRomDir(config, emulator);
   const std::vector<fs::path> roots = GameRoots(config, emulator);
   std::vector<Found> found;
   for (const fs::path& root : roots) {
@@ -1313,6 +1399,16 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
     std::optional<model::Game> existing;
     if (const auto known = by_file.find(key(item.dir, item.exe)); known != by_file.end())
       existing = known->second;
+    // A new .cue naming a track that was a game of its own takes that game over, history and all.
+    bool took_over = false;
+    for (const fs::path& track : existing ? std::vector<fs::path>() : Named(item.dir / item.exe)) {
+      const auto known = by_file.find(key(track.parent_path(), track.filename().string()));
+      if (known == by_file.end() || found_keys.contains(known->first)) continue;
+      existing = known->second;
+      by_file.erase(known);
+      took_over = true;
+      break;
+    }
     if (!existing && others.Has(item.dir, item.exe, item.dir != item.root)) continue;
     model::Game game = existing.value_or(model::Game{});
     if (!existing) {
@@ -1327,7 +1423,7 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
     game.source = emulator.id;
     game.install_path = item.dir.string();
     // A start file the user chose stays while it's there.
-    if (!existing || !fs::is_regular_file(item.dir / existing->exe_path, ec))
+    if (!existing || took_over || !fs::is_regular_file(item.dir / existing->exe_path, ec))
       game.exe_path = item.exe;
     game.platform = model::Platform::Native;
     game.runner_ref = "emulator:" + emulator.id;
@@ -1353,12 +1449,15 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
     if (exists && found_keys.contains(key(game.install_path, game.exe_path))) continue;
     if (exists && !in_roots(game.install_path)) continue;  // kept where it was, outside its folders
     // One on a drive that isn't mounted is marked missing: its folder's own folder is gone too, or
-    // for a file loose in a ROM folder, that folder is empty.
+    // for a file loose in a ROM folder, that folder is empty with nothing beside it (an emptied
+    // one beside other folders is on a drive that's there).
     const fs::path folder = game.install_path;
     const auto reachable = [&] {
       if (!std::ranges::contains(roots, folder)) return fs::is_directory(folder.parent_path(), ec);
       const auto [at, added] = root_listed.try_emplace(folder, false);
-      if (added) at->second = !paths::ListDir(folder).empty();
+      if (added)
+        at->second =
+            !paths::ListDir(folder).empty() || paths::ListDir(folder.parent_path()).size() > 1;
       return at->second;
     };
     if (exists || (remove_missing && reachable())) {

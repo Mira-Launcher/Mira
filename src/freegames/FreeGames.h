@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <json.hpp>
 #include <memory>
 #include <optional>
 #include <string>
@@ -51,6 +52,7 @@ struct Game {
 };
 
 struct Manifest {
+  std::string version;  // a date (YYYY-MM-DD); the newer list wins
   std::vector<std::string> categories;
   std::vector<Game> games;
 };
@@ -67,6 +69,10 @@ void Refresh(const config::Config& config);
 
 // "free:<id>": the packages that game needs, for system::ToolsFor.
 std::vector<system::Tool> Tools(std::string_view feature);
+// The packages a game's install saved, as the JSON kept in its runner_config["free_packages"].
+nlohmann::json PackagesJson(const Game& game);
+// Makes a delisted game's saved packages known to Tools, before its launch check.
+void RememberPackages(const model::Game& game);
 std::string Feature(const Game& game);
 
 }  // namespace mira::freegames

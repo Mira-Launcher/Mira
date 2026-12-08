@@ -15,6 +15,8 @@ QString JoinNames(const std::vector<std::string>& names);
 
 // "1 game", "3 games": `count` and `item`, plural unless it's one (`plural`, else `item` + "s").
 QString Counted(qsizetype count, const QString& item, const QString& plural = {});
+// "3 of 5 games" for `count` out of `of` owned (when `of` is above 0), else "3 games".
+QString CountedOf(qsizetype count, qsizetype of, const QString& item);
 // "43 of 45 games", "2 of 2 apps", "45 of 47 games and apps": `shown` out of a set of `games`
 // games and `apps` apps, named for what's in it.
 QString ShownOf(qsizetype shown, qsizetype games, qsizetype apps);

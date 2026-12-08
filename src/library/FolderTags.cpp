@@ -1,5 +1,7 @@
 #include "library/FolderTags.h"
 
+#include <sys/stat.h>
+
 #include <algorithm>
 #include <format>
 #include <system_error>
@@ -84,10 +86,23 @@ bool InstalledInPrefix(const SortRules& rules, const model::Game& game) {
 }
 
 // A link's name: the game's name, made a valid file name.
+// Whether two paths name one directory entry, links not followed (a case-only rename).
+bool SameEntry(const fs::path& a, const fs::path& b) {
+  struct stat sa{}, sb{};
+  return ::lstat(a.c_str(), &sa) == 0 && ::lstat(b.c_str(), &sb) == 0 && sa.st_dev == sb.st_dev &&
+         sa.st_ino == sb.st_ino;
+}
+
 std::string LinkName(const model::Game& game) {
   std::string name = game.name;
   std::ranges::replace(name, '/', '-');
   while (name.starts_with('.')) name.erase(0, 1);
+  // Under the 255-byte file name limit, with room for a suffix; never cut inside a character.
+  if (name.size() > 200) {
+    size_t end = 200;
+    while (end > 0 && (static_cast<unsigned char>(name[end]) & 0xC0) == 0x80) --end;
+    name.resize(end);
+  }
   return name.empty() ? game.id : name;
 }
 
@@ -115,7 +130,9 @@ Result<model::Game> PlaceLink(const config::Config& config, model::Game game,
     return game;
   }
   // Checked first, so a refused change keeps the game's old link.
-  if (*target != current && fs::exists(fs::symlink_status(*target, ec))) {
+  // On a case-insensitive drive a case-only rename names the game's own link: not in the way.
+  const bool own_link = !current.empty() && SameEntry(*target, current);
+  if (*target != current && !own_link && fs::exists(fs::symlink_status(*target, ec))) {
     return Err(
         "target_exists",
         std::format("\"{}\" already exists, so {} has no link there", target->string(), game.name),
@@ -328,7 +345,8 @@ Result<model::Game> Place(const config::Config& config, model::Game game,
   const fs::path to = loose ? *target / game.exe_path : *target;
 
   std::error_code ec;
-  if (fs::exists(fs::symlink_status(to, ec))) {
+  // The same entry under another case (a case-insensitive drive) is a rename, not a clash.
+  if (!SameEntry(to, from) && fs::exists(fs::symlink_status(to, ec))) {
     return Err(
         "target_exists",
         std::format("\"{}\" already exists, so {} stays where it is", to.string(), game.name),

@@ -411,7 +411,7 @@ TEST_CASE("saves follow the player between computers, deletions too, and never f
   fs::remove_all(a.saves);
   CHECK(a.Moved() == "saves_conflict");
   CHECK(b.Moved() == "synced");
-  CHECK(a.Moved(saves::CloudAction::Upload) == "conflict");
+  CHECK(a.Moved(saves::CloudAction::Upload) == "saves_not_found");  // nothing here to keep
   CHECK(a.Moved(saves::CloudAction::Download) == "download");
   CHECK(a.Read("one.sav") == "changed");
 

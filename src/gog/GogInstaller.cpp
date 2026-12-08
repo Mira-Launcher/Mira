@@ -1,11 +1,45 @@
 #include "gog/GogInstaller.h"
 
+#include <algorithm>
+#include <cstdlib>
+#include <json.hpp>
+
+#include "achievements/Achievements.h"
+#include "core/Json.h"
 #include "core/StoreErrors.h"
 #include "gog/Gog.h"
 #include "gog/GogImporter.h"
+#include "library/InstallSize.h"
 #include "library/StoreProgress.h"
 
 namespace mira::gog {
+namespace {
+// Whether GOG lists a Linux build of the game; false when it can't tell.
+bool HasLinuxBuild(const std::string& id) {
+  const auto result = CurlWithToken(
+      {}, {"-f", "--max-time", "10",
+           achievements::Endpoint("GOG_API", "https://api.gog.com") + "/products/" + id});
+  if (!result || result->exit_code != 0) return false;
+  const nlohmann::json parsed = nlohmann::json::parse(result->output, nullptr, false);
+  return core::JsonBool(core::JsonObject(parsed, "content_system_compatibility"), "linux");
+}
+
+// gogdl's language code ("de-DE"): gog.language, else the system locale; empty for none (C, POSIX).
+std::string Language(const config::Config& config) {
+  if (std::string chosen = config.GetString("gog.language"); !chosen.empty()) return chosen;
+  for (const char* name : {"LC_ALL", "LC_MESSAGES", "LANG"}) {
+    const char* value = std::getenv(name);
+    if (value == nullptr || *value == '\0') continue;
+    std::string code = value;
+    code = code.substr(0, code.find_first_of(".@"));
+    if (code == "C" || code == "POSIX") return {};
+    std::ranges::replace(code, '_', '-');
+    return code;
+  }
+  return {};
+}
+}  // namespace
+
 Result<void> InstallTitle(config::Config& config, store::GameStore& games, api::EventBus& events,
                           const std::string& id) {
   if (auto ready = CheckReady(config); !ready) return ready;
@@ -26,11 +60,20 @@ Result<void> InstallTitle(config::Config& config, store::GameStore& games, api::
       config::InstallParent(config, config.GetPath("gog.install_root"), id);
   if (const std::filesystem::path existing = find_dir(); !existing.empty())
     root = existing.parent_path();
+  if (find_dir().empty()) {
+    if (auto space = library::CheckFreeSpace(config, "gog", id, root); !space) return space;
+  }
   library::StoreProgress progress(events, "gog", id);
   const char* dlcs = config.GetBool("gog.install_dlc") ? "--with-dlcs" : "--skip-dlcs";
-  if (auto output =
-          RunGogdl(config, {"download", id, "--path", root.string(), "--platform", "windows", dlcs},
-                   [&progress](std::string_view chunk) { progress.Feed(chunk); });
+  const char* platform = HasLinuxBuild(id) ? "linux" : "windows";
+  std::vector<std::string> args = {"download",   id,       "--path", root.string(),
+                                   "--platform", platform, dlcs};
+  if (const std::string language = Language(config); !language.empty()) {
+    args.push_back("--lang");
+    args.push_back(language);
+  }
+  if (auto output = RunGogdl(config, std::move(args),
+                             [&progress](std::string_view chunk) { progress.Feed(chunk); });
       !output) {
     return std::unexpected(output.error());
   }

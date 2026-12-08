@@ -8,6 +8,7 @@
 
 #include "api/EventBus.h"
 #include "config/Config.h"
+#include "core/GameClaims.h"
 #include "library/FolderTags.h"
 #include "library/UnclearMoves.h"
 #include "model/Types.h"
@@ -36,6 +37,10 @@ struct ScanSummary {
   std::vector<UnclearMove> unclear;
 };
 
+// Holds a game while its prefix is set up, so it's never set up twice at once, nor moved, deleted
+// or launched meanwhile. Empty when something else holds it.
+std::optional<GameClaims::Hold> HoldForSetup(const std::string& id);
+
 // Walks every enabled library root one level deep: each immediate
 // subdirectory is treated as one game, matching "drop a game folder in and
 // it's picked up", except the folders tag sorting uses (.hidden, a folder
@@ -44,11 +49,6 @@ struct ScanSummary {
 // already-identified game folder. A known game whose folder was moved by hand
 // within the library roots is followed, not marked missing.
 //
-// Marks `id` as being set up; false when a scan or a setup job already is, so a game's prefix is
-// never set up twice at once. EndProvisioning when done.
-bool StartProvisioning(const std::string& id);
-void EndProvisioning(const std::string& id);
-
 // A directory already known to GameStore (by install_path) is never
 // re-detected, so a scan never overwrites a user's changes. Scan only adds
 // new games, reconciles missing/restored ones and retries provisioning.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <json.hpp>
 #include <string>
 #include <string_view>
@@ -53,9 +54,15 @@ std::vector<std::string> InstallCommand(Family family, const std::vector<std::st
 // family's package manager doesn't. The caller has verified the file, and Mira's rpms are unsigned.
 std::vector<std::string> InstallFileCommand(Family family, const std::string& file);
 
+// Remembers in `file` the packages `report` (from Report(feature)) lists as missing: the ones Mira
+// offers to install, as opposed to ones the user already had.
+void RecordOffered(const std::filesystem::path& file, std::string_view feature,
+                   const nlohmann::json& report);
+
 // The packages of `feature`'s installed programs (not the libraries they use), named for this
-// distro.
-std::vector<std::string> InstalledPackages(std::string_view feature);
+// distro, that Mira offered to install (RecordOffered in `offered`); ones installed by hand stay.
+std::vector<std::string> InstalledPackages(std::string_view feature,
+                                           const std::filesystem::path& offered);
 // The command that removes `packages` as root, or empty where Mira can't (SteamOS, unknown).
 std::vector<std::string> UninstallCommand(Family family, const std::vector<std::string>& packages);
 
@@ -64,6 +71,8 @@ std::vector<std::string> UninstallCommand(Family family, const std::vector<std::
 // `unavailable` has no package on this distro; `install` is empty when nothing's missing or Mira
 // can't install them.
 nlohmann::json Report(std::string_view feature = {});
+// The name `install` runs its script under when it turns on Arch's multilib repository first.
+inline constexpr std::string_view kMultilibScript = "mira-enable-multilib";
 
 // An error naming what's missing for `feature` and the command that installs it, with a fix a
 // client turns into an install button; nothing when all of it is there.

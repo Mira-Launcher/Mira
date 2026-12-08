@@ -1,6 +1,7 @@
 #include <doctest.h>
 
 #include <filesystem>
+#include <fstream>
 
 #include "config/Config.h"
 #include "core/Paths.h"
@@ -132,6 +133,27 @@ TEST_CASE("Relocate leaves a prefix where it belongs, and only moves what was as
   CHECK(fs::is_directory(library / "new" / "Celeste"));
   CHECK(relocated->data_dir == moved.data_dir);
   CHECK(fs::is_directory(elsewhere / "pfx" / "drive_c"));
+
+  // Undoing a lone AppImage's move puts back the file, not its folder.
+  fs::create_directories(library / "apps" / "Tool");
+  {
+    std::ofstream(library / "apps" / "Tool" / "tool.AppImage") << "x";
+  }
+  fs::create_directories(library / "apps" / "Tool" / "data");
+  model::Game image;
+  image.id = "tool";
+  image.name = "Tool";
+  image.install_path = (library / "apps" / "Tool").string();
+  image.exe_path = "tool.AppImage";
+  library::RelocateRequest to_sorted;
+  to_sorted.install_path = library / "sorted" / "Tool";
+  to_sorted.only_given = true;
+  relocated = library::Relocate(config, image, to_sorted);
+  REQUIRE(relocated.has_value());
+  CHECK(fs::exists(library / "sorted" / "Tool" / "tool.AppImage"));
+  library::UndoRelocate(image, *relocated);
+  CHECK(fs::exists(library / "apps" / "Tool" / "tool.AppImage"));
+  CHECK(fs::is_directory(library / "apps" / "Tool" / "data"));
 
   // A store launcher's shared prefix stays.
   fs::create_directories(prefixes / "microsoft-365" / "drive_c");

@@ -138,19 +138,40 @@ std::vector<Drive> GameDrives() {
 
 void SetUpDrives(config::Config& config, store::GameStore& games) {
   if (!config.GetBool("library.auto_drives")) return;
+  // Drive id -> the Mira folder set up on it ("" for one the user added).
   nlohmann::json seen = nlohmann::json::parse(games.Secret(kSetUpKey), nullptr, false);
-  if (!seen.is_array()) seen = nlohmann::json::array();
+  if (seen.is_array()) {
+    nlohmann::json ids = nlohmann::json::object();
+    for (const nlohmann::json& id : seen) {
+      if (id.is_string()) ids[id.get<std::string>()] = "";
+    }
+    seen = std::move(ids);
+  }
+  if (!seen.is_object()) seen = nlohmann::json::object();
   std::vector<fs::path> folders = config.GetPathArray("mira_folders");
   bool changed = false;
   for (const Drive& drive : GameDrives()) {
-    if (std::ranges::contains(seen, nlohmann::json(drive.id))) continue;
+    const fs::path folder = drive.mount / "Mira";
+    if (const auto known = seen.find(drive.id); known != seen.end()) {
+      // The drive mounted at a new path: its folder follows.
+      const fs::path was = known->is_string() ? fs::path(known->get<std::string>()) : fs::path();
+      std::error_code ec;
+      const auto old_entry = std::ranges::find(folders, was);
+      if (!was.empty() && was != folder && old_entry != folders.end() &&
+          fs::is_directory(folder, ec) && !std::ranges::contains(folders, folder)) {
+        log::Info("{} moved to {}", was.string(), folder.string());
+        *old_entry = folder;
+        *known = folder.string();
+        changed = true;
+      }
+      continue;
+    }
     // Already holding a Mira folder the user added.
     if (std::ranges::any_of(folders,
                             [&](const fs::path& f) { return IsAtOrUnder(f, drive.mount); })) {
-      seen.push_back(drive.id);
+      seen[drive.id] = "";
       continue;
     }
-    const fs::path folder = drive.mount / "Mira";
     std::error_code ec;
     fs::create_directories(folder / "Games", ec);
     if (!ec) fs::create_directories(folder / "Applications", ec);
@@ -158,7 +179,7 @@ void SetUpDrives(config::Config& config, store::GameStore& games) {
       log::Warn("couldn't set up {} for games: {}", folder.string(), ec.message());
       continue;  // tried again at the next start
     }
-    seen.push_back(drive.id);
+    seen[drive.id] = folder.string();
     log::Info("set up {} for games", folder.string());
     folders.push_back(folder);
     changed = true;

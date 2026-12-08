@@ -53,7 +53,7 @@ struct CloudSync {
 
 // One game's state with the user's own remote, per slot.
 struct RemoteSync {
-  std::string slot;  // "primary" or "mirror"
+  std::string slot;  // "primary", "mirror" or "cloud" (the store's own)
   std::string remote_id{};
   std::string key{};
   std::string base{};             // the revision last in sync with; "" for none
@@ -122,6 +122,7 @@ class GameStore {
   // what Config::Load falls back to when the file is broken.
   // Fetched info and art pointers, in cache.db beside the library; Load opens it too.
   MetadataStore& Metadata() { return metadata_; }
+  const MetadataStore& Metadata() const { return metadata_; }
 
   // The GUI's window state (sizes, sort, last filter): what it sets as it's used, kept out of
   // frontend.toml.
@@ -133,6 +134,8 @@ class GameStore {
   SourceState Source(const std::string& id) const;
   bool SourceEnabled(const std::string& id) const { return Source(id).enabled; }
   void SaveSource(const SourceState& state);
+  // Reads, changes and saves a source's row under one lock, so a removal can't land in between.
+  SourceState UpdateSource(const std::string& id, const std::function<void(SourceState&)>& change);
   // Positions follow `ids`' order; sources not named keep theirs.
   void SetSourceOrder(const std::vector<std::string>& ids);
   // Hidden mode's sidebar mirrors in_sidebar until it's given a list of its own.
@@ -255,6 +258,10 @@ class GameStore {
   std::vector<std::string> PendingRemoteSyncs(const std::string& slot) const;
   Result<void> ForgetRemoteSyncs(const std::string& slot);
 
+  // Lutris games (by slug) moved into Mira and then removed; a Lutris import leaves them out.
+  bool LutrisDropped(const std::string& slug) const;
+  Result<void> ForgetLutrisDropped(const std::string& slug);
+
   // A value stored outside settings.toml, which clients can read; "" when unset. Setting "" removes
   // it.
   std::string Secret(const std::string& key) const;
@@ -292,6 +299,8 @@ class GameStore {
   // A new game for a hidden title: tags it hidden and returns true, so its row can go.
   bool AdoptHiddenTitle(model::Game& game) const;
 
+  SourceState SourceLocked(const std::string& id) const;
+  void SaveSourceLocked(const SourceState& state);
   mutable std::mutex mutex_;
   std::mutex folders_mutex_;
   std::filesystem::path file_;

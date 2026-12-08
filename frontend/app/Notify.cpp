@@ -105,9 +105,10 @@ void FailedWithAction(QWidget* parent, const QString& what, const QString& detai
 }
 
 bool AskOutOfSight(QWidget* parent, const QString& title, const QString& body,
-                   const QString& action, std::function<void()> activate) {
+                   const QString& action, std::function<void()> activate,
+                   std::function<void()> dismissed) {
   return system_notifier::Send(Urgency::Persistent, title, body, action,
-                               RaiseThen(parent, std::move(activate)));
+                               RaiseThen(parent, std::move(activate)), std::move(dismissed));
 }
 
 void FailedRequest(QWidget* parent, const QString& what, const ApiError& error) {

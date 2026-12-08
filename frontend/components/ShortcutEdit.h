@@ -2,6 +2,7 @@
 
 #include <QKeySequence>
 #include <QWidget>
+#include <functional>
 
 namespace mira_gui {
 
@@ -16,6 +17,9 @@ class ShortcutEdit : public QWidget {
   QKeySequence Keys() const { return keys_; }
   void SetKeys(const QKeySequence& keys);
   QSize sizeHint() const override;
+
+  // Asked before keys pressed are taken: false keeps the old ones (the caller says why).
+  std::function<bool(const QKeySequence&)> accept;
 
  signals:
   void Changed(const QKeySequence& keys);

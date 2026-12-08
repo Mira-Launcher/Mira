@@ -27,7 +27,7 @@ Result<std::vector<library::CatalogEntry>> SteamSource::Catalog(
                  "Install Steam, or add a Steam Web API key in Settings.",
                  Fix::Setting("steam.web_api_key"));
     owned = OwnedFromAppCache(*root);
-    const auto activity = ReadAppActivity(*root, config.GetString("steam.steamid64"));
+    const auto activity = ReadAppActivity(*root, LocalSteamId(config));
     for (OwnedGame& game : owned) {
       if (const auto found = activity.find(game.appid); found != activity.end()) {
         game.play_seconds = found->second.play_seconds;

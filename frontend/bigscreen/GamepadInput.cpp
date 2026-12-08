@@ -88,6 +88,7 @@ struct GamepadInput::Sdl {
   struct Open {
     SDL_Gamepad* pad;
     bool warned_low = false;
+    std::array<bool, size_t(Nav::kCount)> last{};  // its own buttons at the last poll
   };
   // In the same order as GamepadInput::pads_.
   std::vector<Open> open;
@@ -315,9 +316,10 @@ void GamepadInput::Poll() {
     for (size_t i = 0; i < down.size(); ++i) {
       if (!mine[i]) continue;
       down[i] = true;
-      // A button newly down marks the controller in use.
-      if (!down_[i] && used < 0) used = int(p);
+      // A button newly down on it marks the controller in use, while another holds it too.
+      if (!sdl.open[p].last[i] && used < 0) used = int(p);
     }
+    sdl.open[p].last = mine;
   }
   if (mask_held_) masked_ = down;
   mask_held_ = false;

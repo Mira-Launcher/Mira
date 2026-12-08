@@ -35,6 +35,7 @@ const FilterEntry kFilters[] = {
     {"Ready", "ready", icons::Glyph::CheckCircle},
     {"Not set up", "not_set_up", icons::Glyph::Warning},
     {"Setting up", "setting_up", icons::Glyph::Clock},
+    {"Updating", "updating", icons::Glyph::Clock},
     {"Missing", "missing", icons::Glyph::CircleX},
     {"Never played", "never", icons::Glyph::Moon},
     {"Needs attention", "attention", icons::Glyph::Warning},

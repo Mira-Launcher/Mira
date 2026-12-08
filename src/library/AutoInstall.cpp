@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "api/EventBus.h"
+#include "core/GameClaims.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Strings.h"
@@ -807,9 +808,7 @@ std::optional<InstallProgress> Progress(const std::string& id) {
 }
 
 bool Installing(const std::string& id) {
-  const std::lock_guard lock(tracked_mutex);
-  const auto it = tracked.find(id);
-  return it != tracked.end() && it->second.progress.state == "running";
+  return GameClaims::Shared().HeldFor(id) == "installed";
 }
 
 namespace {
@@ -897,10 +896,15 @@ Result<void> DeleteInstallerFolder(const config::Config& config, const model::Ga
   if (game.installer_dir.empty()) {
     return Err("no_installer_dir", "this game has no installer folder left over from its install");
   }
-  const fs::path folder = fs::weakly_canonical(game.installer_dir);
+  std::error_code canon_ec;
+  const fs::path folder = fs::weakly_canonical(game.installer_dir, canon_ec);
+  if (canon_ec)
+    return Err("installer_dir_in_use",
+               std::format("couldn't check the installer folder: {}", canon_ec.message()));
   for (const std::string& kept : {game.install_path, game.data_dir}) {
-    if (!kept.empty() &&
-        paths::IsWithin(fs::weakly_canonical(kept), {folder}, /*allow_equal=*/true)) {
+    if (kept.empty()) continue;
+    const fs::path resolved = fs::weakly_canonical(kept, canon_ec);
+    if (canon_ec || paths::IsWithin(resolved, {folder}, /*allow_equal=*/true)) {
       return Err("installer_dir_in_use", "the installer folder also holds the game or its prefix");
     }
   }
@@ -1009,6 +1013,15 @@ static Result<model::Game> InstallImpl(config::Config& config, store::GameStore&
     Finish(id, "no such game");
     return Err("game_not_found", "no such game");
   }
+  // Held until its folder and prefix are renamed: no launch, move or delete meanwhile, and none
+  // under way when it starts.
+  const auto hold = GameClaims::Shared().Take(id, "installed");
+  if (!hold) {
+    const std::string held_for = GameClaims::Shared().HeldFor(id);
+    Finish(id, std::format("it's being {}", held_for));
+    return Err("game_busy", std::format("\"{}\" is being {}", id, held_for),
+               "Wait for it to finish, then try again.");
+  }
   const bool installable = model::WaitsFor(*game, model::SetupStep::Install) ||
                            (installer && game->status == model::GameStatus::NotSetUp);
   if (!installable) {
@@ -1055,7 +1068,8 @@ static Result<model::Game> InstallImpl(config::Config& config, store::GameStore&
   }
   const Result<model::Game> done =
       RunInstaller(config, *game, mode, proc::GameLogPath(games.Dir(), id));
-  Finish(id, done ? "" : done.error().message);
+  // Still installing until its folder and prefix are renamed, so a launch waits for the move.
+  if (!done) Finish(id, done.error().message);
   if (done) {
     log::Info("installed {}: {} in {}", id, done->exe_path, done->install_path);
   } else {
@@ -1088,9 +1102,17 @@ static Result<model::Game> InstallImpl(config::Config& config, store::GameStore&
     }
     stored.updated_at = model::NowSeconds();
   });
-  if (!saved) return std::unexpected(saved.error());
-  if (!done) return std::unexpected(done.error());
-  return FollowName(config, games, *saved, game->name);
+  if (!done) {
+    if (!saved) return std::unexpected(saved.error());
+    return std::unexpected(done.error());
+  }
+  if (!saved) {
+    Finish(id, saved.error().message);
+    return std::unexpected(saved.error());
+  }
+  model::Game renamed = FollowName(config, games, *saved, game->name);
+  Finish(id, "");
+  return renamed;
 }
 
 Result<model::Game> Install(config::Config& config, store::GameStore& games, const std::string& id,

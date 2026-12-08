@@ -10,6 +10,7 @@
 #include "core/AtomicFile.h"
 #include "core/Json.h"
 #include "core/Log.h"
+#include "core/Paths.h"
 #include "core/Strings.h"
 #include "core/TomlJson.h"
 
@@ -18,8 +19,11 @@ namespace {
 using nlohmann::json;
 namespace fs = std::filesystem;
 
+// As library::kClaimedLutrisPrefix: a Lutris game moved into Mira.
+constexpr std::string_view kLutrisRef = "lutris:";
+
 // Each step runs once, in order; append, never edit one that has shipped.
-constexpr std::array<std::string_view, 20> kMigrations = {
+constexpr std::array<std::string_view, 21> kMigrations = {
     R"sql(
 CREATE TABLE games(
   id TEXT PRIMARY KEY,
@@ -243,6 +247,10 @@ ALTER TABLE games ADD COLUMN store_update TEXT NOT NULL DEFAULT '';
 -- The store account the playtime is of.
 ALTER TABLE store_playtime ADD COLUMN account TEXT NOT NULL DEFAULT '';
 )sql",
+    R"sql(
+-- Lutris games moved into Mira and then removed, so a later Lutris import doesn't add them back.
+CREATE TABLE IF NOT EXISTS lutris_dropped(slug TEXT PRIMARY KEY) STRICT;
+)sql",
 };
 
 // The fields a removed game keeps: what the user chose, not what a store or scan finds again.
@@ -381,7 +389,23 @@ Result<void> GameStore::Open() {
   fs::path backup = file_;
   backup += ".bak";
   std::error_code ec;
-  const bool existed = fs::exists(file_, ec);
+  bool existed = fs::exists(file_, ec);
+  // Gone (deleted by hand, or a failed move) while its backup is there: started from the backup,
+  // instead of an empty library that the next backup would put over it.
+  if (!existed && fs::exists(backup, ec)) {
+    fs::path temp = file_;
+    temp += ".restoring";
+    fs::copy_file(backup, temp, fs::copy_options::overwrite_existing, ec);
+    if (!ec) fs::rename(temp, file_, ec);
+    if (ec) {
+      fs::remove(temp, ec);
+      return Err("database_damaged",
+                 std::format("{} is gone and its backup couldn't be put back", file_.string()),
+                 "Make room on the disk or fix the folder's permissions, then start Mira again.");
+    }
+    log::Warn("{} was gone; restored it from {}", file_.string(), backup.string());
+    existed = true;
+  }
   bool restored = false;
   auto opened = db_.Open(file_);
   if (opened && existed) opened = db_.CheckSound();
@@ -663,6 +687,20 @@ Result<void> GameStore::SetSecret(const std::string& key, const std::string& val
   });
 }
 
+bool GameStore::LutrisDropped(const std::string& slug) const {
+  std::lock_guard lock(mutex_);
+  auto statement = db_.Prepare("SELECT 1 FROM lutris_dropped WHERE slug = ?");
+  if (!statement) return false;
+  statement->Bind(1, slug);
+  const auto row = statement->Step();
+  return row && *row;
+}
+
+Result<void> GameStore::ForgetLutrisDropped(const std::string& slug) {
+  std::lock_guard lock(mutex_);
+  return Transact([&] { return db_.Run("DELETE FROM lutris_dropped WHERE slug = ?", slug); });
+}
+
 bool GameStore::AdoptHiddenTitle(model::Game& game) const {
   if (std::ranges::contains(Games(), game.id, &model::Game::id) ||
       !hidden_titles_.contains(game.id))
@@ -734,15 +772,20 @@ void GameStore::Load() {
   read_only_ = false;
   ++revision_;
 
-  if (auto opened = Open(); !opened) {
+  // Writers outside Transact too: SQLite itself refuses them.
+  const auto refuse_writes = [this] {
     read_only_ = true;
+    if (db_.IsOpen()) (void)db_.Exec("PRAGMA query_only = ON");
+  };
+  if (auto opened = Open(); !opened) {
+    refuse_writes();
     log::Error("could not open the library at {} ({}); not saving any changes", file_.string(),
                opened.error().message);
     return;
   }
   // Part of a library isn't saved over: an id a missing row holds could be handed out again.
   if (auto read = ReadAll(); !read) {
-    read_only_ = true;
+    refuse_writes();
     log::Error("could not read the library at {} ({}); not saving any changes", file_.string(),
                read.error().message);
     return;
@@ -889,6 +932,19 @@ std::vector<SourceState> GameStore::Sources() const {
 
 SourceState GameStore::Source(const std::string& id) const {
   std::lock_guard lock(mutex_);
+  return SourceLocked(id);
+}
+
+SourceState GameStore::UpdateSource(const std::string& id,
+                                    const std::function<void(SourceState&)>& change) {
+  std::lock_guard lock(mutex_);
+  SourceState state = SourceLocked(id);
+  change(state);
+  SaveSourceLocked(state);
+  return state;
+}
+
+SourceState GameStore::SourceLocked(const std::string& id) const {
   SourceState state{.id = id};
   if (!db_.IsOpen()) return state;
   auto select = db_.Prepare(std::format("{} WHERE id = ?", kSourceSelect));
@@ -901,6 +957,10 @@ SourceState GameStore::Source(const std::string& id) const {
 
 void GameStore::SaveSource(const SourceState& state) {
   std::lock_guard lock(mutex_);
+  SaveSourceLocked(state);
+}
+
+void GameStore::SaveSourceLocked(const SourceState& state) {
   if (!db_.IsOpen()) return;
   const auto written = Transact([&]() -> Result<void> {
     auto keep = db_.Prepare(
@@ -986,13 +1046,16 @@ void GameStore::MarkSourceAdded(const std::string& id, bool imported) {
     log::Warn("could not mark the source {} added: {}", id, done.error().message);
     return;
   }
-  // Newly added: on too. SET reads the old row, so `added` here is before this update.
+  // Newly added: on and in the sidebar too. SET reads the old row, so `added` here is before this
+  // update.
   auto update =
-      imported ? db_.Prepare(
-                     "UPDATE sources SET enabled = enabled OR NOT added, added = 1, imported_at = "
-                     "? WHERE id = ?")
-               : db_.Prepare(
-                     "UPDATE sources SET enabled = enabled OR NOT added, added = 1 WHERE id = ?");
+      imported
+          ? db_.Prepare(
+                "UPDATE sources SET enabled = enabled OR NOT added, in_sidebar = in_sidebar OR "
+                "NOT added, added = 1, imported_at = ? WHERE id = ?")
+          : db_.Prepare(
+                "UPDATE sources SET enabled = enabled OR NOT added, in_sidebar = in_sidebar OR "
+                "NOT added, added = 1 WHERE id = ?");
   if (!update) return;
   auto& bound = imported ? update->Bind(1, model::NowSeconds()).Bind(2, id) : update->Bind(1, id);
   if (auto done = bound.Run(); !done) {
@@ -1109,9 +1172,11 @@ Result<void> GameStore::Upsert(model::Game game) {
   if (auto valid = CheckId(game.id); !valid) return valid;
   std::lock_guard lock(mutex_);
   const bool adopted = AdoptHiddenTitle(game);
-  auto it = std::ranges::find(Games(), game.id, &model::Game::id);
+  const auto found = std::ranges::find(Games(), game.id, &model::Game::id);
+  const bool known = found != Games().end();
+  const auto at = found - Games().begin();
   const auto written = Transact([&]() -> Result<void> {
-    if (it == Games().end()) {
+    if (!known) {
       if (auto done = Reattach(game); !done) return done;
     }
     if (auto done = Write(game); !done) return done;
@@ -1120,10 +1185,10 @@ Result<void> GameStore::Upsert(model::Game game) {
   if (!written) return written;
   if (adopted) hidden_titles_.erase(game.id);
   auto& games = Mutable();
-  if (const auto at = std::ranges::find(games, game.id, &model::Game::id); at == games.end()) {
-    games.push_back(std::move(game));
+  if (known) {
+    games[at] = std::move(game);
   } else {
-    *at = std::move(game);
+    games.push_back(std::move(game));
   }
   return {};
 }
@@ -1137,7 +1202,10 @@ std::string GameStore::KeptDataDir(const std::string& id) const {
   const auto row = select->Bind(1, id).Step();
   if (!row || !*row) return {};
   const std::string dir = select->Text(0);
-  if (dir.empty() || std::ranges::contains(Games(), dir, &model::Game::data_dir)) return {};
+  if (dir.empty() || std::ranges::any_of(Games(), [&](const model::Game& game) {
+        return paths::Same(game.data_dir, dir);
+      }))
+    return {};
   // Another removed game kept it too, and still has it to come back to.
   auto shared = db_.Prepare(
       "SELECT 1 FROM removed_games WHERE id != ?1 AND json_extract(record, '$.data_dir') = ?2 "
@@ -1505,6 +1573,14 @@ Result<std::vector<std::string>> GameStore::RemoveMany(const std::vector<std::st
             "DELETE FROM store_playtime WHERE game_id = ?"}) {
         if (auto done = db_.Run(sql, game.id); !done) return done;
       }
+    }
+    for (const model::Game& game : Games()) {
+      if (!std::ranges::contains(removed, game.id) || !game.source_ref.starts_with(kLutrisRef))
+        continue;
+      if (auto done = db_.Run("INSERT OR IGNORE INTO lutris_dropped(slug) VALUES(?)",
+                              game.source_ref.substr(kLutrisRef.size()));
+          !done)
+        return done;
     }
     for (const std::string& id : removed) {
       if (auto done = Delete(id); !done) return done;

@@ -25,6 +25,8 @@ Result<std::vector<library::CatalogEntry>> ItchSource::Catalog(
   if (!profile_id) return std::unexpected(profile_id.error());
 
   std::unordered_set<std::int64_t> seen;
+  // A page failed to load: the stored rows it would have listed stay.
+  bool incomplete = false;
   // `game`: butlerd's Game, which may be empty.
   const auto add_entry = [&](std::int64_t game_id, const json& game, bool owned) {
     if (game_id == 0 || seen.contains(game_id)) return;
@@ -78,25 +80,35 @@ Result<std::vector<library::CatalogEntry>> ItchSource::Catalog(
     const Result<std::vector<json>> bundle_games =
         FetchAllPages(config, "Fetch.BundleGames",
                       {{"profileId", *profile_id}, {"bundleId", bundle_id}, {"fresh", true}});
-    if (!bundle_games) continue;  // one broken bundle shouldn't hide the rest
+    if (!bundle_games) {  // one broken bundle shouldn't hide the rest
+      incomplete = true;
+      continue;
+    }
     for (const json& bundle_game : *bundle_games) add_item(bundle_game, true);
   }
 
   // Your own collections and the ones added by link. A free game (butlerd
   // omits minPrice for those) can be downloaded without a key; a paid one is
   // listed but not owned. Best effort.
-  if (const Result<std::vector<ItchCollection>> collections = ListCollections(config)) {
+  if (const Result<std::vector<ItchCollection>> collections = ListCollections(config);
+      !collections) {
+    log::Warn("couldn't list itch collections: {}", collections.error().message);
+    incomplete = true;
+  } else {
     for (const ItchCollection& collection : *collections) {
       const Result<std::vector<json>> collection_games = FetchAllPages(
           config, "Fetch.Collection.Games",
           {{"profileId", *profile_id}, {"collectionId", collection.id}, {"fresh", true}});
-      if (!collection_games) continue;
+      if (!collection_games) {
+        incomplete = true;
+        continue;
+      }
       for (const json& collection_game : *collection_games) add_item(collection_game, std::nullopt);
     }
   }
 
   // Free games added by their link, which the account doesn't own.
-  for (const std::string& added : config.GetStringArray("itch.games")) {
+  for (const std::string& added : AccountEntries(config, "itch.games", *profile_id)) {
     std::int64_t id = 0;
     try {
       id = std::stoll(added);
@@ -105,19 +117,50 @@ Result<std::vector<library::CatalogEntry>> ItchSource::Catalog(
     }
     if (const Result<json> fetched = Call(config, "Fetch.Game", {{"gameId", id}, {"fresh", true}});
         fetched && fetched->contains("game") && (*fetched)["game"].is_object()) {
-      add_entry(id, (*fetched)["game"], true);
+      // Owned while it's free: one added during a sale is paid again once the sale ends.
+      add_entry(id, (*fetched)["game"], (*fetched)["game"].value("minPrice", std::int64_t{0}) == 0);
     }
   }
 
-  // Where each title not yet installed comes from, when itch.io doesn't host it. butler keeps the
-  // builds it was told about, so only a title it hasn't seen goes to itch.io.
+  const std::optional<std::vector<store::MetadataStore::CatalogRow>> stored =
+      games.Metadata().ReadCatalog("itch");
+  std::unordered_map<std::string, const store::MetadataStore::CatalogRow*> stored_by_ref;
+  if (stored)
+    for (const auto& row : *stored) stored_by_ref.emplace(row.ref, &row);
+
+  // Where each title not yet installed comes from, when itch.io doesn't host it. A title listed
+  // before keeps its answer; butler is only asked about new ones.
   for (library::CatalogEntry& entry : entries) {
     if (entry.installed || !entry.owned) continue;
+    if (const auto known = stored_by_ref.find(entry.ref); known != stored_by_ref.end()) {
+      entry.host = known->second->host;
+      continue;
+    }
     const Result<std::int64_t> game = GameNumber(entry.ref);
     if (!game) continue;
     const Result<InstallPlan> plan = PlanFor(config, *game, /*fresh=*/false);
     if (plan && !plan->hosted && !plan->external.empty())
       entry.host = SiteName(plan->external.front().host);
+  }
+
+  // The titles a failed page would have listed stay until it loads again.
+  if (incomplete && stored) {
+    for (const store::MetadataStore::CatalogRow& row : *stored) {
+      const Result<std::int64_t> game = GameNumber(row.ref);
+      if (!game || seen.contains(*game)) continue;
+      library::CatalogEntry entry;
+      entry.source = "itch";
+      entry.ref = row.ref;
+      entry.title = row.title;
+      entry.play_seconds = row.play_seconds;
+      entry.owned = row.owned;
+      entry.url = row.url;
+      entry.host = row.host;
+      entry.category = row.category;
+      entry.version = row.version;
+      library::MarkTracked(games, entry);
+      entries.push_back(std::move(entry));
+    }
   }
 
   return entries;

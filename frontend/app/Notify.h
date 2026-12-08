@@ -45,9 +45,11 @@ void FailedWithAction(QWidget* parent, const QString& what, const QString& detai
 
 // A question for while the window is hidden or minimized: a persistent
 // notification whose `action` raises the window and runs `activate`. False
-// with no notification service, so the caller asks in the window instead.
+// with no notification service, so the caller asks in the window instead. `dismissed` runs if
+// it closes unanswered.
 bool AskOutOfSight(QWidget* parent, const QString& title, const QString& body,
-                   const QString& action, std::function<void()> activate);
+                   const QString& action, std::function<void()> activate,
+                   std::function<void()> dismissed = {});
 
 // A failed mirad request: its message and hint, plus a button for its fix
 // (ui/ErrorHelp). Prefer this over Failed for any result.error.

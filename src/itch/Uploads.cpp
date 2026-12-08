@@ -1,5 +1,6 @@
 #include "itch/Uploads.h"
 
+#include <algorithm>
 #include <charconv>
 #include <format>
 #include <map>
@@ -26,7 +27,7 @@ bool IsExtra(const Upload& upload) {
 }
 
 bool IsGame(const Upload& upload) {
-  return (upload.type == "default" || upload.type == "html") && !IsExtra(upload);
+  return upload.type == "default" || upload.type == "html";
 }
 
 bool OnItch(const Upload& upload) {
@@ -47,17 +48,21 @@ bool Fits(const Upload& upload, Kind kind) {
   return false;
 }
 
-// The full game before a demo, each in itch.io's order.
+// The full game before a demo, each in itch.io's order. A patch or the like only counts when it's
+// the only build of the game.
 std::vector<Upload> Matching(const std::vector<Upload>& uploads, bool on_itch, Kind kind) {
-  std::vector<Upload> out;
+  const bool has_game = std::ranges::any_of(
+      uploads, [](const Upload& upload) { return IsGame(upload) && !IsExtra(upload); });
   for (const bool demo : {false, true}) {
+    std::vector<Upload> out;
     for (const Upload& upload : uploads) {
-      if (IsGame(upload) && OnItch(upload) == on_itch && upload.demo == demo && Fits(upload, kind))
+      if (IsGame(upload) && OnItch(upload) == on_itch && upload.demo == demo &&
+          Fits(upload, kind) && (!IsExtra(upload) || !has_game))
         out.push_back(upload);
     }
-    if (!out.empty()) break;
+    if (!out.empty()) return out;
   }
-  return out;
+  return {};
 }
 
 }  // namespace
@@ -99,17 +104,22 @@ std::string SiteName(const std::string& host) {
 
 InstallPlan PlanInstall(const std::vector<Upload>& uploads) {
   InstallPlan plan;
-  for (const Kind kind : {Kind::kLinux, Kind::kWindows, Kind::kHtml}) {
+  // A Linux build, hosted or external, before any Windows or HTML one.
+  const auto hosted = [&](Kind kind) {
     std::vector<Upload> found = Matching(uploads, /*on_itch=*/true, kind);
-    if (found.empty()) continue;
+    if (found.empty()) return false;
     plan.hosted = found.front();
     plan.for_linux = kind == Kind::kLinux;
-    return plan;
-  }
-  for (const Kind kind : {Kind::kLinux, Kind::kWindows}) {
+    return true;
+  };
+  const auto external = [&](Kind kind) {
     plan.external = Matching(uploads, /*on_itch=*/false, kind);
     plan.for_linux = kind == Kind::kLinux;
-    if (!plan.external.empty()) return plan;
+    return !plan.external.empty();
+  };
+  if (hosted(Kind::kLinux) || external(Kind::kLinux) || hosted(Kind::kWindows) ||
+      hosted(Kind::kHtml) || external(Kind::kWindows)) {
+    return plan;
   }
   plan.for_linux = false;
   return plan;

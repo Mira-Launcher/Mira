@@ -13,6 +13,7 @@ class QStackedWidget;
 class QVBoxLayout;
 
 namespace mira_gui {
+class ClampedLabel;
 
 class ArtworkStore;
 class Button;
@@ -31,7 +32,7 @@ class GamePanel : public QWidget {
   explicit GamePanel(ArtworkStore* artwork, QWidget* parent = nullptr);
 
   CoverChip* Cover() const { return cover_; }
-  QLabel* Title() const { return title_; }
+  ClampedLabel* Title() const { return title_; }
   QLabel* Status() const { return status_; }
   QLabel* Played() const { return played_; }
   Button* Play() const { return play_; }
@@ -74,7 +75,7 @@ class GamePanel : public QWidget {
   void FitUpdate();
 
   CoverChip* cover_ = nullptr;
-  QLabel* title_ = nullptr;
+  ClampedLabel* title_ = nullptr;
   QLabel* status_ = nullptr;
   QLabel* played_ = nullptr;
   Button* play_ = nullptr;

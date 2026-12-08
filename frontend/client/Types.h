@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -195,7 +196,8 @@ inline bool IsPinned(const GameSummary& game) {
 // Play or Stop does something: it runs, or it's ready to launch. Anything else would only get a
 // 409.
 inline bool CanPlayOrStop(const GameSummary& game) {
-  return game.running || game.status == "ready" || game.status == "not_set_up";
+  return game.running || game.status == "ready" || game.status == "updating" ||
+         game.status == "not_set_up";
 }
 
 struct GamesResult {
@@ -676,6 +678,7 @@ struct ConfigSchemaEntry {
   std::optional<double> minimum;
   std::optional<double> maximum;
   std::string unit;               // what a number counts ("s", "MB"), shown beside it
+  std::string zero_text;          // shown for 0, when 0 means something other than none
   std::string item;               // settings of a group that belong to one thing (an emulator)
   std::string item_label;         // that thing's name, the row they show under
   std::string category;           // UI grouping; always present
@@ -752,6 +755,18 @@ struct RunnerInfo {
   std::string source;      // the download source it came from, if known
   bool removable = false;  // false for distro, Steam and system builds
 };
+
+// A runner as a picker lists it: its readable name, and its kind where that doesn't say it.
+inline std::string RunnerChoiceLabel(const RunnerInfo& runner) {
+  const std::string& name = runner.label.empty() ? runner.name : runner.label;
+  const auto lower = [](std::string text) {
+    std::ranges::transform(text, text.begin(), [](unsigned char c) { return std::tolower(c); });
+    return text;
+  };
+  if (runner.kind.empty() || runner.kind == "native" || lower(name).contains(lower(runner.kind)))
+    return name;
+  return name + " (" + runner.kind + ")";
+}
 
 struct RunnersResult {
   bool ok = false;

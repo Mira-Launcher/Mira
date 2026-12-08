@@ -294,8 +294,21 @@ std::string_view PlainLatin(char32_t cp) {
 char32_t Lower(char32_t cp) {
   if (cp >= 0x410 && cp <= 0x42F) return cp + 0x20;                 // Cyrillic А..Я
   if (cp >= 0x400 && cp <= 0x40F) return cp + 0x50;                 // Cyrillic Ѐ..Џ
-  if (cp >= 0x391 && cp <= 0x3A9 && cp != 0x3A2) return cp + 0x20;  // Greek Α..Ω
-  if (cp >= 0x531 && cp <= 0x556) return cp + 0x30;                 // Armenian
+  if (cp >= 0x391 && cp <= 0x3AB && cp != 0x3A2) return cp + 0x20;  // Greek Α..Ϋ
+  if (cp == 0x386) return 0x3AC;                                    // accented Greek capitals
+  if (cp >= 0x388 && cp <= 0x38A) return cp + 0x25;
+  if (cp == 0x38C) return 0x3CC;
+  if (cp == 0x38E || cp == 0x38F) return cp + 0x3F;
+  // Latin Extended Additional (Vietnamese and others): capitals are the even code points.
+  if (((cp >= 0x1E00 && cp <= 0x1E95) || (cp >= 0x1EA0 && cp <= 0x1EFF)) && cp % 2 == 0)
+    return cp + 1;
+  if (cp >= 0x531 && cp <= 0x556) return cp + 0x30;                  // Armenian
+  if (cp >= 0x2160 && cp <= 0x216F) return cp + 0x10;                // Roman numerals Ⅰ..Ⅿ
+  if (cp >= 0x1C4 && cp <= 0x1CB) return cp - (cp - 0x1C4) % 3 + 2;  // Ǆ, ǅ, Ǉ, ǈ, Ǌ, ǋ
+  if (cp >= 0x1F08 && cp <= 0x1F6F) {  // Greek Extended capitals sit eight above the lowercase
+    const char32_t row = (cp >> 4) & 0xF, col = cp & 0xF;
+    if (col >= 8 && (row != 5 || col % 2 == 1) && row != 7) return cp - 8;
+  }
   return cp;
 }
 
@@ -304,6 +317,7 @@ char32_t Lower(char32_t cp) {
 bool WordCodePoint(char32_t cp) {
   if (cp < 0xC0 || cp == 0xD7 || cp == 0xF7) return false;  // Latin-1 punctuation, × and ÷
   if (cp >= 0x300 && cp <= 0x36F) return false;             // combining accents
+  if (cp >= 0x2160 && cp <= 0x216F) return true;            // Roman numerals Ⅰ..Ⅿ
   if (cp >= 0x2000 && cp <= 0x2BFF) return false;    // punctuation, arrows, symbols, dingbats
   if (cp >= 0x3000 && cp <= 0x303F) return false;    // CJK punctuation
   if (cp >= 0xFE00 && cp <= 0xFE0F) return false;    // variation selectors
@@ -339,7 +353,7 @@ std::string IdSlug(std::string_view name) {
       dash = true;
     }
   }
-  return out.empty() ? "game" : out;
+  return out.empty() ? "game-" + StableHash(name).substr(0, 8) : out;
 }
 
 std::string UnitSafe(std::string_view id) {

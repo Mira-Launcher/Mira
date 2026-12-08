@@ -15,6 +15,7 @@ bool ParseProgressLine(std::string_view line, DownloadProgress& progress) {
   static const std::regex kDownloaded(R"(Downloaded:\s*([0-9]+(?:\.[0-9]+)?)\s*MiB)");
   static const std::regex kTotal(R"(Download size:\s*([0-9]+(?:\.[0-9]+)?)\s*MiB)");
   constexpr double kMiB = 1024 * 1024;
+  bool reported = false;
   std::cmatch match;
   const char* begin = line.data();
   const char* end = line.data() + line.size();
@@ -26,10 +27,11 @@ bool ParseProgressLine(std::string_view line, DownloadProgress& progress) {
   }
   if (std::regex_search(begin, end, match, kDownloaded)) {
     progress.downloaded_bytes = static_cast<std::int64_t>(std::stod(match[1].str()) * kMiB);
-    return true;
+    reported = true;
   }
-  if (!std::regex_search(begin, end, match, kProgress)) return false;
+  if (!std::regex_search(begin, end, match, kProgress)) return reported;
   progress.fraction = std::min(1.0, std::stod(match[1].str()) / 100.0);
+  progress.eta_seconds = -1;
   if (std::regex_search(begin, end, match, kEta)) {
     progress.eta_seconds = std::stoll(match[1].str()) * 3600 + std::stoll(match[2].str()) * 60 +
                            std::stoll(match[3].str());
@@ -46,6 +48,7 @@ StoreProgress::StoreProgress(api::EventBus& events, std::string source, std::str
 }
 
 StoreProgress::~StoreProgress() {
+  if (pending_) Publish();  // the last line came inside the throttle
   loghub::End(channel());
 }
 
@@ -61,9 +64,15 @@ void StoreProgress::Feed(std::string_view chunk) {
     if (ParseProgressLine(partial_, progress_)) changed = true;
     partial_.clear();
   }
+  pending_ = pending_ || changed;
   const auto now = std::chrono::steady_clock::now();
-  if (!changed || now - last_sent_ < std::chrono::seconds(1)) return;
-  last_sent_ = now;
+  if (!pending_ || now - last_sent_ < std::chrono::seconds(1)) return;
+  Publish();
+}
+
+void StoreProgress::Publish() {
+  last_sent_ = std::chrono::steady_clock::now();
+  pending_ = false;
   events_.Publish("library.install.progress", {{"source", source_},
                                                {"ref", ref_},
                                                {"progress", progress_.fraction},

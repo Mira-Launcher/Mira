@@ -2128,12 +2128,12 @@ TEST_CASE("Settings merge, mask secrets, announce changes and apply per game") {
     CHECK(patch(R"({"launch.gamemode": null})") == 200);
     CHECK(setting("launch.gamemode")["layer"] != "game");
 
-    // Set to what it is without the override, the game keeps following the setting.
+    // An override typed equal to the setting stays pinned when the setting changes.
     REQUIRE(server.MutableConfig().Set("launch.log_max_mb", log_mb + 2));
     CHECK(patch(nlohmann::json{{"launch.log_max_mb", log_mb + 2}}.dump()) == 200);
-    CHECK(setting("launch.log_max_mb")["layer"] == "config");
+    CHECK(setting("launch.log_max_mb")["layer"] == "game");
     REQUIRE(server.MutableConfig().Set("launch.log_max_mb", log_mb + 3));
-    CHECK(setting("launch.log_max_mb")["value"] == log_mb + 3);
+    CHECK(setting("launch.log_max_mb")["value"] == log_mb + 2);
 
     auto missing = client.Get("/v1/games/nope/config");
     REQUIRE(missing != nullptr);

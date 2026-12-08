@@ -3,6 +3,8 @@
 # its packages are this build's, and its notes name the commit, which Mira compares with its own.
 # Edited in place rather than made again, so watchers aren't told of a release for every push.
 set -euo pipefail
+# A PR build reused on main has its own commit built in, which Mira compares with the notes'.
+built=${BUILT_SHA:-$GITHUB_SHA}
 
 if ! gh release view dev >/dev/null 2>&1; then
   gh release create dev --prerelease --latest=false --target "$GITHUB_SHA" --title "Mira dev build" \
@@ -14,5 +16,5 @@ gh release edit dev --notes "Being updated."
 git push --force origin "$GITHUB_SHA:refs/tags/dev"
 gh release upload dev out/* --clobber
 # Last, so Mira only offers the build once its packages are in place.
-gh release edit dev --prerelease --latest=false --title "Mira dev build (${GITHUB_SHA:0:7})" \
-  --notes "Built from every change to main, untested. Not a release: Mira offers it only with \"Update to every commit\" on. Commit: $GITHUB_SHA"
+gh release edit dev --prerelease --latest=false --title "Mira dev build (${built:0:7})" \
+  --notes "Built from every change to main, untested. Not a release: Mira offers it only with \"Update to every commit\" on. Commit: $built"

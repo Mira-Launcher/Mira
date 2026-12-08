@@ -18,8 +18,13 @@ std::filesystem::path NamedDir(const config::Config& config, const model::Game& 
   namespace fs = std::filesystem;
   if (config.GetString("prefix_naming") != "name") return root / game.id;
 
-  const std::string base =
-      strings::Slugify(game.name);  // never empty -- Slugify's own "game" fallback
+  std::string base = strings::Slugify(game.name);  // never empty -- Slugify's own "game" fallback
+  // Under the 255-byte file name limit, with room for a suffix; never cut inside a character.
+  if (base.size() > 200) {
+    size_t end = 200;
+    while (end > 0 && (static_cast<unsigned char>(base[end]) & 0xC0) == 0x80) --end;
+    base.resize(end);
+  }
 
   std::error_code ec;
   fs::path candidate = root / base;

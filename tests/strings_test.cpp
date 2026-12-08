@@ -41,8 +41,11 @@ TEST_CASE("A game's id keeps its letters in any script") {
   CHECK(IdSlug("ポケモン") == "ポケモン");
   CHECK(IdSlug("原神") == "原神");
   CHECK(IdSlug("Ελληνικά") == "ελληνικά");
+  CHECK(IdSlug("Άργος") == "άργος");  // accented capitals fold too
   CHECK(IdSlug("🎮 Party Time!") == "party-time");
-  CHECK(IdSlug("🎮") == "game");
+  CHECK(IdSlug("🎮").starts_with("game-"));
+  CHECK(IdSlug("🎮") != IdSlug("🎲"));
+  CHECK(IdSlug("Ⅻ Ǆ Ὀ") == "ⅻ-ǆ-ὀ");
   CHECK(IdSlug("Pok\xE9mon") == "pok-mon");       // not UTF-8: the byte is a break
   CHECK(IdSlug("Poke\xCC\x81mon") == "pokemon");  // é as e and a separate accent
   CHECK(IdSlug("a\xED\xA0\x80"

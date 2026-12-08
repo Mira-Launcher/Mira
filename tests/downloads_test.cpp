@@ -128,12 +128,13 @@ TEST_CASE("The same file from two hosts is one file with mirrors") {
   };
   const auto merged =
       MergeMirrors({file("https://a/x", "game.7z", 5), file("https://b/x", "game.7z", 5),
-                    file("https://c/x", "game.7z", 0), file("https://d/y", "game.7z", 9),
-                    file("https://e/z", "other.bin", 1)});
-  REQUIRE(merged.size() == 3);
+                    file("https://c/x", "game.7z", 0), file("https://a/x2", "game.7z", 5),
+                    file("https://d/y", "game.7z", 9), file("https://e/z", "other.bin", 1)});
+  REQUIRE(merged.size() == 4);
   CHECK(merged[0].mirrors == std::vector<std::string>{"https://b/x", "https://c/x"});
-  CHECK(merged[1].name == "game (2).7z");
-  CHECK(merged[2].name == "other.bin");
+  CHECK(merged[1].name == "game (2).7z");  // same host as the first: another file
+  CHECK(merged[2].name == "game (3).7z");
+  CHECK(merged[3].name == "other.bin");
 }
 
 TEST_CASE(
@@ -477,4 +478,18 @@ TEST_CASE("Pixeldrain's daily limit is said up front, and file host links can go
   done = install("c");
   CHECK_FALSE(done.contains("note"));
   CHECK(torbox_asked.back() == link);
+}
+
+TEST_CASE("Removing a game cancels its unfinished downloads") {
+  test::TestEnv env("downloads-cancel");
+  Queue queue(env.config, env.games, env.events);  // not started: downloads stay queued
+  const auto mine = queue.AddInto("Celeste", {"https://example.com/a.zip"}, "itch-1",
+                                  env.dir / "Itch" / "Celeste");
+  const auto other =
+      queue.AddInto("Hades", {"https://example.com/b.zip"}, "itch-2", env.dir / "Itch" / "Hades");
+  REQUIRE(mine);
+  REQUIRE(other);
+  queue.CancelForGame("itch-1");
+  CHECK_FALSE(queue.Get((*mine)["id"]));
+  CHECK(queue.Get((*other)["id"]));
 }

@@ -18,6 +18,10 @@ TagPicker::TagPicker(ArtworkStore* artwork, QWidget* parent)
   name_edit_->setPlaceholderText("Tag name");
   name_edit_->setFixedWidth(240);
   connect(name_edit_, &QLineEdit::textChanged, this, &TagPicker::UpdateBar);
+  // Enter adds it once games are ticked, as the bar's button does.
+  connect(name_edit_, &QLineEdit::returnPressed, this, [this] {
+    if (ApplyButton()->isEnabled()) ApplyButton()->click();
+  });
   AddHeaderWidget(name_edit_);
 
   folder_ = new Switch(BarBox());

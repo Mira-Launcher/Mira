@@ -18,6 +18,7 @@
 
 #include "api/EventBus.h"
 #include "core/Command.h"
+#include "core/GameClaims.h"
 #include "core/Result.h"
 #include "proc/Session.h"
 #include "store/GameStore.h"
@@ -39,7 +40,8 @@ struct ExternalMatch {
   std::string data_dir;
   std::string win_dir;
   std::int64_t detect_timeout_s = 60;
-  std::int64_t post_timeout_s = 0;  // the post script's; 0 waits for it
+  std::int64_t post_timeout_s = 0;      // the post script's; 0 waits for it
+  std::function<void()> on_undetected;  // called when the detect timeout passes with no game
 };
 
 // Tracks the games currently running. One watcher thread per running game,
@@ -53,6 +55,9 @@ class ProcessSupervisor {
   ProcessSupervisor(store::GameStore& games, api::EventBus& events,
                     std::int64_t stop_timeout_s = 10);
   ~ProcessSupervisor();
+  // Stops and joins every watcher, leaving games running; the destructor's work, for an owner
+  // whose other members the watchers' callbacks use to call before those go.
+  void Stop();
   ProcessSupervisor(const ProcessSupervisor&) = delete;
   ProcessSupervisor& operator=(const ProcessSupervisor&) = delete;
 
@@ -78,7 +83,8 @@ class ProcessSupervisor {
   // code/signal. Gives up quietly if nothing matches within a startup
   // window: Steam may still be launching, or the player cancelled.
   Result<void> TrackSteamLaunch(const model::Game& game, const std::string& appid,
-                                std::string post_script = "", std::int64_t post_timeout_s = 0);
+                                std::string post_script = "", std::int64_t post_timeout_s = 0,
+                                std::function<void()> on_undetected = {});
 
   // Same, for a game a store launcher (Battle.net, Ubisoft, EA) starts.
   Result<void> TrackLauncherLaunch(const model::Game& game, const std::string& win_dir,
@@ -127,25 +133,12 @@ class ProcessSupervisor {
   // Claims a game before anything is spawned or any of its files change, so two quick
   // launches can't both start it and a game can't launch mid-move. Empty if it is
   // running or already claimed.
-  class Reservation {
-   public:
-    Reservation(ProcessSupervisor& supervisor, std::string game_id)
-        : supervisor_(&supervisor), game_id_(std::move(game_id)) {}
-    Reservation(Reservation&& other) noexcept
-        : supervisor_(std::exchange(other.supervisor_, nullptr)),
-          game_id_(std::move(other.game_id_)) {}
-    Reservation(const Reservation&) = delete;
-    Reservation& operator=(const Reservation&) = delete;
-    ~Reservation() {
-      if (supervisor_) supervisor_->Release(game_id_);
-    }
-
-   private:
-    ProcessSupervisor* supervisor_;
-    std::string game_id_;
-  };
+  using Reservation = GameClaims::Hold;
   // `purpose` says what holds it ("launched", "moved", "deleted"), for ReservedFor.
   std::optional<Reservation> Reserve(const std::string& game_id, std::string purpose = "launched");
+  // True from a game leaving the running list until its exit hook has run, so a launch in
+  // between can wait for the after-play work that hook starts.
+  bool Exiting(const std::string& game_id) const;
   // What holds a game's claim, or "" if nothing does.
   std::string ReservedFor(const std::string& game_id) const;
 
@@ -156,7 +149,6 @@ class ProcessSupervisor {
   }
 
  private:
-  void Release(const std::string& game_id);
   std::string SharedUnit(const std::string& name) const;
   // A watcher thread, and whether it has finished, so a replaced one can be joined as soon as it
   // ends.
@@ -174,6 +166,8 @@ class ProcessSupervisor {
                               bool requested_stop);
   // Takes a finished game off every running list; true if Stop() had asked it to quit.
   bool Forget(const std::string& game_id);
+  // Runs exit_hook_ and ends Exiting().
+  void RunExitHook(const std::string& game_id);
   // `group` is the tool's scope once systemd-run has joined it.
   void WatchTool(std::string game_id, std::string unit, pid_t pid,
                  std::optional<std::filesystem::path> group, ToolExit exited);
@@ -195,7 +189,8 @@ class ProcessSupervisor {
       launch_tag_;  // game id -> its launch's start, in companion names
   std::map<std::string, ExternalMatch> external_;  // game id -> match, for Stop()/WatchExternal()
   std::map<std::string, std::int64_t> kill_deadlines_;  // game id -> when to SIGKILL
-  std::map<std::string, std::string> reserved_;  // games claimed by Reserve(), with the purpose
+  std::map<std::string, std::int64_t> exiting_;  // game id -> when to stop counting it as exiting
+  std::set<std::string> stop_pending_;           // Stop() came before the game's process was found
   std::set<std::string> stop_requested_;         // Stop() was called; the exit isn't a crash
   std::map<std::string, Watcher> watchers_;
   std::map<std::string, std::pair<std::string, Tool>> tools_;  // scope unit -> game id, tool

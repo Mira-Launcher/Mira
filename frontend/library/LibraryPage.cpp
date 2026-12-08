@@ -3,6 +3,7 @@
 #include <QCursor>
 #include <QDesktopServices>
 #include <QItemSelectionModel>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -228,6 +229,22 @@ QWidget* LibraryPage::BuildHeader(const std::string& sort_key, bool sort_descend
   search_timer_->setInterval(150);
   connect(search_timer_, &QTimer::timeout, this, &LibraryPage::ApplyFilter);
   connect(search_, &QLineEdit::textChanged, search_timer_, qOverload<>(&QTimer::start));
+  // Enter goes to the first game found, where Enter again plays or installs it.
+  connect(search_, &QLineEdit::returnPressed, this, [this] {
+    if (search_timer_->isActive()) {
+      search_timer_->stop();
+      ApplyFilter();
+    }
+    for (QAbstractItemView* view :
+         {static_cast<QAbstractItemView*>(grid_), static_cast<QAbstractItemView*>(owned_grid_)}) {
+      if (!view->isVisible() || view->model()->rowCount() == 0) continue;
+      const QModelIndex first = view->model()->index(0, 0);
+      view->setFocus(Qt::OtherFocusReason);
+      view->selectionModel()->setCurrentIndex(first, QItemSelectionModel::ClearAndSelect);
+      view->scrollTo(first);
+      return;
+    }
+  });
   tabs_->SetSearch(search_);
   layout->addWidget(tabs_);
 
@@ -240,7 +257,7 @@ QWidget* LibraryPage::BuildHeader(const std::string& sort_key, bool sort_descend
   connect(title_filters_, &TitleFilterBar::SortChanged, this, &LibraryPage::SortChanged);
   layout->addWidget(title_filters_);
 
-  continue_row_ = new ContinueRow(artwork_, top);
+  continue_row_ = new ContinueRow(artwork_, library_, top);
   continue_row_->setVisible(false);
   connect(continue_row_, &ContinueRow::PlayToggled, this,
           [this](const QString& id) { emit PlayRequested(id.toStdString()); });
@@ -421,6 +438,16 @@ QWidget* LibraryPage::ShortcutScope() const {
 }
 
 bool LibraryPage::eventFilter(QObject* watched, QEvent* event) {
+  if (watched == owned_grid_ && event->type() == QEvent::KeyPress) {
+    const auto* key = static_cast<QKeyEvent*>(event);
+    const QModelIndex current = owned_grid_->currentIndex();
+    if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) &&
+        (key->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier && current.isValid()) {
+      InstallMatch(current, owned_grid_->viewport()->mapToGlobal(
+                                owned_grid_->visualRect(current).topRight()));
+      return true;
+    }
+  }
   // A new width wraps the tiles into a different number of rows.
   if (watched == grid_ && event->type() == QEvent::Resize && grid_->page_scrolls) {
     const auto* resize = static_cast<QResizeEvent*>(event);
@@ -537,7 +564,8 @@ QWidget* LibraryPage::BuildOwnedSection() {
   owned_model_ = new QStandardItemModel(this);
   owned_grid_ = new TileGrid(TileSize(), artwork_, owned_section_);
   owned_grid_->setModel(owned_model_);
-  owned_grid_->setSelectionMode(QAbstractItemView::NoSelection);
+  owned_grid_->setSelectionMode(QAbstractItemView::SingleSelection);  // the keyboard's tile
+  owned_grid_->installEventFilter(this);                              // Enter installs it
   owned_grid_->on_action = [this](const QModelIndex& index) {
     InstallMatch(index,
                  owned_grid_->viewport()->mapToGlobal(owned_grid_->visualRect(index).topRight()));
@@ -546,7 +574,9 @@ QWidget* LibraryPage::BuildOwnedSection() {
   owned_grid_->setContextMenuPolicy(Qt::CustomContextMenu);
   connect(owned_grid_, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
     const QModelIndex index = owned_grid_->indexAt(pos);
-    if (index.isValid()) ShowTitleMenu(index, owned_grid_->viewport()->mapToGlobal(pos));
+    if (!index.isValid()) return;
+    emit HoverEnded();
+    ShowTitleMenu(index, owned_grid_->viewport()->mapToGlobal(pos));
   });
   connect(owned_grid_, &QAbstractItemView::doubleClicked, this,
           [this](const QModelIndex& index) { InstallMatch(index, QCursor::pos()); });
@@ -796,20 +826,26 @@ void LibraryPage::LibraryChanged() {
 
 void LibraryPage::UpdateCounts() {
   const QStringList picked = pill_->PickedTags();
+  const QString search = search_->text().trimmed();  // the tabs count what a search leaves
+  // Apps kept out of the library still turn up in a search.
+  const AppsIn apps = apps_ == AppsIn::Search && !search.isEmpty() ? AppsIn::All : apps_;
   for (const QString& key : pill_->FilterKeys()) {
-    const auto count =
-        std::ranges::count_if(library_->Games(), [this, &key, &picked](const GameSummary& game) {
+    const auto count = std::ranges::count_if(
+        library_->Games(), [this, &key, &picked, &search, apps](const GameSummary& game) {
           return library_->Shown(game) && library_->InLibrary(game) &&
-                 GameFilterProxy::MatchesKey(game, key, apps_) &&
-                 GameFilterProxy::HasTags(game, picked);
+                 GameFilterProxy::MatchesKey(game, key, apps) &&
+                 GameFilterProxy::HasTags(game, picked) &&
+                 (search.isEmpty() || GameFilterProxy::MatchesSearch(game, search));
         });
     pill_->SetCount(key, static_cast<int>(count));
     tabs_->SetCount(key, static_cast<int>(count));
   }
   // Counted over the games this page can show, like the keys above.
   std::vector<GameSummary> in_library;
-  std::ranges::copy_if(library_->Games(), std::back_inserter(in_library),
-                       [this](const GameSummary& game) { return library_->InLibrary(game); });
+  std::ranges::copy_if(
+      library_->Games(), std::back_inserter(in_library), [&](const GameSummary& game) {
+        return library_->InLibrary(game) && GameFilterProxy::MatchesSearch(game, search);
+      });
   QList<FilterSortPill::TagCount> tags;
   for (const LibraryTag& tag :
        TagsUnder(in_library, FilterKey(), apps_, library_->ShowingHidden())) {
@@ -877,6 +913,7 @@ void LibraryPage::RefreshContinue() {
 void LibraryPage::ShowContextMenu(const QPoint& pos) {
   const QModelIndex index = grid_->indexAt(pos);
   if (!index.isValid()) return;
+  emit HoverEnded();  // the card would sit beside the menu
   QItemSelectionModel* selection = grid_->selectionModel();
   // Right-clicking outside the current selection replaces it, same as most
   // file managers; right-clicking inside a multi-selection keeps it so the

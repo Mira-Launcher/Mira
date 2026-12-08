@@ -28,8 +28,8 @@ struct Upload {
 
 std::vector<Upload> ParseUploads(const nlohmann::json& uploads);
 
-// Which build installs: one butler downloads from itch.io, else the builds on other sites, which
-// are mirrors of one game, in itch.io's order.
+// Which build installs: one butler downloads from itch.io, else the builds on other sites, each its
+// own file, in itch.io's order.
 struct InstallPlan {
   std::optional<Upload> hosted;
   std::vector<Upload> external;

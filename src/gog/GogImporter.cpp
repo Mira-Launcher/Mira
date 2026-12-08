@@ -59,12 +59,14 @@ GogImporter::GogImporter(config::Config& config, store::GameStore& games, api::E
     : config_(config), games_(games), events_(events) {}
 
 Result<model::Game> GogImporter::ImportPath(const std::string& id,
-                                            const std::filesystem::path& path, bool refresh) {
+                                            const std::filesystem::path& path, bool refresh,
+                                            bool* existed) {
   const std::string game_id = "gog-" + id;
   const fs::path game_dir = ResolveGameDir(path);
   if (!library::AdoptGameAt(config_, games_, events_, game_id, game_dir.string()))
     return Err("game_running", "the game in that folder is running; it's imported once it stops");
   const auto existing = games_.Find(game_id);
+  if (existed != nullptr) *existed = existing.has_value();
 
   // gogdl's own `import <path>` output only confirms the install and
   // names/points at it -- everything Mira itself owns (id, source, tags,
@@ -75,8 +77,15 @@ Result<model::Game> GogImporter::ImportPath(const std::string& id,
   // no heuristic detection needed the way EpicImporter/ItchImporter use.
   std::string title;
   std::string exe_path;
-  const bool known =
-      existing && !existing->exe_path.empty() && existing->install_path == game_dir.string();
+  // A Linux build has GOG's gameinfo and start.sh where a Windows one has goggame-<id>.info.
+  std::error_code linux_ec;
+  bool linux_build = fs::is_regular_file(game_dir / "gameinfo", linux_ec) &&
+                     fs::is_regular_file(game_dir / "start.sh", linux_ec);
+  // Asked again once its program is gone, as an update made outside Mira may rename it.
+  std::error_code known_ec;
+  const bool known = existing && !existing->exe_path.empty() &&
+                     existing->install_path == game_dir.string() &&
+                     fs::is_regular_file(game_dir / existing->exe_path, known_ec);
   if (!refresh && known) {
     title = existing->name;
   } else if (const Result<std::string> imported = RunGogdl(config_, {"import", game_dir.string()});
@@ -84,10 +93,13 @@ Result<model::Game> GogImporter::ImportPath(const std::string& id,
     const json parsed = core::ParseJsonTail(*imported);
     if (!parsed.is_discarded() && parsed.is_object()) {
       title = core::JsonString(parsed, "title");
+      if (const std::string platform = core::JsonString(parsed, "platform"); !platform.empty())
+        linux_build = platform == "linux";
       for (const json& task : core::JsonArray(parsed, "tasks")) {
         if (core::JsonString(task, "category") == "game" &&
             core::JsonString(task, "type") == "FileTask" && core::JsonBool(task, "isPrimary")) {
           exe_path = core::JsonString(task, "path");
+          std::ranges::replace(exe_path, '\\', '/');
           break;
         }
       }
@@ -115,7 +127,7 @@ Result<model::Game> GogImporter::ImportPath(const std::string& id,
   if (!exe_path.empty() && !kept_exe) game.exe_path = exe_path;
   // One set native by hand stays native.
   if (!existing || existing->platform == model::Platform::Unknown)
-    game.platform = model::Platform::Windows;
+    game.platform = linux_build ? model::Platform::Native : model::Platform::Windows;
   game.last_error.clear();
   game.updated_at = model::NowSeconds();
   if (!existing) game.created_at = game.updated_at;
@@ -123,6 +135,7 @@ Result<model::Game> GogImporter::ImportPath(const std::string& id,
   const runner::RunnerRegistry provisioner(config_);
   library::ProvisionOnImport(game, existing, config_, games_, provisioner);
 
+  if (library::Unchanged(existing, game)) return *existing;
   auto result = games_.Merge(existing, game);
   if (!result) return std::unexpected(result.error());
 
@@ -144,10 +157,10 @@ Result<library::ImportSummary> GogImporter::Import() {
     const std::optional<std::string> found = GogIdIn(ResolveGameDir(entry));
     if (!found) continue;
     const std::string& id = *found;
-    const bool existed = games_.Find("gog-" + id).has_value();
     summary.listed.insert("gog-" + id);
 
-    const Result<model::Game> imported = ImportPath(id, entry, /*refresh=*/false);
+    bool existed = false;
+    const Result<model::Game> imported = ImportPath(id, entry, /*refresh=*/false, &existed);
     if (!imported) {
       log::Error("failed to import gog game at {}: {}", entry.string(), imported.error().message);
       continue;

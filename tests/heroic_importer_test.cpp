@@ -162,7 +162,7 @@ TEST_CASE(
   const auto again = fx.Import();
   REQUIRE(again.has_value());
   CHECK(again->added == 0);
-  CHECK(again->updated == 5);
+  CHECK(again->updated == 0);  // what the user set stays
 
   mine = fx.FindRef("epic:Hollow");
   REQUIRE(mine.has_value());

@@ -11,7 +11,8 @@
 namespace mira::model {
 
 // Web: an HTML game, which a browser runs from Mira's local server (runner/BrowserRunner).
-enum class Platform { Unknown, Windows, Native, Web };
+// Folder: no program; launching opens its install folder (a downloaded soundtrack or ebook).
+enum class Platform { Unknown, Windows, Native, Web, Folder };
 
 enum class GameStatus {
   SettingUp,  // detected and configured; its data directory is being provisioned

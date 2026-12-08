@@ -38,7 +38,7 @@ struct FixtureRow {
 Result<void> BuildFixtureDb(const fs::path& db_path, const std::vector<FixtureRow>& rows) {
   std::string sql =
       "CREATE TABLE games (id INTEGER PRIMARY KEY, name TEXT, slug TEXT, runner TEXT, "
-      "configpath TEXT, lastplayed INTEGER, playtime REAL);"
+      "configpath TEXT, lastplayed INTEGER, playtime REAL, installed INTEGER DEFAULT 1);"
       "CREATE TABLE categories (id INTEGER PRIMARY KEY, name TEXT UNIQUE);"
       "CREATE TABLE games_categories (game_id INTEGER, category_id INTEGER);";
   std::map<std::string, int> category_ids;
@@ -220,7 +220,7 @@ TEST_CASE("LutrisImporter reads wine and native rows, refuses incomplete ones, a
   const auto second = importer.Import();
   REQUIRE(second.has_value());
   CHECK(second->added == 0);
-  CHECK(second->updated == 7);
+  CHECK(second->updated == 0);  // the edits stay
   CHECK(fx.games.All().size() == 7);
   CHECK(tags() == std::set<std::string>{"open world", "favorite", "hidden", "my-own-tag"});
   CHECK(fx.games.Find("hades")->exe_path == "bin/Game.exe");

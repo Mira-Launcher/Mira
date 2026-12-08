@@ -47,9 +47,9 @@ GamePanel::GamePanel(ArtworkStore* artwork, QWidget* parent) : QWidget(parent) {
   cover_->setFixedSize(kCover);
   layout->addWidget(cover_);
 
-  title_ = new QLabel(this);
+  // A long name stops at three lines rather than push the buttons under it down.
+  title_ = new ClampedLabel(3, this);
   title_->setObjectName("game_edit_title");
-  title_->setWordWrap(true);
   layout->addWidget(title_);
 
   auto* facts = new QVBoxLayout();
@@ -79,7 +79,7 @@ GamePanel::GamePanel(ArtworkStore* artwork, QWidget* parent) : QWidget(parent) {
   buttons_ = new QBoxLayout(QBoxLayout::LeftToRight);
   auto* buttons = buttons_;
   buttons->setSpacing(8);
-  details_ = new QPushButton("Store info…", this);
+  details_ = new QPushButton("Store info", this);
   art_ = new QPushButton("Change art…", this);
   details_->setCheckable(true);
   art_->setCheckable(true);

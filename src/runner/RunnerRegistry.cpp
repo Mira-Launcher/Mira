@@ -161,6 +161,27 @@ const std::vector<model::RunnerBuild>& RunnerRegistry::BuildsFor(const std::stri
   return cache_[kind] = DeduplicateBuilds(runner->second->Discover(config_));
 }
 
+std::string RunnerRegistry::RefForRecordedName(std::string_view recorded) const {
+  const auto squash = [](std::string_view text) {
+    std::string out;
+    for (const char c : text)
+      if (std::isalnum(static_cast<unsigned char>(c)))
+        out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+  };
+  const std::string wanted = squash(recorded);
+  if (wanted.empty()) return {};
+  for (const model::RunnerBuild& build : BuildsFor("proton")) {
+    std::string name = squash(build.name);
+    if (name.empty()) continue;
+    std::string flipped = name;
+    // GE-Proton9-1 is also written Proton-GE-9-1.
+    if (name.starts_with("geproton")) flipped = "protonge" + name.substr(8);
+    if (wanted.ends_with(name) || wanted.ends_with(flipped)) return build.Reference();
+  }
+  return {};
+}
+
 std::vector<model::RunnerBuild> RunnerRegistry::DiscoverAll() const {
   std::vector<model::RunnerBuild> all;
   for (const auto& [kind, runner] : runners_) {

@@ -121,7 +121,8 @@ class Config {
   std::function<nlohmann::json()> read_ui_state_;
   std::function<void(const nlohmann::json&)> write_ui_state_;
   // An unparseable file couldn't be set aside: saving would overwrite the only copy.
-  std::string loaded_text_;  // as last read or written, to tell a hand edit apart
+  std::vector<std::string> swept_keys_;  // hand edits a save adopted, for the next Reload to report
+  std::string loaded_text_;              // as last read or written, to tell a hand edit apart
   nlohmann::json file_as_loaded_ = nlohmann::json::object();
   std::function<void(const std::string&)> on_valid_text_;
   std::optional<std::string> pending_text_;   // for on_valid_text_, under mutex_

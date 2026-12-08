@@ -224,6 +224,16 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
   // Before the top bar, which shows its count.
   downloads_ = new mira_gui::DownloadTracker(this);
   owned_titles_ = new mira_gui::OwnedTitles(this);
+  // A game added or removed outside a download Mira follows (a store's own installer, an import)
+  // moves its title in or out of Not installed.
+  connect(library_, &mira_gui::GameLibraryModel::Changed, this, [this] {
+    std::set<std::string> ids;
+    for (const mira_gui::GameSummary& game : library_->Games()) ids.insert(game.id);
+    if (ids == library_ids_) return;
+    const bool first = library_ids_.empty();
+    library_ids_ = std::move(ids);
+    if (!first) owned_titles_->Refresh();
+  });
   removed_games_ = new mira_gui::RemovedGames(this);
   downloads_->game_name = [this](const std::string& id) {
     const mira_gui::GameSummary* game = FindGame(id);
@@ -296,6 +306,8 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
   main_stack_ = new QStackedWidget(this);
   grid_page_ = BuildLibraryPage(prefs, tile_width);
   main_stack_->addWidget(grid_page_);
+  // The count is the library grid's: other pages (a source's own list) show their own.
+  connect(main_stack_, &QStackedWidget::currentChanged, this, &LibraryWindow::UpdateFooter);
   // The grid's covers aren't kept behind a source page or Runners; they're fetched again on the way
   // back.
   connect(main_stack_, &QStackedWidget::currentChanged, this, [this] {
@@ -1340,7 +1352,7 @@ void LibraryWindow::RefreshLibrary() {
 void LibraryWindow::RefreshGames(std::function<void()> done, std::function<void()> failed) {
   // Hidden games included (unless they're locked), so Ctrl+H is a client-side filter switch, not a
   // round trip.
-  const int request = ++games_request_;
+  const auto request = games_request_.Next();
   const int events_seen = game_events_;
   replay_.reset();  // a newer list holds them
   // Kept until a refresh lands, so a newer one superseding this still runs it.
@@ -1348,13 +1360,13 @@ void LibraryWindow::RefreshGames(std::function<void()> done, std::function<void(
   if (failed) refresh_failed_.push_back(std::move(failed));
   mira_gui::api::ListAllGamesAsync(
       this, [this, request, events_seen](mira_gui::GamesResult result) {
-        if (request != games_request_) return;  // a newer refresh is on its way
+        if (!request.Current()) return;  // a newer refresh is on its way
         mirad_reachable_ = result.ok;
         // A game.updated landed while this was in flight, and the list may predate it. Asked again
         // once, so a busy scan can't keep the list from ever landing; the callbacks wait for it.
         if (result.ok && events_seen != game_events_ && request != games_retry_) {
           RefreshGames();
-          games_retry_ = games_request_;
+          games_retry_ = games_request_.Now();
           replay_.emplace();  // what lands during the retry goes on top of its list
           return;
         }
@@ -1421,7 +1433,9 @@ void LibraryWindow::ConnectionChanged(bool connected) {
 
 void LibraryWindow::LibraryChanged() {
   // Its game was removed elsewhere (a source, the CLI): saving would only fail.
-  if (game_card_ != nullptr && library_->Find(game_card_->id()) == nullptr) CloseGameEdit();
+  if (game_card_ != nullptr && !game_card_->IsTitle() &&
+      library_->Find(game_card_->id()) == nullptr)
+    CloseGameEdit();
   UpdateFooter();
   if (runners_page_ != nullptr) runners_page_->SetGames(ShownGames());
   if (tags_page_ != nullptr) tags_page_->SetGames(library_->Games());
@@ -1506,6 +1520,10 @@ bool LibraryWindow::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void LibraryWindow::UpdateFooter() {
+  if (main_stack_->currentWidget() != grid_page_) {
+    sidebar_->SetFooter({}, mirad_reachable_);
+    return;
+  }
   // Out of what the library can list (store launchers like the EA app live on their source pages):
   // the Games and Apps tabs out of their own kind, the others out of both.
   const QString key = grid_page_->FilterKey();
@@ -1532,6 +1550,17 @@ void LibraryWindow::UpsertGames(const std::vector<mira_gui::GameSummary>& games)
   // isn't. Only then: drawn covers are fetched again to be redrawn.
   for (const mira_gui::GameSummary& game : games) {
     HideHoverCardOf(game.id);
+    // Its open setup card goes once it's set up, and follows it to another folder.
+    if (auto* card = qobject_cast<mira_gui::GameSetupCard*>(sidebar_card_);
+        card != nullptr && card_key_ == "setup:" + game.id) {
+      if (game.status != "not_set_up")
+        CloseSidebarCard();
+      else if (card->InstallPath() != game.install_path) {
+        const std::string key = card_key_;
+        CloseSidebarCard();
+        QueueCard(key, [this, id = game.id, key] { LoadSetupCard(id, key); });
+      }
+    }
     const mira_gui::GameSummary* known = library_->Find(game.id);
     if (known == nullptr || known->name != game.name || known->source != game.source)
       artwork_->InvalidateRendering(game.id);
@@ -1729,10 +1758,7 @@ void LibraryWindow::OfferPrograms(const mira_gui::ProgramsFoundEvent& event) {
       ShowNextCard();
       return;
     }
-    auto* card = new mira_gui::ProgramsFoundCard(*game, event, artwork_, [this, id = event.id] {
-      const mira_gui::GameSummary* now = FindGame(id);
-      return now != nullptr ? now->launch : mira_gui::GameLaunch{};
-    });
+    auto* card = new mira_gui::ProgramsFoundCard(*game, event, artwork_);
     connect(card, &mira_gui::ProgramsFoundCard::CloseRequested, this,
             &LibraryWindow::CloseSidebarCard);
     ShowSidebarCard(card);
@@ -2227,7 +2253,8 @@ void LibraryWindow::ChooseSaves(const std::string& id,
               show();
             else
               chosen({});
-          })) {
+          },
+          [chosen] { chosen({}); })) {
     return;
   }
   show();
@@ -2813,7 +2840,9 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
   if (type == "library.move_unclear") {
     // History's are listed on connect instead.
     mira_gui::UnclearMove move;
-    if (live && mira_gui::events::ParseUnclearMove(data, &move)) AskUnclearMove(move);
+    if (live && mira_gui::events::ParseUnclearMove(data, &move) &&
+        !settled_.contains("unclear:" + move.folder))
+      AskUnclearMove(move);
     return;
   }
   if (type == "library.move_settled") {
@@ -2828,7 +2857,9 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
   if (type == "library.drop_unclear") {
     // History's are listed on connect instead.
     mira_gui::UnclearDrop drop;
-    if (live && mira_gui::events::ParseUnclearDrop(data, &drop)) AskUnclearDrop(drop);
+    if (live && mira_gui::events::ParseUnclearDrop(data, &drop) &&
+        !settled_.contains("drop:" + drop.path))
+      AskUnclearDrop(drop);
     return;
   }
   if (type == "library.drop_settled") {
@@ -2844,6 +2875,7 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
     // History's are listed on connect instead.
     mira_gui::FoundArchive archive;
     if (!live || !mira_gui::events::ParseFoundArchive(data, &archive)) return;
+    if (settled_.contains("archive:" + archive.path)) return;
     downloads_->SetArchive(archive);
     if (archive.taken_by.empty()) {
       OfferArchive(archive);

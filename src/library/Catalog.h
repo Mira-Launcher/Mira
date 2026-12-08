@@ -78,6 +78,7 @@ class CatalogCache {
   std::mutex mutex_;
   std::set<std::string> checking_;                    // guarded by mutex_
   std::map<std::string, std::uint64_t> generations_;  // guarded by mutex_, bumped by SignedOut
+  std::map<std::string, std::int64_t> failed_at_;     // guarded by mutex_, when a check failed
 };
 
 // Marks `entry` as already-tracked if Mira has a game for it. Every

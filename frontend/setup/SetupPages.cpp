@@ -1183,7 +1183,7 @@ DonePage::DonePage(const SetupContext& context) : context_(context) {
   QVBoxLayout* switch_rows = SetupColumn(switches, kSetupListMargins);
   login_ = new Switch(switches);
   login_->setChecked(context.prefs->start_on_login.value_or(kStartOnLogin));
-  QWidget* login_row = SetupRow(switches, "Start Mira when I log in (in the tray)",
+  QWidget* login_row = SetupRow(switches, "Start Mira when you log in (in the tray)",
                                 "Opens to the tray, so games are ready when you are", login_);
   switch_rows->addWidget(login_row);
   if (context.screen != setup::Screen::Desktop) {
@@ -1202,8 +1202,8 @@ DonePage::DonePage(const SetupContext& context) : context_(context) {
     // A login start opens big screen instead of the tray when that's on.
     auto* login_name = login_row->findChild<QLabel*>();
     const auto say_where = [login_name](bool big_screen) {
-      login_name->setText(big_screen ? "Start Mira when I log in"
-                                     : "Start Mira when I log in (in the tray)");
+      login_name->setText(big_screen ? "Start Mira when you log in"
+                                     : "Start Mira when you log in (in the tray)");
       login_name->setToolTip(big_screen ? "Opens in big screen, so games are ready when you are"
                                         : "Opens to the tray, so games are ready when you are");
     };
@@ -1342,10 +1342,11 @@ void DonePage::ShowSummary() {
   }
   // Rows made just now aren't shown yet, which QLayout::isEmpty counts as empty.
   if (added == 0) {
-    auto* none = MakeLabel(summary_,
-                           "Nothing was set up, and that's fine. Add games and sign in to stores "
-                           "from the sidebar any time.",
-                           text::kDetail);
+    auto* none = MakeLabel(
+        summary_,
+        "No sources or games were set up, and that's fine. Add games and sign in to stores "
+        "from the sidebar any time.",
+        text::kDetail);
     none->setTextFormat(Qt::RichText);
     none->setContentsMargins(0, 6, 0, 6);
     rows->addWidget(none);
