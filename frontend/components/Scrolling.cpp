@@ -18,8 +18,6 @@
 namespace mira_gui {
 namespace {
 
-constexpr int kNotchPixels = 120;
-
 // The scroll area nearest `widget`, so a control in a nested area is that area's alone.
 QAbstractScrollArea* InnerArea(QWidget* widget) {
   for (QWidget* at = widget->parentWidget(); at != nullptr; at = at->parentWidget()) {
@@ -166,8 +164,9 @@ class SmoothWheel : public QObject {
         bar->findChild<QVariantAnimation*>(Glide::kName, Qt::FindDirectChildrenOnly));
     if (glide == nullptr) glide = new Glide(bar);
     // As far as Qt's own step would have gone.
-    const int pixels = qRound(angle.y() / double(kNotchPixels) * QApplication::wheelScrollLines() *
-                              bar->singleStep() * (bar->invertedControls() ? -1 : 1));
+    const int pixels = qRound(angle.y() / double(QWheelEvent::DefaultDeltasPerStep) *
+                              QApplication::wheelScrollLines() * bar->singleStep() *
+                              (bar->invertedControls() ? -1 : 1));
     if (!glide->By(pixels)) return false;
     wheel->accept();
     return true;
@@ -181,8 +180,8 @@ void SetUpSmoothWheel() {
 }
 
 void SetUpScrolling(QAbstractScrollArea* area, QWidget* scope) {
-  area->verticalScrollBar()->setSingleStep(
-      std::max(1, kNotchPixels / std::max(1, QApplication::wheelScrollLines())));
+  area->verticalScrollBar()->setSingleStep(std::max(
+      1, QWheelEvent::DefaultDeltasPerStep / std::max(1, QApplication::wheelScrollLines())));
   new PageKeys(area, scope != nullptr ? scope : area);
 }
 

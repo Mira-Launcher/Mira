@@ -57,7 +57,7 @@ void SearchPage::Search() {
   }
   // By name: scanned and manual games are both "Local".
   for (const Item& item : all) {
-    if (!sources.contains(SourceName(item.source))) sources << SourceName(item.source);
+    if (!sources.contains(GameSourceName(item.source))) sources << GameSourceName(item.source);
   }
   std::ranges::sort(sources);
   const QString chosen = filters_.value(filter_, "All");
@@ -77,7 +77,7 @@ void SearchPage::Search() {
         !TagMatches(item, query))
       continue;
     if (filter == "Installed" && !item.installed()) continue;
-    if (filter != "All" && filter != "Installed" && SourceName(item.source) != filter) continue;
+    if (filter != "All" && filter != "Installed" && GameSourceName(item.source) != filter) continue;
     results_.push_back(std::move(item));
   }
   std::ranges::sort(results_, [](const Item& a, const Item& b) {

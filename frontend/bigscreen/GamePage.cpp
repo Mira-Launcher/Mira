@@ -300,7 +300,7 @@ void GamePage::paintEvent(QPaintEvent*) {
                 !doing.empty() ? SavesDoingLabel(doing) : StatusText(item_, progress, paused),
                 !doing.empty() ? tokens.info : StatusColor(item_, progress)) +
        u * 0.5;
-  x += DrawPill(painter, {x, y}, u, SourceName(item_.source)) + u * 0.5;
+  x += DrawPill(painter, {x, y}, u, GameSourceName(item_.source)) + u * 0.5;
   if (!proton_tier_.isEmpty()) {
     const std::string tier = proton_tier_.toStdString();
     DrawPill(painter, {x, y}, u, "ProtonDB " + ProtonDbTierName(ProtonDbFilterTier(tier)),
@@ -366,7 +366,7 @@ void GamePage::paintEvent(QPaintEvent*) {
       facts.append({"Controller", QString("Keyboard and mouse")});
     }
   } else {
-    facts.append({"Store", SourceName(item_.source)});
+    facts.append({"Store", GameSourceName(item_.source)});
   }
   x = left;
   for (const auto& [label, value] : facts) {

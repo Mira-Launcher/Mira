@@ -628,7 +628,8 @@ QSlider::handle:horizontal {
   border-radius: 6px;
 }
 
-QSlider::handle:horizontal:disabled {
+QSlider::handle:horizontal:disabled,
+QSlider::sub-page:horizontal:disabled {
   background: @text_muted;
 }
 
@@ -720,6 +721,19 @@ mira_gui--Card QDoubleSpinBox,
 mira_gui--Card QComboBox {
   min-height: 22px;
   max-height: 22px;
+}
+
+/* Buttons beside them match: 20 px with a button's padding and border. */
+mira_gui--Card QPushButton {
+  min-height: 20px;
+}
+
+mira_gui--Card mira_gui--NavRow,
+mira_gui--Card mira_gui--LaidOutButton,
+mira_gui--Card mira_gui--DropdownButton,
+mira_gui--Card QPushButton#list_more,
+mira_gui--Card QWidget#segmented QPushButton {
+  min-height: 0;
 }
 
 /* A longer choice in a card is its value and a chevron, boxed only on hover. The box reaches past

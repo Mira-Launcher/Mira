@@ -152,7 +152,8 @@ bool TileGrid::viewportEvent(QEvent* event) {
 
 void TileGrid::wheelEvent(QWheelEvent* event) {
   if ((event->modifiers() & Qt::ControlModifier) && on_ctrl_wheel) {
-    if (const int steps = event->angleDelta().y() / 120; steps != 0) on_ctrl_wheel(steps);
+    if (const int steps = event->angleDelta().y() / QWheelEvent::DefaultDeltasPerStep; steps != 0)
+      on_ctrl_wheel(steps);
     event->accept();
     return;
   }

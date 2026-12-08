@@ -98,7 +98,7 @@ void HomePage::Rebuild() {
       continue;
     }
     installed.items.push_back(item);
-    const QString source = SourceName(QString::fromStdString(game.source));
+    const QString source = GameSourceName(QString::fromStdString(game.source));
     by_source.try_emplace(source, Row{source, "source:" + source})
         .first->second.items.push_back(item);
     for (const std::string& tag : game.tags) {
@@ -359,7 +359,7 @@ void HomePage::paintEvent(QPaintEvent*) {
   at.rx() += DrawPill(painter, at, u, StatusText(*focused, progress, paused),
                       StatusColor(*focused, progress)) +
              u * 0.5;
-  at.rx() += DrawPill(painter, at, u, SourceName(focused->source)) + u * 0.9;
+  at.rx() += DrawPill(painter, at, u, GameSourceName(focused->source)) + u * 0.9;
   painter.setFont(Font(u, 0.95));
   painter.setPen(tokens.text_muted);
   QStringList meta;

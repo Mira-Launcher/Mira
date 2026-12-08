@@ -4,12 +4,14 @@
 #include <QGridLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <QScreen>
 #include <QShowEvent>
+#include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -181,7 +183,20 @@ void PopupDialog::showEvent(QShowEvent* event) {
   QDialog::showEvent(event);
   if (overlay_) {
     raise();
-    if (default_ != nullptr) default_->setFocus();
+    // The keyboard is the dialog's, or Esc and Enter would go to what's under it.
+    if (default_ != nullptr && default_->isEnabled()) {
+      default_->setFocus();
+    } else {
+      // A form whose button waits for it: its first field, past the header's icon buttons.
+      for (QWidget* at = card_->nextInFocusChain(); at != card_; at = at->nextInFocusChain()) {
+        if (!card_->isAncestorOf(at)) break;
+        if (at->isVisibleTo(card_) && at->isEnabled() && (at->focusPolicy() & Qt::TabFocus) &&
+            qobject_cast<QToolButton*>(at) == nullptr) {
+          at->setFocus(Qt::TabFocusReason);
+          break;
+        }
+      }
+    }
     return;
   }
   // Tall enough for the wrapped lines at this width; a dialog's own size hint ignores wrapping.
@@ -199,6 +214,18 @@ void PopupDialog::paintEvent(QPaintEvent*) {
   if (!overlay_) return;
   QPainter painter(this);
   painter.fillRect(rect(), ModalScrim());
+}
+
+// Over its window it's a child widget, so the window's own Esc shortcut would take the key before
+// QDialog's keyPressEvent rejects.
+bool PopupDialog::event(QEvent* event) {
+  if (overlay_ && event->type() == QEvent::ShortcutOverride &&
+      static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape &&
+      static_cast<QKeyEvent*>(event)->modifiers() == Qt::NoModifier) {
+    event->accept();
+    return true;
+  }
+  return QDialog::event(event);
 }
 
 bool PopupDialog::eventFilter(QObject* watched, QEvent* event) {

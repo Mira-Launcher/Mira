@@ -341,9 +341,9 @@ QColor StatusColor(const Item& item, double progress) {
   return mira_gui::StatusColor(item.game->status);
 }
 
-QString SourceName(const QString& source) {
+QString GameSourceName(const QString& source) {
   if (const SourceInfo* info = FindSourceInfo(source)) return info->name;
-  return "Local";  // a scan, a manual add
+  return mira_gui::SourceName("local");  // a scan, a manual add
 }
 
 }  // namespace mira_gui::bigscreen
