@@ -69,8 +69,6 @@ Image FitAnyToTile(const Image& source, QSize tile, qreal device_pixel_ratio, in
   // it would land in the top-left at 1/scale of the tile.
   Image plain = source;
   plain.setDevicePixelRatio(1);
-  const Image filled = plain.scaled(target, Qt::KeepAspectRatioByExpanding,
-                                    quick ? Qt::FastTransformation : Qt::SmoothTransformation);
 
   Image out;
   if constexpr (std::is_same_v<Image, QImage>) {
@@ -97,21 +95,35 @@ Image FitAnyToTile(const Image& source, QSize tile, qreal device_pixel_ratio, in
         painter.drawPixmap(at, image);
       }
     };
-    // Far wider than the tile (itch.io's landscape covers): the whole picture over a blurred,
-    // darkened copy of itself, rather than its middle cut out.
+    // Far wider than the tile (itch.io's landscape covers): the whole picture on the color it sits
+    // on, rather than its middle cut out, darkening toward the tile's top and bottom.
     const bool wide = 2 * plain.width() * target.height() > 3 * plain.height() * target.width();
     if (wide) {
-      const Image blur =
-          filled.scaled(filled.size() / 32, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
-              .scaled(filled.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-      draw(QPoint((target.width() - blur.width()) / 2, (target.height() - blur.height()) / 2),
-           blur);
-      painter.fillRect(QRect(QPoint(0, 0), target), QColor(0, 0, 0, 110));
+      QImage sample;
+      if constexpr (std::is_same_v<Image, QImage>) {
+        sample = plain;
+      } else {
+        sample =
+            plain.scaled(kBackdropSample, Qt::IgnoreAspectRatio, Qt::FastTransformation).toImage();
+      }
+      QColor backdrop = BackdropColor(sample);
+      if (!backdrop.isValid()) backdrop = Qt::black;
       const Image fitted = plain.scaled(target, Qt::KeepAspectRatio,
                                         quick ? Qt::FastTransformation : Qt::SmoothTransformation);
-      draw(QPoint((target.width() - fitted.width()) / 2, (target.height() - fitted.height()) / 2),
-           fitted);
+      const QPoint at((target.width() - fitted.width()) / 2,
+                      (target.height() - fitted.height()) / 2);
+      QLinearGradient fade(0, 0, 0, target.height());
+      const QColor edge = theme::Mix(backdrop, Qt::black, 0.35);
+      const qreal art_top = qreal(at.y()) / target.height();
+      fade.setColorAt(0, edge);
+      fade.setColorAt(art_top, backdrop);
+      fade.setColorAt(1 - art_top, backdrop);
+      fade.setColorAt(1, edge);
+      painter.fillRect(QRect(QPoint(0, 0), target), fade);
+      draw(at, fitted);
     } else {
+      const Image filled = plain.scaled(target, Qt::KeepAspectRatioByExpanding,
+                                        quick ? Qt::FastTransformation : Qt::SmoothTransformation);
       draw(QPoint((target.width() - filled.width()) / 2, (target.height() - filled.height()) / 2),
            filled);
     }

@@ -235,7 +235,8 @@ json CloudOverview(const config::Config& config, const store::MetadataStore& cac
   json answer = {
       {"store", side->Name()}, {"synced_at", 0}, {"checked_at", 0}, {"local_at", 0},
       {"cloud_at", 0},         {"files", 0},     {"bytes", 0},      {"locations", json::array()}};
-  if (!config::Resolver(config, game.overrides).GetBool("saves.cloud")) {
+  const config::Resolver settings(config, game.overrides);
+  if (!settings.GetBool("saves.enabled") || !settings.GetBool("saves.cloud")) {
     answer["state"] = "off";
     return answer;
   }

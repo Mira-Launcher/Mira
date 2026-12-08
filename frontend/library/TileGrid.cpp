@@ -122,9 +122,10 @@ QModelIndex TileGrid::ActionIndexAt(const QPoint& pos) const {
 }
 
 void TileGrid::mouseMoveEvent(QMouseEvent* event) {
+  TileView::mouseMoveEvent(event);
+  if (HoverQuiet()) return;  // the pointer stays hidden until it really moves
   viewport()->setCursor(ActionIndexAt(event->pos()).isValid() ? Qt::PointingHandCursor
                                                               : Qt::ArrowCursor);
-  TileView::mouseMoveEvent(event);
 }
 
 void TileGrid::mouseReleaseEvent(QMouseEvent* event) {

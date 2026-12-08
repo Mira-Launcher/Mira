@@ -12,6 +12,7 @@
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
 #include "IconButton.h"
+#include "Metrics.h"
 #include "Popover.h"
 #include "PopupCard.h"
 #include "SearchField.h"
@@ -56,6 +57,7 @@ int WidthOf(const QWidget* widget) {
 TabRow::TabRow(QWidget* parent) : QWidget(parent) {
   setObjectName("tab_row");
   setAttribute(Qt::WA_StyledBackground, true);
+  setMinimumHeight(kTopRowHeight);  // as tall with only a Filter field as with buttons
   layout_ = new QHBoxLayout(this);
   layout_->setContentsMargins(0, 0, 0, 0);
   layout_->setSpacing(4);

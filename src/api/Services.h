@@ -370,7 +370,8 @@ class Services {
   saves::remote::Device RemoteDevice();
   // Notes that `game`'s saves are owed to the remote, so a failed upload is tried again.
   void OweRemote(const model::Game& game);
-  // One notification per outage that saves wait to be uploaded.
+  // Says once per outage that saves wait to be uploaded: quietly at first, then on the desktop
+  // once it has lasted a day.
   void NoteRemote(const model::Game& game, const Result<nlohmann::json>& synced);
   // Every 15 minutes, and first at startup: tries the uploads still owed, on the saves lane.
   void RetryRemoteSyncs();
@@ -416,7 +417,8 @@ class Services {
   std::map<std::string, std::vector<std::pair<const SavesWork*, std::string>>> saves_doing_;
   std::condition_variable saves_done_;  // a game's saves_doing_ emptied
   std::mutex remote_mutex_;
-  bool remote_failing_ = false;  // an outage the user was told of
+  std::int64_t remote_failing_since_ = 0;  // unix seconds; 0 while uploads work
+  int remote_told_ = 0;  // 1 once Activity was told of the outage, 2 once the desktop was
   std::chrono::steady_clock::time_point remote_retry_at_{};
   std::mutex exit_files_mutex_;
   std::map<std::string, std::vector<std::filesystem::path>> exit_files_;

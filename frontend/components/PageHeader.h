@@ -32,6 +32,7 @@ class PageHeader : public QWidget {
  private:
   QHBoxLayout* layout_ = nullptr;
   QHBoxLayout* title_row_ = nullptr;
+  QHBoxLayout* controls_ = nullptr;
   QLabel* title_ = nullptr;
   QLabel* subtitle_ = nullptr;
 };

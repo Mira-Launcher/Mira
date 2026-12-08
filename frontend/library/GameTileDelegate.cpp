@@ -192,7 +192,7 @@ void GameTileDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     painter->fillRect(rect, tokens.tile_placeholder);
   } else {
     if (dimmed) {
-      painter->fillRect(rect, tokens.window);
+      painter->fillRect(rect, theme::Page(tokens));
       painter->setOpacity(0.75);
       // Mid-zoom each frame's cover is a new copy: only see-through until it settles.
       const bool zooming = artwork_ != nullptr && artwork_->QuickScaling();

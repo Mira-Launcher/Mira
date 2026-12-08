@@ -446,6 +446,7 @@ struct CloudSaves {
   // "synced", "local_newer", "cloud_newer", "conflict", "unknown", "unsupported" or "off"
   std::string state;
   std::string reason;  // why it's unsupported
+  std::string error;   // the remote's last failure's code, such as "saves_too_large"
   std::int64_t synced_at = 0;
   std::int64_t checked_at = 0;
   std::int64_t local_at = 0;  // this computer's newest save file
@@ -534,6 +535,7 @@ struct NotificationEvent {
   std::string level;  // "info" | "success" | "warning" | "error"
   std::string message;
   bool persistent = false;  // stays until dismissed, whatever its level
+  bool quiet = false;       // listed in Activity, never popped up
   std::string id;           // the game it's about; empty for none
   ApiError error;           // the failure behind it, with its hint and fix; empty for none
 };

@@ -17,6 +17,7 @@
 #include "../components/FlowLayout.h"
 #include "../components/IconButton.h"
 #include "../components/Labels.h"
+#include "../components/Metrics.h"
 #include "../components/PageHeader.h"
 #include "../components/Scrolling.h"
 #include "../components/SearchField.h"
@@ -127,7 +128,7 @@ GamePicker::GamePicker(ArtworkStore* artwork, const QString& back_label, QWidget
   content_->setObjectName("settings_canvas");
   sections_ = new QVBoxLayout(content_);
   // Room at the bottom so the floating bar never covers the last covers.
-  sections_->setContentsMargins(32, 6, 32, 90);
+  sections_->setContentsMargins(kPageStart, 6, kTopBarEnd, 90);
   sections_->setSpacing(10);
   scroll_->setWidget(content_);
   outer->addWidget(scroll_, /*stretch=*/1);

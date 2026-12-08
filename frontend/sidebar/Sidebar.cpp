@@ -143,7 +143,7 @@ Sidebar::Sidebar(GameLibraryModel* library, ArtworkStore* artwork, UpdateChecker
   sources_heading_layout->addWidget(RowHeading(sources_heading_, "SOURCES"), /*stretch=*/1);
   manage_sources_button_ = new QToolButton(sources_heading_);
   manage_sources_button_->setAutoRaise(true);
-  manage_sources_button_->setToolTip("Manage sources");
+  manage_sources_button_->setToolTip("Add or manage sources");
   connect(manage_sources_button_, &QToolButton::clicked, this, &Sidebar::ManageSourcesRequested);
   sources_heading_layout->addWidget(manage_sources_button_, 0, Qt::AlignVCenter);
   nav_layout->addWidget(sources_heading_);
@@ -274,6 +274,7 @@ void Sidebar::ApplyPrefs(const FrontendPrefs& prefs) {
   style_.recent = sidebar::ParseStyle(prefs.sidebar_recent_style.value_or("covers"));
   style_.recent_count = prefs.sidebar_recent_count.value_or(0);
   style_.recent_when = prefs.sidebar_recent_when.value_or(true);
+  ApplyIcons();
   UpdateSources();
   RefreshGames();
 }
@@ -404,9 +405,15 @@ void Sidebar::ApplyIcons() {
   add_games_->setIcon(icons::For(Glyph::Plus, tokens.on_accent));
   tags_->setIcon(icons::For(Glyph::Tag));
   downloads_->setIcon(icons::For(Glyph::Download));
-  for (QToolButton* button : {manage_sources_button_, pinned_customize_, recent_customize_}) {
-    button->setIcon(icons::For(Glyph::Sliders, tokens.text_muted));
-  }
+  manage_sources_button_->setIcon(icons::For(Glyph::Plus, tokens.text_muted));
+  // Each section's customize button is a small picture of the look it has now.
+  const auto look = [](sidebar::Style style) {
+    return style == sidebar::Style::Hero    ? Glyph::Banners
+           : style == sidebar::Style::Shelf ? Glyph::Shelf
+                                            : Glyph::CoverRows;
+  };
+  pinned_customize_->setIcon(icons::For(look(style_.pinned), tokens.text_muted));
+  recent_customize_->setIcon(icons::For(look(style_.recent), tokens.text_muted));
 }
 
 bool Sidebar::eventFilter(QObject* watched, QEvent* event) {
@@ -999,6 +1006,7 @@ SidebarStyleCard::Choices Sidebar::StyleChoices() const {
 
 void Sidebar::SetStyleChoices(const SidebarStyleCard::Choices& choices) {
   style_ = choices;
+  ApplyIcons();
   RefreshGames();
   FrontendPrefs prefs;
   prefs.sidebar_pinned_style = sidebar::StyleKey(style_.pinned);
@@ -1024,16 +1032,15 @@ void Sidebar::RefreshGames() {
   }
   artwork_->Keep(kept);
   FillSection(pinned_heading_, pinned_layout_, pinned, style_.pinned, /*recent=*/false,
-              /*places=*/0, "Nothing currently pinned", pinned_signature_);
-  FillSection(recent_heading_, recent_layout_, recent, style_.recent,
-              /*recent=*/true, style_.recent_count,
+              "Nothing currently pinned", pinned_signature_);
+  FillSection(recent_heading_, recent_layout_, recent, style_.recent, /*recent=*/true,
               style_.recent_count > 0 ? QString("Nothing played recently") : QString(),
               recent_signature_);
 }
 
 void Sidebar::FillSection(QWidget* heading, QVBoxLayout* layout,
                           const std::vector<const GameSummary*>& games, sidebar::Style style,
-                          bool recent, int places, const QString& empty_text, QString& signature) {
+                          bool recent, const QString& empty_text, QString& signature) {
   // Most refreshes (every game.updated) change nothing shown here; rebuilding
   // anyway makes the rows flicker.
   // A shelf cover is too narrow for "Yesterday": it gets "1d ago".
@@ -1044,13 +1051,7 @@ void Sidebar::FillSection(QWidget* heading, QVBoxLayout* layout,
     if (!recent || !style_.recent_when) return QString();
     return shelf ? FormatPlayedAgoShort(game.last_played_at) : FormatPlayedAgo(game.last_played_at);
   };
-  // Empty places up to `places` show as faded sketches, so the section keeps its size while it
-  // fills; with nothing in it, its empty text says so instead.
-  const int placeholders = games.empty() && !empty_text.isEmpty()
-                               ? 0
-                               : std::max(0, places - static_cast<int>(games.size()));
-  QString wanted =
-      theme::Current().running.name() + sidebar::StyleKey(style) + QString::number(placeholders);
+  QString wanted = theme::Current().running.name() + sidebar::StyleKey(style);
   for (const GameSummary* game : games) {
     wanted += QString("\n%1\t%2\t%3\t%4\t%5\t%6")
                   .arg(QString::fromStdString(game->id), QString::fromStdString(game->name),
@@ -1077,8 +1078,8 @@ void Sidebar::FillSection(QWidget* heading, QVBoxLayout* layout,
     }
     delete item;
   }
-  heading->setVisible(!games.empty() || placeholders > 0 || !empty_text.isEmpty());
-  if (games.empty() && placeholders == 0 && !empty_text.isEmpty()) {
+  heading->setVisible(!games.empty() || !empty_text.isEmpty());
+  if (games.empty() && !empty_text.isEmpty()) {
     QLabel* empty = MakeLabel(parent, empty_text, text::kDetail);
     empty->setContentsMargins(8, 2, 8, 2);
     layout->addWidget(empty);
@@ -1089,11 +1090,7 @@ void Sidebar::FillSection(QWidget* heading, QVBoxLayout* layout,
       WireGame(cover, *game);
       shelf_widget->Add(cover);
     }
-    for (int i = 0; i < placeholders; ++i) {
-      shelf_widget->Add(
-          new sidebar::PlaceholderRow(style, static_cast<int>(games.size()) + i, shelf_widget));
-    }
-    if (!games.empty() || placeholders > 0) {
+    if (!games.empty()) {
       layout->addWidget(shelf_widget);
     } else {
       shelf_widget->deleteLater();
@@ -1105,10 +1102,6 @@ void Sidebar::FillSection(QWidget* heading, QVBoxLayout* layout,
                              : sidebar::MakeCoverRow(*game, artwork_, trailing(*game), parent);
       WireGame(row, *game);
       layout->addWidget(row);
-    }
-    for (int i = 0; i < placeholders; ++i) {
-      layout->addWidget(
-          new sidebar::PlaceholderRow(style, static_cast<int>(games.size()) + i, parent));
     }
   }
   // Rows added to a shown parent only show on a later event, so one frame would lay out the

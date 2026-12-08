@@ -277,9 +277,10 @@ void GameCard::RequestClose() {
   }
 }
 
-void GameCard::SetLayout(int panel_width, int column_width, bool cover) {
+void GameCard::SetLayout(int panel_width, int column_width, bool cover, bool compact) {
   panel_->setFixedWidth(panel_width);
   panel_->SetCoverShown(cover);
+  panel_->SetCompact(compact);
   column_width_ = column_width;
   if (form_ != nullptr) form_->SetColumnWidth(column_width);
   if (store_info_ != nullptr) store_info_->SetColumnWidth(column_width);

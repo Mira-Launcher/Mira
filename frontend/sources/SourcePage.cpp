@@ -47,6 +47,7 @@
 #include "../components/IconButton.h"
 #include "../components/Labels.h"
 #include "../components/MenuPlacement.h"
+#include "../components/Metrics.h"
 #include "../components/ModalOverlay.h"
 #include "../components/PopupDialog.h"
 #include "../components/ProgressRail.h"
@@ -100,9 +101,13 @@ SourcePage::SourcePage(const SourceInfo& source, GameLibraryModel* library, Artw
       tile_(tile_width, tile_width * 3 / 2) {
   games_ = new GameFilterProxy(library_, this);
   games_->SetSource(id_);
+  outside_games_ = new GameFilterProxy(library_, this);
+  outside_games_->SetSource(id_);
+  outside_games_->SetOutsideOf(games_);
   owned_model_ = new QStandardItemModel(this);
   zoom_settle_ = new ZoomSettle(this, artwork_, GameTileDelegate::CoverWidth(tile_width), [this] {
     if (library_grid_ != nullptr) library_grid_->viewport()->update();
+    if (outside_library_grid_ != nullptr) outside_library_grid_->viewport()->update();
     if (owned_grid_ != nullptr) RebuildOwnedTiles();
   });
   auto* outer = new QVBoxLayout(this);
@@ -112,9 +117,13 @@ SourcePage::SourcePage(const SourceInfo& source, GameLibraryModel* library, Artw
   scroll->setWidgetResizable(true);
   scroll->setFrameShape(QFrame::NoFrame);
   SetUpScrolling(scroll, this);
+  SeeThrough(scroll);  // the page's color, as under the top bar
+  // Its undrawn 1 px bar always held, so the row doesn't move once the page grows tall enough.
+  scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
   auto* content = new QWidget();
   content_layout_ = new QVBoxLayout(content);
-  content_layout_->setContentsMargins(22, 14, 22, 16);
+  // The right side reaches as far as the top bar: the Filter field ends under the close button.
+  content_layout_->setContentsMargins(kPageStart, kPageTop, kTopBarEnd - 1, 16);
   content_layout_->setSpacing(14);
   content_layout_->addWidget(BuildTopRow());
   if (id_ == "free") {
@@ -143,6 +152,8 @@ SourcePage::SourcePage(const SourceInfo& source, GameLibraryModel* library, Artw
   if (id_ == "local") {
     owned_section_->setVisible(false);
     divider_->setVisible(false);
+  } else {
+    content_layout_->addWidget(BuildOutsideSection());
   }
   content_layout_->addStretch(1);
   scroll->setWidget(content);
@@ -228,6 +239,7 @@ bool SourcePage::eventFilter(QObject* watched, QEvent* event) {
       SettingsModalOpen()) {
     QMetaObject::invokeMethod(this, &SourcePage::FitSettingsModal, Qt::QueuedConnection);
   }
+  if (watched == settings_overlay_ && event->type() == QEvent::Resize) FitSettingsModal();
   if (watched == content_ && event->type() == QEvent::MouseButtonPress) {
     for (TileGrid* grid : {library_grid_, owned_grid_}) {
       if (grid == nullptr) continue;
@@ -421,7 +433,10 @@ void SourcePage::OpenCollectionsModal() {
 
 void SourcePage::ShowModal(mira_gui::Card* card) {
   if (settings_overlay_ == nullptr) {
-    settings_overlay_ = new ModalOverlay(this);
+    // Over the whole window, as every card is, and gone with the page.
+    settings_overlay_ = new ModalOverlay(window());
+    connect(this, &QObject::destroyed, settings_overlay_, &QObject::deleteLater);
+    settings_overlay_->installEventFilter(this);  // its size fits the card
     settings_overlay_->setFocusPolicy(Qt::StrongFocus);
     settings_overlay_->on_backdrop_clicked = [this] { CloseSettingsModal(); };
     auto* scroll = new QScrollArea(settings_overlay_);
@@ -450,7 +465,7 @@ void SourcePage::ShowModal(mira_gui::Card* card) {
     card->installEventFilter(this);
   }
   modal_card_ = card;
-  settings_overlay_->setGeometry(rect());
+  settings_overlay_->CoverWindow(window());
   FitSettingsModal();
   settings_overlay_->show();
   settings_overlay_->raise();
@@ -485,20 +500,18 @@ void SourcePage::CloseSettingsModal() {
 void SourcePage::FitSettingsModal() {
   if (settings_scroll_ == nullptr || modal_card_ == nullptr) return;
   constexpr int kMargin = 32;
-  const int width = std::min(560, std::max(280, this->width() - 2 * kMargin));
+  const int width = std::min(560, std::max(280, settings_overlay_->width() - 2 * kMargin));
   modal_card_->setFixedWidth(width);
   const int wanted = modal_card_->heightForWidth(width) > 0 ? modal_card_->heightForWidth(width)
                                                             : modal_card_->sizeHint().height();
   settings_scroll_->setFixedWidth(width);
-  settings_scroll_->setFixedHeight(std::min(wanted, std::max(120, height() - 2 * kMargin)));
+  settings_scroll_->setFixedHeight(
+      std::min(wanted, std::max(120, settings_overlay_->height() - 2 * kMargin)));
 }
 
-void SourcePage::resizeEvent(QResizeEvent* event) {
-  QWidget::resizeEvent(event);
-  if (settings_overlay_ != nullptr) {
-    settings_overlay_->setGeometry(rect());
-    FitSettingsModal();
-  }
+void SourcePage::hideEvent(QHideEvent* event) {
+  QWidget::hideEvent(event);
+  if (settings_overlay_ != nullptr) settings_overlay_->hide();  // it isn't the page's child
 }
 
 void SourcePage::FillMoreMenu(QMenu* menu) {
@@ -664,7 +677,8 @@ QWidget* SourcePage::BuildLibrarySection() {
   static_cast<GameTileDelegate*>(library_grid_->itemDelegate())->SetShowSource(false);
   library_grid_->setModel(games_);
   library_grid_->setContextMenuPolicy(Qt::CustomContextMenu);
-  connect(library_grid_, &QWidget::customContextMenuRequested, this, &SourcePage::ShowLibraryMenu);
+  connect(library_grid_, &QWidget::customContextMenuRequested, this,
+          [this](const QPoint& pos) { ShowLibraryMenu(library_grid_, pos); });
   connect(library_grid_, &QAbstractItemView::doubleClicked, this, [this](const QModelIndex& index) {
     emit PlayRequested(index.data(GameTileDelegate::IdRole).toString());
   });
@@ -674,6 +688,96 @@ QWidget* SourcePage::BuildLibrarySection() {
   library_grid_->on_ctrl_wheel = [this](int steps) { emit ZoomRequested(steps); };
   layout->addWidget(library_grid_);
   return section;
+}
+
+QWidget* SourcePage::BuildOutsideSection() {
+  outside_section_ = new QWidget(this);
+  outside_section_->setVisible(false);
+  auto* layout = new QVBoxLayout(outside_section_);
+  layout->setContentsMargins(0, 0, 0, 0);
+  layout->setSpacing(8);
+  auto* header = new QHBoxLayout();
+  header->setSpacing(8);
+  auto* heading = new QLabel("Outside your filters", outside_section_);
+  SetTextStyle(heading, text::kHeading);
+  header->addWidget(heading, 0, Qt::AlignBaseline);
+  outside_count_ = MakeLabel(outside_section_, QString(), text::kDetail, /*wrap=*/false);
+  header->addWidget(outside_count_, 0, Qt::AlignBaseline);
+  header->addStretch(1);
+  layout->addLayout(header);
+
+  outside_library_grid_ = new TileGrid(tile_, artwork_, outside_section_);
+  static_cast<GameTileDelegate*>(outside_library_grid_->itemDelegate())->SetShowSource(false);
+  outside_library_grid_->setModel(outside_games_);
+  outside_library_grid_->setContextMenuPolicy(Qt::CustomContextMenu);
+  connect(outside_library_grid_, &QWidget::customContextMenuRequested, this,
+          [this](const QPoint& pos) { ShowLibraryMenu(outside_library_grid_, pos); });
+  connect(outside_library_grid_, &QAbstractItemView::doubleClicked, this,
+          [this](const QModelIndex& index) {
+            emit PlayRequested(index.data(GameTileDelegate::IdRole).toString());
+          });
+  outside_library_grid_->on_hover = [this](const QModelIndex& index) {
+    ShowHoverCard(outside_library_grid_, index);
+  };
+  outside_library_grid_->on_ctrl_wheel = [this](int steps) { emit ZoomRequested(steps); };
+  layout->addWidget(outside_library_grid_);
+  OnRowsChanged(outside_games_, this, [this] { UpdateOutside(); });
+  // Shown only while the filters hide every match, so the main results changing counts too.
+  OnRowsChanged(games_, this, [this] { UpdateOutside(); });
+
+  if (owned_grid_ != nullptr) {
+    outside_owned_grid_ = new TileGrid(tile_, artwork_, outside_section_);
+    static_cast<GameTileDelegate*>(outside_owned_grid_->itemDelegate())->SetShowSource(false);
+    outside_owned_grid_->setModel(owned_model_);
+    outside_owned_grid_->on_hover = [this](const QModelIndex& index) {
+      ShowHoverCard(outside_owned_grid_, index);
+    };
+    outside_owned_grid_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(outside_owned_grid_, &QWidget::customContextMenuRequested, this,
+            [this](const QPoint& pos) { ShowOwnedMenu(outside_owned_grid_, pos); });
+    outside_owned_grid_->on_action = owned_grid_->on_action;
+    connect(
+        outside_owned_grid_, &QAbstractItemView::doubleClicked, this,
+        [this](const QModelIndex& index) {
+          if (index.data(GameTileDelegate::ActionEnabledRole).toBool() && owned_grid_->on_action)
+            owned_grid_->on_action(index);
+        });
+    outside_owned_grid_->on_ctrl_wheel = [this](int steps) { emit ZoomRequested(steps); };
+    layout->addWidget(outside_owned_grid_);
+  }
+  return outside_section_;
+}
+
+void SourcePage::UpdateOutside() {
+  if (outside_section_ == nullptr) return;
+  const int games = outside_games_->rowCount();
+  outside_library_grid_->setVisible(games > 0);
+  outside_library_grid_->FitHeight();
+  int titles = 0;
+  if (outside_owned_grid_ != nullptr) {
+    titles = outside_owned_grid_->VisibleCount();
+    outside_owned_grid_->setVisible(titles > 0);
+    outside_owned_grid_->FitHeight();
+  }
+  outside_count_->setText(QString::number(games + titles));
+  // Only when the filters leave nothing: a search that finds something here needs no fallback.
+  const int matches =
+      games_->rowCount() + (owned_grid_ != nullptr && owned_section_->isVisibleTo(this)
+                                ? owned_grid_->VisibleCount()
+                                : 0);
+  outside_section_->setVisible(games + titles > 0 && matches == 0);
+}
+
+void SourcePage::FocusFilter() {
+  tabs_->OpenSearch();  // a narrow window shows only its button
+  filter_->setFocus(Qt::ShortcutFocusReason);
+  filter_->selectAll();
+}
+
+bool SourcePage::ClearFilter() {
+  if (filter_->text().isEmpty()) return false;
+  filter_->clear();
+  return true;
 }
 
 QWidget* SourcePage::BuildOwnedSection() {
@@ -783,8 +887,13 @@ QWidget* SourcePage::BuildOwnedSection() {
   owned_grid_->setModel(owned_model_);
   owned_grid_->on_hover = [this](const QModelIndex& index) { ShowHoverCard(owned_grid_, index); };
   owned_grid_->setContextMenuPolicy(Qt::CustomContextMenu);
-  connect(owned_grid_, &QWidget::customContextMenuRequested, this,
-          id_ == "local" ? &SourcePage::ShowRemovedMenu : &SourcePage::ShowOwnedMenu);
+  connect(owned_grid_, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+    if (id_ == "local") {
+      ShowRemovedMenu(pos);
+    } else {
+      ShowOwnedMenu(owned_grid_, pos);
+    }
+  });
   owned_grid_->on_ctrl_wheel = [this](int steps) { emit ZoomRequested(steps); };
   owned_grid_->on_action = [this](const QModelIndex& index) {
     const QString ref = index.data(GameTileDelegate::IdRole).toString();
@@ -864,6 +973,8 @@ void SourcePage::SetTileWidth(int width) {
   if (library_grid_ != nullptr) library_grid_->SetTileSize(tile_);
   // Bundles' placeholder covers are made again at the new size once the zoom settles.
   if (owned_grid_ != nullptr) owned_grid_->SetTileSize(tile_);
+  for (TileGrid* grid : {outside_library_grid_, outside_owned_grid_})
+    if (grid != nullptr) grid->SetTileSize(tile_);
   if (owned_skeleton_ != nullptr) {
     for (QWidget* placeholder : owned_skeleton_->findChildren<QWidget*>("tile_skeleton"))
       placeholder->setFixedSize(tile_);
@@ -877,6 +988,8 @@ void SourcePage::PrefetchTileWidth(int width) {
   zoom_settle_->Prefetched(GameTileDelegate::CoverWidth(width));
   GameTileDelegate::PrefetchShown(library_grid_, artwork_, tile);
   GameTileDelegate::PrefetchShown(owned_grid_, artwork_, tile);
+  for (TileGrid* grid : {outside_library_grid_, outside_owned_grid_})
+    if (grid != nullptr) GameTileDelegate::PrefetchShown(grid, artwork_, tile);
 }
 
 void SourcePage::UpdateCover(const QString& id) {
@@ -1391,7 +1504,7 @@ void SourcePage::UpdateOwnedCount() {
     clear_filters_->setVisible(false);
     return;
   }
-  const int total = static_cast<int>(owned_.size());
+  const int total = static_cast<int>(owned_.size() - off_category_.size());
   const int shown = owned_grid_ != nullptr ? owned_grid_->VisibleCount() : total;
   owned_count_->setText(total == 0       ? QString()
                         : shown == total ? QString::number(total)
@@ -1430,12 +1543,14 @@ void SourcePage::ShowOwned(const StoreLibraryResult& result) {
     }
     games_->SetOnly(std::move(picked));
   }
+  off_category_.clear();
   for (const StoreTitle& title : result.titles) {
-    if (!category_filter_.isEmpty() && QString::fromStdString(title.category) != category_filter_)
-      continue;
     downloads_->NoteTitle(source_.id, QString::fromStdString(title.ref),
                           QString::fromStdString(title.title));
     if (!title.installed && title.hidden == library_->ShowingHidden()) {
+      // Kept but filtered out, so a search still finds it outside the category.
+      if (!category_filter_.isEmpty() && QString::fromStdString(title.category) != category_filter_)
+        off_category_.insert(QString::fromStdString(title.ref));
       owned_.emplace_back(QString::fromStdString(title.ref), QString::fromStdString(title.title));
       if (!title.owned) not_owned_.insert(QString::fromStdString(title.ref));
       if (!title.store_url.empty()) {
@@ -1469,7 +1584,7 @@ void SourcePage::ShowOwned(const StoreLibraryResult& result) {
              "a Steam Web API key and your SteamID64 in Settings.",
              text::kDetail);
     if (steam_settings_ != nullptr) steam_settings_->setVisible(true);
-  } else if (owned_.empty()) {
+  } else if (owned_.size() == off_category_.size()) {
     ShowLine(owned_note_,
              library_->ShowingHidden() ? "Nothing hidden here" : "Everything you own is installed",
              text::kDetail);
@@ -1613,6 +1728,7 @@ void SourcePage::RebuildOwnedTiles() {
     std::vector<RatingChips::Title> rated;
     rated.reserve(owned_.size());
     for (const auto& [ref, title] : owned_) {
+      if (off_category_.contains(ref)) continue;
       rated.push_back({tiers_.value(ref).toStdString(), reviews_.value(ref).toStdString()});
     }
     chips_->SetTitles(rated);
@@ -1681,6 +1797,7 @@ void SourcePage::Install(const QString& ref, bool update, const std::string& lib
 
 void SourcePage::ApplyFilter() {
   const QString needle = filter_->text().trimmed();
+  outside_games_->SetSearch(needle);
   if (library_grid_ != nullptr) {
     games_->SetSearch(needle);
     library_grid_->FitHeight();
@@ -1698,11 +1815,16 @@ void SourcePage::ApplyFilter() {
       const bool rated =
           chips_ == nullptr || chips_->Filter().Matches(id_, tiers_.value(ref).toStdString(),
                                                         reviews_.value(ref).toStdString());
-      owned_grid_->setRowHidden(row, !found || !rated);
+      const bool in_category = !off_category_.contains(ref);
+      owned_grid_->setRowHidden(row, !found || !rated || !in_category);
+      if (outside_owned_grid_ != nullptr)
+        outside_owned_grid_->setRowHidden(row,
+                                          needle.isEmpty() || !found || (rated && in_category));
     }
     owned_grid_->FitHeight();
   }
   UpdateOwnedCount();
+  UpdateOutside();
 }
 
 void SourcePage::ShowHoverCard(TileGrid* grid, const QModelIndex& index) {
@@ -1712,8 +1834,8 @@ void SourcePage::ShowHoverCard(TileGrid* grid, const QModelIndex& index) {
     return;
   }
   if (hover_card_ == nullptr) hover_card_ = new HoverCard(this);
-  if (grid == library_grid_) {
-    const GameSummary* game = games_->GameAt(index);
+  if (grid == library_grid_ || grid == outside_library_grid_) {
+    const GameSummary* game = (grid == library_grid_ ? games_ : outside_games_)->GameAt(index);
     if (game == nullptr) return;
     hover_card_->ShowGame(*game, game->running);
   } else if (id_ == "local") {
@@ -1790,7 +1912,7 @@ void SourcePage::ShowTileNote(const QString& id, const QString& text) {
 }
 
 void SourcePage::SetDragSelectEnabled(bool enabled) {
-  for (TileGrid* grid : {library_grid_, owned_grid_}) {
+  for (TileGrid* grid : {library_grid_, owned_grid_, outside_library_grid_, outside_owned_grid_}) {
     if (grid != nullptr) grid->SetDragSelectEnabled(enabled);
   }
 }
@@ -1803,25 +1925,25 @@ QModelIndexList SelectForMenu(TileGrid* grid, const QModelIndex& index) {
   return grid->selectionModel()->selectedIndexes();
 }
 
-void SourcePage::ShowLibraryMenu(const QPoint& pos) {
-  const QModelIndex index = library_grid_->indexAt(pos);
+void SourcePage::ShowLibraryMenu(TileGrid* grid, const QPoint& pos) {
+  const QModelIndex index = grid->indexAt(pos);
   if (!index.isValid()) return;
-  if (const QModelIndexList selected = SelectForMenu(library_grid_, index); selected.size() > 1) {
+  if (const QModelIndexList selected = SelectForMenu(grid, index); selected.size() > 1) {
     QStringList ids;
     for (const QModelIndex& it : selected) ids << it.data(GameTileDelegate::IdRole).toString();
-    emit BatchMenuRequested(ids, library_grid_->viewport()->mapToGlobal(pos));
+    emit BatchMenuRequested(ids, grid->viewport()->mapToGlobal(pos));
     return;
   }
   const QString id = index.data(GameTileDelegate::IdRole).toString();
-  emit GameMenuRequested(id, library_grid_->viewport()->mapToGlobal(pos));
+  emit GameMenuRequested(id, grid->viewport()->mapToGlobal(pos));
 }
 
-void SourcePage::ShowOwnedMenu(const QPoint& pos) {
-  const QModelIndex index = owned_grid_->indexAt(pos);
+void SourcePage::ShowOwnedMenu(TileGrid* grid, const QPoint& pos) {
+  const QModelIndex index = grid->indexAt(pos);
   if (!index.isValid()) return;
   QStringList refs;
   std::vector<std::string> selected;
-  for (const QModelIndex& it : SelectForMenu(owned_grid_, index)) {
+  for (const QModelIndex& it : SelectForMenu(grid, index)) {
     const QString ref = it.data(GameTileDelegate::IdRole).toString();
     selected.push_back(ref.toStdString());
     if (it.data(GameTileDelegate::ActionEnabledRole).toBool()) refs << ref;
@@ -1857,7 +1979,7 @@ void SourcePage::ShowOwnedMenu(const QPoint& pos) {
     }
     hide_action = menu.addAction(counted(hide ? "Hide" : "Unhide", selected.size()));
   }
-  QAction* chosen = ExecInWindow(menu, owned_grid_->viewport()->mapToGlobal(pos));
+  QAction* chosen = ExecInWindow(menu, grid->viewport()->mapToGlobal(pos));
   if (chosen != nullptr && chosen == cover_action) {
     emit TitleCoverRequested(QString::fromStdString(id_), QString::fromStdString(selected.front()),
                              index.data(GameTileDelegate::NameRole).toString());
@@ -1967,6 +2089,18 @@ void SourcePage::HandleEvent(const std::string& type, const std::string& data) {
     return;
   }
 
+  if (type == "config.changed") {
+    // A key, account or folder this page offers a fix for may have just been set in Settings.
+    const auto concerns = [this](const std::string& key) {
+      return key.starts_with(id_ + ".") || key.starts_with("launchers." + id_ + ".") ||
+             key.starts_with("steamgriddb.") || key.starts_with("metadata.");
+    };
+    if (std::ranges::none_of(events::ParseChangedKeys(data), concerns)) return;
+    if (art_key_ != nullptr) art_key_->setVisible(false);
+    RefreshStatus();
+    if (owned_section_ != nullptr) RefreshOwned();
+    return;
+  }
   if (std::string source; events::ParseHiddenChanged(type, data, &source)) {
     if (source == id_ && owned_section_ != nullptr) RefreshOwned();
     return;

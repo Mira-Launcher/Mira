@@ -176,11 +176,14 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
     for (const SaveFile& file : local) total += file.bytes;
     if (total >
         static_cast<std::uintmax_t>(config::Resolver(config, game.overrides).GetInt("saves.max_mb"))
-            << 20)
+            << 20) {
+      // Stays so until the saves or the limit change, so no upload is owed to retry.
+      row.pending = false;
       return Err("saves_too_large",
                  std::format("{}'s saves are bigger than a backup may be.", game.name),
                  "Raise the size limit for this game's backups if all of it is saves.",
                  Fix::Game(game.id, "saves"));
+    }
     if (auto made = EmptyFolder(upload); !made) return made;
     auto files = Stage(local, upload);
     if (!files) return std::unexpected(files.error());
@@ -441,7 +444,8 @@ json RemoteOverview(const config::Config& config, const store::GameStore& games,
   answer["local_at"] = newest;
   answer["files"] = local.size();
   answer["bytes"] = bytes;
-  if (!config::Resolver(config, game.overrides).GetBool("saves.remote")) {
+  const config::Resolver settings(config, game.overrides);
+  if (!settings.GetBool("saves.enabled") || !settings.GetBool("saves.remote")) {
     answer["state"] = "off";
     return answer;
   }

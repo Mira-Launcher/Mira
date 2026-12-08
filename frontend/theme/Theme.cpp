@@ -53,6 +53,11 @@ QColor Mix(const QColor& from, const QColor& to, double amount) {
                           from.blueF() + (to.blueF() - from.blueF()) * amount, from.alphaF());
 }
 
+QColor Page(const Tokens& tokens) {
+  return tokens.window.lightnessF() < 0.5 ? Mix(tokens.window, Qt::black, 0.17)
+                                          : Mix(tokens.window, tokens.border, 0.18);
+}
+
 namespace {
 
 // "#rrggbb" and "#rrggbbaa", in CSS order, because that is the order anyone
@@ -365,10 +370,11 @@ QHash<QString, QString> QssValues(const Tokens& tokens) {
   values.insert("accent_pressed", ColorToQss(Mix(tokens.accent, Qt::black, 0.15)));
   values.insert("error_hover", ColorToQss(Mix(tokens.error, Qt::white, 0.12)));
   values.insert("error_pressed", ColorToQss(Mix(tokens.error, Qt::black, 0.15)));
-  // The top bar shows the window's color, except that hidden mode tints it with the (then purple)
-  // accent, so it's plain which mode this is. The border is always there, so the bar never resizes.
-  values.insert("top_bar", g_hidden_mode ? ColorToQss(Mix(tokens.window, tokens.accent, 0.22))
-                                         : "transparent");
+  values.insert("page", ColorToQss(Page(tokens)));
+  // The top bar shows what's behind it (the sidebar column, then the page), except that hidden mode
+  // tints its part over the page with the (then purple) accent, so it's plain which mode this is.
+  values.insert("top_bar",
+                g_hidden_mode ? ColorToQss(Mix(Page(tokens), tokens.accent, 0.22)) : "transparent");
   values.insert("top_bar_border",
                 g_hidden_mode ? ColorToQss(Mix(tokens.border, tokens.accent, 0.6)) : "transparent");
   values.insert("hidden_note", ColorToQss(Mix(tokens.text, tokens.accent, 0.35)));

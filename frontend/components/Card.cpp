@@ -15,6 +15,7 @@
 #include "../theme/Theme.h"
 #include "Button.h"
 #include "DividedRows.h"
+#include "Flash.h"
 #include "Fold.h"
 #include "Labels.h"
 #include "Metrics.h"
@@ -44,6 +45,7 @@ Card::Card(const QString& title, QWidget* parent) : QFrame(parent) {
   header_layout_->setContentsMargins(kLabelInset, 14, kRowPaddingX - 6, 4);
   header_layout_->setSpacing(10);
   title_ = new QLabel(title, header_);
+  title_->setProperty(kFlashHeading, true);
   SetTextStyle(title_, text::kSection);
   header_layout_->addWidget(title_, /*stretch=*/1);
   header_->setVisible(!title.isEmpty());
@@ -216,13 +218,8 @@ void Card::FitHeaderEnd() {
   // A field or framed button ends where the rows' controls do.
   QLayoutItem* last = header_layout_->itemAt(header_layout_->count() - 1);
   QWidget* end = last != nullptr ? last->widget() : nullptr;
-  auto* tool = qobject_cast<QToolButton*>(end);
-  auto* button = qobject_cast<Button*>(end);
-  const bool frameless = (tool != nullptr && tool->autoRaise()) ||
-                         (button != nullptr && (button->Kind() == ButtonKind::Link ||
-                                                button->Kind() == ButtonKind::Text));
   QMargins margins = header_layout_->contentsMargins();
-  margins.setRight(frameless ? kFramelessEndPadding : kRowPaddingX);
+  margins.setRight(EndPadding(end));
   header_layout_->setContentsMargins(margins);
 }
 

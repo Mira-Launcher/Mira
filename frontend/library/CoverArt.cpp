@@ -7,6 +7,7 @@
 #include <QStringList>
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 #include "../theme/Theme.h"
 
@@ -84,9 +85,8 @@ QPixmap BlurredCover(const QPixmap& cover, QSize size) {
       .scaled(size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
 }
 
-QColor DominantColor(const QPixmap& art) {
-  const QImage small = art.toImage()
-                           .scaled(24, 36, Qt::IgnoreAspectRatio, Qt::FastTransformation)
+QColor MainColor(const QImage& art, bool* grey_art) {
+  const QImage small = art.scaled(24, 36, Qt::IgnoreAspectRatio, Qt::FastTransformation)
                            .convertToFormat(QImage::Format_RGB32);
   struct Bucket {
     double vivid = 0, r = 0, g = 0, b = 0;
@@ -119,10 +119,66 @@ QColor DominantColor(const QPixmap& art) {
   if (best == nullptr || best->count * 25 < total)
     best = grey.count > 0 ? &grey : best;  // under 4%: grey art
   if (best == nullptr) return QColor();
-  const QColor mean(qRound(best->r / best->count), qRound(best->g / best->count),
-                    qRound(best->b / best->count));
+  if (grey_art != nullptr) *grey_art = best == &grey;
+  return QColor(qRound(best->r / best->count), qRound(best->g / best->count),
+                qRound(best->b / best->count));
+}
+
+QColor BackdropColor(const QImage& art) {
+  if (art.isNull()) return QColor();
+  const QImage small = art.scaled(kBackdropSample, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                           .convertToFormat(QImage::Format_RGB32);
+  const int band = 6;  // about a tenth of the art on each side
+  struct Group {
+    double r = 0, g = 0, b = 0;
+    int count = 0;
+    QRgb Mean() const { return qRgb(qRound(r / count), qRound(g / count), qRound(b / count)); }
+  };
+  // 4 bits a channel, then each bin joins the biggest group within reach, so a gradient or a
+  // texture's shades of one backdrop count as one color.
+  std::vector<Group> bins(4096);
+  int total = 0;
+  for (int y = 0; y < small.height(); ++y) {
+    for (int x = 0; x < small.width(); ++x) {
+      if (x >= band && x < small.width() - band && y >= band && y < small.height() - band) continue;
+      const QRgb pixel = small.pixel(x, y);
+      Group& bin = bins[(qRed(pixel) >> 4) << 8 | (qGreen(pixel) >> 4) << 4 | qBlue(pixel) >> 4];
+      bin.r += qRed(pixel), bin.g += qGreen(pixel), bin.b += qBlue(pixel), ++bin.count;
+      ++total;
+    }
+  }
+  std::erase_if(bins, [](const Group& bin) { return bin.count == 0; });
+  std::sort(bins.begin(), bins.end(),
+            [](const Group& a, const Group& b) { return a.count > b.count; });
+  const auto distance = [](QRgb a, QRgb b) {
+    const int dr = qRed(a) - qRed(b), dg = qGreen(a) - qGreen(b), db = qBlue(a) - qBlue(b);
+    return dr * dr + dg * dg + db * db;
+  };
+  std::vector<Group> groups;
+  for (const Group& bin : bins) {
+    auto near = std::find_if(groups.begin(), groups.end(), [&](const Group& group) {
+      return distance(group.Mean(), bin.Mean()) < 48 * 48;
+    });
+    if (near == groups.end()) {
+      groups.push_back(bin);
+    } else {
+      near->r += bin.r, near->g += bin.g, near->b += bin.b, near->count += bin.count;
+    }
+  }
+  const Group& top =
+      *std::max_element(groups.begin(), groups.end(),
+                        [](const Group& a, const Group& b) { return a.count < b.count; });
+  const QColor color = QColor::fromRgb(top.Mean());
+  if (top.count * 10 >= total * 4) return color;
+  return QColor::fromHsvF(color.hsvHueF(), color.hsvSaturationF() * 0.7, color.valueF() * 0.85);
+}
+
+QColor DominantColor(const QPixmap& art) {
+  bool grey = false;
+  const QColor mean = MainColor(art.toImage(), &grey);
+  if (!mean.isValid()) return mean;
   const int saturation =
-      best == &grey ? std::min(mean.hsvSaturation(), 40) : std::max(mean.hsvSaturation(), 115);
+      grey ? std::min(mean.hsvSaturation(), 40) : std::max(mean.hsvSaturation(), 115);
   return QColor::fromHsv(mean.hsvHue(), saturation, std::clamp(mean.value(), 158, 216));
 }
 

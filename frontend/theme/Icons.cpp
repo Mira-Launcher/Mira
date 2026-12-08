@@ -336,6 +336,21 @@ void PaintGlyph(QPainter& painter, Glyph glyph, const QColor& color) {
       painter.drawEllipse(QPointF(8.0, 8.0), 5.5, 5.5);
       painter.drawEllipse(QPointF(8.0, 8.0), 2.0, 2.0);
       return;
+    case Glyph::CoverRows:
+      for (const qreal y : {2.5, 6.25, 10.0}) {
+        painter.drawRoundedRect(QRectF(2.0, y, 3.5, 3.5), 0.8, 0.8);
+        painter.drawLine(QPointF(8.0, y + 1.75), QPointF(y > 9 ? 12.0 : 13.5, y + 1.75));
+      }
+      return;
+    case Glyph::Banners:
+      for (const qreal y : {2.5, 6.5, 10.5})
+        painter.drawRoundedRect(QRectF(2.0, y, 12.0, 3.0), 1, 1);
+      return;
+    case Glyph::Shelf:
+      for (const qreal x : {1.8, 6.3, 10.8})
+        painter.drawRoundedRect(QRectF(x, 3.0, 3.4, 5.2), 0.8, 0.8);
+      painter.drawLine(QPointF(1.8, 11.0), QPointF(14.2, 11.0));
+      return;
     case Glyph::Grid:
       for (const qreal x : {2.5, 9.0}) {
         for (const qreal y : {2.5, 9.0}) painter.drawRoundedRect(QRectF(x, y, 4.5, 4.5), 0.8, 0.8);

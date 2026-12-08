@@ -178,6 +178,7 @@ SavesResult ToSaves(const json& entry) {
                              .device = Str(cloud, "device"),
                              .state = Str(cloud, "state"),
                              .reason = Str(cloud, "reason"),
+                             .error = Str(cloud, "error"),
                              .synced_at = int64(cloud, "synced_at"),
                              .checked_at = int64(cloud, "checked_at"),
                              .local_at = int64(cloud, "local_at"),

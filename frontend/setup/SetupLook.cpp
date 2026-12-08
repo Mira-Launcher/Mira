@@ -2,15 +2,13 @@
 
 #include <QAbstractButton>
 #include <QButtonGroup>
-#include <QDateTime>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QVBoxLayout>
 #include <QtMath>
 #include <algorithm>
@@ -18,6 +16,7 @@
 
 #include "../components/Format.h"
 #include "../components/Labels.h"
+#include "../components/Metrics.h"
 #include "../components/Segmented.h"
 #include "../components/Switch.h"
 #include "../library/ArtworkStore.h"
@@ -315,6 +314,7 @@ class SidebarPreview : public QWidget {
     bool apps = false;
     QString pinned = "covers";
     QString recent = "covers";
+    int count = 3;
     bool when = true;
     bool covers = true;
   };
@@ -422,14 +422,15 @@ class SidebarPreview : public QWidget {
       }
     };
 
-    const std::vector<Picture> recent = PreviewGames(context_, 3, true);
+    const std::vector<Picture> recent = PreviewGames(context_, shown_.count, true);
     std::vector<Picture> pinned;
     if (shown_.apps) {
       const std::vector<Picture> apps = PreviewApps(context_);
       pinned.assign(apps.begin(), apps.begin() + std::min<std::size_t>(2, apps.size()));
     } else {
+      const std::vector<Picture> played = PreviewGames(context_, 3, true);
       for (std::size_t i : {std::size_t{0}, std::size_t{2}}) {
-        if (i < recent.size()) pinned.push_back(recent[i]);
+        if (i < played.size()) pinned.push_back(played[i]);
       }
     }
     heading("PINNED");
@@ -458,7 +459,7 @@ class SidebarPreview : public QWidget {
       y += 38;
     }
 
-    if (shown_.apps) return;
+    if (shown_.apps || recent.empty()) return;
     y += 4;
     heading("RECENTLY PLAYED");
     games(recent, shown_.recent, shown_.when);
@@ -516,37 +517,6 @@ class SidebarPreview : public QWidget {
 
 }  // namespace
 
-// --- Example art -----------------------------------------------------------------------------
-
-const std::vector<DemoArt::Game>& DemoArt::Games() {
-  static const std::vector<Game> kGames = {
-      {"367520", "Hollow Knight", 0},
-      {"2379780", "Balatro", 1},
-      {"1569580", "Blue Prince", 3},
-  };
-  return kGames;
-}
-
-DemoArt::DemoArt(QObject* parent) : QObject(parent), network_(new QNetworkAccessManager(this)) {
-  for (int i = 0; i < static_cast<int>(Games().size()); ++i) {
-    for (const bool hero : {false, true}) {
-      const QUrl url(QString("https://cdn.cloudflare.steamstatic.com/steam/apps/%1/%2")
-                         .arg(Games()[i].appid, hero ? "library_hero.jpg" : "library_600x900.jpg"));
-      QNetworkReply* reply = network_->get(QNetworkRequest(url));
-      connect(reply, &QNetworkReply::finished, this, [this, reply, i, hero] {
-        reply->deleteLater();
-        QPixmap art;
-        if (reply->error() != QNetworkReply::NoError || !art.loadFromData(reply->readAll())) return;
-        // Kept no bigger than the previews draw it.
-        art = art.scaled(hero ? QSize(960, 310) : QSize(240, 360), Qt::KeepAspectRatioByExpanding,
-                         Qt::SmoothTransformation);
-        (hero ? heroes_ : covers_).insert(i, art);
-        emit Loaded();
-      });
-    }
-  }
-}
-
 // --- What previews show ----------------------------------------------------------------------
 
 std::vector<Picture> PreviewGames(const SetupContext& context, int count, bool heroes) {
@@ -564,8 +534,7 @@ std::vector<Picture> PreviewGames(const SetupContext& context, int count, bool h
   if (games.empty()) {
     for (int i = 0; i < static_cast<int>(DemoArt::Games().size()) && i < count; ++i) {
       const DemoArt::Game& game = DemoArt::Games()[i];
-      const std::optional<std::int64_t> played =
-          QDateTime::currentSecsSinceEpoch() - game.days_ago * std::int64_t{86400};
+      const std::optional<std::int64_t> played = game.PlayedAt();
       pictures.push_back({.cover = context.art->Cover(i),
                           .hero = context.art->Hero(i),
                           .name = game.name,
@@ -823,7 +792,7 @@ void LookPage::Enter() {
 SidebarPage::SidebarPage(const SetupContext& context) : context_(context) {
   QVBoxLayout* layout = SetupPageLayout(
       this, icons::Glyph::Sidebar, "Look and feel", "Your sidebar",
-      "Pin favorites to keep them at hand. Recently played shows the last three games you played.");
+      "Pin favorites to keep them at hand. Recently played lists the games you played last.");
   auto* columns = new QHBoxLayout();
   columns->setSpacing(16);
   auto* left = new QVBoxLayout();
@@ -835,23 +804,34 @@ SidebarPage::SidebarPage(const SetupContext& context) : context_(context) {
   const std::vector<std::pair<QString, QString>> styles = {
       {"covers", "Covers"}, {"hero", "Banners"}, {"shelf", "Shelf"}};
   pinned_ = new Segmented(styles, card);
-  rows->addWidget(SetupRow(card, "Pinned", "How pinned games draw", pinned_, /*below=*/true));
+  rows->addWidget(
+      SetupRow(card, "Pinned games look like", "How pinned games draw", pinned_, /*below=*/true));
   games_rows_ = new QWidget(card);
   auto* game_rows = new QVBoxLayout(games_rows_);
   game_rows->setContentsMargins(0, 0, 0, 0);
   game_rows->setSpacing(0);
   game_rows->addWidget(MakeDivider(games_rows_, Qt::Horizontal));
   recent_ = new Segmented(styles, games_rows_);
-  game_rows->addWidget(SetupRow(games_rows_, "Recently played", "How recently played games draw",
-                                recent_, /*below=*/true));
+  game_rows->addWidget(SetupRow(games_rows_, "Recently played games look like",
+                                "How recently played games draw", recent_, /*below=*/true));
+  game_rows->addWidget(MakeDivider(games_rows_, Qt::Horizontal));
+  recent_count_ = new QSpinBox(games_rows_);
+  recent_count_->setRange(0, 10);
+  recent_count_->setSpecialValueText("Off");
+  recent_count_->setFixedWidth(kNumberWidth);
+  game_rows->addWidget(SetupRow(games_rows_, "Recently played games to show",
+                                "Running games show first and count toward this", recent_count_));
   game_rows->addWidget(MakeDivider(games_rows_, Qt::Horizontal));
   when_ = new Switch(games_rows_);
-  game_rows->addWidget(SetupRow(games_rows_, "Say when", "When each game was last played", when_));
+  game_rows->addWidget(SetupRow(games_rows_, "Show when games were last played",
+                                "When each recently played game was last played", when_));
   rows->addWidget(games_rows_);
   rows->addWidget(MakeDivider(card, Qt::Horizontal));
   covers_ = new Switch(card);
-  rows->addWidget(
-      SetupRow(card, "Covers on sources", "A few of each source's games beside its name", covers_));
+  rows->addWidget(SetupRow(card, "Covers on source rows",
+                           "Show a few of each source's games next to its name. Off shows a "
+                           "colored dot instead.",
+                           covers_));
   left->addWidget(card);
   hint_ = MakeLabel(this, QString(), text::kDetail);
   left->addWidget(hint_);
@@ -871,6 +851,11 @@ SidebarPage::SidebarPage(const SetupContext& context) : context_(context) {
   connect(recent_, &Segmented::Changed, this, [this](const QString& style) {
     FrontendPrefs change;
     change.sidebar_recent_style = style.toStdString();
+    Save(change);
+  });
+  connect(recent_count_, &QSpinBox::valueChanged, this, [this](int count) {
+    FrontendPrefs change;
+    change.sidebar_recent_count = count;
     Save(change);
   });
   connect(when_, &QAbstractButton::clicked, this, [this](bool on) {
@@ -896,22 +881,26 @@ void SidebarPage::Enter() {
   const bool apps = !choices.games && choices.apps;
   if (auto* lead = findChild<QLabel*>("setup_lead")) {
     lead->setText(apps ? "Pin the apps you use most to keep them one click away"
-                       : "Pin favorites to keep them at hand. Recently played shows the last three "
-                         "games you played.");
+                       : "Pin favorites to keep them at hand. Recently played lists the games "
+                         "you played last.");
   }
   hint_->setText(apps ? "Pin an app from its right-click menu"
-                      : "Pin a game from its right-click menu. How many recent games to show is "
-                        "in Settings.");
+                      : "Pin a game from its right-click menu");
   games_rows_->setVisible(!apps);
   const QString pinned = QString::fromStdString(prefs.sidebar_pinned_style.value_or("covers"));
   const QString recent = QString::fromStdString(prefs.sidebar_recent_style.value_or("hero"));
   pinned_->SetValue(pinned);
   recent_->SetValue(recent);
   when_->setChecked(prefs.sidebar_recent_when.value_or(true));
+  {
+    const QSignalBlocker block(recent_count_);
+    recent_count_->setValue(prefs.sidebar_recent_count.value_or(3));
+  }
   covers_->setChecked(prefs.sidebar_source_covers.value_or(true));
   static_cast<SidebarPreview*>(preview_)->SetShown({.apps = apps,
                                                     .pinned = pinned,
                                                     .recent = recent,
+                                                    .count = recent_count_->value(),
                                                     .when = when_->isChecked(),
                                                     .covers = covers_->isChecked()});
 }

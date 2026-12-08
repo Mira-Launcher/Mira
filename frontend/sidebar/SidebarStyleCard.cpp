@@ -16,6 +16,7 @@
 #include "../components/SettingRow.h"
 #include "../components/Switch.h"
 #include "../library/ArtworkStore.h"
+#include "../library/DemoArt.h"
 #include "../library/GamePresentation.h"
 #include "../theme/Theme.h"
 
@@ -171,6 +172,28 @@ std::vector<sidebar::PreviewGame> SidebarStyleChoices::PreviewGames(bool recent,
       }
     }
     games.push_back({game.id, QString::fromStdString(game.name), trailing, short_trailing});
+  }
+  if (!games.empty()) return games;
+  if (demo_ == nullptr) {
+    demo_ = new DemoArt(const_cast<SidebarStyleChoices*>(this));
+    connect(demo_, &DemoArt::Loaded, this, [this] {
+      for (QAbstractButton* tile : pinned_tiles_) tile->update();
+      for (QAbstractButton* tile : recent_tiles_) tile->update();
+    });
+  }
+  const std::vector<DemoArt::Game>& examples = DemoArt::Games();
+  for (int i = 0; i < static_cast<int>(examples.size()); ++i) {
+    // Off still previews the style: the tiles pick how the section looks once it shows.
+    if (recent && choices_.recent_count > 0 && i >= choices_.recent_count) break;
+    const std::optional<std::int64_t> played = examples[i].PlayedAt();
+    const bool when = recent && choices_.recent_when;
+    games.push_back({.id = "example-" + examples[i].appid.toStdString(),
+                     .name = examples[i].name,
+                     .trailing = when ? FormatPlayedAgo(played) : QString(),
+                     .short_trailing = when ? FormatPlayedAgoShort(played) : QString(),
+                     .example = true,
+                     .cover = demo_->Cover(i),
+                     .hero = demo_->Hero(i)});
   }
   return games;
 }

@@ -558,28 +558,45 @@ TEST_CASE("a download cut short is finished before anything else") {
   CHECK(b.Read("one.sav") == "played");
 }
 
+namespace {
+
+// The "saves are waiting to be uploaded" notifications published so far.
+std::vector<nlohmann::json> WaitingNotices(test::LiveServer& server) {
+  std::vector<nlohmann::json> found;
+  for (const model::Event& event : server.events().Since(0))
+    if (event.type == "notification" &&
+        event.payload.value("message", "").contains("waiting to be uploaded"))
+      found.push_back(event.payload);
+  return found;
+}
+
+// Connects the WebDAV remote at `url` to `slot`; the job's end state.
+nlohmann::json ConnectNas(httplib::Client& client, const char* slot = "primary",
+                          const char* url = "https://nas.example") {
+  return test::AwaitJob(
+      client, client.Put(std::format("/v1/saves/remote/{}", slot),
+                         nlohmann::json{{"provider", "webdav"},
+                                        {"name", "nas"},
+                                        {"values", {{"url", url}, {"password", "hunter22"}}}}
+                             .dump(),
+                         "application/json"));
+}
+
+}  // namespace
+
 TEST_CASE("a remote connected through the API syncs a game before and after play and is mirrored") {
   const fs::path dir = test::TempDir("remote-api");
   test::LiveServer server(dir);
   auto client = server.Client();
   UseFakeRclone(server.MutableConfig(), dir);
-  const auto connect = [&](const char* slot, const char* url) {
-    return test::AwaitJob(
-        client, client.Put(std::format("/v1/saves/remote/{}", slot),
-                           nlohmann::json{{"provider", "webdav"},
-                                          {"name", "nas"},
-                                          {"values", {{"url", url}, {"password", "hunter22"}}}}
-                               .dump(),
-                           "application/json"));
-  };
-  CHECK(connect("primary", "http://nas.example").value("state", "") == "failed");
+  CHECK(ConnectNas(client, "primary", "http://nas.example").value("state", "") == "failed");
   // One that can't be reached replaces nothing.
-  REQUIRE(connect("primary", "https://nas.example").value("state", "") == "finished");
+  REQUIRE(ConnectNas(client, "primary", "https://nas.example").value("state", "") == "finished");
   test::Touch(dir / "offline");
-  CHECK(connect("primary", "https://other.example").value("state", "") == "failed");
+  CHECK(ConnectNas(client, "primary", "https://other.example").value("state", "") == "failed");
   CHECK(files::ReadFile(dir / "rclone.conf")->contains("https://nas.example"));
   fs::remove(dir / "offline");
-  REQUIRE(connect("mirror", "https://nas2.example").value("state", "") == "finished");
+  REQUIRE(ConnectNas(client, "mirror", "https://nas2.example").value("state", "") == "finished");
 
   model::Game game;
   game.id = "itch-1";
@@ -589,7 +606,7 @@ TEST_CASE("a remote connected through the API syncs a game before and after play
   game.platform = model::Platform::Native;
   game.status = model::GameStatus::Ready;
   game.install_path = (dir / "g").string();
-  game.overrides = {{"saves.extra_paths", {"<base>/saves"}}, {"saves.enabled", false}};
+  game.overrides = {{"saves.extra_paths", {"<base>/saves"}}};
   test::Touch(dir / "g/saves/s.sav", "one");
   REQUIRE(server.games().Upsert(game));
 
@@ -620,6 +637,10 @@ TEST_CASE("a remote connected through the API syncs a game before and after play
   server.services().saves.WaitIdle();
   CHECK(test::GetJson(client, "/v1/saves/remote")["pending"][0].value("error", "") ==
         "remote_offline");
+  // Listed, not popped up: the desktop hears of an outage only once it has lasted a day.
+  const auto told = WaitingNotices(server);
+  REQUIRE(told.size() == 1);
+  CHECK(told[0].value("quiet", false));
   REQUIRE(server.services().SavesBeforeLaunch(game, ""));  // plays with the saves here
   fs::remove(dir / "offline");
   CHECK(test::AwaitJob(client, client.Post("/v1/saves/remote/sync")).value("state", "") ==
@@ -646,16 +667,7 @@ TEST_CASE("a game plays again at once while its last session's saves are still u
   test::LiveServer server(dir);
   auto client = server.Client();
   UseFakeRclone(server.MutableConfig(), dir);
-  REQUIRE(test::AwaitJob(
-              client,
-              client.Put("/v1/saves/remote/primary",
-                         nlohmann::json{
-                             {"provider", "webdav"},
-                             {"name", "nas"},
-                             {"values", {{"url", "https://nas.example"}, {"password", "hunter22"}}}}
-                             .dump(),
-                         "application/json"))
-              .value("state", "") == "finished");
+  REQUIRE(ConnectNas(client).value("state", "") == "finished");
 
   // Each session changes the saves, and the first one's upload is held up once it's over.
   model::Game game;
@@ -667,7 +679,7 @@ TEST_CASE("a game plays again at once while its last session's saves are still u
   game.status = model::GameStatus::Ready;
   game.install_path = (dir / "g").string();
   game.exe_path = "run.sh";
-  game.overrides = {{"saves.extra_paths", {"<base>/saves"}}, {"saves.enabled", false}};
+  game.overrides = {{"saves.extra_paths", {"<base>/saves"}}};
   test::Touch(dir / "g/saves/s.sav", "one\n");
   test::Touch(dir / "g/run.sh",
               std::format("#!/bin/sh\necho played >> '{0}/g/saves/s.sav'\ntouch '{0}/hold'\n",
@@ -707,4 +719,44 @@ TEST_CASE("a game plays again at once while its last session's saves are still u
       if (text.size() > newest.size()) newest = text;
     }
   CHECK(newest == "one\nplayed\nplayed\n");
+}
+
+TEST_CASE("too-large saves wait quietly for the next session, and backups off sync nothing") {
+  const fs::path dir = test::TempDir("remote-too-large");
+  test::LiveServer server(dir);
+  auto client = server.Client();
+  UseFakeRclone(server.MutableConfig(), dir);
+  REQUIRE(ConnectNas(client).value("state", "") == "finished");
+
+  model::Game game;
+  game.id = "itch-1";
+  game.name = "Game";
+  game.source = "itch";
+  game.source_ref = "1";
+  game.platform = model::Platform::Native;
+  game.status = model::GameStatus::Ready;
+  game.install_path = (dir / "g").string();
+  game.overrides = {{"saves.extra_paths", {"<base>/saves"}}, {"saves.max_mb", 1}};
+  test::Touch(dir / "g/saves/s.sav", std::string(2 << 20, 'x'));
+  REQUIRE(server.games().Upsert(game));
+
+  server.services().SavesAfterPlay("itch-1", [] {});
+  server.services().saves.WaitIdle();
+  const auto listed = test::GetJson(client, "/v1/saves/remote")["pending"];
+  REQUIRE(listed.size() == 1);
+  CHECK(listed[0].value("error", "") == "saves_too_large");
+  CHECK_FALSE(test::GetJson(client, "/v1/games/itch-1/saves")["cloud"].value("pending", true));
+  CHECK(server.games().PendingRemoteSyncs("primary").empty());
+  CHECK(WaitingNotices(server).empty());
+
+  // With backups off, Mira leaves the saves alone: no sync before or after play.
+  game.overrides = {{"saves.extra_paths", {"<base>/saves"}}, {"saves.enabled", false}};
+  REQUIRE(server.games().Upsert(game));
+  test::Touch(dir / "g/saves/s.sav", "small");
+  const std::string asked = files::ReadFile(dir / "calls").value_or("");
+  REQUIRE(server.services().SavesBeforeLaunch(game, ""));
+  server.services().SavesAfterPlay("itch-1", [] {});
+  server.services().saves.WaitIdle();
+  CHECK(files::ReadFile(dir / "calls").value_or("") == asked);
+  CHECK(test::GetJson(client, "/v1/games/itch-1/saves")["cloud"].value("state", "") == "off");
 }

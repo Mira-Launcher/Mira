@@ -94,4 +94,12 @@ TEST_CASE("Save labels: a folder reads from the prefix or home, a cloud names it
   CHECK(synced != unknown);
   CHECK(saves_text::CloudState(Cloud("GOG", "unsupported", "GOG keeps none for native games")) ==
         "GOG keeps none for native games");
+
+  // Saves too large for the limit say so instead of waiting forever.
+  CloudSaves big = Cloud("OneDrive", "local_newer");
+  big.remote = true;
+  big.bytes = 175LL << 20;
+  big.error = "saves_too_large";
+  CHECK(saves_text::CloudState(big).contains("big"));
+  CHECK(saves_text::CloudState(big).contains("175"));
 }

@@ -1,8 +1,8 @@
 #include "ModalOverlay.h"
 
+#include <QEvent>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QRegion>
 
 #include "../theme/Theme.h"
 
@@ -10,11 +10,20 @@ namespace mira_gui {
 
 ModalOverlay::ModalOverlay(QWidget* parent) : QWidget(parent) {}
 
+void ModalOverlay::CoverWindow(QWidget* window) {
+  if (parentWidget() != window) setParent(window);
+  window->installEventFilter(this);
+  setGeometry(window->rect());
+}
+
+bool ModalOverlay::eventFilter(QObject* watched, QEvent* event) {
+  if (watched == parentWidget() && event->type() == QEvent::Resize)
+    setGeometry(parentWidget()->rect());
+  return QWidget::eventFilter(watched, event);
+}
+
 void ModalOverlay::paintEvent(QPaintEvent*) {
   QPainter painter(this);
-  QRegion region(rect());
-  if (clear) region -= clear();
-  painter.setClipRegion(region);
   painter.fillRect(rect(), ModalScrim());
 }
 

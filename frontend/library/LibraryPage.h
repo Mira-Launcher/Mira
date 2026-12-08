@@ -149,6 +149,9 @@ class LibraryPage : public QWidget {
   void Hover(const QModelIndex& index);
   QSize TileSize() const;
   void ApplyLayoutTokens();
+  // A search's library matches that the tab, filter or tags leave out, under their own heading.
+  QWidget* BuildOutsideSection(const std::string& sort_key, bool sort_descending);
+  void UpdateOutside();
   QWidget* BuildOwnedSection();
   // Lists the store titles matching the search, and sizes the grid for it.
   void UpdateOwnedMatches();
@@ -176,6 +179,10 @@ class LibraryPage : public QWidget {
   QLabel* empty_hint_ = nullptr;
   QScrollArea* scroll_ = nullptr;  // scrolls only while store matches show
   QVBoxLayout* content_layout_ = nullptr;
+  QWidget* outside_section_ = nullptr;
+  QLabel* outside_heading_ = nullptr;
+  GameFilterProxy* outside_games_ = nullptr;
+  TileGrid* outside_grid_ = nullptr;
   QWidget* owned_section_ = nullptr;
   QLabel* owned_heading_ = nullptr;
   TileGrid* owned_grid_ = nullptr;

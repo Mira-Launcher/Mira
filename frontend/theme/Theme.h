@@ -180,6 +180,10 @@ class Notifier : public QObject {
 // `from` moved `amount` (0 to 1) of the way to `to`, keeping `from`'s alpha.
 QColor Mix(const QColor& from, const QColor& to, double amount);
 
+// What the open page sits on, right of the sidebar column and under the top bar beside it: a shade
+// darker than the window (greyer in a light theme), so the sidebar column reads apart from it.
+QColor Page(const Tokens& tokens);
+
 // A QColor as CSS: hex when opaque, rgba() otherwise.
 QString ColorToQss(const QColor& color);
 

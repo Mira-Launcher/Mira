@@ -76,9 +76,31 @@ QLabel#keycap {
   padding: 0px 6px;
 }
 
+/* --- The window's two colors ----------------------------------------------
+ * The sidebar column, from the window's top edge down past the brand, keeps the window's color;
+ * the rest of the window, the top bar's other side included, is the page's (theme::Page). The
+ * colors are the divider, so the splitter draws none. */
+
+QWidget#window_chrome {
+  background: @page;
+}
+
+QWidget#sidebar_column {
+  background: @window;
+}
+
+QSplitter#library_splitter::handle {
+  background: transparent;
+}
+
 /* --- The custom top bar -------------------------------------------------- */
 
+/* The border is always there, so the bar never resizes; the tint draws it. */
 QWidget#top_bar {
+  border-bottom: 1px solid transparent;
+}
+
+QWidget#top_bar_tint {
   background: @top_bar;
   border-bottom: 1px solid @top_bar_border;
 }
@@ -222,8 +244,8 @@ QLabel#brand_title {
 }
 
 /* --- Left sidebar ---------------------------------------------------------
- * The sidebar paints no background of its own: it shows the window's color, and
- * the splitter's handle is its divider. */
+ * The sidebar paints no background of its own: it shows the sidebar column's color, and the page's
+ * color beside it is the divider. */
 
 /* The pinned/sources/recent list scrolls; it shows the sidebar's own surface. */
 QWidget#left_sidebar QScrollArea,
@@ -625,7 +647,7 @@ QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 /* The grid paints its own tiles (library/GameTileDelegate), so it wants a backdrop
  * and nothing else: a stylesheet selection here would draw underneath them. */
 QListView#library_grid {
-  background: @window;
+  background: @page;
   border: none;
 }
 
@@ -635,7 +657,6 @@ QListView#library_grid {
 
 QWidget#settings_nav {
   background: @window;
-  border-right: 1px solid @border;
 }
 
 QWidget#settings_nav QScrollArea,
@@ -645,13 +666,13 @@ QWidget#settings_nav QScrollArea > QWidget > QWidget {
 
 QScrollArea#settings_page,
 QWidget#settings_canvas {
-  background: @window;
+  background: @page;
 }
 
 /* The current page's group and title, held at the top of the scroll over the column
  * (settings/SettingsNav.cpp). */
 QWidget#settings_sticky {
-  background: @window;
+  background: @page;
   border-bottom: 1px solid @border;
 }
 
@@ -701,8 +722,9 @@ mira_gui--Card QComboBox {
   max-height: 22px;
 }
 
-/* A longer choice in a card is its value and a chevron, boxed only on hover. Its chevron ends
- * where the switches and fields of the rows around it do (components/FlatCombo sizes from this). */
+/* A longer choice in a card is its value and a chevron, boxed only on hover. The box reaches past
+ * the rows' controls (a row ends it with kFramelessEndPadding), and its chevron ends where the
+ * switches and fields of the rows around it do (components/FlatCombo sizes from this). */
 mira_gui--Card QComboBox:!editable {
   background: transparent;
   border: 1px solid transparent;
@@ -715,10 +737,10 @@ mira_gui--Card QComboBox:!editable::drop-down {
   width: 12px;
 }
 
-/* Pulled right past the drop-down's own box, so the chevron's tip ends where a switch's edge does
- * (the glyph and the drop-down both pad it). */
+/* Pulled right within the drop-down's own box, so the chevron's tip ends 8 px inside the hover box,
+ * where a switch's edge does (the glyph and the drop-down both pad it). */
 mira_gui--Card QComboBox:!editable::down-arrow {
-  margin-right: -9px;
+  margin-right: -1px;
 }
 
 mira_gui--Card QComboBox:!editable:hover,

@@ -289,6 +289,7 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
           [this] { artwork_->ThemeChanged(); });
 
   splitter_ = new QSplitter(Qt::Horizontal, this);
+  splitter_->setObjectName("library_splitter");
   sidebar_ = BuildSidebar(prefs);
   splitter_->addWidget(sidebar_);
   // A source page or Runners takes the grid's place here, leaving the sidebar up.
@@ -325,6 +326,20 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
   root_stack_->setContentsMargins(0, 0, 0, 0);
 
   auto* chrome = new QWidget(central);
+  chrome->setObjectName("window_chrome");
+  chrome->setAttribute(Qt::WA_StyledBackground);
+  // The sidebar's color, from the window's top edge down, under the brand and the sidebar.
+  sidebar_column_ = new QWidget(chrome);
+  sidebar_column_->setObjectName("sidebar_column");
+  sidebar_column_->setAttribute(Qt::WA_StyledBackground);
+  sidebar_column_->setAttribute(Qt::WA_TransparentForMouseEvents);
+  sidebar_column_->lower();
+  // Hidden mode's tint behind the top bar, from the sidebar column to the window's edges.
+  top_bar_tint_ = new QWidget(chrome);
+  top_bar_tint_->setObjectName("top_bar_tint");
+  top_bar_tint_->setAttribute(Qt::WA_StyledBackground);
+  top_bar_tint_->setAttribute(Qt::WA_TransparentForMouseEvents);
+  sidebar_->installEventFilter(this);  // its size and place set the column's
   auto* layout = new QVBoxLayout(chrome);
   layout->setContentsMargins(mira_gui::kResizeMargin, mira_gui::kResizeMargin,
                              mira_gui::kResizeMargin, mira_gui::kResizeMargin);
@@ -367,6 +382,7 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
   // Without an explicit cursor here, a resize cursor FramelessRoot set at its
   // edge margin would keep showing over the whole window after the drag ends.
   top_bar_->setCursor(Qt::ArrowCursor);
+  top_bar_->installEventFilter(this);  // its height sets the tint's
   layout->addWidget(top_bar_);
   content_stack_->setCursor(Qt::ArrowCursor);
   layout->addWidget(content_stack_, /*stretch=*/1);
@@ -456,7 +472,13 @@ void LibraryWindow::BuildShortcuts() {
   };
 
   add_action(this, "focus_search", "Focus the search box", QKeySequence(QKeySequence::Find), {},
-             [this] { grid_page_->FocusSearch(); });
+             [this] {
+               if (SourcePageShown()) {
+                 source_page_->FocusFilter();
+               } else {
+                 grid_page_->FocusSearch();
+               }
+             });
 
   // One key, three jobs, in the order a user expects to undo them: leave
   // settings first, then clear the search, then clear the selection.
@@ -494,6 +516,7 @@ void LibraryWindow::BuildShortcuts() {
                  source_page_->ClosePicker();
                  return;
                }
+               if (SourcePageShown() && source_page_->ClearFilter()) return;
                grid_page_->ClearSearchOrSelection();
              });
 
@@ -1461,6 +1484,15 @@ void LibraryWindow::ApplyHiddenState(bool password, bool locked) {
 
 bool LibraryWindow::eventFilter(QObject* watched, QEvent* event) {
   const QEvent::Type type = event->type();
+  if ((watched == sidebar_ || watched == top_bar_) &&
+      (type == QEvent::Resize || type == QEvent::Move)) {
+    QWidget* chrome = sidebar_column_->parentWidget();
+    const int right = sidebar_->mapTo(chrome, QPoint(sidebar_->width(), 0)).x();
+    sidebar_column_->setGeometry(0, 0, right, chrome->height());
+    const int bottom = top_bar_->geometry().bottom() + 1;
+    top_bar_tint_->setGeometry(right, 0, chrome->width() - right, bottom);
+    top_bar_->SetTintStart(top_bar_->mapFrom(chrome, QPoint(right, 0)).x());
+  }
   if ((type == QEvent::KeyPress || type == QEvent::MouseButtonPress || type == QEvent::Wheel) &&
       hidden_password_ && !hidden_locked_ &&
       (!activity_reported_.isValid() || activity_reported_.elapsed() > 60'000)) {
@@ -2073,16 +2105,10 @@ QWidget* LibraryWindow::BuildGameEditOverlay() {
 
 QWidget* LibraryWindow::BuildSidebarCardOverlay() {
   auto* overlay = new mira_gui::ModalOverlay(nullptr);
-  // The sidebar stays bright: it is the preview.
-  overlay->clear = [this, overlay] {
-    QWidget* sidebar = splitter_->widget(0);
-    return QRect(sidebar->mapTo(overlay->window(), QPoint(0, 0)) -
-                     overlay->mapTo(overlay->window(), QPoint(0, 0)),
-                 sidebar->size());
-  };
   overlay->hide();
   overlay->on_backdrop_clicked = [this] { CloseSidebarCard(); };
   sidebar_card_layout_ = new QGridLayout(overlay);
+  sidebar_card_layout_->setContentsMargins(24, 24, 24, 24);  // centered on the window
   return overlay;
 }
 
@@ -2093,9 +2119,6 @@ void LibraryWindow::ShowSidebarCard(QWidget* card) {
   }
   if (sidebar_card_ != nullptr) sidebar_card_->deleteLater();
   sidebar_card_ = card;
-  // Centred over the content, beside the sidebar it changes.
-  sidebar_card_layout_->setContentsMargins(
-      splitter_->widget(0)->width() + mira_gui::kResizeMargin + 24, 24, 24, 24);
   sidebar_card_layout_->addWidget(card, 0, 0, Qt::AlignCenter);
   SetGridControlsEnabled(false);
   root_stack_->setCurrentWidget(sidebar_card_overlay_);
@@ -2219,13 +2242,15 @@ bool LibraryWindow::SidebarCardOpen() const {
 }
 
 // The panel and two columns of cards, centered on the whole window with the sidebar dimmed under
-// it like the rest. A narrower panel and columns on smaller windows, one column when even those
-// don't fit, and no cover when the card is too short for it. Follows the window's resizes.
+// it like the rest. A narrower panel and columns on smaller windows, then a compact panel with a
+// smaller cover, one column when even that doesn't fit, and no cover when the card is too short for
+// it. Follows the window's resizes.
 void LibraryWindow::SizeGameEditCard(QWidget* card) {
   if (card == nullptr) return;
   constexpr int kMargin = 24;
   constexpr int kWidePanel = 340;
   constexpr int kNarrowPanel = 268;
+  constexpr int kCompactPanel = 220;  // keeps two columns on a 1280 px window (1920 at 150%)
   constexpr int kNarrowColumn = 468;  // at the default text size; grows with it like kCardColumn
   constexpr int kCoverHeight = 860;   // shorter cards leave the cover out
   // The divider, the card's border, the cards' insets and room for the scroll bar.
@@ -2242,12 +2267,15 @@ void LibraryWindow::SizeGameEditCard(QWidget* card) {
   if (needs(panel, column, 2) > room) {
     panel = kNarrowPanel;
     column = narrow_column;
-    if (needs(panel, column, 2) > room) columns = 1;
+    if (needs(kCompactPanel, column, 2) <= room)
+      panel = kCompactPanel;
+    else if (needs(panel, column, 2) > room)
+      columns = 1;
   }
   const int card_height = qRound(height() * 0.88);
   card->setFixedSize(std::min(room, needs(panel, column, columns)), card_height);
   if (auto* game = qobject_cast<mira_gui::GameCard*>(card))
-    game->SetLayout(panel, column, card_height >= kCoverHeight);
+    game->SetLayout(panel, column, card_height >= kCoverHeight, panel == kCompactPanel);
 }
 
 bool LibraryWindow::LeaveOverlays() {
@@ -2611,6 +2639,10 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
       const QString message = QString::fromStdString(event.message);
       // A launch from here that mirad refused asks in the window instead.
       if (!event.id.empty() && mira_gui::actions::LaunchUnderWay(event.id)) return;
+      if (event.quiet) {
+        downloads_->AddNotice(message, QString(), /*error=*/false, event.error);
+        return;
+      }
       // Only an error, or one mirad marks persistent, stays until dismissed; a warning ("no
       // metadata found") is an answer, not an alarm.
       const auto level = mira_gui::notify::LevelFromString(QString::fromStdString(event.level));

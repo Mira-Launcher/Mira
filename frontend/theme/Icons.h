@@ -67,6 +67,10 @@ enum class Glyph {
   PlayCircle,
   Save,
   Chip,
+  // A sidebar section's look, drawn small: cover rows, banners, a shelf of covers.
+  CoverRows,
+  Banners,
+  Shelf,
 };
 
 // Drawn on demand in the current theme's text color, at the handful of sizes

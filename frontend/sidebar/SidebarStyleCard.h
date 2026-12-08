@@ -12,10 +12,12 @@ class QSpinBox;
 
 namespace mira_gui {
 
+class DemoArt;
+
 // How PINNED and RECENTLY PLAYED look: a row of tiles per section, each
-// previewing the user's own games, then whether to show when each was last
-// played and how many recently played games to list. Makes the rows; the
-// caller puts them in a card, which takes ownership.
+// previewing the user's own games (example games while a section has none), then whether to show
+// when each was last played and how many recently played games to list. Makes the rows; the caller
+// puts them in a card, which takes ownership.
 class SidebarStyleChoices : public QObject {
   Q_OBJECT
 
@@ -52,6 +54,8 @@ class SidebarStyleChoices : public QObject {
   std::vector<GameSummary> pinned_;
   std::vector<GameSummary> recent_;
   ArtworkStore* artwork_;
+  // The example games a section with none of its own previews, fetched once one is needed.
+  mutable DemoArt* demo_ = nullptr;
   SettingRow* pinned_row_ = nullptr;
   SettingRow* recent_row_ = nullptr;
   SettingRow* when_row_ = nullptr;

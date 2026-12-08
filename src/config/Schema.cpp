@@ -962,7 +962,8 @@ Schema::Schema() {
          .scope = Scope::PerGame,
          .doc = "Keep a copy of a game's saves each time you stop playing it, so you can go back "
                 "to an earlier one. Only saves kept as files are copied; a few games keep theirs "
-                "in the Windows registry instead.",
+                "in the Windows registry instead. Off, Mira leaves the game's saves alone: no "
+                "cloud or remote sync either.",
          .keywords = "backup snapshot restore"});
 
   s.Add({.key = "saves.skip_cloud",
@@ -989,12 +990,12 @@ Schema::Schema() {
          .depends_on = {.key = "saves.enabled", .fold = true}});
 
   s.Add({.key = "saves.max_mb",
-         .label = "Largest backup",
+         .label = "Largest backup or sync",
          .type = Type::Int,
          .default_value = 512,
          .scope = Scope::PerGame,
-         .doc = "A game whose saves are bigger than this isn't backed up, since its save "
-                "locations most likely take more than saves.",
+         .doc = "A game whose saves are bigger than this isn't backed up or synced, since its "
+                "save locations most likely take more than saves.",
          .constraint = Range(1, 102400),
          .keywords = "backup size limit",
          .unit = "MB",
@@ -1033,7 +1034,8 @@ Schema::Schema() {
                 "and the Epic launcher do. Saves are backed up before anything is downloaded "
                 "over them.",
          .keywords = "cloud sync gog epic",
-         .applies = {.sources = {"gog", "epic"}}});
+         .applies = {.sources = {"gog", "epic"}},
+         .depends_on = {.key = "saves.enabled", .fold = true}});
 
   s.Add({.key = "saves.sync_before_play",
          .label = "Check for newer saves before playing",
@@ -1045,7 +1047,8 @@ Schema::Schema() {
                 "saves on this computer, for when it's the only one you play on; they're still "
                 "uploaded after you play, and saves changed elsewhere meanwhile are kept as a "
                 "conflict, never overwritten.",
-         .keywords = "cloud sync download launch startup wait only computer"});
+         .keywords = "cloud sync download launch startup wait only computer",
+         .depends_on = {.key = "saves.enabled", .fold = true}});
 
   s.Add({.key = "saves.cloud_timeout_s",
          .label = "Longest wait for the cloud before playing",
@@ -1066,7 +1069,8 @@ Schema::Schema() {
          .scope = Scope::PerGame,
          .doc = "When a remote is connected, sync saves with it when a game starts and closes. "
                 "Games whose store's cloud keeps their saves are left to it.",
-         .keywords = "cloud sync remote nas onedrive dropbox webdav ssh s3"});
+         .keywords = "cloud sync remote nas onedrive dropbox webdav ssh s3",
+         .depends_on = {.key = "saves.enabled", .fold = true}});
 
   s.Add({.key = "saves.remote_key",
          .label = "Folder name on the remote",
