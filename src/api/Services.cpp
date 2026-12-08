@@ -978,10 +978,11 @@ Result<proc::ProcessSupervisor::Reservation> Services::Claim(const std::string& 
 }
 
 void Services::SortByTags(std::vector<std::string> ids) {
+  const library::SortRules rules(config);
   std::erase_if(ids, [&](const std::string& id) {
     const auto game = games.Find(id);
     // Its installer may be writing there.
-    return !game || library::Installing(id) || !library::NeedsPlacing(config, *game);
+    return !game || library::Installing(id) || !library::NeedsPlacing(rules, *game);
   });
   if (ids.empty()) return;
   const std::string target = ids.size() == 1 ? ids.front() : std::string();
@@ -1107,8 +1108,10 @@ void Services::SortingChanged() {
 }
 
 void Services::SortAllByTags() {
+  const library::SortRules rules(config);
   std::vector<std::string> ids;
-  for (const model::Game& game : games.All()) ids.push_back(game.id);
+  for (const model::Game& game : *games.Snapshot())
+    if (library::NeedsPlacing(rules, game)) ids.push_back(game.id);
   SortByTags(std::move(ids));
 }
 

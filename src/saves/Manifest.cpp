@@ -115,11 +115,7 @@ std::string Normalize(std::string_view name) {
 
 Result<std::vector<store::MetadataStore::SaveEntry>> ParseManifest(const std::string& yaml) {
   std::vector<store::MetadataStore::SaveEntry> entries;
-  try {
-    const fkyaml::node root = fkyaml::node::deserialize(yaml);
-    if (!root.is_mapping())
-      return Err("manifest_invalid", "the download isn't a list of save locations");
-    entries.reserve(root.size());
+  const auto add = [&entries](const fkyaml::node& root) {
     for (const auto& [key, value] : root.map_items()) {
       if (!key.is_string()) continue;
       store::MetadataStore::SaveEntry entry{.name = key.get_value<std::string>()};
@@ -142,6 +138,38 @@ Result<std::vector<store::MetadataStore::SaveEntry>> ParseManifest(const std::st
       entry.ids = Ids(value);
       entries.push_back(std::move(entry));
     }
+  };
+  // A few hundred top-level entries at a time: one tree for the whole list (18 MB of YAML) took
+  // about 250 MB. An entry starts on a line that isn't indented, a comment or a document marker.
+  constexpr int kPerChunk = 500;
+  try {
+    bool mapping = true;
+    const auto parse = [&](std::size_t from, std::size_t to) {
+      const fkyaml::node root = fkyaml::node::deserialize(yaml.substr(from, to - from));
+      if (root.is_mapping()) {
+        add(root);
+      } else if (!root.is_null()) {
+        mapping = false;
+      }
+    };
+    std::size_t chunk_start = 0;
+    int keys = 0;
+    for (std::size_t at = 0; at < yaml.size() && mapping;) {
+      const std::size_t end = std::min(yaml.find('\n', at), yaml.size());
+      const char first = yaml[at];
+      if (first != '\n' && first != ' ' && first != '\t' && first != '#' && first != '\r' &&
+          yaml.compare(at, 3, "---") != 0 && yaml.compare(at, 3, "...") != 0) {
+        if (keys == kPerChunk) {
+          parse(chunk_start, at);
+          chunk_start = at;
+          keys = 0;
+        }
+        ++keys;
+      }
+      at = end + 1;
+    }
+    if (mapping) parse(chunk_start, yaml.size());
+    if (!mapping) return Err("manifest_invalid", "the download isn't a list of save locations");
   } catch (const std::exception& e) {
     return Err("manifest_invalid",
                std::format("the save-location list doesn't parse: {}", e.what()));

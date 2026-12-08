@@ -326,6 +326,20 @@ TEST_CASE("A game's save entry is found by its ids and name, and its locations r
     CHECK(find(Game("Launch Info Only")) == "none");
   }
 
+  // A long list is read in parts: every entry and an alias across a part's end survive.
+  {
+    std::string yaml = "---\n# comment\n";
+    for (int i = 0; i < 1203; ++i) {
+      yaml += std::format("\"Game {}\":\n  files:\n    \"<base>/s{}\": {{}}\n", i, i);
+    }
+    yaml += "\"Late Alias\":\n  alias: \"Game 3\"\n";
+    const auto entries = saves::ParseManifest(yaml);
+    REQUIRE(entries.has_value());
+    CHECK(entries->size() == 1204);
+    CHECK(entries->back().alias_of == "Game 3");
+    CHECK(entries->at(1202).name == "Game 1202");
+  }
+
   // Reads go on while the save index is rebuilt, seeing the old one or the new one.
   {
     const auto build = [](const std::string& tag) {

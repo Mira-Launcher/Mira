@@ -816,14 +816,25 @@ Result<runner::ReleaseAsset> NewestListed(const config::Config& config, const Em
   return asset;
 }
 
+// lexically_normal, skipped for a path that has nothing to clean up: no "//", no segment
+// starting with a dot. Called for every emulator game on each import.
+fs::path Normal(const fs::path& path) {
+  const std::string& text = path.native();
+  if (text.find("//") == std::string::npos && text.find("/.") == std::string::npos &&
+      !text.starts_with('.'))
+    return path;
+  return path.lexically_normal();
+}
+
 // Other emulators' games, so one sharing a folder leaves them theirs: their files, and the
 // folders of those that are a folder of their own.
 struct Others {
-  std::set<fs::path> files;
-  std::set<fs::path> folders;
+  // Normal paths as text: a set of fs::path compares them part by part.
+  std::set<std::string> files;
+  std::set<std::string> folders;
   bool Has(const fs::path& dir, const std::string& file, bool own_folder) const {
-    return files.contains((dir / file).lexically_normal()) ||
-           (own_folder && folders.contains(dir.lexically_normal()));
+    return files.contains(Normal(dir / file).native()) ||
+           (own_folder && folders.contains(Normal(dir).native()));
   }
 };
 
@@ -834,15 +845,15 @@ Others OthersGames(const config::Config& config, const store::GameStore& games,
   for (const model::Game& game : *games.Snapshot()) {
     const Emulator* other = game.source == emulator.id ? nullptr : Find(game.source);
     if (other == nullptr) continue;
-    const fs::path folder = fs::path(game.install_path).lexically_normal();
-    others.files.insert((folder / game.exe_path).lexically_normal());
+    const fs::path folder = Normal(game.install_path);
+    others.files.insert(Normal(folder / game.exe_path).native());
     // A loose file's folder is the games folder it's in, which holds others too.
     auto [at, added] = roots.try_emplace(other->id);
     if (added) {
       for (const fs::path& root : GameRoots(config, *other))
         at->second.push_back(root.lexically_normal());
     }
-    if (!std::ranges::contains(at->second, folder)) others.folders.insert(folder);
+    if (!std::ranges::contains(at->second, folder)) others.folders.insert(folder.native());
   }
   return others;
 }
@@ -1384,10 +1395,10 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
   // Known games by their file (or their folder, whose start file the user may have changed), so a
   // game moved here from another emulator, or a desktop entry it took over, keeps its id.
   const auto key = [&](const fs::path& folder, const std::string& file) {
-    return (emulator.folders && !is_root(folder) ? folder : folder / file).lexically_normal();
+    return Normal(emulator.folders && !is_root(folder) ? folder : folder / file);
   };
   std::map<fs::path, model::Game> by_file;
-  for (const model::Game& game : games.All()) {
+  for (const model::Game& game : *games.Snapshot()) {
     if (game.source == emulator.id) by_file.emplace(key(game.install_path, game.exe_path), game);
   }
 
@@ -1429,7 +1440,7 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
     game.runner_ref = "emulator:" + emulator.id;
     game.status = model::GameStatus::Ready;
     game.last_error.clear();
-    if (existing && model::ToJson(game) == model::ToJson(*existing)) continue;
+    if (existing && game == *existing) continue;
     game.updated_at = model::NowSeconds();
     if (!existing) game.created_at = game.updated_at;
     if (auto saved = games.Merge(existing, game); !saved) {
@@ -1441,7 +1452,7 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
 
   const bool remove_missing = config.GetBool("library.remove_missing");
   std::map<fs::path, bool> root_listed;  // whether a ROM folder holds anything, asked once
-  for (const model::Game& game : games.All()) {
+  for (const model::Game& game : *games.Snapshot()) {
     if (game.source != emulator.id || game.status == model::GameStatus::Missing) continue;
     // Still there but no longer a game of its own (a homebrew's module, once its folder became one
     // game).

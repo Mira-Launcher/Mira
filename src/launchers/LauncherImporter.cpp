@@ -253,7 +253,7 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
       game.tags.push_back("app");
     game.status = model::GameStatus::Ready;
     game.last_error.clear();
-    if (existing && model::ToJson(game) == model::ToJson(*existing)) continue;  // nothing new
+    if (existing && game == *existing) continue;  // nothing new
     game.updated_at = model::NowSeconds();
     if (!existing) game.created_at = game.updated_at;
 
