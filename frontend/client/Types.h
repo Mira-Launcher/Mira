@@ -40,7 +40,7 @@ struct LaunchOption {
   std::string exe;
   std::string args;
   bool native = false;
-  std::optional<bool> sign_in;  // gets the store's sign-in; unset: when it's in the game's folder
+  std::optional<bool> sign_in{};  // gets the store's sign-in; unset: when it's in the game's folder
 
   bool operator==(const LaunchOption&) const = default;
 };
@@ -1071,11 +1071,11 @@ using RunInPrefixResult = ActionResult;
 
 // The user's answers on a setup card; what's unset keeps what mirad picked.
 struct SetupChoices {
-  std::optional<std::string> name;
-  std::optional<std::string> exe_path;  // in the game's folder, or absolute
-  std::optional<bool> installer;        // exe_path installs the game rather than starting it
-  std::optional<bool> app;
-  std::optional<std::int64_t> steam_appid;  // 0: it isn't on Steam
+  std::optional<std::string> name{};
+  std::optional<std::string> exe_path{};  // in the game's folder, or absolute
+  std::optional<bool> installer{};        // exe_path installs the game rather than starting it
+  std::optional<bool> app{};
+  std::optional<std::int64_t> steam_appid{};  // 0: it isn't on Steam
 };
 
 // GET /v1/metadata/search: titles on Steam.

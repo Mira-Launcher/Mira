@@ -13,6 +13,7 @@
 
 #include "config/Schema.h"
 #include "core/Log.h"
+#include "core/Strings.h"
 #include "library/GameIdentity.h"
 #include "runner/BrowserRunner.h"
 #include "runner/Downloader.h"
@@ -198,12 +199,12 @@ const IRunner* RunnerRegistry::FindByKind(const std::string& kind) const {
 
 Result<RunnerRegistry::Resolved> RunnerRegistry::Resolve(const std::string& runner_ref,
                                                          const model::Game* game) const {
-  const auto colon = runner_ref.find(':');
-  if (colon == std::string::npos) {
+  const auto split = strings::SplitOnce(runner_ref, ':');
+  if (!split) {
     return Err("invalid_runner_ref", std::format("\"{}\" is not \"kind:name\"", runner_ref));
   }
-  const std::string kind = runner_ref.substr(0, colon);
-  const std::string name = runner_ref.substr(colon + 1);
+  const std::string kind(split->first);
+  const std::string name(split->second);
 
   const auto runner_it = runners_.find(kind);
   if (runner_it == runners_.end()) {
@@ -249,10 +250,10 @@ Result<RunnerRegistry::Resolved> RunnerRegistry::Resolve(const std::string& runn
 }
 
 std::optional<model::RunnerBuild> RunnerRegistry::StandIn(const std::string& runner_ref) const {
-  const auto colon = runner_ref.find(':');
-  if (colon == std::string::npos) return std::nullopt;
-  const std::string kind = runner_ref.substr(0, colon);
-  const std::string name = runner_ref.substr(colon + 1);
+  const auto split = strings::SplitOnce(runner_ref, ':');
+  if (!split) return std::nullopt;
+  const std::string kind(split->first);
+  const std::string name(split->second);
   const IRunner* runner = FindByKind(kind);
   if (runner == nullptr || !runner->UsesBuilds() || name == "auto" || name == "latest")
     return std::nullopt;

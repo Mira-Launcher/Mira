@@ -13,11 +13,11 @@ namespace mira::library {
 
 // What the user said about a new game; what's left out stays as Mira guessed it.
 struct SetupChoices {
-  std::optional<std::string> name;
-  std::optional<std::string> exe_path;      // relative to the game's folder, or absolute
-  std::optional<bool> installer;            // the program installs the game rather than starts it
-  std::optional<bool> app;                  // an application, not a game
-  std::optional<std::int64_t> steam_appid;  // which title it is; 0 when it's none on Steam
+  std::optional<std::string> name{};
+  std::optional<std::string> exe_path{};      // relative to the game's folder, or absolute
+  std::optional<bool> installer{};            // the program installs the game rather than starts it
+  std::optional<bool> app{};                  // an application, not a game
+  std::optional<std::int64_t> steam_appid{};  // which title it is; 0 when it's none on Steam
 };
 
 // The choices in a request body, or why they aren't valid.

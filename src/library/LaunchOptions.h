@@ -26,7 +26,7 @@ struct LaunchOption {
   std::string args;
   bool native = false;  // a Linux program, not run with the game's runner
   // Whether a play option gets the store's sign-in (Epic's); unset decides by SignsIn.
-  std::optional<bool> sign_in;
+  std::optional<bool> sign_in{};
 };
 
 // The id that names the game's own way to start.

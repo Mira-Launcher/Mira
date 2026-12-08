@@ -24,8 +24,8 @@ std::vector<std::filesystem::path> RunnerRoots(const config::Config& config,
 Result<RunnerFamily> FamilyFor(const config::Config& config, const std::string& kind,
                                const std::string& source, const std::string& tag = "");
 
-// Downloads `ref` ("proton:UMU-Proton-10.0-4") from `source` unless it's installed, telling
-// `say` first. An empty or "auto" ref is left alone.
+// Downloads `ref` ("proton:UMU-Proton-10.0-4") from `source` (empty: the family its tag is named
+// like) unless it's installed, telling `say` first. An empty or "auto" ref is left alone.
 Result<void> EnsureRunner(config::Config& config, const std::string& ref, const std::string& source,
                           const std::function<void(const std::string&)>& say = {});
 

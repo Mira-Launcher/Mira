@@ -524,23 +524,10 @@ Result<void> InstallAutodesk(config::Config& config, const Launcher& launcher,
 // follows the default runner.
 Result<std::string> AppRunner(config::Config& config, const Launcher& launcher) {
   const std::string ref = config.GetString("launchers.app_runner");
-  if (ref.empty() || ref == "auto" || runner::RunnerRegistry(config).Resolve(ref)) return ref;
-  const std::size_t colon = ref.find(':');
-  const std::string kind = ref.substr(0, colon);
-  const std::string tag = ref.substr(colon + 1);
-  const auto family = runner::FamilyFor(config, kind, "", tag);
-  if (!family) return std::unexpected(family.error());
-  const auto releases = runner::ListFamilyReleases(*family, /*every=*/true);
-  if (!releases) return std::unexpected(releases.error());
-  const auto match = std::ranges::find(*releases, tag, &runner::ReleaseAsset::tag);
-  if (match == releases->end()) {
-    return Err("release_not_found", std::format("no {} release tagged \"{}\"", family->label, tag),
-               "Set launchers.app_runner to an installed runner.");
-  }
-  Say(launcher, "Downloading " + tag);
-  if (auto installed = runner::DownloadAndInstall(config, kind, *match); !installed) {
-    return std::unexpected(installed.error());
-  }
+  if (auto ready = runner::EnsureRunner(config, ref, "",
+                                        [&](const std::string& line) { Say(launcher, line); });
+      !ready)
+    return std::unexpected(ready.error());
   return ref;
 }
 

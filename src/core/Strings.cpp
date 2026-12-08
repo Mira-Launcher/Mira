@@ -103,6 +103,13 @@ std::vector<std::string> Split(std::string_view input, char delimiter) {
   return parts;
 }
 
+std::optional<std::pair<std::string_view, std::string_view>> SplitOnce(std::string_view text,
+                                                                       char separator) {
+  const size_t at = text.find(separator);
+  if (at == std::string_view::npos) return std::nullopt;
+  return std::pair{text.substr(0, at), text.substr(at + 1)};
+}
+
 std::vector<std::string> SplitArgs(std::string_view text) {
   std::vector<std::string> args;
   std::string current;
