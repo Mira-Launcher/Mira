@@ -5,6 +5,7 @@
 #include <fstream>
 
 #include "amazon/AmazonImporter.h"
+#include "amazon/AmazonSource.h"
 #include "api/EventBus.h"
 #include "config/Config.h"
 #include "store/GameStore.h"
@@ -63,4 +64,31 @@ TEST_CASE("amazon: an install moved by hand is listed so its row goes Missing, n
   const auto summary = importer.Import();
   REQUIRE(summary);
   CHECK(summary->listed.contains(game.id));
+}
+
+TEST_CASE("amazon: games nile lists with updates get the Update button, and lose it once current") {
+  test::TestEnv env("amazon-updates");
+  const fs::path bin = env.dir / "bin/nile";
+  const fs::path updates = env.dir / "updates.json";
+  fs::create_directories(bin.parent_path());
+  std::ofstream(bin) << "#!/bin/sh\ncase \"$1\" in\n"
+                     << "  auth) echo '{\"LoggedIn\": true}' ;;\n"
+                     << "  list-updates) cat '" << updates.string() << "' ;;\n"
+                     << "  *) echo 1.1.2 ;;\nesac\n";
+  fs::permissions(bin, fs::perms::owner_all);
+  REQUIRE(env.config.Set("amazon.nile_bin", bin.string()));
+  env.games.UpdateSource("amazon", [](store::SourceState& state) { state.enabled = true; });
+  model::Game game;
+  game.id = "amazon-amzn1.adg.product.abc";
+  game.name = "Some Game";
+  game.source = "amazon";
+  REQUIRE(env.games.Upsert(game).has_value());
+
+  amazon::AmazonSource source;
+  std::ofstream(updates) << R"(["amzn1.adg.product.abc"])";
+  source.CheckUpdates(env.config, env.games, env.events);
+  CHECK(env.games.Find(game.id)->store_update == "New version");
+  std::ofstream(updates) << "[]";
+  source.CheckUpdates(env.config, env.games, env.events);
+  CHECK(env.games.Find(game.id)->store_update.empty());
 }

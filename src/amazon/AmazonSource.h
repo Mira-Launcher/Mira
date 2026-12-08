@@ -18,6 +18,9 @@ class AmazonSource : public library::ILibrarySource {
                        downloads::Queue&, const std::string& ref) override;
   Result<void> Update(config::Config& config, store::GameStore& games, api::EventBus& events,
                       downloads::Queue&, const std::string& ref) override;
+  // `nile list-updates`: marks each installed game with a newer version.
+  void CheckUpdates(const config::Config& config, store::GameStore& games,
+                    api::EventBus& events) override;
 };
 
 }  // namespace mira::amazon
