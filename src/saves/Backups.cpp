@@ -414,6 +414,20 @@ Result<void> RestoreSnapshot(const config::Config& config, const model::Game& ga
                              file.path),
                  "A backup from a Windows prefix can only go back into a prefix.");
   }
+  // A link isn't in the backup taken before a restore, so replacing it would lose it.
+  // In a prefix, over the file Wine would open, whatever case the game gave it.
+  const auto target_of = [&](const SnapshotFile& file) {
+    const fs::path target = (RootPath(roots, file.root) / file.path).lexically_normal();
+    return roots.windows ? Folded(target) : target;
+  };
+  for (const SnapshotFile& file : snapshot.files) {
+    const fs::path target = target_of(file);
+    if (std::error_code ec; fs::is_symlink(target, ec))
+      return Err(
+          "saves_unplaceable",
+          std::format("{} is a link, so restoring this backup would replace it.", target.string()),
+          "Move the link away, then restore again.");
+  }
   // Every copy is staged beside its target first, so a failed copy leaves the saves untouched.
   std::vector<std::pair<fs::path, fs::path>> staged;  // temp, target
   const auto discard = [&] {
@@ -423,7 +437,7 @@ Result<void> RestoreSnapshot(const config::Config& config, const model::Game& ga
     }
   };
   for (const SnapshotFile& file : snapshot.files) {
-    const fs::path target = RootPath(roots, file.root) / file.path;
+    const fs::path target = target_of(file);
     const fs::path temp =
         target.parent_path() / ("." + target.filename().string() + ".mira-restore");
     staged.emplace_back(temp, target);

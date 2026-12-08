@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <format>
 #include <utility>
@@ -106,7 +107,7 @@ std::string KeyFor(const model::Game& game, const std::string& entry_name) {
 Result<json> RunRemote(const config::Config& config, const store::MetadataStore& cache,
                        store::GameStore& games, const model::Game& game, const Device& device,
                        CloudAction action, const std::function<Result<void>()>& before_download,
-                       const std::function<void()>& uploading) {
+                       const std::function<void()>& uploading, std::string_view leaf) {
   const auto info = FindRemote(config, "primary");
   if (!info) return Err("remote_none", "No remote is connected.");
   const Remote remote = RemoteFor(config, *info);
@@ -233,6 +234,9 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
   }
 
   json answer = json::object();
+  for (const Revision& each : leaves)
+    answer["leaves"].push_back(
+        {{"id", each.id}, {"device", each.device_name}, {"at", each.taken_at}});
   if (!leaves.empty())
     answer["other"] = {{"device", leaves.front().device_name},
                        {"at", leaves.front().taken_at},
@@ -256,16 +260,44 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
     row.error.clear();
   }
   store_row();
-  if (action == CloudAction::Sync && state == kConflict)
+  // The side a Download takes: the device the user chose, else the newest by its clock.
+  const Revision* chosen = leaves.empty() ? nullptr : &leaves.front();
+  if (!leaf.empty() && action == CloudAction::Download) {
+    const auto picked = std::ranges::find(leaves, leaf, &Revision::id);
+    if (picked == leaves.end())
+      return failed(
+          Error{.code = "saves_not_found",
+                .message = std::format("That device's saves are no longer on {}.", info->name),
+                .hint = "Check again, then choose one."});
+    chosen = &*picked;
+  }
+  if (action == CloudAction::Sync && state == kConflict) {
+    std::string devices;
+    if (leaves.size() > 1) {
+      for (const Revision& each : leaves) {
+        const auto at = std::chrono::zoned_time(
+            std::chrono::current_zone(),
+            std::chrono::floor<std::chrono::minutes>(
+                std::chrono::sys_seconds(std::chrono::seconds(each.taken_at))));
+        devices += std::format("{}{} ({:%Y-%m-%d %H:%M})", devices.empty() ? "" : ", ",
+                               each.device_name, at);
+      }
+      devices = " Saves from " + devices + ".";
+    }
     return Err("saves_conflict",
-               std::format("{}'s saves changed both here and on {} since they were last in sync.",
-                           game.name, info->name),
+               std::format("{}'s saves changed both here and on {} since they were last in sync.{}",
+                           game.name, info->name, devices),
                "Choose which to keep. The other is backed up first, so either choice can be "
                "undone.",
                Fix::Game(game.id, "saves"));
+  }
 
   // Already the same: choosing a side changes nothing.
   const bool settled = state == kSynced && single;
+  if (action == CloudAction::Upload && local.empty() && !settled)
+    return Err("saves_not_found",
+               std::format("{} has no saves on this computer to keep.", game.name),
+               "Download the ones on " + info->name + " instead.");
   const bool download =
       !leaves.empty() && !settled &&
       (action == CloudAction::Download || (action == CloudAction::Sync && state == kCloudNewer));
@@ -273,7 +305,7 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
       !local.empty() && !settled &&
       (action == CloudAction::Upload || (action == CloudAction::Sync && state == kLocalNewer));
   if (download) {
-    const Revision& newest = leaves.front();
+    const Revision& newest = *chosen;
     if (newest.Bytes() >
         static_cast<std::uintmax_t>(config::Resolver(config, game.overrides).GetInt("saves.max_mb"))
             << 20)

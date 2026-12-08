@@ -162,7 +162,8 @@ Result<std::string> FinishApply(const config::Config& config, const model::Game&
   const auto text = files::ReadFile(StagingFolder(config, game) / kJournal);
   if (!text) {
     if (!ApplyUnfinished(config, game)) return std::string();
-    return Err("saves_failed", "a sync that was cut short can't be read");
+    // Given up like a damaged one, or every sync of the game would fail on it.
+    return Err("remote_damaged", "a sync that was cut short can't be read");
   }
   const nlohmann::json doc = nlohmann::json::parse(*text, nullptr, false);
   const std::string id = doc.is_object() ? doc.value("id", std::string()) : std::string();

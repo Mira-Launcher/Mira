@@ -4,6 +4,7 @@
 #include <cctype>
 #include <charconv>
 #include <format>
+#include <functional>
 #include <initializer_list>
 #include <json.hpp>
 #include <mutex>
@@ -138,6 +139,21 @@ Result<std::string> ReadRcloneConfig(const fs::path& file) {
   auto text = files::ReadFile(file);
   if (!text) return Err("remote_config_failed", "couldn't read rclone's settings.");
   return *text;
+}
+
+// Rewrites rclone's config with `change`, under ConfigLock. rclone itself may write it meanwhile (a
+// refreshed token), so it's read again just before the rename and the change redone on a newer one.
+Result<void> ChangeRcloneConfig(const fs::path& conf,
+                                const std::function<std::string(const std::string&)>& change) {
+  for (int attempt = 0;; ++attempt) {
+    const auto text = ReadRcloneConfig(conf);
+    if (!text) return std::unexpected(text.error());
+    const std::string next = change(*text);
+    if (next == *text) return {};
+    if (const auto again = ReadRcloneConfig(conf); attempt < 3 && again && *again != *text)
+      continue;
+    return WriteFileAtomic(conf, next, "remote_config_failed", true, 0600);
+  }
 }
 
 // The text without the sections named `slot`; every other byte is kept.
@@ -331,16 +347,16 @@ Result<RemoteInfo> SaveRemote(const config::Config& config, const RemoteRequest&
   }
 
   const std::lock_guard lock(ConfigLock());
-  const auto text = ReadRcloneConfig(conf);
-  if (!text) return std::unexpected(text.error());
-  std::string next = WithoutSection(*text, request.slot);
-  if (!next.empty() && next.back() != '\n') next += '\n';
-  next += section;
-
+  if (auto written = ChangeRcloneConfig(conf,
+                                        [&](const std::string& text) {
+                                          std::string next = WithoutSection(text, request.slot);
+                                          if (!next.empty() && next.back() != '\n') next += '\n';
+                                          return next + section;
+                                        });
+      !written)
+    return std::unexpected(written.error());
   json doc = LoadRemotes(config);
   doc[request.slot] = Entry(info);
-  if (auto written = WriteFileAtomic(conf, next, "remote_config_failed", true, 0600); !written)
-    return std::unexpected(written.error());
   if (auto written =
           WriteFileAtomic(RemotesFile(config), doc.dump(2), "remote_config_failed", true, 0600);
       !written)
@@ -366,13 +382,10 @@ std::optional<RemoteInfo> FindRemote(const config::Config& config, std::string_v
 Result<void> ForgetRemote(const config::Config& config, std::string_view slot) {
   const std::lock_guard lock(ConfigLock());
   const fs::path conf = RcloneConfigFile(config);
-  const auto text = ReadRcloneConfig(conf);
-  if (!text) return std::unexpected(text.error());
-  const std::string next = WithoutSection(*text, slot);
-  if (next != *text) {
-    if (auto written = WriteFileAtomic(conf, next, "remote_config_failed", true, 0600); !written)
-      return std::unexpected(written.error());
-  }
+  if (auto written = ChangeRcloneConfig(
+          conf, [&](const std::string& text) { return WithoutSection(text, slot); });
+      !written)
+    return std::unexpected(written.error());
 
   json doc = LoadRemotes(config);
   if (doc.erase(std::string(slot)) > 0) {
