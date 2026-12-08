@@ -25,6 +25,10 @@ struct Update {
   std::string error = {};    // set when its check failed: then nothing else is known
 };
 
+// The release this mirad was built as, and the commit (empty outside a git checkout).
+std::string BuiltVersion();
+std::string BuiltCommit();
+
 // Asks each source at once; one that can't be reached is left out. `refresh` skips what's cached.
 std::vector<Update> FindUpdates(config::Config& config, bool refresh = false);
 

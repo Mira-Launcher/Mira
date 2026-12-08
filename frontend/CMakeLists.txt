@@ -105,6 +105,9 @@ endif()
 if(TARGET mira_glibc_compat)
   target_link_libraries(mira_gui_shared PRIVATE mira_glibc_compat)
 endif()
+# The build mirad must match: one of another build is replaced. MIRA_COMMIT is the root project's.
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/app/DaemonSupervisor.cpp PROPERTIES
+  COMPILE_DEFINITIONS "MIRA_VERSION=\"${CMAKE_PROJECT_VERSION}\";MIRA_COMMIT=\"${MIRA_COMMIT}\"")
 list(REMOVE_ITEM MIRA_GUI_SOURCES ${MIRA_GUI_SHARED_SOURCES})
 
 qt_add_executable(mira-gui ${MIRA_GUI_SOURCES})

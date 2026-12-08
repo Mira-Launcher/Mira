@@ -28,8 +28,10 @@ inline constexpr int kExpectedApiVersion = 2;
 
 struct HealthStatus {
   bool reachable = false;
-  int api = 0;  // 0 when mirad predates the field
-  std::string detail;
+  int api = 0;            // 0 when mirad predates the field
+  std::string version{};  // the build: empty when mirad predates the fields
+  std::string commit{};
+  std::string detail{};
 };
 
 // One of a game's launch options (docs/api.md, Launch options).

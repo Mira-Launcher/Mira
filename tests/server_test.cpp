@@ -147,6 +147,18 @@ TEST_CASE("A POST with no body and no Content-Length is answered without waiting
   CHECK(reply.starts_with("HTTP/1.1 "));
 }
 
+TEST_CASE("Health names mirad's API and build, which a client compares with its own") {
+  LiveServer server(TempDir("server-health"));
+  httplib::Client client = server.Client();
+  const auto reply = client.Get("/v1/health");
+  REQUIRE(reply);
+  const nlohmann::json body = nlohmann::json::parse(reply->body);
+  CHECK(body["api"] == kApiVersion);
+  REQUIRE(body["version"].is_string());
+  CHECK_FALSE(body["version"].get<std::string>().empty());
+  CHECK(body["commit"].is_string());
+}
+
 TEST_CASE("Editing a game by PATCH keeps what it should and refuses what it can't") {
   LiveServer server(TempDir("server-edit"));
   {  // PATCH /v1/games/{id} env: per-key null removes just that key

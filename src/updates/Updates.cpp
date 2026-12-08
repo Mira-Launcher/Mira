@@ -36,6 +36,15 @@
 #endif
 
 namespace mira::updates {
+
+std::string BuiltVersion() {
+  return MIRA_VERSION;
+}
+
+std::string BuiltCommit() {
+  return MIRA_COMMIT;
+}
+
 namespace {
 namespace fs = std::filesystem;
 
