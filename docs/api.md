@@ -226,7 +226,7 @@ The game runs under `mira-run`, which owns the scripts, the game's output log an
 
 The reply's `tracked` says whether `game.state` events will follow. It is false for a Steam game under `steam.launch_mode: "steam"` (the default), which is started through `steam -silent -applaunch <appid>` (`-silent`, on unless `steam.launch_silent` is off, keeps a Steam that wasn't running from opening its window). With `steam.track_process` on, Mira still finds the game's process by its `SteamAppId`/`SteamGameId` and records playtime, but gets no exit code. `steam.launch_mode: "direct"` runs the game through Steam's Proton build and prefix with full tracking, but needs `exe_path` set by hand. `warning`, when present, is a sentence to show the player: the game's anti-cheat doesn't run on Linux, so online play may not work (AreWeAntiCheatYet says `Broken` or `Denied`). With `launch.proton_log` on, Proton writes a log of each run into the game's own folder of logs.
 
-Launching a store launcher game (Battle.net, Ubisoft, EA) asks the launcher to start it and tracks the game's own processes.
+Launching a store launcher game (Battle.net, Ubisoft, EA) asks the launcher to start it and tracks the game's own processes. The game's environment, GPU, HDR, MangoHud and shader cache settings apply, and when it starts the launcher also gamescope, `gamemoderun` and `command_wrappers`; the display switching and Proton options mira-run applies don't.
 
 #### Launch options
 A game's `launch` holds other ways to start it and programs that run beside it, such as a mod manager or a deck tracker:

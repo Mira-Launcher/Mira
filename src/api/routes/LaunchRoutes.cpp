@@ -173,6 +173,24 @@ void ApplyShaderCache(Command& command, const config::Resolver& resolver, const 
 
 // The environment settings every way of starting a game applies: launch.env, MangoHud, shader
 // cache, HDR, GPU choice and GPU flags.
+// gamescope around the command, with gamescope.enabled.
+Result<void> ApplyGamescope(Command& command, const config::Resolver& resolver) {
+  if (!resolver.GetBool("gamescope.enabled")) return {};
+  if (!runner::FindOnPath("gamescope")) {
+    return Err("gamescope_missing", "gamescope isn't installed",
+               "Install gamescope, or turn off Run in gamescope.",
+               Fix::Setting("gamescope.enabled"));
+  }
+  std::optional<display::Mode> screen;
+  if (const auto output = display::Primary()) {
+    if (const auto mode = output->modes.find(output->mode); mode != output->modes.end())
+      screen = display::ParseMode(mode->second);
+  }
+  const std::vector<std::string> gamescope = display::GamescopeArgs(resolver, screen);
+  command.argv.insert(command.argv.begin(), gamescope.begin(), gamescope.end());
+  return {};
+}
+
 void ApplyGameEnv(Command& command, const config::Resolver& resolver, const config::Config& config,
                   const model::Game& game, bool proton) {
   const bool game_mangohud = command.env.contains("MANGOHUD");
@@ -388,20 +406,8 @@ Result<Command> PrepareCommand(Services& s, model::Game& game,
     command->env["PROTON_LOG_DIR"] = logs.string();
   }
   // Inside the command wrappers, around the game.
-  if (resolver.GetBool("gamescope.enabled")) {
-    if (!runner::FindOnPath("gamescope")) {
-      return Err("gamescope_missing", "gamescope isn't installed",
-                 "Install gamescope, or turn off Run in gamescope.",
-                 Fix::Setting("gamescope.enabled"));
-    }
-    std::optional<display::Mode> screen;
-    if (const auto output = display::Primary()) {
-      if (const auto mode = output->modes.find(output->mode); mode != output->modes.end())
-        screen = display::ParseMode(mode->second);
-    }
-    const std::vector<std::string> gamescope = display::GamescopeArgs(resolver, screen);
-    command->argv.insert(command->argv.begin(), gamescope.begin(), gamescope.end());
-  }
+  if (auto wrapped = ApplyGamescope(*command, resolver); !wrapped)
+    return std::unexpected(wrapped.error());
   ApplyCommandWrappers(*command, wrappers);
   return command;
 }
@@ -848,6 +854,19 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
       if (auto checked = CheckCommandWrappers(wrappers); !checked) {
         if (reservation) RunPostScriptInline(post_script, post_timeout_s);  // its pre script ran
         return SendError(res, 409, checked.error());
+      }
+      // A new launch only: a file opened in the running app changes nothing around it.
+      if (reservation) {
+        if (auto wrapped = ApplyGamescope(*command, resolver); !wrapped) {
+          RunPostScriptInline(post_script, post_timeout_s);  // its pre script ran
+          return SendError(res, 409, wrapped.error());
+        }
+        if (resolver.GetBool("launch.gamemode")) {
+          if (runner::FindOnPath("gamemoderun"))
+            command->argv.insert(command->argv.begin(), "gamemoderun");
+          else
+            log::Warn("{}: gamemode is on but gamemoderun isn't installed", game->id);
+        }
       }
       ApplyCommandWrappers(*command, wrappers);
       // Its output goes to the game's log, where the live log reads it, not to mirad's own stdout.
