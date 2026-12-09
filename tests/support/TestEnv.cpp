@@ -14,6 +14,7 @@
 #include <ranges>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "core/Command.h"
 #include "runner/Exec.h"
@@ -21,12 +22,34 @@
 namespace mira::test {
 namespace fs = std::filesystem;
 
+namespace {
+// Removed when the test binary exits, by the process that made them: a forked child's exit
+// mustn't take them from under the run.
+const pid_t kTestProcess = ::getpid();
+}  // namespace
+
+// Removes `dir` when the test binary exits, but not when a forked child does.
+void RemoveAtExit(const fs::path& dir) {
+  static std::vector<fs::path> dirs;
+  // Registered after dirs exists, so it runs before dirs' destructor.
+  static const bool registered = (std::atexit([] {
+                                    if (::getpid() != kTestProcess) return;
+                                    std::error_code ec;
+                                    for (const fs::path& each : dirs) fs::remove_all(each, ec);
+                                  }),
+                                  true);
+  (void)registered;
+  dirs.push_back(dir);
+}
+
 const fs::path& TestsRoot() {
   static const fs::path root = [] {
     // Sockets made under here must fit sun_path's 108 bytes, so a long TMPDIR is passed over.
     fs::path base = fs::temp_directory_path();
     if (base.native().size() > 24) base = "/tmp";
-    return base / std::format("mira-tests-{}", ::getpid());
+    fs::path made = base / std::format("mira-tests-{}", ::getpid());
+    RemoveAtExit(made);
+    return made;
   }();
   return root;
 }
@@ -51,7 +74,11 @@ fs::path TempDir(std::string_view name) {
 
 namespace {
 const fs::path& OtherDiskRoot() {
-  static const fs::path root = std::format("/dev/shm/mira-tests-{}", ::getpid());
+  static const fs::path root = [] {
+    fs::path made = std::format("/dev/shm/mira-tests-{}", ::getpid());
+    RemoveAtExit(made);
+    return made;
+  }();
   return root;
 }
 }  // namespace
