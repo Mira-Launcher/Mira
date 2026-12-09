@@ -29,6 +29,11 @@ std::vector<model::RunnerBuild> DeduplicateBuilds(std::vector<model::RunnerBuild
 const model::RunnerBuild& PickAuto(const config::Config& config,
                                    const std::vector<model::RunnerBuild>& builds);
 
+// `builds` with Proton before Wine, each kind in the order "auto" prefers (best first). Other
+// kinds follow in their own order.
+std::vector<model::RunnerBuild> InAutoOrder(const config::Config& config,
+                                            std::vector<model::RunnerBuild> builds);
+
 // Owns every IRunner and resolves a "kind:name" reference (name may be
 // "auto"/"latest" for the newest discovered build) to a concrete runner +
 // build. The one place a game's runner_ref gets turned into actual work.

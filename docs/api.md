@@ -463,7 +463,7 @@ Someone is using a client: restarts `hidden.lock_after_minutes`' count. `204`.
 ## Runners
 
 ### `GET /v1/runners`
-Every installed build, discovered on each call:
+Every installed build, discovered on each call. Proton builds come first, then Wine's, each best first in the order `auto` prefers (a distro-packaged build, then the preferred download source, then the newest), so the first of a kind is what `auto` picks for a game with no better fit:
 
 ```json
 [{ "kind": "proton", "name": "GE-Proton11-7", "label": "GE-Proton11-7",
@@ -485,7 +485,7 @@ Download sources, preferred first: `[{"id": "proton_ge", "kind": "proton", "labe
 GE-Proton reads its repo and asset pattern from `runner_sources.proton_ge.*`, and Kron4ek's staging-tkg, the default Wine download, from `runner_sources.wine.*`. Kron4ek's wine-proton builds aren't listed as plain Wine.
 
 ### `GET /v1/runners/catalog?kind=&source=`
-Every release from one source (the kind's first by default, UMU-Proton for Proton), up to the newest 500, newest first, cached for 10 minutes to stay under GitHub's rate limit:
+Every release from one source (the kind's first by default, UMU-Proton for Proton), up to the newest 500, newest first, cached for 10 minutes to stay under GitHub's rate limit, and when GitHub won't answer the last list seen is sent instead of an error:
 
 ```json
 [{ "tag": "GE-Proton11-7", "name": "GE-Proton11-7", "label": "GE-Proton11-7", "source": "proton_ge",
@@ -737,10 +737,12 @@ What has a newer release: Mira itself, and the emulators, mod managers, store to
 
 `?refresh=1` asks every source again instead of using its answer from the last ten minutes.
 
+With `updates.every_commit`, Mira is offered the build of main's latest commit only when it has changes this copy lacks: GitHub's compare says the build is ahead and some file differs. A copy built from changes GitHub doesn't have yet, ahead of or beside main, or from a branch main has since merged unchanged, isn't offered it. When GitHub won't compare them (a rate limit), Mira's entry carries the `error` instead of an offer.
+
 `kind` says how to install it: `emulator` through `POST /v1/emulators/{id}/install`, `tool` through `POST /v1/stores/{id}/setup` (or `POST /v1/runners/tools/{id}/setup` for `umu`, `winetricks` and `rclone`), `mod_manager` through `POST /v1/mod-managers/{id}/install`, `runner` through `POST /v1/runners/update` with `id` as the reference, `mira` through `POST /v1/updates/mira`. A `mira` entry's `install` says how this copy updates: `appimage`, `deb` or `rpm` by itself, `manual` for an install it can't replace (Arch, rpm-ostree, files it doesn't own), `none` for a build of your own. comet is a `tool` with `id` `gog`, since GOG's setup updates it; while GOG's gogdl is Mira's copy and comet isn't there yet (GOG set up before Mira fetched comet), it's listed with `installed` empty. Epic's EOS overlay isn't listed: it has no release to compare with, and Epic's setup updates it. A release that keeps its tag (DuckStation's `latest`) is newer when it was published later. `updates.check` says whether a client should ask.
 
 ### `POST /v1/updates/mira`
-A [job](#jobs) of kind `mira_update` that downloads Mira's latest release and checks it against the SHA-256 GitHub lists for it; one with no such digest or a different one fails (`checksum_missing`, `checksum_mismatch`) and changes nothing. An AppImage is then swapped in place for the next start to run, which needs write access to its folder (`update_not_writable`). The result is `{"install": [argv...]}`: the command a client runs as root to install a downloaded `.deb` or `.rpm`, empty for an AppImage. mirad removes a package left behind when it next starts. With `updates.every_commit` on, it downloads the `dev` prerelease instead: CI's build of main's latest commit, which `GET /v1/updates` lists as newer whenever that commit (named in its notes) isn't the one this copy was built from.
+A [job](#jobs) of kind `mira_update` that downloads Mira's latest release and checks it against the SHA-256 GitHub lists for it; one with no such digest or a different one fails (`checksum_missing`, `checksum_mismatch`) and changes nothing. An AppImage is then swapped in place for the next start to run, which needs write access to its folder (`update_not_writable`). The result is `{"install": [argv...]}`: the command a client runs as root to install a downloaded `.deb` or `.rpm`, empty for an AppImage. mirad removes a package left behind when it next starts. With `updates.every_commit` on, it downloads the `dev` prerelease instead: CI's build of main's latest commit, which `GET /v1/updates` lists when it has changes this copy lacks, as above.
 
 ### `POST /v1/shutdown`
 `202`, then mirad stops as on SIGTERM, for a client replacing it with a newer one. Games keep running and are adopted when it starts again.

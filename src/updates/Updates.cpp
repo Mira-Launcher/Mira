@@ -158,6 +158,30 @@ Result<std::string> DevCommit(bool refresh) {
   });
 }
 
+// Whether `dev` has changes `built` lacks, so an update to it is a step forward. A build GitHub
+// doesn't know (made from changes not pushed yet), one ahead of or beside `dev`, and one whose only
+// difference is `dev` merging the branch it was built from (no file differs) aren't behind it.
+Result<bool> DevIsAhead(const std::string& built, const std::string& dev, bool refresh) {
+  const std::string url =
+      std::format("https://api.github.com/repos/{}/compare/{}...{}", kMiraRepo, built, dev);
+  const auto status = CachedTag(url, refresh, [&]() -> Result<std::string> {
+    const auto compared = runner::CurlJson(url);
+    if (!compared) return std::unexpected(compared.error());
+    const std::string message = core::JsonString(*compared, "message");
+    if (message == "Not Found") return std::string("unpublished");
+    const std::string status = core::JsonString(*compared, "status");
+    if (status.empty())  // rate limited, say
+      return Err("release_api_error", "GitHub didn't compare this build with Mira's latest: " +
+                                          (message.empty() ? "no answer" : message));
+    const auto files = compared->find("files");
+    if (status == "ahead" && (files == compared->end() || !files->is_array() || files->empty()))
+      return std::string("same files");
+    return status;
+  });
+  if (!status) return std::unexpected(status.error());
+  return *status == "ahead";
+}
+
 std::optional<Update> MiraDevUpdate(bool refresh) {
   const std::string built = MIRA_COMMIT;
   const auto failed = [](const std::string& message) {
@@ -168,6 +192,9 @@ std::optional<Update> MiraDevUpdate(bool refresh) {
   const auto commit = DevCommit(refresh);
   if (!commit) return failed(commit.error().message);
   if (*commit == built) return std::nullopt;
+  const auto ahead = DevIsAhead(built, *commit, refresh);
+  if (!ahead) return failed(ahead.error().message);
+  if (!*ahead) return std::nullopt;
   return Update{.kind = "mira",
                 .id = "mira",
                 .name = "Mira",

@@ -1,7 +1,9 @@
 #include <doctest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,6 +32,47 @@ TEST_CASE("ClassifyInstall tells how this copy of Mira updates") {
   CHECK(updates::ClassifyInstall("", packaged, Family::Debian, unowned) == "manual");
   CHECK(updates::ClassifyInstall("", packaged, Family::Arch, owned) == "manual");
   CHECK(updates::ClassifyInstall("", packaged, Family::Ostree, owned) == "manual");
+}
+
+TEST_CASE("Updating to every commit offers main's build only when it has changes this copy lacks") {
+  test::TestEnv env("dev-update");
+  REQUIRE(env.config.Set("updates.every_commit", true));
+  // GitHub's answers: the dev build's notes name its commit, and compare says where it stands.
+  const fs::path compared = env.dir / "compare.json";
+  test::Touch(env.dir / "fake-bin" / "curl",
+              "#!/bin/sh\ncase \"$*\" in\n"
+              "  *releases/tags/dev*) echo '{\"body\": \"Built from "
+              "0123456789abcdef0123456789abcdef01234567\"}' ;;\n"
+              "  *compare/*) cat '" +
+                  compared.string() +
+                  "' ;;\n"
+                  "  *) echo '{\"message\": \"Not Found\"}' ;;\nesac\n",
+              /*executable=*/true);
+  const test::PathPrepend path(env.dir / "fake-bin");
+  const auto mira_when = [&](const std::string& answer) {
+    test::Touch(compared, answer);
+    const auto found = updates::FindUpdates(env.config, /*refresh=*/true);
+    const auto mira = std::ranges::find(found, std::string("mira"), &updates::Update::kind);
+    return mira == found.end() ? std::optional<updates::Update>() : *mira;
+  };
+
+  const auto newer = mira_when(R"({"status": "ahead", "files": [{"filename": "src/a.cpp"}]})");
+  REQUIRE(newer.has_value());
+  CHECK(newer->error.empty());
+  CHECK(newer->latest.find("0123456") != std::string::npos);
+
+  // Main merged the branch this was built from and nothing else: no file differs.
+  CHECK_FALSE(mira_when(R"({"status": "ahead", "files": []})").has_value());
+  CHECK_FALSE(
+      mira_when(R"({"status": "diverged", "files": [{"filename": "src/a.cpp"}]})").has_value());
+  CHECK_FALSE(
+      mira_when(R"({"status": "behind", "files": [{"filename": "src/a.cpp"}]})").has_value());
+  // Built from changes GitHub doesn't have.
+  CHECK_FALSE(mira_when(R"({"message": "Not Found", "status": "404"})").has_value());
+  // GitHub won't say: reported as a failed check, not an offer.
+  const auto limited = mira_when(R"({"message": "API rate limit exceeded"})");
+  REQUIRE(limited.has_value());
+  CHECK_FALSE(limited->error.empty());
 }
 
 TEST_CASE("DownloadWithDigest keeps only a file matching its digest") {

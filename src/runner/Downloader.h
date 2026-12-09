@@ -38,7 +38,7 @@ struct RunnerFamily {
   std::string repo;
   std::string asset_pattern;
   std::string build_pattern;
-  std::vector<std::string> exclude;  // substrings that rule an asset or build out
+  std::vector<std::string> exclude{};  // substrings that rule an asset or build out
 };
 
 // Every family for `kind`, preferred first.
@@ -107,7 +107,7 @@ Result<ReleaseAsset> LatestRelease(const std::string& url, const std::string& pa
 Result<void> DownloadWithDigest(const ReleaseAsset& asset, const std::filesystem::path& target,
                                 const std::function<void(double)>& on_progress = {});
 
-// ListFamilyReleases asks the network again next time.
+// ListFamilyReleases asks the network again next time (the lists seen stay as a fallback).
 void ForgetCachedReleases();
 
 // Downloads and installs a tool binary that isn't a runner build (gogdl,
