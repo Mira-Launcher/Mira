@@ -243,7 +243,7 @@ WelcomePage::WelcomePage(const SetupContext& context) : context_(context) {
   } kFeatures[] = {
       {icons::Glyph::Layers, "Every store, one library",
        "Steam, Epic, GOG, Amazon, itch.io, Humble, Lutris and the games you install yourself."},
-      {icons::Glyph::Wrench, "Windows games just run",
+      {icons::Glyph::Runner, "Windows games just run",
        "Mira picks and downloads Proton or Wine, and keeps each game in its own prefix."},
       {icons::Glyph::Grid, "Windows applications too",
        "Microsoft 365 installs like a game: Word, Excel and PowerPoint in your library."},

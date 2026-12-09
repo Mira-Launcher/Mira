@@ -325,7 +325,11 @@ QWidget* UpdatesPanel::BuildRow(const UpdateRow& update, bool first) {
   auto* icon = new QLabel(row);
   icon->setFixedWidth(40);
   icon->setAlignment(Qt::AlignCenter);
-  icons::Follow(icon, update.kind == "emulator" ? icons::Glyph::Gamepad : icons::Glyph::Wrench, 22);
+  icons::Follow(icon,
+                update.kind == "emulator" ? icons::Glyph::Gamepad
+                : update.kind == "runner" ? icons::Glyph::Runner
+                                          : icons::Glyph::Wrench,
+                22);
   layout->addWidget(icon);
 
   auto* text = new QVBoxLayout();

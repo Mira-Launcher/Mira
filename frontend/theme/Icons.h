@@ -38,6 +38,7 @@ enum class Glyph {
   Moon,
   EyeSlash,
   Wrench,
+  Runner,  // a wine glass
   Image,
   Trash,
   Refresh,

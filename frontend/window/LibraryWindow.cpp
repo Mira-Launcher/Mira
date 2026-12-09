@@ -307,8 +307,6 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
   main_stack_ = new QStackedWidget(this);
   grid_page_ = BuildLibraryPage(prefs, tile_width);
   main_stack_->addWidget(grid_page_);
-  // The count is the library grid's: other pages (a source's own list) show their own.
-  connect(main_stack_, &QStackedWidget::currentChanged, this, &LibraryWindow::UpdateFooter);
   // The grid's covers aren't kept behind a source page or Runners; they're fetched again on the way
   // back.
   connect(main_stack_, &QStackedWidget::currentChanged, this, [this] {
@@ -1026,7 +1024,6 @@ mira_gui::LibraryPage* LibraryWindow::BuildLibraryPage(const mira_gui::FrontendP
   page->SetTitleSortKey(prefs.not_installed_sort.value_or("store"));
   connect(page, &mira_gui::LibraryPage::FilterChanged, this, &LibraryWindow::ScheduleSavePrefs);
   connect(page, &mira_gui::LibraryPage::SortChanged, this, &LibraryWindow::ScheduleSavePrefs);
-  connect(page, &mira_gui::LibraryPage::ShownChanged, this, &LibraryWindow::UpdateFooter);
   connect(page, &mira_gui::LibraryPage::GameActivated, this, [this](const std::string& id) {
     const mira_gui::GameSummary* game = FindGame(id);
     if (game == nullptr) return;
@@ -1362,7 +1359,7 @@ void LibraryWindow::RefreshGames(std::function<void()> done, std::function<void(
   mira_gui::api::ListAllGamesAsync(
       this, [this, request, events_seen](mira_gui::GamesResult result) {
         if (!request.Current()) return;  // a newer refresh is on its way
-        mirad_reachable_ = result.ok;
+        sidebar_->SetMiradReachable(result.ok);
         // A game.updated landed while this was in flight, and the list may predate it. Asked again
         // once, so a busy scan can't keep the list from ever landing; the callbacks wait for it.
         if (result.ok && events_seen != game_events_ && request != games_retry_) {
@@ -1391,12 +1388,10 @@ void LibraryWindow::RefreshGames(std::function<void()> done, std::function<void(
 void LibraryWindow::ConnectionChanged(bool connected) {
   if (!connected) {
     stream_dropped_ = true;
-    mirad_reachable_ = false;
-    UpdateFooter();
+    sidebar_->SetMiradReachable(false);
     return;
   }
-  mirad_reachable_ = true;
-  UpdateFooter();
+  sidebar_->SetMiradReachable(true);
   mira_gui::api::GetHiddenStateAsync(this, [this](mira_gui::api::HiddenState state) {
     if (state.ok) ApplyHiddenState(state.password, state.locked);
   });
@@ -1437,7 +1432,6 @@ void LibraryWindow::LibraryChanged() {
   if (game_card_ != nullptr && !game_card_->IsTitle() &&
       library_->Find(game_card_->id()) == nullptr)
     CloseGameEdit();
-  UpdateFooter();
   if (runners_page_ != nullptr) runners_page_->SetGames(ShownGames());
   if (tags_page_ != nullptr) tags_page_->SetGames(library_->Games());
 }
@@ -1528,26 +1522,6 @@ bool LibraryWindow::eventFilter(QObject* watched, QEvent* event) {
   if (type == QEvent::Resize && dynamic_cast<mira_gui::TileView*>(watched) != nullptr)
     SyncZoomSoon();
   return QMainWindow::eventFilter(watched, event);
-}
-
-void LibraryWindow::UpdateFooter() {
-  if (main_stack_->currentWidget() != grid_page_) {
-    sidebar_->SetFooter({}, mirad_reachable_);
-    return;
-  }
-  // Out of what the library can list (store launchers like the EA app live on their source pages):
-  // the Games and Apps tabs out of their own kind, the others out of both.
-  const QString key = grid_page_->FilterKey();
-  const QString kind = key == "games" || key == "apps" ? key : QString("all");
-  qsizetype games = 0;
-  qsizetype apps = 0;
-  for (const mira_gui::GameSummary& game : library_->Games()) {
-    if (!library_->Shown(game) || !library_->InLibrary(game) ||
-        !mira_gui::GameFilterProxy::MatchesKey(game, kind))
-      continue;
-    ++(mira_gui::IsApp(game) ? apps : games);
-  }
-  sidebar_->SetFooter(mira_gui::ShownOf(grid_page_->ShownCount(), games, apps), mirad_reachable_);
 }
 
 const mira_gui::GameSummary* LibraryWindow::FindGame(const std::string& id) const {
@@ -2093,9 +2067,7 @@ QWidget* LibraryWindow::BuildSettingsPage() {
   });
   layout->addWidget(settings_panel_, /*stretch=*/1);
 
-  // As tall as the sidebar's Library row it replaces, so the column's top doesn't shift.
   auto* header = new QWidget();
-  header->setFixedHeight(sidebar_->FirstRowHeight());
   auto* header_layout = new QHBoxLayout(header);
   header_layout->setContentsMargins(0, 0, 0, 0);
   header_layout->setSpacing(6);

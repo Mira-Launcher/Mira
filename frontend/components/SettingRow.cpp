@@ -271,6 +271,12 @@ void SettingRow::SetIndent(int pixels) {
   }
 }
 
+void SettingRow::SetFlat() {
+  const QMargins line = line_->contentsMargins();
+  line_->setContentsMargins(line.left(), 0, line.right(), 0);
+  label_->setMinimumHeight(0);
+}
+
 // --- ExpanderRow ----------------------------------------------------------
 
 ExpanderRow::ExpanderRow(const QString& label, QWidget* parent) : QWidget(parent) {

@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QDrag>
 #include <QDropEvent>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
@@ -100,23 +101,33 @@ Sidebar::Sidebar(GameLibraryModel* library, ArtworkStore* artwork, UpdateChecker
 
   // Always visible (not just a "back" affordance): checked exactly when the
   // grid is the current content.
-  library_nav_ = new NavRow("Library", this);
+  library_nav_ = new NavRow({}, this);
   library_nav_->setObjectName("library_nav");
+  library_nav_->setAccessibleName("Library");
   library_nav_->setCheckable(true);
   library_nav_->setChecked(true);
+  // Laid out like a source row: a tile in place of the deck, the name, and a line under it.
+  auto* library_row = new QHBoxLayout(library_nav_);
+  library_tile_ = new QLabel(library_nav_);
+  library_tile_->setFixedSize(36, 36);
+  library_tile_->setAlignment(Qt::AlignCenter);
+  library_row->addWidget(library_tile_);
+  auto* library_lines = new QVBoxLayout();
+  library_lines->setSpacing(1);
+  library_lines->addStretch(1);
+  library_name_ = new ElidedLabel("Library", library_nav_);
+  library_name_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  library_lines->addWidget(library_name_);
+  library_detail_ = new QLabel(library_nav_);
+  library_lines->addWidget(library_detail_);
+  library_lines->addStretch(1);
+  library_row->addLayout(library_lines, /*stretch=*/1);
+  // A button holding a layout doesn't size from it by itself.
+  library_nav_->setMinimumHeight(library_row->sizeHint().height());
+  for (QLabel* label : library_nav_->findChildren<QLabel*>())
+    label->setAttribute(Qt::WA_TransparentForMouseEvents);
   connect(library_nav_, &QPushButton::clicked, this, &Sidebar::LibraryClicked);
   layout->addWidget(library_nav_);
-
-  runners_nav_ = new NavRow("Runners", this);
-  runners_nav_->setCheckable(true);
-  connect(runners_nav_, &QPushButton::clicked, this, &Sidebar::RunnersClicked);
-  layout->addWidget(runners_nav_);
-
-  settings_button_ = new NavRow("Settings", this);
-  settings_button_->setObjectName("sidebar_settings");
-  connect(settings_button_, &QPushButton::clicked, this,
-          [this] { emit SettingsRequested(QString()); });
-  layout->addWidget(settings_button_);
 
   // The PINNED, SOURCES and RECENTLY PLAYED rows scroll, so they never set
   // the window's minimum height.
@@ -180,60 +191,64 @@ Sidebar::Sidebar(GameLibraryModel* library, ArtworkStore* artwork, UpdateChecker
   nav_scroll->setWidget(nav_content);
   layout->addWidget(nav_scroll, /*stretch=*/1);
 
-  auto* actions = new QHBoxLayout();
-  actions->setSpacing(6);
-  add_games_ = new QToolButton(this);
+  add_games_ = new QPushButton("Add games", this);
   add_games_->setObjectName("add_games");
-  add_games_->setText("Add games");
-  add_games_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-  // QToolButton stays content-sized otherwise.
   add_games_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-  connect(add_games_, &QToolButton::clicked, this,
+  connect(add_games_, &QPushButton::clicked, this,
           [this] { cards::Show(this, new AddGamesCard()); });
-  actions->addWidget(add_games_, /*stretch=*/1);
-  add_games_->installEventFilter(this);
 
   downloads_ = new QToolButton(this);
   downloads_->setObjectName("sidebar_square");
   downloads_->setCheckable(true);
   downloads_->setToolTip("Downloads");
   connect(downloads_, &QToolButton::clicked, this, &Sidebar::DownloadsClicked);
-  actions->addWidget(downloads_);
-  layout->addSpacing(6);
-  layout->addLayout(actions);
 
-  // The count of games shown, with Tags under Downloads.
-  auto* footer_row = new QHBoxLayout();
-  footer_row->setContentsMargins(0, 6, 0, 0);
-  footer_row->setSpacing(6);
-  footer_ = new QLabel(this);
-  SetTextStyle(footer_, text::kDetail);
-  footer_->setContentsMargins(6, 0, 6, 0);
-  footer_->setWordWrap(true);
+  // Runners and Settings sit with Downloads and Tags.
+  runners_nav_ = new QToolButton(this);
+  runners_nav_->setObjectName("sidebar_square");
+  runners_nav_->setCheckable(true);
+  runners_nav_->setToolTip("Runners");
+  connect(runners_nav_, &QToolButton::clicked, this, &Sidebar::RunnersClicked);
+  settings_button_ = new QPushButton("Settings", this);
+  settings_button_->setObjectName("sidebar_square");
+  settings_button_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  connect(settings_button_, &QPushButton::clicked, this,
+          [this] { emit SettingsRequested(QString()); });
+
   offline_ = new StatusLine(this);
   SetTextStyle(offline_->Label(), text::kDetail);
   offline_->setContentsMargins(6, 0, 6, 0);
   offline_->Set(Tone::Danger, "mirad isn't running");
   offline_->hide();
-  auto* footer_lines = new QVBoxLayout();
-  footer_lines->setSpacing(0);
-  footer_lines->addWidget(footer_);
-  footer_lines->addWidget(offline_);
-  footer_row->addLayout(footer_lines, /*stretch=*/1);
   tags_ = new QToolButton(this);
   tags_->setObjectName("sidebar_square");
   tags_->setCheckable(true);
   tags_->setToolTip("Tags");
   connect(tags_, &QToolButton::clicked, this, &Sidebar::TagsClicked);
-  footer_row->addWidget(tags_, 0, Qt::AlignTop);
-  layout->addLayout(footer_row);
+  // Add games with Downloads and Tags beside it; under them Settings, as wide as Add games and one
+  // tile, with Runners in the last tile's column.
+  auto* buttons = new QGridLayout();
+  buttons->setSpacing(6);
+  buttons->setColumnStretch(0, 1);
+  buttons->addWidget(add_games_, 0, 0);
+  buttons->addWidget(downloads_, 0, 1);
+  buttons->addWidget(tags_, 0, 2);
+  buttons->addWidget(settings_button_, 1, 0, 1, 2);
+  buttons->addWidget(runners_nav_, 1, 2);
+  add_games_->installEventFilter(this);
+  layout->addSpacing(6);
+  layout->addLayout(buttons);
+  layout->addWidget(offline_);
 
   ApplyIcons();
+  UpdateLibraryCount();
   connect(library_, &GameLibraryModel::Changed, this, [this] {
+    UpdateLibraryCount();
     UpdateSources();
     RefreshGames();
   });
   connect(library_, &GameLibraryModel::ShowingHiddenChanged, this, [this] {
+    UpdateLibraryCount();
     UpdateSources();
     RefreshGames();
     emit SourcesChanged();  // each mode has its own sources in the sidebar
@@ -353,10 +368,24 @@ void Sidebar::ShowActive() {
   using icons::Glyph;
   const theme::Tokens& tokens = theme::Current();
   library_nav_->setChecked(library_active_);
-  library_nav_->setIcon(icons::For(Glyph::Home, library_active_ ? tokens.on_accent : tokens.text));
+  {
+    QColor tile = library_active_ ? tokens.on_accent : tokens.accent;
+    tile.setAlpha(library_active_ ? 56 : 40);
+    theme::SetStyleSheet(
+        library_tile_, QString("background: %1; border-radius: 8px;").arg(theme::ColorToQss(tile)));
+    library_tile_->setPixmap(
+        icons::For(Glyph::Home, library_active_ ? tokens.on_accent : tokens.accent)
+            .pixmap(QSize(20, 20), devicePixelRatioF()));
+    const QString on_accent = QString("color: %1;").arg(tokens.on_accent.name());
+    theme::SetStyleSheet(library_name_,
+                         library_active_ ? on_accent + " font-weight: 600;" : "font-weight: 600;");
+    QColor detail = library_active_ ? tokens.on_accent : tokens.text_muted;
+    if (library_active_) detail.setAlpha(200);
+    theme::SetStyleSheet(library_detail_, QString("color: %1; font-size: %2px;")
+                                              .arg(theme::ColorToQss(detail))
+                                              .arg(tokens.font_size_small));
+  }
   runners_nav_->setChecked(runners_active_);
-  runners_nav_->setIcon(
-      icons::For(Glyph::Wrench, runners_active_ ? tokens.on_accent : tokens.text));
   const std::vector<SourceInfo>& sources = AllSources();
   for (int i = 0; i < static_cast<int>(source_rows_.size()); ++i) {
     SourceRow& row = source_rows_[i];
@@ -385,10 +414,9 @@ void Sidebar::ShowActive() {
   }
 }
 
-void Sidebar::SetFooter(const QString& shown, bool mirad_reachable) {
+void Sidebar::SetMiradReachable(bool reachable) {
   // The connection only earns a line when it's gone.
-  footer_->setText(shown.isEmpty() ? QString() : shown + " shown");
-  offline_->setVisible(!mirad_reachable);
+  offline_->setVisible(!reachable);
 }
 
 void Sidebar::SetActionsEnabled(bool enabled) {
@@ -402,6 +430,7 @@ void Sidebar::ApplyIcons() {
   using icons::Glyph;
   const theme::Tokens& tokens = theme::Current();
   settings_button_->setIcon(icons::For(Glyph::Settings));
+  runners_nav_->setIcon(icons::For(Glyph::Runner));
   add_source_button_->setIcon(icons::For(Glyph::Plus));
   add_games_->setIcon(icons::For(Glyph::Plus, tokens.on_accent));
   tags_->setIcon(icons::For(Glyph::Tag));
@@ -418,11 +447,11 @@ void Sidebar::ApplyIcons() {
 }
 
 bool Sidebar::eventFilter(QObject* watched, QEvent* event) {
-  // Downloads and Tags: squares as tall as Add games, whatever the theme's padding makes it.
+  // The tiles are squares as tall as Add games, whatever the theme's padding makes it.
   if (watched == add_games_ && event->type() == QEvent::Resize) {
     const int side = add_games_->height();
-    downloads_->setFixedSize(side, side);
-    tags_->setFixedSize(side, side);
+    for (QToolButton* tile : {downloads_, tags_, runners_nav_}) tile->setFixedSize(side, side);
+    settings_button_->setFixedHeight(side);
     return false;
   }
   if (auto* nav = qobject_cast<QPushButton*>(watched); SourceIndexOf(nav) >= 0) {
@@ -606,12 +635,12 @@ void Sidebar::UpdateSources() {
   constexpr size_t kCovers = 3;
   source_cover_ids_.clear();
 
-  // Until another source is added the sidebar shows only Add source; it stays under the list after.
+  // Until another source is added the sidebar shows only Add source, in place of the heading's +.
   const bool sources_shown =
       source_order_.empty() ||
       std::ranges::any_of(added_sources_, [](const QString& id) { return id != "local"; });
   sources_heading_->setVisible(sources_shown);
-  add_source_button_->setVisible(true);
+  add_source_button_->setVisible(!sources_shown);
   const std::vector<SourceInfo>& sources = AllSources();
   for (int i = 0; i < static_cast<int>(source_rows_.size()); ++i) {
     const QString& id = sources[i].id;
@@ -997,8 +1026,16 @@ void Sidebar::ShowMenu(const QPoint& global_pos) {
   }
 }
 
-int Sidebar::FirstRowHeight() const {
-  return library_nav_->sizeHint().height();
+void Sidebar::UpdateLibraryCount() {
+  qsizetype games = 0;
+  qsizetype apps = 0;
+  for (const GameSummary& game : library_->Games()) {
+    if (library_->Shown(game) && library_->InLibrary(game)) ++(IsApp(game) ? apps : games);
+  }
+  QStringList parts;
+  if (games > 0 || apps == 0) parts << Counted(games, "game");
+  if (apps > 0) parts << Counted(apps, "app");
+  library_detail_->setText(parts.join(" · "));
 }
 
 std::vector<const GameSummary*> Sidebar::PinnedGames() const {
@@ -1045,8 +1082,8 @@ void Sidebar::RefreshGames() {
     for (const GameSummary* game : *games) kept.insert(QString::fromStdString(game->id));
   }
   artwork_->Keep(kept);
-  FillSection(pinned_heading_, pinned_layout_, pinned, style_.pinned, /*recent=*/false,
-              "Nothing currently pinned", pinned_signature_);
+  FillSection(pinned_heading_, pinned_layout_, pinned, style_.pinned, /*recent=*/false, QString(),
+              pinned_signature_);
   FillSection(recent_heading_, recent_layout_, recent, style_.recent, /*recent=*/true,
               style_.recent_count > 0 ? QString("Nothing played recently") : QString(),
               recent_signature_);

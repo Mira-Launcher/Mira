@@ -82,9 +82,8 @@ QLabel* ColumnHeading(const QString& text, int width, Qt::Alignment align, QWidg
 // Column headings over a card's rows, built as a row so they line up with the rows' controls.
 SettingRow* HeadingsRow(QWidget* parent) {
   auto* row = new SettingRow(QString(), {}, parent);
-  row->Label()->setMinimumHeight(0);
-  const QMargins margins = row->layout()->contentsMargins();
-  row->layout()->setContentsMargins(margins.left(), 0, margins.right(), 4);
+  row->SetFlat();
+  row->setFixedHeight(theme::TextPx(22));
   return row;
 }
 

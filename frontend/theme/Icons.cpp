@@ -209,6 +209,19 @@ void PaintGlyph(QPainter& painter, Glyph glyph, const QColor& color) {
       painter.drawLine(QPointF(9.6, 7.4), QPointF(3.0, 14.0));
       return;
     }
+    case Glyph::Runner:  // a wine glass, for Wine
+      painter.drawPath([] {
+        QPainterPath bowl;
+        bowl.moveTo(4.5, 2.5);
+        bowl.lineTo(11.5, 2.5);
+        bowl.cubicTo(11.5, 6.0, 10.3, 8.5, 8.0, 8.5);
+        bowl.cubicTo(5.7, 8.5, 4.5, 6.0, 4.5, 2.5);
+        return bowl;
+      }());
+      painter.drawLine(QPointF(8.0, 8.5), QPointF(8.0, 13.0));
+      painter.drawLine(QPointF(5.5, 13.5), QPointF(10.5, 13.5));
+      painter.drawLine(QPointF(4.7, 5.2), QPointF(11.3, 5.2));
+      return;
     case Glyph::Image:
       painter.drawRoundedRect(QRectF(2.5, 3.5, 11.0, 9.0), 1.0, 1.0);
       painter.drawEllipse(QPointF(6.0, 6.7), 1.0, 1.0);

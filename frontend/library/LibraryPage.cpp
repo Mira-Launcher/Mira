@@ -376,10 +376,6 @@ bool LibraryPage::ShowGame(const std::string& id) {
   return true;
 }
 
-int LibraryPage::ShownCount() const {
-  return games_->rowCount();
-}
-
 QSize LibraryPage::TileSize() const {
   // 2:3 portrait cover ratio, plus room for the title band over the bottom.
   return QSize(tile_width_, TileHeight(tile_width_, zoom_by_rows_ ? Row() : TileRow{}));
@@ -799,7 +795,6 @@ void LibraryPage::ApplyFilter() {
   UpdateOwnedMatches();
   RefreshContinue();  // only shown under All, Games or Apps with no search
   UpdateCounts();     // they follow the picked tags, and the tags' counts the filter
-  emit ShownChanged();
 }
 
 void LibraryPage::ShowTag(const QString& tag) {
@@ -821,7 +816,6 @@ void LibraryPage::LibraryChanged() {
   UpdateEmptyState();
   FitGrid();
   RefreshContinue();
-  emit ShownChanged();
 }
 
 void LibraryPage::UpdateCounts() {
