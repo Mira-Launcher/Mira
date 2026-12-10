@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "core/Result.h"
@@ -23,6 +24,22 @@ struct LinkFile {
   std::int64_t size = 0;
   std::string source;  // "Direct", "Pixeldrain", ...
 };
+
+// The address a link carries inside itself when it only wraps another: a URL lengthener or a
+// redirect page with the real address in its query, percent-encoded or in base64
+// ("?data=aHR0cHM6Ly9..."). Any other link is itself. Doesn't go online.
+std::string Unwrapped(const std::string& link);
+
+// Where a link ends up: Unwrapped, then where its redirects lead (a URL shortener's), unwrapped
+// again. The link itself when it can't be reached.
+std::string FinalAddress(const std::string& link);
+
+// A host that only forwards to another site (bit.ly, tinyurl.com, a URL lengthener), so its name
+// says nothing about where a file is.
+bool IsForwardingHost(std::string_view host);
+
+// "mediafire.com" from "https://www.mediafire.com/file/x", without "www.".
+std::string HostOf(const std::string& link);
 
 // Asks a known host for its real download address. `page` is a host page's HTML, for hosts that
 // keep the address in it; the pure parsing, so it can be tested.

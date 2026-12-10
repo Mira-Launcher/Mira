@@ -56,6 +56,11 @@ std::string SiteName(const std::string& host);
 std::optional<std::int64_t> DownloadKeyId(const config::Config& config, std::int64_t profile_id,
                                           std::int64_t game);
 
+// The site an external build is on, as SiteName names it. A forwarding host (a URL shortener or
+// lengthener) is followed to the site it leads to, which takes its link from itch.io; "" when it
+// can't be, rather than the forwarding host's name.
+std::string ExternalSite(const config::Config& config, const Upload& upload);
+
 // The address itch.io sends an external build's download to, read with the account's API key.
 // `download_key_id` is the account's purchase of a paid game.
 Result<std::string> ExternalLink(const config::Config& config, std::int64_t upload_id,

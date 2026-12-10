@@ -9,6 +9,7 @@
 
 #include "achievements/Achievements.h"
 #include "core/Json.h"
+#include "downloads/Links.h"
 #include "itch/Butlerd.h"
 #include "itch/Itch.h"
 #include "runner/Exec.h"
@@ -100,6 +101,14 @@ std::string SiteName(const std::string& host) {
   const std::string bare = host.starts_with("www.") ? host.substr(4) : host;
   const auto known = kNames.find(bare);
   return known != kNames.end() ? known->second : bare;
+}
+
+std::string ExternalSite(const config::Config& config, const Upload& upload) {
+  if (!downloads::IsForwardingHost(upload.host)) return SiteName(upload.host);
+  const Result<std::string> link = ExternalLink(config, upload.id, std::nullopt);
+  if (!link) return "";
+  const std::string host = downloads::HostOf(downloads::FinalAddress(*link));
+  return downloads::IsForwardingHost(host) ? "" : SiteName(host);
 }
 
 InstallPlan PlanInstall(const std::vector<Upload>& uploads) {
