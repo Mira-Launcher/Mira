@@ -13,6 +13,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  actions: read  # a PR run's ccache, for main
+  pull-requests: read
+
 jobs:
   # Pinned: other clang-format versions format some code differently.
   format:
@@ -77,6 +82,24 @@ jobs:
           key: ccache-asan-${{ github.sha }}
           restore-keys: ccache-asan-
 
+      # A cache saved by a PR's run is only its own, so main would rebuild what the PR just built.
+      # Its run keeps the cache as an artifact, which main can read; only a run from this
+      # repository's own branches, never a fork's.
+      - name: The merged PR's ccache
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" -q '.[0].number // empty')
+          [ -n "$pr" ] || exit 0
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=ccache-asan-pr-$pr" \
+            -q "[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == $GITHUB_REPOSITORY_ID)][0].workflow_run.id // empty")
+          if [ -n "$run" ] && gh run download "$run" -n "ccache-asan-pr-$pr" -D "$RUNNER_TEMP/pr-ccache"; then
+            mkdir -p ~/.cache/ccache
+            cp -a "$RUNNER_TEMP/pr-ccache/." ~/.cache/ccache/
+            echo "Using PR #$pr's ccache from run $run"
+          fi
+
       - name: Build
         run: |
           # lld links the large ASan binaries much faster than ld, and line tables (-g1) are all a
@@ -92,6 +115,16 @@ jobs:
           # every earlier commit's objects ride along until CCACHE_MAXSIZE.
           ccache --evict-older-than "$((SECONDS + 60))s"
           ccache -sv
+
+      # Already compressed by ccache, and replaced by the PR's next push.
+      - if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-artifact@v4
+        with:
+          name: ccache-asan-pr-${{ github.event.pull_request.number }}
+          path: ~/.cache/ccache
+          compression-level: 0
+          overwrite: true
+          retention-days: 3
 
       # Set up above for every test, so one that finds something missing fails instead of skipping.
       - name: Core tests
