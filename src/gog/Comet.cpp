@@ -59,11 +59,11 @@ std::string Username(const config::Config& config) {
   }
   std::string name;
   if (const auto token = AccessToken(config)) {
-    const auto result = CurlWithToken(
-        *token, {"-f", "--max-time", "5",
-                 achievements::Endpoint("GOG_EMBED", "https://embed.gog.com") + "/userData.json"});
-    if (result && result->exit_code == 0) {
-      const json parsed = json::parse(result->output, nullptr, false);
+    const auto result = GetWithToken(
+        *token, achievements::Endpoint("GOG_EMBED", "https://embed.gog.com") + "/userData.json",
+        std::chrono::seconds(5));
+    if (result) {
+      const json parsed = json::parse(*result, nullptr, false);
       if (parsed.is_object()) name = core::JsonString(parsed, "username");
     }
   }

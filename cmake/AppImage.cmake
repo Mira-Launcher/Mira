@@ -131,7 +131,14 @@ fi
   # linuxdeploy still bundles an excluded library's.
   set(MIRA_SYSTEM_LIBRARIES
       libglib-2.0.so* libgobject-2.0.so* libgio-2.0.so* libgmodule-2.0.so* libgthread-2.0.so*
-      libffi.so* libpcre.so* libpcre2-8.so* libmount.so* libblkid.so* libselinux.so*)
+      libffi.so* libpcre.so* libpcre2-8.so* libmount.so* libblkid.so* libselinux.so*
+      # libcurl is the system's: one built on another distro looks for certificates where this one
+      # has none (Fedora, openSUSE). Every distro Mira runs on has it, with what it loads.
+      libcurl.so* libssl.so* libcrypto.so* libnghttp2.so* libidn2.so* libpsl.so* libssh.so*
+      libssh2.so* librtmp.so* libgssapi_krb5.so* libkrb5.so* libk5crypto.so* libkrb5support.so*
+      libcom_err.so* libkeyutils.so* libldap*.so* liblber*.so* libsasl2.so* libbrotlidec.so*
+      libbrotlicommon.so* libzstd.so* libz.so* libgnutls.so* libhogweed.so* libnettle.so*
+      libgmp.so* libunistring.so* libtasn1.so* libp11-kit.so*)
   # Read by linuxdeploy and its Qt plugin alike.
   list(JOIN MIRA_SYSTEM_LIBRARIES ";" MIRA_EXCLUDED_LIBRARIES)
 

@@ -9,8 +9,8 @@
 
 #include "achievements/Achievements.h"
 #include "core/Strings.h"
+#include "net/Http.h"
 #include "runner/Curl.h"
-#include "runner/Exec.h"
 
 namespace mira::downloads {
 namespace {
@@ -27,59 +27,44 @@ struct Probe {
   std::string final_url;  // where the redirects led
 };
 
-constexpr const char* kProbeFormat =
-    "%{http_code}\n%header{content-type}\n%header{content-disposition}\n%header{content-length}"
-    "\n%header{content-range}\n%{url_effective}";
-
-std::optional<Probe> ReadProbe(const std::string& output) {
-  std::istringstream lines(output);
-  Probe probe;
-  std::string status;
-  std::string length;
-  std::string range;
-  std::getline(lines, status);
-  probe.status = std::atoi(status.c_str());
-  if (probe.status == 0) return std::nullopt;
-  std::getline(lines, probe.content_type);
-  std::getline(lines, probe.disposition);
-  std::getline(lines, length);
-  std::getline(lines, range);
-  std::getline(lines, probe.final_url);
+Probe ToProbe(const net::Response& response) {
   // "bytes 0-0/12345" from a ranged request.
+  const std::string range = response.Header("content-range");
   const size_t slash = range.rfind('/');
-  probe.size = slash != std::string::npos ? std::strtoll(range.c_str() + slash + 1, nullptr, 10)
-                                          : std::strtoll(length.c_str(), nullptr, 10);
-  return probe;
+  return {.status = static_cast<int>(response.status),
+          .content_type = response.Header("content-type"),
+          .disposition = response.Header("content-disposition"),
+          .size = slash != std::string::npos
+                      ? std::strtoll(range.c_str() + slash + 1, nullptr, 10)
+                      : std::strtoll(response.Header("content-length").c_str(), nullptr, 10),
+          .final_url = response.url};
 }
 
 // What the server says the address is, following redirects, without downloading it. A server that
 // drops HEAD requests, or fails them with a server error, gets a one-byte GET instead.
 Result<Probe> Head(const std::string& url) {
-  Command head;
-  head.argv = {"curl",      "-sIL", "--max-time", "20", "-o",
-               "/dev/null", "-w",   kProbeFormat, "--", url};
-  if (const auto result = runner::RunAndWait(head); result && result->exit_code == 0) {
-    if (auto probe = ReadProbe(result->output); probe && probe->status < 500) return *probe;
-  }
-  Command get;
-  get.argv = {"curl", "-sL", "--max-time", "20", "-r",         "0-0", "--max-filesize",
-              "1",    "-o",  "/dev/null",  "-w", kProbeFormat, "--",  url};
-  // A server ignoring the range answers the whole file, which --max-filesize stops after the
-  // headers.
-  if (const auto result = runner::RunAndWait(get)) {
-    if (auto probe = ReadProbe(result->output)) return *probe;
-  }
+  const auto head = net::Fetch({.url = url, .method = "HEAD", .timeout = std::chrono::seconds(20)});
+  if (head && head->status > 0 && head->status < 500) return ToProbe(*head);
+  // A server ignoring the range answers the whole file: only its headers are read.
+  net::Request request;
+  request.url = url;
+  request.headers = {"Range: bytes=0-0"};
+  request.timeout = std::chrono::seconds(20);
+  request.headers_only = true;
+  const auto get = net::Fetch(request);
+  if (get && get->status > 0) return ToProbe(*get);
   return Err("link_unreachable", std::format("couldn't reach {}", url));
 }
 
 Result<std::string> Page(const std::string& url) {
-  Command command;
   // A page is small: an address that turns out to be a big file gives up rather than fetching it.
-  command.argv = {"curl", "-sL", "--max-time", "20", "--max-filesize", "10M", "--", url};
-  const auto result = runner::RunAndWait(command);
-  if (!result || result->exit_code != 0)
-    return Err("link_unreachable", std::format("couldn't reach {}", url));
-  return result->output;
+  net::Request request;
+  request.url = url;
+  request.timeout = std::chrono::seconds(20);
+  request.max_bytes = 10 << 20;
+  auto got = net::Fetch(request);
+  if (!got) return Err("link_unreachable", std::format("couldn't reach {}", url));
+  return std::move(got->body);
 }
 
 std::string PixeldrainApi() {

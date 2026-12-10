@@ -133,7 +133,8 @@ Result<void> RunChecksum(bool sha256, const fs::path& target, const fs::path& ch
   return {};
 }
 
-// curl writes straight into `file`, so its size against the release's says how far along it is.
+// The download writes straight into `file`, so its size against the release's says how far along it
+// is.
 std::jthread WatchDownload(const fs::path& file, std::int64_t total,
                            const std::function<void(double)>& on_progress) {
   return std::jthread([file, total, &on_progress](std::stop_token stop) {

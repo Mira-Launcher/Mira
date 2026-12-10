@@ -61,7 +61,7 @@ std::int64_t ParseTime(std::string_view text);
 // A store endpoint's base URL: `fallback`, or $MIRA_<NAME>_URL when set (tests serve fixtures
 // from file:// that way).
 std::string Endpoint(std::string_view name, std::string_view fallback);
-// Whether `url` may be fetched with curl: http(s), or file:// under an Endpoint override.
+// Whether `url` may be fetched: http(s), or file:// under an Endpoint override.
 bool FetchableUrl(std::string_view url);
 
 // Whether `game`'s source keeps achievements Mira can read.

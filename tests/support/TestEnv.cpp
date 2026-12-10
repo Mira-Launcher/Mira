@@ -162,6 +162,19 @@ PathPrepend::~PathPrepend() {
   setenv("PATH", old_.c_str(), 1);
 }
 
+FakeNet::FakeNet(std::function<std::optional<std::string>(const std::string& url)> answer) {
+  net::SetFake([answer = std::move(answer)](
+                   const net::Request& request) -> std::optional<Result<net::Response>> {
+    std::optional<std::string> body = answer(request.url);
+    if (!body) return Err("fetch_failed", "couldn't fetch " + request.url);
+    return net::Response{.status = 200, .body = std::move(*body), .url = request.url};
+  });
+}
+
+FakeNet::~FakeNet() {
+  net::SetFake({});
+}
+
 EnvVar::EnvVar(const char* name, const char* value) : name_(name) {
   if (const char* old = std::getenv(name)) old_ = old;
   if (value != nullptr)

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <json.hpp>
@@ -153,6 +154,7 @@ class Queue {
   store::GameStore& games_;
   api::EventBus& events_;
   mutable std::mutex mutex_;
+  std::condition_variable_any changed_;  // every Announce: Run waits on it while idle
   std::vector<Download> downloads_;
   Aria2 aria2_;
   std::int64_t applied_limit_ = -1;

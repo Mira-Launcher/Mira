@@ -7,7 +7,7 @@
 #include <json.hpp>
 
 #include "core/Strings.h"
-#include "runner/Exec.h"
+#include "net/Http.h"
 
 namespace mira::itch {
 namespace {
@@ -41,18 +41,14 @@ class CookieJar {
 
 Result<std::string> Curl(const CookieJar& jar, const std::string& url,
                          const std::string& csrf = {}) {
-  Command command;
-  command.argv = {"curl", "-sSL", "--connect-timeout", "10", "--max-time", "30"};
-  if (!jar.path().empty())
-    command.argv.insert(command.argv.end(), {"-b", jar.path(), "-c", jar.path()});
-  if (!csrf.empty())
-    command.argv.insert(command.argv.end(), {"--form-string", "csrf_token=" + csrf});
-  command.argv.insert(command.argv.end(), {"--url", url});
-  const auto ran = runner::RunAndWait(command);
-  if (!ran) return std::unexpected(ran.error());
-  if (ran->exit_code != 0)
-    return Err("fetch_failed", std::format("couldn't reach {}: {}", url, ran->output), kHint);
-  return ran->output;
+  net::Request request;
+  request.url = url;
+  request.compressed = true;
+  request.cookie_jar = jar.path();
+  if (!csrf.empty()) request.form = {{.name = "csrf_token", .value = csrf}};
+  auto got = net::Fetch(request);
+  if (!got) return Err("fetch_failed", got.error().message, kHint);
+  return std::move(got->body);
 }
 
 std::string Between(std::string_view text, std::string_view before, std::string_view after,

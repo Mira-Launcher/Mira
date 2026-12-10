@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -40,6 +41,7 @@
 #include "library/GameIdentity.h"
 #include "lutris/LutrisImporter.h"
 #include "metadata/ImageFit.h"
+#include "net/Http.h"
 #include "runner/Exec.h"
 
 namespace mira::metadata {
@@ -62,10 +64,10 @@ std::unexpected<Error> NoGriddbKey(std::string message) {
 // Every network call gets a hard ceiling: this runs unattended off a scan,
 // not a user-triggered download, so an unreachable or hanging endpoint must
 // never pile up a stuck background thread.
-constexpr std::string_view kMaxTime = "10";
+constexpr auto kMaxTime = std::chrono::seconds(10);
 // Art downloads stop past this; the pixel cap only applies once the file is in.
-constexpr std::string_view kMaxArtBytes = "64M";
-constexpr std::string_view kMaxJsonBytes = "16M";
+constexpr std::uintmax_t kMaxArtBytes = 64 << 20;
+constexpr std::uintmax_t kMaxJsonBytes = 16 << 20;
 
 // Reads one optional field, treating "absent" and "present but null" the
 // same way.
@@ -120,23 +122,24 @@ std::string UrlEncode(std::string_view input) {
   return out;
 }
 
-// Runs curl and parses its stdout as JSON. Empty/malformed output (offline,
-// rate-limited, endpoint down) comes back as a discarded json rather than an
-// error: every call site treats "couldn't get this source" as "skip it",
-// not "fail the whole fetch".
-json CurlJson(std::vector<std::string> argv) {
-  argv.insert(argv.begin() + 1,
-              {"--max-time", std::string(kMaxTime), "--max-filesize", std::string(kMaxJsonBytes),
-               "--retry", "2", "--retry-max-time", "30"});
-  Command command;
-  command.argv = std::move(argv);
-  const Result<runner::ExecResult> result = runner::RunAndWait(command);
-  if (!result || result->exit_code != 0) return json(json::value_t::discarded);
-  return json::parse(result->output, nullptr, false);
+// Fetches JSON. No answer or a malformed one (offline, rate-limited, endpoint down) comes back
+// as a discarded json rather than an error: every call site treats "couldn't get this source" as
+// "skip it", not "fail the whole fetch".
+json FetchJson(const std::string& url, std::chrono::seconds timeout = kMaxTime,
+               std::vector<std::string> headers = {}, int retries = 2,
+               std::chrono::seconds retry_for = std::chrono::seconds(30)) {
+  net::Request request;
+  request.url = url;
+  request.headers = std::move(headers);
+  request.timeout = timeout;
+  request.max_bytes = kMaxJsonBytes;
+  request.retries = retries;
+  request.retry_for = retry_for;
+  const auto got = net::Fetch(request);
+  if (!got) return json(json::value_t::discarded);
+  return json::parse(got->body, nullptr, false);
 }
 
-// CurlJson for SteamGridDB: its key goes through a private curl config, not curl's command line,
-// which other users can read.
 // A few at once: opening the art picker asks for every slot's pages and counts together, and
 // SteamGridDB slows down or refuses such a burst, which came back as "nothing found".
 json GriddbJson(const std::string& auth_header, const std::string& url) {
@@ -146,12 +149,7 @@ json GriddbJson(const std::string& auth_header, const std::string& url) {
     ~Release() { slots.release(); }
   } release;
   // Longer than other sources: its first answer for a game is often slow while it builds it.
-  const Result<runner::ExecResult> result = runner::RunCurlWithSecrets(
-      {"-sSL", "--max-time", "25", "--max-filesize", std::string(kMaxJsonBytes), "--retry", "3",
-       "--retry-connrefused", "--retry-max-time", "60", url},
-      runner::CurlConfigLine("header", auth_header));
-  if (!result || result->exit_code != 0) return json(json::value_t::discarded);
-  return json::parse(result->output, nullptr, false);
+  return FetchJson(url, std::chrono::seconds(25), {auth_header}, 3, std::chrono::seconds(60));
 }
 
 // The tallest connected monitor's physical height, 0 when none is found.
@@ -205,8 +203,8 @@ bool CommitArt(const fs::path& part, fs::path& dest, Box box) {
   return true;
 }
 
-// Downloads `url` into this game's artwork dir under `slot` (curl -f, so a
-// 404 never gets saved as art), recording it into
+// Downloads `url` into this game's artwork dir under `slot` (a 404 never
+// gets saved as art), recording it into
 // `info[slot == "cover" ? "artwork" : slot]` on success; "artwork" is
 // legacy naming for the cover slot, kept for API wire compatibility.
 // Sends no credentials: both sources use a plain public CDN, and
@@ -242,29 +240,20 @@ bool FetchArtworkInto(const config::Config& config, const std::string& url,
   static std::atomic<unsigned> next_part{0};
   const fs::path part = dir / std::format("{}{}.part{}", slot, ext, next_part++);
 
-  Command command;
   // A URL from a store's JSON is http(s) only. Lutris's cached art is a file:// URL we built, and a
   // SteamGridDB candidate was checked as http(s) when it was recorded.
   const bool trusted = source == "lutris" || source == "steamgriddb";
-  command.argv = {"curl",
-                  "-sSL",
-                  "-f",
-                  "--retry",
-                  "2",
-                  "--retry-max-time",
-                  "30",
-                  "--proto",
-                  trusted ? "=file,https,http" : "=https,http",
-                  "--max-time",
-                  std::string(kMaxTime),
-                  "--max-filesize",
-                  std::string(kMaxArtBytes),
-                  "-o",
-                  part.string(),
-                  "--url",
-                  strings::EscapeUrl(url)};
-  const Result<runner::ExecResult> result = runner::RunAndWait(command);
-  if (!result || result->exit_code != 0 || !CommitArt(part, dest, ArtBox(config, slot))) {
+  net::Request request;
+  request.url = strings::EscapeUrl(url);
+  request.timeout = kMaxTime;
+  request.max_bytes = kMaxArtBytes;
+  request.fail_on_error = true;
+  request.compressed = false;
+  request.allow_file = trusted;
+  request.retries = 2;
+  request.out = part;
+  const auto result = net::Fetch(request);
+  if (!result || !CommitArt(part, dest, ArtBox(config, slot))) {
     log::Warn("couldn't download artwork for {} from {}", game_id, url);
     fs::remove(part, ec);
     return false;
@@ -515,8 +504,7 @@ void FetchGriddbCandidates(const config::Config& config, const std::string& api_
 // data for this id" isn't treated as an error here either.
 void FetchProtonDb(const std::string& appid, json& info) {
   const json proton =
-      CurlJson({"curl", "-sSL",
-                std::format("https://www.protondb.com/api/v1/reports/summaries/{}.json", appid)});
+      FetchJson(std::format("https://www.protondb.com/api/v1/reports/summaries/{}.json", appid));
   if (!proton.is_discarded() && proton.contains("tier")) {
     info["protondb"] = {{"tier", Value(proton, "tier", std::string())},
                         {"confidence", Value(proton, "confidence", std::string())},
@@ -532,10 +520,8 @@ void FetchProtonDb(const std::string& appid, json& info) {
 }  // namespace
 
 Result<json> SearchSteam(const std::string& name) {
-  const json search = CurlJson(
-      {"curl", "-sSL",
-       std::format("https://store.steampowered.com/api/storesearch/?term={}&l=english&cc=us",
-                   UrlEncode(name))});
+  const json search = FetchJson(std::format(
+      "https://store.steampowered.com/api/storesearch/?term={}&l=english&cc=us", UrlEncode(name)));
   if (search.is_discarded()) return Err("steam_error", "Steam's search didn't answer");
   json matches = json::array();
   for (const json& item : Value(search, "items", json::array())) {
@@ -587,13 +573,55 @@ std::string FindSteamAppId(const std::string& name) {
   return {};
 }
 
+// The last few answers about Steam apps, kept a minute: one game's fetch asks for the same app's
+// store page and store item from several places.
+class RecentAnswers {
+ public:
+  json Get(const std::string& appid, const std::function<json()>& fetch,
+           const std::function<bool(const json&)>& keep) {
+    {
+      const auto now = std::chrono::steady_clock::now();
+      const std::lock_guard lock(mutex_);
+      std::erase_if(answers_, [&](const Answer& answer) {
+        return now - answer.at > std::chrono::minutes(1);
+      });
+      for (const Answer& answer : answers_)
+        if (answer.appid == appid) return answer.data;
+    }
+    json data = fetch();
+    if (keep(data)) {
+      const std::lock_guard lock(mutex_);
+      if (answers_.size() == 8) answers_.pop_front();
+      answers_.push_back({appid, std::chrono::steady_clock::now(), data});
+    }
+    return data;
+  }
+
+ private:
+  struct Answer {
+    std::string appid;
+    std::chrono::steady_clock::time_point at;
+    json data;
+  };
+  std::mutex mutex_;
+  std::deque<Answer> answers_;
+};
+
+// Steam's store page data for an app.
+json SteamAppDetails(const std::string& appid) {
+  static RecentAnswers recent;
+  return recent.Get(
+      appid,
+      [&] {
+        return FetchJson(std::format(
+            "https://store.steampowered.com/api/appdetails?appids={}&l=english", appid));
+      },
+      [&](const json& store) { return !store.is_discarded() && store.contains(appid); });
+}
+
 // The disk space Steam's minimum requirements ask for, in bytes; 0 when they don't say.
 std::uintmax_t SteamStorageBytes(const std::string& appid) {
-  const json store = CurlJson(
-      {"curl", "-sSL",
-       std::format(
-           "https://store.steampowered.com/api/appdetails?appids={}&filters=pc_requirements",
-           appid)});
+  const json store = SteamAppDetails(appid);
   if (store.is_discarded() || !store.contains(appid)) return 0;
   const json requirements =
       Value(Value(store[appid], "data", json::object()), "pc_requirements", json::object());
@@ -701,9 +729,8 @@ json SteamStoreItems(const std::vector<std::string>& appids, bool details) {
                       {"context", {{"language", "english"}, {"country_code", "US"}}},
                       {"data_request", request}};
   const json items =
-      CurlJson({"curl", "-sSL",
-                "https://api.steampowered.com/IStoreBrowseService/GetItems/v1?input_json=" +
-                    UrlEncode(input.dump())});
+      FetchJson("https://api.steampowered.com/IStoreBrowseService/GetItems/v1?input_json=" +
+                UrlEncode(input.dump()));
   return Value(Value(items, "response", json::object()), "store_items", json::array());
 }
 
@@ -726,9 +753,20 @@ std::string SteamCoverUrl(const std::string& appid, const json& item) {
   return "https://shared.akamai.steamstatic.com/store_item_assets/" + path;
 }
 
+// One app's GetItems item with details, an empty object when Steam didn't answer for it.
+json SteamStoreItem(const std::string& appid) {
+  static RecentAnswers recent;
+  return recent.Get(
+      appid,
+      [&] {
+        const json items = SteamStoreItems({appid}, true);
+        return !items.empty() && Value(items[0], "success", 0) == 1 ? items[0] : json::object();
+      },
+      [](const json& item) { return !item.empty(); });
+}
+
 std::string SteamCoverUrl(const std::string& appid) {
-  const json items = SteamStoreItems({appid}, false);
-  return SteamCoverUrl(appid, items.empty() ? json::object() : items[0]);
+  return SteamCoverUrl(appid, SteamStoreItem(appid));
 }
 
 void AddStoreItemReviews(const json& item, json& info);
@@ -778,12 +816,6 @@ void AddStoreItemReviews(const json& item, json& info) {
   }
 }
 
-// One app's GetItems item with details, an empty object when Steam didn't answer for it.
-json SteamStoreItem(const std::string& appid) {
-  const json items = SteamStoreItems({appid}, true);
-  return !items.empty() && Value(items[0], "success", 0) == 1 ? items[0] : json::object();
-}
-
 // Steam's tag ids to their English names. Kept beside the metadata, since the list barely changes,
 // and asked for again when Steam names a tag id it doesn't hold.
 std::map<std::int64_t, std::string> SteamTagNames(store::MetadataStore& cache,
@@ -808,8 +840,7 @@ std::map<std::int64_t, std::string> SteamTagNames(store::MetadataStore& cache,
   if (asked_at && now - *asked_at < std::chrono::hours(1)) return names;
   asked_at = now;
   const json list =
-      CurlJson({"curl", "-sSL",
-                "https://api.steampowered.com/IStoreService/GetTagList/v1/?language=english"});
+      FetchJson("https://api.steampowered.com/IStoreService/GetTagList/v1/?language=english");
   if (list.is_discarded()) return names;
   names.clear();
   read(list);
@@ -845,10 +876,21 @@ void AddStoreItemTags(store::MetadataStore& cache, const std::string& appid, con
 // ("vertical_cover", "horizontal_artwork", "logo"), or empty.
 std::string GamesDbImageUrl(std::string_view platform, const std::string& external_id,
                             std::string_view field) {
-  const json release =
-      CurlJson({"curl", "-sSL",
-                std::format("https://gamesdb.gog.com/platforms/{}/external_releases/{}", platform,
-                            UrlEncode(external_id))});
+  const std::string address =
+      std::format("https://gamesdb.gog.com/platforms/{}/external_releases/{}", platform,
+                  UrlEncode(external_id));
+  // A game's cover and hero come from the same release, asked for one after the other.
+  thread_local std::string last_address;
+  thread_local json last_release;
+  thread_local std::chrono::steady_clock::time_point last_at;
+  const auto now = std::chrono::steady_clock::now();
+  if (address != last_address || now - last_at > std::chrono::minutes(1)) {
+    last_release = FetchJson(address);
+    // A failed fetch isn't kept, so the next field asks again.
+    last_address = last_release.is_object() ? address : std::string();
+    last_at = now;
+  }
+  const json& release = last_release;
   std::string url = Value(
       Value(Value(release, "game", json::object()), std::string(field).c_str(), json::object()),
       "url_format", std::string());
@@ -965,21 +1007,22 @@ bool FetchItchCover(const config::Config& config, const std::string& page, const
   if (page.empty()) return false;
   std::string base = page.substr(0, page.find_first_of("?#"));
   while (base.ends_with('/')) base.pop_back();
-  const json data = CurlJson({"curl", "-sSL", "--max-time", "20", base + "/data.json"});
+  const json data = FetchJson(base + "/data.json", std::chrono::seconds(20));
   const std::string url = Value(data, "cover_image", std::string());
   return !url.empty() && FetchArtworkInto(config, url, game.id, "itch", "cover", info);
 }
 
 // Steam's store page, review summary, tags and ProtonDB tier for `appid`, whose GetItems item is
-// `item`. Returns whether the store answered, so a rate-limited try can be made again.
+// `item` (asked for alongside when not given). Returns whether the store answered, so a
+// rate-limited try can be made again.
 bool FetchSteamDetails(const config::Config& config, store::MetadataStore& cache,
-                       const std::string& appid, const json& item, json& info) {
+                       const std::string& appid, std::optional<json> item, json& info) {
   // Objects, since update() throws on the null left when ProtonDB has no report.
   json proton_info = json::object();
   std::jthread proton = Spawn([&] { FetchProtonDb(appid, proton_info); });
-  const json store = CurlJson(
-      {"curl", "-sSL",
-       std::format("https://store.steampowered.com/api/appdetails?appids={}&l=english", appid)});
+  std::jthread lookup;  // the GetItems item, when not given, asked for alongside
+  if (!item) lookup = Spawn([&] { item = SteamStoreItem(appid); });
+  const json store = SteamAppDetails(appid);
   if (!store.is_discarded() && store.contains(appid) && Value(store[appid], "success", false)) {
     const json data = Value(store[appid], "data", json::object());
     json steam_info = {
@@ -1044,8 +1087,10 @@ bool FetchSteamDetails(const config::Config& config, store::MetadataStore& cache
 
     info["steam"] = steam_info;
   }
-  AddStoreItemReviews(item, info);
-  if (config.GetBool("tags.steam")) AddStoreItemTags(cache, appid, item, info);
+  if (lookup.joinable()) lookup.join();
+  const json got = item.value_or(json::object());  // empty when the lookup threw
+  AddStoreItemReviews(got, info);
+  if (config.GetBool("tags.steam")) AddStoreItemTags(cache, appid, got, info);
   proton.join();
   info.update(proton_info);
   return !store.is_discarded();
@@ -1152,8 +1197,7 @@ void FetchEpicOwned(const config::Config& config, const std::string& app_name,
 // not the lutris subdir) icons/hicolor/128x128/apps/lutris_<slug>.png.
 // Lutris's has_custom_* pga.db columns mean "user overrode Lutris's own
 // art", not "art exists" -- so the files are probed directly rather than
-// trusting those columns. `url` is a file:// URI: FetchArtworkInto's own
-// curl download already handles that scheme with no changes needed.
+// trusting those columns. `url` is a file:// URI, which FetchArtworkInto allows for Lutris.
 // Returns whether any Lutris art was found.
 bool FetchLutrisOwned(const config::Config& config, const std::string& slug,
                       const std::string& game_id, json& info) {
@@ -1202,7 +1246,7 @@ bool AddSteamByName(const config::Config& config, store::MetadataStore& cache,
   // A library game sold on Steam under its exact name gets the store page too: description,
   // screenshots and trailers. Not store titles, which would be one appdetails call each.
   if (store_details && !exact.empty()) {
-    if (!FetchSteamDetails(config, cache, exact, SteamStoreItem(exact), info))
+    if (!FetchSteamDetails(config, cache, exact, std::nullopt, info))
       info.erase("details_fetched");  // asked again next time, not after refresh_days
     return true;
   }
@@ -1224,7 +1268,7 @@ void FetchDetails(const config::Config& config, store::MetadataStore& cache,
   bool answered = true;
   if (game.runner_ref.starts_with("steam:")) {
     const std::string appid = game.runner_ref.substr(std::string_view("steam:").size());
-    answered = FetchSteamDetails(config, cache, appid, SteamStoreItem(appid), info);
+    answered = FetchSteamDetails(config, cache, appid, std::nullopt, info);
   } else {
     if (game.source == "epic") {
       if (const json meta = LegendaryMeta(game.source_ref); !meta.is_null())
@@ -2042,24 +2086,8 @@ Result<ThumbBatch> FetchCandidateThumbs(const config::Config& config,
   const std::string suffix = std::format(".part{}", next_batch++);
 
   ThumbBatch batch;
-  std::map<std::string, std::int64_t> pending;  // part file -> candidate id
-  // One curl for the whole batch, fetching in parallel. -w reports each
-  // transfer's own exit code, since the process's only says whether any failed.
-  Command command;
-  command.argv = {"curl",
-                  "-sSL",
-                  "-f",
-                  "--proto",
-                  "=file,https,http",
-                  "--max-time",
-                  std::string(kMaxTime),
-                  "--max-filesize",
-                  std::string(kMaxArtBytes),
-                  "--parallel",
-                  "--parallel-max",
-                  "8",
-                  "-w",
-                  "%{exitcode} %{filename_effective}\n"};
+  std::vector<net::Request> requests;
+  std::vector<std::pair<std::string, std::int64_t>> pending;  // part file, candidate id
   std::set<std::int64_t> seen;
   for (const std::int64_t id : candidate_ids) {
     if (!seen.insert(id).second) continue;
@@ -2079,25 +2107,22 @@ Result<ThumbBatch> FetchCandidateThumbs(const config::Config& config,
       continue;
     }
     const std::string part = ThumbPath(config, game_id, slot, id).string() + suffix;
-    pending[part] = id;
-    command.argv.insert(command.argv.end(), {"-o", part, "--url", strings::EscapeUrl(url)});
+    pending.emplace_back(part, id);
+    net::Request& request = requests.emplace_back();
+    request.url = strings::EscapeUrl(url);
+    request.timeout = kMaxTime;
+    request.max_bytes = kMaxArtBytes;
+    request.fail_on_error = true;
+    request.compressed = false;
+    request.out = part;
   }
   if (pending.empty()) return batch;
 
-  std::map<std::string, int> exit_codes;
-  if (const Result<runner::ExecResult> ran = runner::RunAndWait(command); ran) {
-    std::istringstream lines(ran->output);
-    for (std::string line; std::getline(lines, line);) {
-      const std::size_t space = line.find(' ');
-      if (space == std::string::npos) continue;
-      const std::string file = line.substr(space + 1);
-      if (pending.contains(file)) exit_codes[file] = std::atoi(line.substr(0, space).c_str());
-    }
-  }
-  for (const auto& [part, id] : pending) {
-    const auto code = exit_codes.find(part);
-    const bool ok =
-        code != exit_codes.end() && code->second == 0 && fs::file_size(part, ec) > 0 && !ec;
+  // All at once over the shared connections.
+  const auto results = net::FetchAll(requests);
+  for (size_t i = 0; i < pending.size(); ++i) {
+    const auto& [part, id] = pending[i];
+    const bool ok = results[i] && fs::file_size(part, ec) > 0 && !ec;
     if (ok) fs::rename(part, ThumbPath(config, game_id, slot, id), ec);
     if (!ok || ec) {
       fs::remove(part, ec);

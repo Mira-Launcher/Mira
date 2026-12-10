@@ -54,7 +54,8 @@ bool Unchanged(const std::optional<model::Game>& existing, const model::Game& ga
   if (!existing) return false;
   model::Game same = game;
   same.updated_at = existing->updated_at;
-  return model::ToJson(same) == model::ToJson(*existing);
+  same.steam_match = existing->steam_match;  // the metadata's, not the library's
+  return same == *existing;
 }
 
 bool SaveImported(ImportSummary& summary, api::EventBus& events, store::GameStore& games,

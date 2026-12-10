@@ -279,12 +279,20 @@ void Queue::Start() {
 }
 
 void Queue::Run(std::stop_token stop) {
+  // Whether Tick has anything to do: watch a transfer, retry, or start the next.
+  const auto busy = [this] {
+    return std::ranges::any_of(downloads_, [](const Download& download) {
+      return download.state == "queued" || download.state == "retrying" || IsLive(download.state);
+    });
+  };
   while (!stop.stop_requested()) {
     Tick();
-    std::mutex wait_mutex;
-    std::unique_lock wait(wait_mutex);
-    std::condition_variable_any().wait_for(wait, stop, std::chrono::seconds(1),
-                                           [] { return false; });
+    std::unique_lock lock(mutex_);
+    if (busy()) {
+      changed_.wait_for(lock, stop, std::chrono::seconds(1), [] { return false; });
+    } else {
+      changed_.wait(lock, stop, busy);  // idle: no wakeups until a download comes or changes
+    }
   }
 }
 
@@ -302,10 +310,16 @@ void Queue::Tick() {
       polls.emplace_back(download.id, std::move(gids));
     }
   }
+  // Every file of every download in one request.
+  std::vector<std::string> all;
+  for (const auto& poll : polls) all.insert(all.end(), poll.second.begin(), poll.second.end());
+  std::vector<Result<FileStatus>> answers = aria2_.Statuses(all);
   std::vector<std::vector<Result<FileStatus>>> statuses;
-  for (const auto& [id, gids] : polls) {
-    std::vector<Result<FileStatus>>& out = statuses.emplace_back();
-    for (const std::string& gid : gids) out.push_back(aria2_.Status(gid));
+  auto next = answers.begin();
+  for (const auto& poll : polls) {
+    statuses.emplace_back(std::make_move_iterator(next),
+                          std::make_move_iterator(next + poll.second.size()));
+    next += poll.second.size();
   }
   std::lock_guard lock(mutex_);
   for (size_t i = 0; i < polls.size(); ++i) {
@@ -1392,6 +1406,7 @@ void Queue::DropFiles(Download& download) {
 
 void Queue::Announce(const Download& download) {
   events_.Publish("download.changed", ToJson(download));
+  changed_.notify_all();
 }
 
 void Queue::Save() {

@@ -79,20 +79,15 @@ inline constexpr bool kArmHost = false;
 bool ForThisMachine(const std::string& asset_name, bool arm = kArmHost);
 
 // Lists releases of `kind` ("proton", "wine", or a tool such as "legendary",
-// "gog" or "umu") from its GitHub source, newest first. Shells out to curl for the GitHub API
-// request rather than linking libcurl, consistent with how umu-run/wine are already run as
-// subprocesses, and this is occasional, human-triggered traffic, not a hot
-// path.
+// "gog" or "umu") from its GitHub source, newest first.
 Result<std::vector<ReleaseAsset>> ListReleases(const config::Config& config,
                                                const std::string& kind);
 
 // Downloads `asset` (verifying its checksum first, if it has one) and
 // extracts it into the right search path for `kind`:
 // runner_search_paths[0] for "proton", wine_search_paths[0] for "wine",
-// so the next Discover() call finds it. Shells out
-// to curl + tar rather than linking an archive/TLS library, for the same
-// reason as ListReleases. `on_progress` gets the downloaded fraction (0..1)
-// as it changes, when the release's size is known.
+// so the next Discover() call finds it. Extracted with tar. `on_progress` gets the downloaded
+// fraction (0..1) as it changes, when the release's size is known.
 Result<void> DownloadAndInstall(const config::Config& config, const std::string& kind,
                                 const ReleaseAsset& asset,
                                 const std::function<void(double)>& on_progress = {});

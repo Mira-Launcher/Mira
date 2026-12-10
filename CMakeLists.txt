@@ -31,6 +31,7 @@ if(MIRA_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
 endif()
 
 find_package(Threads REQUIRED)
+find_package(CURL 7.81 REQUIRED)  # Ubuntu 22.04's
 
 add_library(mira_glibc_compat INTERFACE)
 if(MIRA_GLIBC_COMPAT AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -106,7 +107,7 @@ list(APPEND MIRA_CORE_SOURCES ${CMAKE_BINARY_DIR}/generated/FreeGamesManifest.cp
 # mira_core is not itself broadcasting -Werror to it).
 add_library(mira_core STATIC ${MIRA_CORE_SOURCES})
 target_include_directories(mira_core PUBLIC src)
-target_link_libraries(mira_core PRIVATE mira_flags mira_sqlite mira_stb)
+target_link_libraries(mira_core PRIVATE mira_flags mira_sqlite mira_stb CURL::libcurl)
 target_link_libraries(mira_core PUBLIC mira_third_party mira_glibc_compat Threads::Threads ${CMAKE_DL_LIBS})
 # Optional: lets a Steam restart put Steam's windows back as they were.
 find_package(PkgConfig QUIET)

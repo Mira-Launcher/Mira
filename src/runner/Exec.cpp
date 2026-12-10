@@ -532,43 +532,6 @@ std::string ToolVersion(const std::string& path) {
   return version;
 }
 
-std::string CurlConfigLine(std::string_view name, std::string_view value) {
-  std::string line = std::string(name) + " = \"";
-  for (const char c : value) {
-    // A raw newline would end the line: curl reads \n and \r inside quotes as escapes.
-    if (c == '\n') {
-      line += "\\n";
-      continue;
-    }
-    if (c == '\r') {
-      line += "\\r";
-      continue;
-    }
-    if (c == '\\' || c == '"') line += '\\';
-    line += c;
-  }
-  return line + "\"\n";
-}
-
-Result<ExecResult> RunCurlWithSecrets(const std::vector<std::string>& args,
-                                      std::string_view secret_config) {
-  std::string path = (std::filesystem::temp_directory_path() / "mira-curl-XXXXXX").string();
-  const int fd = mkostemp(path.data(), O_CLOEXEC);  // created 0600
-  if (fd < 0) return Err("exec_temp_failed", std::strerror(errno));
-  const bool written = write(fd, secret_config.data(), secret_config.size()) ==
-                       static_cast<ssize_t>(secret_config.size());
-  close(fd);
-  Result<ExecResult> result = Err("exec_temp_failed", "couldn't write curl's config");
-  if (written) {
-    Command command;
-    command.argv = {"curl", "-K", path};
-    command.argv.insert(command.argv.end(), args.begin(), args.end());
-    result = RunAndWait(command);
-  }
-  unlink(path.c_str());
-  return result;
-}
-
 std::optional<std::string> SevenZip() {
   std::optional<std::string> found = FindOnPath("7z");
   return found ? found : FindOnPath("7zz");

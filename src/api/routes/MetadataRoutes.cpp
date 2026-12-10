@@ -33,17 +33,15 @@ std::optional<model::Game> ArtSubject(Services& s, const std::string& id) {
   if (dash == std::string::npos) return std::nullopt;
   const std::string source = id.substr(0, dash);
   if (library::FindSource(source) == nullptr) return std::nullopt;
-  const auto rows = s.games.Metadata().ReadCatalog(source);
-  if (!rows) return std::nullopt;
-  const auto row =
-      std::ranges::find(*rows, id.substr(dash + 1), &store::MetadataStore::CatalogRow::ref);
-  if (row == rows->end()) return std::nullopt;
+  const std::string ref = id.substr(dash + 1);
+  auto name = s.games.Metadata().CatalogTitle(source, ref);
+  if (!name) return std::nullopt;
   model::Game title;
   title.id = id;
-  title.name = row->title;
+  title.name = std::move(*name);
   title.source = source;
-  title.source_ref = row->ref;
-  if (source == "steam") title.runner_ref = "steam:" + row->ref;
+  title.source_ref = ref;
+  if (source == "steam") title.runner_ref = "steam:" + ref;
   return title;
 }
 

@@ -12,7 +12,7 @@
 #include "downloads/Links.h"
 #include "itch/Butlerd.h"
 #include "itch/Itch.h"
-#include "runner/Exec.h"
+#include "net/Http.h"
 
 namespace mira::itch {
 namespace {
@@ -170,21 +170,19 @@ Result<std::string> ExternalLink(const config::Config& config, std::int64_t uplo
                   achievements::Endpoint("ITCH_API", "https://api.itch.io"), upload_id);
   if (download_key_id) url += std::format("?download_key_id={}", *download_key_id);
   // The answer is a redirect to the other site; it isn't followed.
-  const auto result = runner::RunCurlWithSecrets(
-      {"-s", "-o", "/dev/null", "--max-time", "20", "-w", "%{http_code}\n%{redirect_url}"},
-      runner::CurlConfigLine("header", "Authorization: Bearer " + *key) +
-          runner::CurlConfigLine("url", url));
-  if (!result || result->exit_code != 0)
+  net::Request request;
+  request.url = url;
+  request.headers = {"Authorization: Bearer " + *key};
+  request.timeout = std::chrono::seconds(20);
+  request.follow = false;
+  const auto result = net::Fetch(request);
+  if (!result)
     return Err("store_unreachable", "couldn't reach itch.io", "Check the internet connection.");
-  std::istringstream lines(result->output);
-  std::string status;
-  std::string link;
-  std::getline(lines, status);
-  std::getline(lines, link);
-  if (!status.starts_with("30") || link.empty())
+  const std::string link = result->redirect;
+  if (result->status / 100 != 3 || link.empty())
     return Err("itch_link_failed",
                std::format("itch.io didn't give the address of build {} (HTTP {})", upload_id,
-                           status.empty() ? "no answer" : status));
+                           result->status));
   return link;
 }
 

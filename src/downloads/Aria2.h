@@ -6,11 +6,16 @@
 #include <cstdint>
 #include <filesystem>
 #include <json.hpp>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
 
 #include "core/Result.h"
+
+namespace httplib {
+class Client;
+}
 
 namespace mira::downloads {
 
@@ -33,7 +38,7 @@ inline constexpr const char* kUnknownGid = "aria2_unknown_gid";
 // download, so adding the same file to the same folder later continues it.
 class Aria2 {
  public:
-  Aria2() = default;
+  Aria2();
   ~Aria2();
   Aria2(const Aria2&) = delete;
   Aria2& operator=(const Aria2&) = delete;
@@ -46,7 +51,8 @@ class Aria2 {
   Result<void> Resume(const std::string& gid);
   // Stops it and forgets it; its files stay.
   Result<void> Remove(const std::string& gid);
-  Result<FileStatus> Status(const std::string& gid);
+  // Each gid's status, in order, from one request.
+  std::vector<Result<FileStatus>> Statuses(const std::vector<std::string>& gids);
   // 0 is no limit.
   Result<void> SetSpeedLimit(std::int64_t bytes_per_second);
 
@@ -54,6 +60,7 @@ class Aria2 {
   Result<void> Ensure();
   void Kill();
   Result<nlohmann::json> Call(const std::string& method, nlohmann::json params);
+  Result<nlohmann::json> Post(const nlohmann::json& body);
 
   std::recursive_mutex mutex_;
   pid_t pid_ = -1;
@@ -63,6 +70,7 @@ class Aria2 {
   int port_ = 0;
   std::string secret_;
   std::int64_t limit_ = 0;
+  std::unique_ptr<httplib::Client> client_;  // kept alive between calls
 };
 
 }  // namespace mira::downloads

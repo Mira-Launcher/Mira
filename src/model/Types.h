@@ -56,6 +56,8 @@ struct Candidate {
   double score = 0.0;
   bool chosen = false;
   bool is_installer = false;  // its name, or being an .msi, says it's a setup.exe, not the game
+
+  bool operator==(const Candidate&) const = default;
 };
 
 // A game's id is a filesystem-safe slug derived from its name (e.g.
@@ -134,6 +136,8 @@ struct Game {
   // The Steam appid metadata found for its exact name, from cache.db. GameStore fills it in as it
   // hands a game out and never saves it; library::Identify reads it.
   std::string steam_match;
+
+  bool operator==(const Game&) const = default;
 };
 
 inline bool WaitsFor(const Game& game, SetupStep step) {

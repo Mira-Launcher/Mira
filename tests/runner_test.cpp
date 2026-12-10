@@ -9,6 +9,7 @@
 #include <fstream>
 #include <future>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "config/Config.h"
@@ -694,17 +695,12 @@ TEST_CASE("ray tracing and upscaler flags follow the GPU a game runs on") {
 
 TEST_CASE("a source's builds are still listed when GitHub stops answering") {
   test::TestEnv env("releases-rate-limited");
-  const fs::path answered = env.dir / "answered";
-  test::Touch(
-      env.dir / "fake-bin" / "curl",
-      "#!/bin/sh\nif [ -e '" + answered.string() +
-          "' ]; then echo '{\"message\": \"API rate limit exceeded\"}'; else touch '" +
-          answered.string() +
-          "'; echo '[{\"tag_name\": \"Fake-1\", \"assets\": [{\"name\": "
-          "\"Fake-1.tar.gz\", \"browser_download_url\": \"https://example.invalid/f.gz\"}]}]'; "
-          "fi\n",
-      /*executable=*/true);
-  const test::PathPrepend path(env.dir / "fake-bin");
+  bool answered = false;
+  const test::FakeNet net([&answered](const std::string&) -> std::optional<std::string> {
+    if (std::exchange(answered, true)) return R"({"message": "API rate limit exceeded"})";
+    return R"([{"tag_name": "Fake-1", "assets": [{"name": "Fake-1.tar.gz", )"
+           R"("browser_download_url": "https://example.invalid/f.gz"}]}])";
+  });
   runner::RunnerFamily family{.id = "fake",
                               .kind = "proton",
                               .label = "Fake",

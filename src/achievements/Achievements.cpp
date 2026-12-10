@@ -11,13 +11,12 @@
 #include <unordered_set>
 
 #include "core/AtomicFile.h"
-#include "core/Command.h"
 #include "core/Json.h"
 #include "core/Strings.h"
 #include "epic/Achievements.h"
 #include "gog/Achievements.h"
 #include "metadata/ImageFit.h"
-#include "runner/Exec.h"
+#include "net/Http.h"
 #include "steam/Achievements.h"
 
 namespace mira::achievements {
@@ -268,22 +267,14 @@ Result<fs::path> DownloadIcon(const fs::path& dir, const std::string& url) {
   static std::atomic<unsigned> next_part{0};
   const std::string stem = StableHash(url);
   const fs::path part = dir / std::format("{}.{}.part", stem, next_part++);
-  Command command;
-  command.argv = {"curl",
-                  "-sSL",
-                  "-f",
-                  "--proto",
-                  "=https,http,file",
-                  "--max-time",
-                  "20",
-                  "--max-filesize",
-                  "4M",
-                  "-o",
-                  part.string(),
-                  "--url",
-                  strings::EscapeUrl(url)};
-  const auto result = runner::RunAndWait(command);
-  if (!result || result->exit_code != 0) {
+  net::Request request;
+  request.url = strings::EscapeUrl(url);
+  request.timeout = std::chrono::seconds(20);
+  request.max_bytes = 4 << 20;
+  request.fail_on_error = true;
+  request.compressed = false;
+  request.out = part;
+  if (!net::Fetch(request)) {
     fs::remove(part, ec);
     return Err("icon_download_failed", std::format("couldn't download {}", url), kConnectionHint);
   }

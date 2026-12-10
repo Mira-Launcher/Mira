@@ -536,20 +536,12 @@ TEST_CASE("Updating Mod Organizer 2 keeps a portable instance's data beside it")
   Command pack;
   pack.argv = {"7z", "a", "-bso0", archive.string(), (release / "ModOrganizer.exe").string()};
   REQUIRE(runner::RunAndWait(pack)->exit_code == 0);
-  test::Touch(env.dir / "bin/curl",
-              std::format(R"sh(#!/bin/sh
-while [ $# -gt 0 ]; do
-  case "$1" in -o) out=$2; shift ;; esac
-  url=$1; shift
-done
-case "$url" in
-  *api.github.com*) echo '{{"tag_name": "v2.6.0", "assets": [{{"name": "Mod.Organizer-2.6.0.7z", "browser_download_url": "https://example.invalid/mo2.7z"}}]}}' ;;
-  *) cp {} "$out" ;;
-esac
-)sh",
-                          archive.string()),
-              /*executable=*/true);
-  const test::PathPrepend path(env.dir / "bin");
+  const test::FakeNet net([&archive](const std::string& url) -> std::optional<std::string> {
+    if (url.contains("api.github.com"))
+      return R"({"tag_name": "v2.6.0", "assets": [{"name": "Mod.Organizer-2.6.0.7z", )"
+             R"("browser_download_url": "https://example.invalid/mo2.7z"}]})";
+    return files::ReadFile(archive);
+  });
 
   REQUIRE(modmanagers::Install(*modmanagers::Find("mo2")).has_value());
   CHECK(Read(own / "ModOrganizer.exe") == "new");

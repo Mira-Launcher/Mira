@@ -38,19 +38,15 @@ TEST_CASE("Updating to every commit offers main's build only when it has changes
   test::TestEnv env("dev-update");
   REQUIRE(env.config.Set("updates.every_commit", true));
   // GitHub's answers: the dev build's notes name its commit, and compare says where it stands.
-  const fs::path compared = env.dir / "compare.json";
-  test::Touch(env.dir / "fake-bin" / "curl",
-              "#!/bin/sh\ncase \"$*\" in\n"
-              "  *releases/tags/dev*) echo '{\"body\": \"Built from "
-              "0123456789abcdef0123456789abcdef01234567\"}' ;;\n"
-              "  *compare/*) cat '" +
-                  compared.string() +
-                  "' ;;\n"
-                  "  *) echo '{\"message\": \"Not Found\"}' ;;\nesac\n",
-              /*executable=*/true);
-  const test::PathPrepend path(env.dir / "fake-bin");
+  std::string compared;
+  const test::FakeNet net([&compared](const std::string& url) -> std::optional<std::string> {
+    if (url.contains("releases/tags/dev"))
+      return R"({"body": "Built from 0123456789abcdef0123456789abcdef01234567"})";
+    if (url.contains("compare/")) return compared;
+    return R"({"message": "Not Found"})";
+  });
   const auto mira_when = [&](const std::string& answer) {
-    test::Touch(compared, answer);
+    compared = answer;
     const auto found = updates::FindUpdates(env.config, /*refresh=*/true);
     const auto mira = std::ranges::find(found, std::string("mira"), &updates::Update::kind);
     return mira == found.end() ? std::optional<updates::Update>() : *mira;

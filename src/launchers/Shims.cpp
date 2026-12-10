@@ -6,6 +6,7 @@
 
 #include "core/Paths.h"
 #include "core/StoreErrors.h"
+#include "net/Http.h"
 #include "runner/Curl.h"
 #include "runner/Exec.h"
 #include "runner/Winetricks.h"
@@ -21,11 +22,13 @@ constexpr char kNativeMarker[16] = "Mira native DLL";
 // The release the shims URL points at now: the address its first redirect
 // names (".../download/v0.1.2/..."), or empty when offline.
 std::string LatestShims(const std::string& url) {
-  Command command;
-  command.argv = {"curl",      "-sI", "--max-time",      "5", "-o",
-                  "/dev/null", "-w",  "%{redirect_url}", url};
-  const auto result = runner::RunAndWait(command);
-  return result && result->exit_code == 0 ? result->output : std::string();
+  net::Request request;
+  request.url = url;
+  request.method = "HEAD";
+  request.timeout = std::chrono::seconds(5);
+  request.follow = false;
+  const auto got = net::Fetch(request);
+  return got ? got->redirect : std::string();
 }
 
 }  // namespace

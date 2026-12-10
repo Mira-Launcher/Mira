@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <format>
+#include <optional>
 #include <random>
 #include <thread>
 
@@ -45,6 +46,8 @@ int FreePort() {
 
 }  // namespace
 
+Aria2::Aria2() = default;
+
 Aria2::~Aria2() {
   std::lock_guard lock(mutex_);
   Kill();
@@ -55,6 +58,7 @@ void Aria2::Kill() {
   ::kill(pid_, SIGTERM);
   ::waitpid(pid_, nullptr, 0);
   pid_ = -1;
+  client_.reset();
 }
 
 Result<void> Aria2::Ensure() {
@@ -63,6 +67,7 @@ Result<void> Aria2::Ensure() {
     if (::waitpid(pid_, &status, WNOHANG) == 0) return {};
     log::Warn("aria2 stopped unexpectedly");
     pid_ = -1;
+    client_.reset();
     const auto now = std::chrono::steady_clock::now();
     crashes_ = now - last_crash_ < std::chrono::minutes(1) ? crashes_ + 1 : 1;
     last_crash_ = now;
@@ -94,33 +99,58 @@ Result<void> Aria2::Ensure() {
   const auto started = runner::SpawnDetached(command);
   if (!started) return std::unexpected(started.error());
   pid_ = *started;
-  httplib::Client client("127.0.0.1", port_);
-  client.set_connection_timeout(std::chrono::milliseconds(200));
+  client_ = std::make_unique<httplib::Client>("127.0.0.1", port_);
+  client_->set_connection_timeout(std::chrono::milliseconds(200));
+  client_->set_read_timeout(std::chrono::seconds(5));
+  client_->set_keep_alive(true);
   for (int attempt = 0; attempt < 50; ++attempt) {
-    if (client.Get("/")) return {};  // any answer: it's listening
+    if (client_->Get("/")) return {};  // any answer: it's listening
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
   Kill();
   return Err("aria2_failed", "aria2 didn't start");
 }
 
+Result<json> Aria2::Post(const json& body) {
+  const auto response = client_->Post("/jsonrpc", body.dump(), "application/json");
+  if (!response) return Err("aria2_unreachable", "couldn't reach aria2");
+  json answer = json::parse(response->body, nullptr, false);
+  if (!answer.is_object()) return Err("aria2_failed", "aria2 gave an unreadable answer");
+  return answer;
+}
+
+namespace {
+// An answer's error, or nullopt: {code, message} as aria2 sends it.
+std::optional<Error> AnswerError(const json& error) {
+  if (!error.is_object()) return std::nullopt;
+  const std::string message = error.value("message", std::string("aria2 failed"));
+  return Error{message.ends_with("is not found") ? kUnknownGid : "aria2_failed", message, {}, {}};
+}
+
+FileStatus ToFileStatus(const json& status) {
+  const auto number = [&status](const char* key) {
+    return std::strtoll(status.value(key, std::string("0")).c_str(), nullptr, 10);
+  };
+  return FileStatus{.state = status.value("status", std::string()),
+                    .total = number("totalLength"),
+                    .done = number("completedLength"),
+                    .speed = number("downloadSpeed"),
+                    .error = status.value("errorMessage", std::string()),
+                    .error_code = static_cast<int>(number("errorCode"))};
+}
+}  // namespace
+
 Result<json> Aria2::Call(const std::string& method, json params) {
   std::lock_guard lock(mutex_);
   if (auto ready = Ensure(); !ready) return std::unexpected(ready.error());
   json args = json::array({"token:" + secret_});
   for (json& param : params) args.push_back(std::move(param));
-  const json body = {{"jsonrpc", "2.0"}, {"id", "mira"}, {"method", method}, {"params", args}};
-  httplib::Client client("127.0.0.1", port_);
-  client.set_read_timeout(std::chrono::seconds(5));
-  const auto response = client.Post("/jsonrpc", body.dump(), "application/json");
-  if (!response) return Err("aria2_unreachable", "couldn't reach aria2");
-  const json answer = json::parse(response->body, nullptr, false);
-  if (!answer.is_object()) return Err("aria2_failed", "aria2 gave an unreadable answer");
-  if (answer.contains("error")) {
-    const std::string message = answer["error"].value("message", std::string("aria2 failed"));
-    return Err(message.ends_with("is not found") ? kUnknownGid : "aria2_failed", message);
-  }
-  return answer.value("result", json());
+  const auto answer =
+      Post({{"jsonrpc", "2.0"}, {"id", "mira"}, {"method", method}, {"params", args}});
+  if (!answer) return std::unexpected(answer.error());
+  if (const auto error = AnswerError(answer->value("error", json())))
+    return std::unexpected(*error);
+  return answer->value("result", json());
 }
 
 Result<std::string> Aria2::Add(const std::vector<std::string>& urls,
@@ -158,18 +188,41 @@ Result<void> Aria2::Remove(const std::string& gid) {
   return {};
 }
 
-Result<FileStatus> Aria2::Status(const std::string& gid) {
-  const auto status = Call("aria2.tellStatus", json::array({gid}));
-  if (!status) return std::unexpected(status.error());
-  const auto number = [&status](const char* key) {
-    return std::strtoll(status->value(key, std::string("0")).c_str(), nullptr, 10);
+std::vector<Result<FileStatus>> Aria2::Statuses(const std::vector<std::string>& gids) {
+  if (gids.empty()) return {};
+  std::lock_guard lock(mutex_);
+  const auto failed = [&](const Error& error) {
+    return std::vector<Result<FileStatus>>(gids.size(), std::unexpected(error));
   };
-  return FileStatus{.state = status->value("status", std::string()),
-                    .total = number("totalLength"),
-                    .done = number("completedLength"),
-                    .speed = number("downloadSpeed"),
-                    .error = status->value("errorMessage", std::string()),
-                    .error_code = static_cast<int>(number("errorCode"))};
+  if (auto ready = Ensure(); !ready) return failed(ready.error());
+  // Only what FileStatus reads: the full status carries every piece's bitfield and file list.
+  const json keys = {"status",        "totalLength",  "completedLength",
+                     "downloadSpeed", "errorMessage", "errorCode"};
+  json calls = json::array();
+  for (const std::string& gid : gids) {
+    calls.push_back({{"methodName", "aria2.tellStatus"},
+                     {"params", json::array({"token:" + secret_, gid, keys})}});
+  }
+  const auto answer = Post({{"jsonrpc", "2.0"},
+                            {"id", "mira"},
+                            {"method", "system.multicall"},
+                            {"params", json::array({calls})}});
+  if (!answer) return failed(answer.error());
+  if (const auto error = AnswerError(answer->value("error", json()))) return failed(*error);
+  const json results = answer->value("result", json());
+  if (!results.is_array() || results.size() != gids.size())
+    return failed(Error{"aria2_failed", "aria2 gave an unreadable answer", {}, {}});
+  std::vector<Result<FileStatus>> out;
+  for (const json& result : results) {
+    // A call that worked answers [status]; one that failed, {code, message}.
+    if (result.is_array() && result.size() == 1 && result[0].is_object()) {
+      out.push_back(ToFileStatus(result[0]));
+    } else {
+      out.push_back(std::unexpected(AnswerError(result).value_or(
+          Error{"aria2_failed", "aria2 gave an unreadable answer", {}, {}})));
+    }
+  }
+  return out;
 }
 
 Result<void> Aria2::SetSpeedLimit(std::int64_t bytes_per_second) {

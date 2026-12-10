@@ -29,9 +29,6 @@ struct Entry {
 };
 
 constexpr Entry kEntries[] = {
-    {"core",
-     {"curl", "curl", "", "Downloads covers, store info and Proton builds", "curl", "curl", "curl",
-      "curl"}},
     {"wine",
      {"wine", "wine", "", "Runs Windows programs without a Proton build", "wine", "wine", "wine",
       "wine"}},
