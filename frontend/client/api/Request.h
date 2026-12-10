@@ -10,9 +10,16 @@
 #include "../Async.h"
 #include "../Jobs.h"
 #include "../Transport.h"
+#include "../Types.h"
 
 // Request helpers the api/ areas share.
 namespace mira_gui::api {
+
+// Replies another reply embeds, read the same way in both.
+void ReadSteamAccounts(SteamAccountsResult& result, const nlohmann::json& body);
+void ReadSteamInstalled(SteamInstalledResult& result, const nlohmann::json& body);
+void ReadSystemPackages(SystemPackagesResult& result, const nlohmann::json& body);
+void ReadGameModeStatus(GameModeStatusResult& result, const nlohmann::json& body);
 
 // Percent-encodes everything outside RFC 3986's unreserved set, for a path segment or a query
 // value.

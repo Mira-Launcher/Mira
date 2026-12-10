@@ -43,11 +43,14 @@ class SourceSetupCard : public SheetCard {
  private:
   // Shows the card while the source isn't set up, making its panel the first time.
   void ShowNeeded(bool needed);
+  // A store's sign-in, or its launcher's install, as the card's one row.
+  void AddSignInPanel(const QString& id);
+  void AddPanel(QWidget* panel);
 
   SourceInfo source_;
   QPointer<QWidget> panel_;  // a SignInPanel, Microsoft 365's OfficePanel, or an EmulatorPanel
   QLabel* error_ = nullptr;  // for errors once the panel is gone
-  int steam_step_ = -1;      // what Steam's panel shows: 0 nothing, 1 install, 2 sign in
+  int steam_step_ = -1;      // what Steam's panel shows: 0 nothing, 1 install, 2 sign in, 3 key
 };
 
 }  // namespace mira_gui

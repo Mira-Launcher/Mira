@@ -101,7 +101,7 @@ class FoundPage : public SetupStep {
   std::vector<RunnerInfo> runners_;
   bool runners_known_ = false;
   GameModeStatusResult gamemode_;
-  bool vulkan_ = true;
+  SystemPackagesResult vulkan_;  // what Vulkan still needs
 
   QVBoxLayout* body_ = nullptr;
 };

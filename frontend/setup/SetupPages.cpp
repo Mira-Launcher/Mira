@@ -9,9 +9,9 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QLibrary>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QPushButton>
 #include <QStorageInfo>
 #include <QStyle>
@@ -40,6 +40,7 @@
 #include "../library/GameLibraryModel.h"
 #include "../sources/SourceText.h"
 #include "../sources/Sources.h"
+#include "../system/PackageInstall.h"
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
 #include "OfficePanel.h"
@@ -574,30 +575,21 @@ int FoundPage::Count(const char* source) const {
 void FoundPage::Enter() {
   if (asked_) return;
   asked_ = true;
-  vulkan_ = QLibrary("vulkan", 1).load();
-  api::GetSteamInstalledAsync(this, [this](SteamInstalledResult result) {
-    steam_ = std::move(result);
-    Show();
-  });
-  api::GetSteamAccountsAsync(this, [this](SteamAccountsResult result) {
-    accounts_ = std::move(result);
+  api::GetSystemDetectAsync(this, [this](SystemDetectResult result) {
+    if (!result.ok) return;
+    steam_ = std::move(result.steam_installed);
+    accounts_ = std::move(result.steam);
     account_ = QString::fromStdString(accounts_.selected);
+    importers_[0].found = result.lutris;
+    importers_[1].found = result.heroic;
+    gamemode_ = result.gamemode;
+    vulkan_ = std::move(result.vulkan);
     Show();
   });
-  for (size_t i = 0; i < importers_.size(); ++i) {
-    api::GetImporterAsync(this, importers_[i].id, [this, i](ImporterStatusResult result) {
-      importers_[i].found = result.ok && result.found;
-      Show();
-    });
-  }
   api::ListRunnersAsync(this, [this](RunnersResult result) {
     if (!result.ok) return;
     runners_ = result.runners;
     runners_known_ = true;
-    Show();
-  });
-  api::GetGameModeStatusAsync(this, [this](GameModeStatusResult result) {
-    gamemode_ = result;
     Show();
   });
   Show();
@@ -788,14 +780,33 @@ void FoundPage::Show() {
       chips->addWidget(gamemode_.installed ? new Badge(tick + "GameMode", Tone::Success, card)
                                            : new Badge("No GameMode", Tone::Muted, card));
     }
-    chips->addWidget(vulkan_ ? new Badge(tick + "Vulkan", Tone::Success, card)
-                             : new Badge("No Vulkan driver", Tone::Danger, card));
+    const bool vulkan = vulkan_.missing.empty() && vulkan_.unavailable.empty();
+    if (vulkan_.ok) {
+      chips->addWidget(vulkan ? new Badge(tick + "Vulkan", Tone::Success, card)
+                              : new Badge("No Vulkan driver", Tone::Danger, card));
+    }
     chips->addStretch(1);
     column->addLayout(chips);
-    if (!vulkan_) {
-      column->addWidget(MakeLabel(
-          card, "Games won't start without it. Install your graphics driver's Vulkan package.",
-          text::kError));
+    if (vulkan_.ok && !vulkan) {
+      // What's missing, from mirad: Mesa's package for AMD and Intel, NVIDIA's own driver.
+      QStringList needs;
+      for (const auto* list : {&vulkan_.unavailable, &vulkan_.purposes}) {
+        for (const std::string& purpose : *list) needs << QString::fromStdString(purpose);
+      }
+      column->addWidget(
+          MakeLabel(card, "Games won't start without it. " + needs.join(". ") + ".", text::kError));
+      if (!vulkan_.install.empty()) {
+        auto* install = new Button("Install Vulkan", ButtonKind::Primary, card);
+        connect(install, &QPushButton::clicked, this, [this, install] {
+          install->setEnabled(false);
+          system::EnsurePackages(window(), "vulkan", "Vulkan", [self = QPointer(this)](bool) {
+            if (self == nullptr) return;
+            self->asked_ = false;  // ask again what's there
+            self->Enter();
+          });
+        });
+        column->addWidget(install, 0, Qt::AlignLeft);
+      }
     }
     body_->addWidget(card);
   }

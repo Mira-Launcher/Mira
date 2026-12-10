@@ -41,14 +41,22 @@ void SourceSetupCard::ShowNeeded(bool needed) {
     connect(panel, &OfficePanel::Changed, this, &SourceSetupCard::StatusChanged);
     connect(panel, &OfficePanel::InstallStarted, this, &SourceSetupCard::LauncherInstallStarted);
     connect(panel, &OfficePanel::InstallFailed, this, &SourceSetupCard::LauncherInstallFailed);
-    panel_ = panel;
+    AddPanel(panel);
   } else {
-    auto* panel = new SignInPanel(source_.id, this, /*header=*/false);
-    connect(panel, &SignInPanel::Connected, this, &SourceSetupCard::StatusChanged);
-    connect(panel, &SignInPanel::InstallStarted, this, &SourceSetupCard::LauncherInstallStarted);
-    connect(panel, &SignInPanel::InstallFailed, this, &SourceSetupCard::LauncherInstallFailed);
-    panel_ = panel;
+    AddSignInPanel(source_.id);
   }
+}
+
+void SourceSetupCard::AddSignInPanel(const QString& id) {
+  auto* panel = new SignInPanel(id, this, /*header=*/false);
+  connect(panel, &SignInPanel::Connected, this, &SourceSetupCard::StatusChanged);
+  connect(panel, &SignInPanel::InstallStarted, this, &SourceSetupCard::LauncherInstallStarted);
+  connect(panel, &SignInPanel::InstallFailed, this, &SourceSetupCard::LauncherInstallFailed);
+  AddPanel(panel);
+}
+
+void SourceSetupCard::AddPanel(QWidget* panel) {
+  panel_ = panel;
   panel_->setContentsMargins(kRowPaddingX, 4, kRowPaddingX, 14);
   AddRow(panel_);
 }
@@ -62,7 +70,8 @@ void SourceSetupCard::ShowLauncher(const LauncherInfo& launcher, bool /*installi
 }
 
 void SourceSetupCard::ShowSteam(const SteamAccountsResult& steam) {
-  const int step = !steam.installed ? 1 : steam.accounts.empty() ? 2 : 0;
+  // Installed, signed in, then the key that lists the games owned but not installed here.
+  const int step = !steam.installed ? 1 : steam.accounts.empty() ? 2 : !steam.key ? 3 : 0;
   if (step == steam_step_) return;  // asked again and again while it waits; its button stays
   steam_step_ = step;
   if (panel_ != nullptr) RemoveRow(panel_);
@@ -70,6 +79,8 @@ void SourceSetupCard::ShowSteam(const SteamAccountsResult& steam) {
   setVisible(step != 0);
   if (step == 0) return;
   error_->setVisible(false);
+  SetTitle(step == 3 ? QString("Add the Steam games you own") : "Set up " + source_.name);
+  if (step == 3) return AddSignInPanel("steam");
   auto* panel = new QWidget(this);
   auto* column = new QVBoxLayout(panel);
   column->setContentsMargins(0, 0, 0, 0);

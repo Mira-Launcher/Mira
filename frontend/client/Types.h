@@ -1919,6 +1919,7 @@ struct SteamAccountsResult {
   bool found = false;                  // Steam's folder is there
   std::vector<SteamAccount> accounts;  // most recent first
   std::string selected;                // the steamid64 owned games are read for
+  bool key = false;                    // a Web API key is saved, listing the games owned
 };
 
 // GET /v1/steam/libraries: where a Steam game can be installed, Steam's own first.
@@ -1942,6 +1943,18 @@ struct SteamInstalledResult {
   ApiError error;
   bool found = false;
   std::vector<SteamInstalledGame> games;
+};
+
+// GET /v1/system/detect: what Set up Mira shows it found, in one reply.
+struct SystemDetectResult {
+  bool ok = false;
+  ApiError error;
+  SteamAccountsResult steam;
+  SteamInstalledResult steam_installed;
+  bool lutris = false;  // one to import from
+  bool heroic = false;
+  GameModeStatusResult gamemode;
+  SystemPackagesResult vulkan;  // what games need to draw with Vulkan, with its install command
 };
 
 // A store helper's setup, a library install/update, a Humble download or a
