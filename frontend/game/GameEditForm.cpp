@@ -52,13 +52,6 @@
 namespace mira_gui {
 namespace {
 
-// A read-only path field shows its start, with the whole path as its tooltip.
-void ShowReadOnlyPath(QLineEdit* edit, const std::string& path) {
-  edit->setText(QString::fromStdString(path));
-  ShowPathStart(edit);
-  edit->setToolTip(edit->text());
-}
-
 // "Age of Wonders · GOG 1207658883 · Steam 61500, from the umu database".
 QString IdentityText(const mira_gui::GameDetail& game) {
   const auto& identity = game.identity;
@@ -122,6 +115,14 @@ QLineEdit* LineEdit(QWidget* parent, const QString& placeholder = {}) {
   auto* edit = new QLineEdit(parent);
   edit->setPlaceholderText(placeholder);
   edit->setFixedWidth(kFieldColumnWidth);
+  return edit;
+}
+
+PathView* ReadOnlyPath(QWidget* parent, const QString& placeholder) {
+  auto* edit = new PathView(parent);
+  edit->setPlaceholderText(placeholder);
+  edit->setFixedWidth(kFieldColumnWidth);
+  edit->setReadOnly(true);
   return edit;
 }
 
@@ -279,8 +280,7 @@ GameEditForm::GameEditForm(std::string id, QWidget* parent) : QWidget(parent), i
 
   // Read-only: Change… points the game at where its files are now; moving them is the menu's
   // Move to Mira's folders.
-  install_path_edit_ = LineEdit(this, "Not installed");
-  install_path_edit_->setReadOnly(true);
+  install_path_edit_ = ReadOnlyPath(this, "Not installed");
   open_install_ = new QPushButton("Open", this);
   open_install_->setToolTip("Open this folder in the file manager");
   connect(open_install_, &QPushButton::clicked, this, [this] {
@@ -295,13 +295,12 @@ GameEditForm::GameEditForm(std::string id, QWidget* parent) : QWidget(parent), i
   install_row_->AddControlBelow(
       FieldWithButtons(install_path_edit_, {open_install_, change_install_}));
 
-  data_dir_edit_ = LineEdit(this, "Not made yet");
-  data_dir_edit_->setReadOnly(true);
+  data_dir_edit_ = ReadOnlyPath(this, "Not made yet");
   open_data_dir_ = new QPushButton("Open", this);
   open_data_dir_->setToolTip("Open this folder in the file manager");
   open_data_dir_->setEnabled(false);
   connect(open_data_dir_, &QPushButton::clicked, this,
-          [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(data_dir_edit_->text())); });
+          [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(data_dir_edit_->Path())); });
   change_data_dir_ = new QPushButton("Change…", this);
   change_data_dir_->setVisible(false);
   connect(change_data_dir_, &QPushButton::clicked, this, [this] { ChangeFolder(/*prefix=*/true); });
@@ -644,10 +643,8 @@ void GameEditForm::Populate(const mira_gui::GameDetail& game) {
   if (emulated) {
     // The file the emulator opens, rather than the folder it is in.
     if (!game.exe_path.empty()) {
-      install_path_edit_->setText(QString::fromStdString(
+      install_path_edit_->SetPath(QString::fromStdString(
           (std::filesystem::path(install_path_) / game.exe_path).lexically_normal().string()));
-      ShowPathStart(install_path_edit_);
-      install_path_edit_->setToolTip(install_path_edit_->text());
     }
     emulator_combo_->clear();
     emulator_combo_->addItem(SourceName(QString::fromStdString(game.source)),
@@ -789,19 +786,19 @@ void GameEditForm::ShowRunnerFieldValues() {
 }
 
 void GameEditForm::ShowInstallPath() {
-  ShowReadOnlyPath(install_path_edit_, install_path_);
+  install_path_edit_->SetPath(QString::fromStdString(install_path_));
 }
 
 void GameEditForm::ShowDataDir() {
-  ShowReadOnlyPath(data_dir_edit_, data_dir_);
+  data_dir_edit_->SetPath(QString::fromStdString(data_dir_));
   open_data_dir_->setEnabled(false);
   if (data_dir_.empty()) return;
   // Off the UI thread: a stale network mount can stall a stat.
-  const QString path = data_dir_edit_->text();
+  const QString path = data_dir_edit_->Path();
   async::Run<bool>(
       this, [path] { return QDir(path).exists(); },
       [this, path](bool exists) {
-        if (data_dir_edit_->text() == path) open_data_dir_->setEnabled(exists);
+        if (data_dir_edit_->Path() == path) open_data_dir_->setEnabled(exists);
       });
 }
 
@@ -891,8 +888,7 @@ void GameEditForm::ChangeFolder(bool prefix) {
           ShowDataDir();
         } else {
           install_path_ = picked.toStdString();
-          install_path_edit_->setText(picked);
-          ShowPathStart(install_path_edit_);
+          install_path_edit_->SetPath(picked);
         }
       });
 }
