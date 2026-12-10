@@ -8,12 +8,24 @@
 #include <cctype>
 #include <cstdlib>
 #include <set>
+#include <sstream>
 
 namespace mira::paths {
 
 std::filesystem::path EnvOr(const char* name, const std::filesystem::path& fallback) {
   const char* value = std::getenv(name);
   return (value && *value) ? std::filesystem::path(value) : fallback;
+}
+
+std::vector<std::filesystem::path> DataDirs() {
+  const char* listed = std::getenv("XDG_DATA_DIRS");
+  if (listed == nullptr || *listed == '\0') return {"/usr/local/share", "/usr/share"};
+  std::vector<std::filesystem::path> dirs;
+  std::istringstream parts{std::string(listed)};
+  for (std::string dir; std::getline(parts, dir, ':');) {
+    if (!dir.empty()) dirs.emplace_back(dir);
+  }
+  return dirs;
 }
 
 std::filesystem::path Home() {

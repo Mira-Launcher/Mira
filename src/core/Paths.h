@@ -28,6 +28,9 @@ std::filesystem::path ShaderCacheDir(const std::string& game_id);
 // $name when set and non-empty, otherwise fallback.
 std::filesystem::path EnvOr(const char* name, const std::filesystem::path& fallback);
 
+// $XDG_DATA_DIRS's folders, or the base-dir spec's default when it's unset.
+std::vector<std::filesystem::path> DataDirs();
+
 std::filesystem::path SettingsFile();  // <UserDir>/settings.toml
 std::filesystem::path DatabaseFile();  // <UserDir>/mira.db
 

@@ -2,6 +2,8 @@
 
 #include <doctest.h>
 
+#include "support/TestEnv.h"
+
 using namespace mira;
 
 TEST_CASE("Distro families come from os-release, with ostree and SteamOS ahead of ID_LIKE") {
@@ -43,4 +45,26 @@ TEST_CASE("Install commands per family; none where Mira can't install") {
   CHECK(system::UninstallCommand(system::Family::Unknown, {"dolphin-emu"}).empty());
   CHECK_FALSE(system::ToolsFor("winetricks").empty());
   CHECK(system::ToolsFor("nonsense").empty());
+}
+
+TEST_CASE("Vulkan needs its loader and each GPU's driver, found by the driver's ICD manifest") {
+  // A laptop with Intel and NVIDIA graphics needs both drivers beside the loader; a desktop with
+  // AMD only its own.
+  CHECK(system::VulkanTools({"8086", "10de"}).size() == 3);
+  CHECK(system::VulkanTools({"1002"}).size() == 2);
+  CHECK(system::VulkanTools({}).size() == 1);
+  const auto amd = system::VulkanTools({"1002"}).back();
+  CHECK_FALSE(system::PackageFor(amd, system::Family::Debian).empty());
+  CHECK_FALSE(system::PackageFor(amd, system::Family::Arch).empty());
+  // NVIDIA's comes from NVIDIA, not a package Mira installs.
+  CHECK(system::PackageFor(system::VulkanTools({"10de"}).back(), system::Family::Fedora).empty());
+
+  const std::filesystem::path root = test::TempDir("vulkan-icd");
+  const std::vector<std::filesystem::path> dirs = {root / "etc", root / "share"};
+  std::filesystem::create_directories(root / "share");
+  CHECK_FALSE(system::HasIcd(amd.icd, dirs));
+  test::Touch(root / "share" / "intel_icd.x86_64.json", "{}");
+  CHECK_FALSE(system::HasIcd(amd.icd, dirs));
+  test::Touch(root / "share" / "radeon_icd.x86_64.json", "{}");
+  CHECK(system::HasIcd(amd.icd, dirs));
 }

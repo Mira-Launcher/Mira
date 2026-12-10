@@ -34,12 +34,24 @@ struct Tool {
       library;  // a shared library loaded at runtime ("libSDL3.so.0"), checked with dlopen
   std::string_view purpose;
   std::string_view arch, debian, fedora, suse;
+  // A Vulkan driver, there when an ICD manifest's file name starts with one of these
+  // ("radeon_icd amd_icd"); binary and library are empty then.
+  std::string_view icd = {};
 };
 
 // Every tool Mira knows but an emulator's, or those `feature` needs ("core", "wine", "winetricks",
-// "adobe", "archives", "performance", "controllers", "browser", or an emulator's id). Empty for an
-// unknown feature.
+// "adobe", "archives", "performance", "controllers", "vulkan", "browser", or an emulator's id).
+// Empty for an unknown feature.
 std::vector<Tool> ToolsFor(std::string_view feature = {});
+
+// What games need to draw with Vulkan on a PC with GPUs from `vendors` (runner::GpuVendors): the
+// Vulkan loader, and each vendor's driver.
+std::vector<Tool> VulkanTools(const std::vector<std::string>& vendors);
+
+// Where the Vulkan loader looks for drivers' ICD manifests.
+std::vector<std::filesystem::path> IcdDirs();
+// Whether one of `dirs` holds a manifest whose name starts with one of `names` (space-separated).
+bool HasIcd(std::string_view names, const std::vector<std::filesystem::path>& dirs);
 
 // Asked for a feature the table doesn't have ("free:<id>"). Its views must outlive the process.
 void SetToolProvider(std::vector<Tool> (*provider)(std::string_view feature));

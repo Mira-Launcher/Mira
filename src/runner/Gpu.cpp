@@ -83,6 +83,14 @@ std::map<std::string, std::string> GpuEnv(std::string_view choice, const fs::pat
   return env;
 }
 
+std::vector<std::string> GpuVendors(const fs::path& drm) {
+  std::vector<std::string> vendors;
+  for (const Gpu& gpu : Gpus(drm)) {
+    if (!std::ranges::contains(vendors, gpu.vendor)) vendors.push_back(gpu.vendor);
+  }
+  return vendors;
+}
+
 GameGpu GameGpuFor(std::string_view choice, const fs::path& drm) {
   std::vector<Gpu> gpus = Gpus(drm);
   // The kind asked for, when the PC has it; else any could run the game.

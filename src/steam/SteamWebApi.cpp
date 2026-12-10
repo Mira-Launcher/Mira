@@ -31,6 +31,25 @@ std::string_view After(std::string_view text, std::string_view marker) {
 
 }  // namespace
 
+std::string FindWebApiKey(std::string_view text) {
+  constexpr std::size_t kLength = 32;
+  const auto hex = [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; };
+  const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; };
+  for (std::size_t at = 0; at + kLength <= text.size();) {
+    if (!hex(text[at]) || (at > 0 && word(text[at - 1]))) {
+      ++at;
+      continue;
+    }
+    std::size_t end = at;
+    while (end < text.size() && hex(text[end])) ++end;
+    // Exactly 32, not part of a longer word: a hash or a GOG code isn't a key.
+    if (end - at == kLength && (end == text.size() || !word(text[end])))
+      return std::string(text.substr(at, kLength));
+    at = end;
+  }
+  return {};
+}
+
 SteamIdText ParseSteamIdText(std::string_view text) {
   while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())))
     text.remove_prefix(1);

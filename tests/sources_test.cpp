@@ -95,6 +95,30 @@ TEST_CASE(
   CHECK_FALSE(installed["games"][2].contains("last_played_at"));
   CHECK(GetJson(client, "/v1/games").empty());
 
+  // Set up Mira asks for all of it at once, and whether a key lists the games owned.
+  const json detected = GetJson(client, "/v1/system/detect");
+  CHECK(detected["steam"]["selected"] == "76561198000000001");
+  CHECK(detected["steam"]["accounts"].size() == 3);
+  CHECK(detected["steam"]["games"] == installed["games"]);
+  CHECK_FALSE(detected["steam"]["key"].get<bool>());
+  CHECK_FALSE(detected["lutris"].get<bool>());
+  CHECK(detected["vulkan"]["missing"].is_array());
+  REQUIRE(server.MutableConfig().Set("steam.web_api_key", "0123456789ABCDEF0123456789ABCDEF"));
+  CHECK(accounts()["key"].get<bool>());
+
+  // A key copied from Steam's page is found in what was copied; a longer hash isn't one.
+  const auto find_key = [&](const std::string& text) {
+    auto res = client.Post("/v1/steam/key/find", json{{"text", text}}.dump(), "application/json");
+    REQUIRE(res != nullptr);
+    REQUIRE(res->status == 200);
+    return json::parse(res->body)["key"];
+  };
+  CHECK(find_key("Key: 0A1B2C3D4E5F60718293A4B5C6D7E8F9\nDomain Name: localhost") ==
+        "0A1B2C3D4E5F60718293A4B5C6D7E8F9");
+  CHECK(find_key("0a1b2c3d4e5f60718293a4b5c6d7e8f9") == "0a1b2c3d4e5f60718293a4b5c6d7e8f9");
+  CHECK(find_key("da39a3ee5e6b4b0d3255bfef95601890afd80709").is_null());
+  CHECK(find_key("Celeste").is_null());
+
   // A scan adds games from every library but Valve's tools.
   Touch(steam / "steamapps" / "libraryfolders.vdf",
         "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"" + steam.string() +
