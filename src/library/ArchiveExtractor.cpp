@@ -232,6 +232,17 @@ bool LooksLikeArchive(const fs::path& path) {
   return !SuffixOf(path).empty() && !IsLaterVolume(path);
 }
 
+bool IsPcDiscImage(const fs::path& path) {
+  if (strings::ToLower(path.extension().string()) != ".iso") return false;
+  const auto listed = ListArchive(path, {});
+  if (!listed) return false;
+  return std::ranges::any_of(listed->entries, [](const ArchiveEntry& entry) {
+    if (entry.path.has_parent_path()) return false;
+    const std::string name = strings::ToLower(entry.path.filename().string());
+    return name == "autorun.inf" || name.ends_with(".exe") || name.ends_with(".msi");
+  });
+}
+
 bool IsLaterVolume(const fs::path& path) {
   const std::optional<Volume> volume = VolumeOf(path);
   return volume && volume->index > 1;

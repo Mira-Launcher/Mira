@@ -282,6 +282,22 @@ TEST_CASE(
     items.push_back(saved("beside", "Balatro"));
     REQUIRE(fs::create_directories(work("beside")));
     pack(work("beside") / "beside.zip", {wrapped / "release.7z", wrapped / "readme.txt"});
+    // A PC game's disc is opened like an archive; a console's stays whole for its emulator.
+    {
+      const fs::path pc = test::TempDir("downloads-pc-disc");
+      test::Touch(pc / "SETUP.EXE", "MZ");
+      test::Touch(pc / "AUTORUN.INF", "[autorun]");
+      test::Touch(pc / "DATA" / "GAME.CAB", "cab");
+      items.push_back(saved("pc_disc", "Celeste"));
+      REQUIRE(fs::create_directories(work("pc_disc")));
+      test::WriteIso(work("pc_disc") / "celeste.iso", pc);
+      const fs::path console = test::TempDir("downloads-console-disc");
+      test::Touch(console / "SYSTEM.CNF", "BOOT2 = cdrom0:\\SLUS_000.00;1");
+      test::Touch(console / "SLUS_000.00", "elf");
+      items.push_back(saved("console_disc", "Satisfactory"));
+      REQUIRE(fs::create_directories(work("console_disc")));
+      test::WriteIso(work("console_disc") / "console.iso", console);
+    }
     // Placed just before the restart: only its archive is left to keep.
     items.push_back(saved("placed", "Placed"));
     test::Touch(work("placed") / "placed.zip", "not opened again");
@@ -322,6 +338,11 @@ TEST_CASE(
   CHECK(fs::exists(games / "Hollow Knight" / "hollow_knight.exe"));
   CHECK(fs::exists(home / "Balatro" / "release.7z"));
   CHECK(fs::exists(home / "Balatro" / "readme.txt"));
+  CHECK(test::WaitUntil(
+      [&] { return state("pc_disc") == "done" && state("console_disc") == "done"; }));
+  CHECK(files::ReadFile(games / "Celeste" / "DATA" / "GAME.CAB") == "cab");
+  CHECK(fs::exists(games / "Celeste" / "SETUP.EXE"));
+  CHECK(fs::exists(home / "console.iso"));
   CHECK(test::WaitUntil([&] { return state("placed") == "done"; }));
   CHECK_FALSE(fs::exists(games / "Placed"));
   CHECK(fs::exists(home / "Archives" / "Placed" / "placed.zip"));

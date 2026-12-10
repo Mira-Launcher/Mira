@@ -26,6 +26,10 @@ std::vector<std::filesystem::path> VolumesOf(const std::filesystem::path& archiv
 // True while any process has one of `paths` open for writing.
 bool AnyOpenForWriting(const std::vector<std::filesystem::path>& paths);
 
+// A PC game's disc image: an .iso with a setup or autorun at its root, opened like an archive. Any
+// other disc image (a console's) stays whole, as its emulator wants it.
+bool IsPcDiscImage(const std::filesystem::path& path);
+
 // `dest`, or "<dest> (2)" and so on when something is already there.
 std::filesystem::path FreeName(const std::filesystem::path& dest);
 

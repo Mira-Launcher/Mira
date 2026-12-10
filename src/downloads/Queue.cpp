@@ -54,6 +54,12 @@ std::string NewId() {
   return std::format("{:08x}{:08x}", random(), random());
 }
 
+// What a download is opened and extracted from: an archive's first volume, or a PC game's disc.
+bool OpensLikeArchive(const fs::path& path) {
+  return (library::LooksLikeArchive(path) && !library::IsLaterVolume(path)) ||
+         library::IsPcDiscImage(path);
+}
+
 bool IsLive(const std::string& state) {
   return state == "resolving" || state == "service" || state == "downloading" ||
          state == "extracting";
@@ -772,7 +778,7 @@ Result<void> Queue::ExtractAndPlace(const Download& download, const fs::path& di
   }
   std::vector<fs::path> archives;
   for (const fs::path& path : entries) {
-    if (library::LooksLikeArchive(path) && !library::IsLaterVolume(path)) archives.push_back(path);
+    if (OpensLikeArchive(path)) archives.push_back(path);
   }
   const fs::path extracted = dir / "extracted";
 
@@ -811,7 +817,7 @@ Result<void> Queue::ExtractAndPlace(const Download& download, const fs::path& di
     bool only_archive = true;
     for (const auto& entry : fs::directory_iterator(content, ec)) {
       if (library::IsLaterVolume(entry.path())) continue;
-      if (!library::LooksLikeArchive(entry.path())) only_archive = false;
+      if (!OpensLikeArchive(entry.path())) only_archive = false;
       archives_in.push_back(entry.path());
     }
     if (archives_in.size() != 1) break;
@@ -837,7 +843,7 @@ Result<void> Queue::ExtractAndPlace(const Download& download, const fs::path& di
     content = ContentOf(level);
   }
   for (const fs::path& path : entries) {
-    if (library::LooksLikeArchive(path) || library::IsLaterVolume(path)) continue;
+    if (std::ranges::contains(archives, path) || library::IsLaterVolume(path)) continue;
     const fs::path dest = content / path.filename();
     // Named like an extracted file: kept beside it, not lost with the work folder.
     fs::rename(path, fs::exists(dest, ec) ? library::FreeName(dest) : dest, ec);

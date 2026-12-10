@@ -6,10 +6,13 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <json.hpp>
 #include <ranges>
 #include <thread>
@@ -151,6 +154,138 @@ void Touch(const fs::path& path, std::string_view content, bool executable) {
                                                                             "ELF"
                                                                           : content);
   if (executable) fs::permissions(path, fs::perms::owner_exec, fs::perm_options::add);
+}
+
+namespace {
+
+constexpr std::size_t kSector = 2048;
+
+// ISO 9660 stores most numbers twice, little-endian then big-endian.
+void PutBoth(std::string& out, std::size_t at, std::uint32_t value, int bytes) {
+  for (int i = 0; i < bytes; ++i) {
+    out[at + i] = char(value >> (8 * i));
+    out[at + 2 * bytes - 1 - i] = char(value >> (8 * i));
+  }
+}
+
+std::string DirectoryRecord(std::string_view name, std::uint32_t sector, std::uint32_t size,
+                            bool directory) {
+  std::string record(33 + name.size() + (name.size() % 2 == 0 ? 1 : 0), '\0');
+  record[0] = char(record.size());
+  PutBoth(record, 2, sector, 4);
+  PutBoth(record, 10, size, 4);
+  record[18] = char(126);  // recorded in 2026, January 1st
+  record[19] = record[20] = 1;
+  record[25] = directory ? 2 : 0;
+  PutBoth(record, 28, 1, 2);  // volume 1 of the set
+  record[32] = char(name.size());
+  record.replace(33, name.size(), name);
+  return record;
+}
+
+}  // namespace
+
+void WriteIso(const fs::path& iso, const fs::path& from) {
+  struct Folder {
+    fs::path path;
+    std::uint16_t parent = 1;  // its number in the path table, counted from 1
+    std::uint32_t sector = 0;
+    std::vector<fs::path> entries;
+  };
+  // Breadth first, the order the path table lists folders in.
+  std::vector<Folder> folders{{from}};
+  for (std::size_t i = 0; i < folders.size(); ++i) {
+    std::vector<fs::path> entries(fs::directory_iterator(folders[i].path), {});
+    std::ranges::sort(entries);
+    for (const fs::path& entry : entries) {
+      if (fs::is_directory(entry)) folders.push_back({entry, std::uint16_t(i + 1)});
+    }
+    folders[i].entries = std::move(entries);
+  }
+  // System area, then the volume descriptor and its terminator, then both path tables.
+  std::uint32_t next = 20;
+  for (Folder& folder : folders) folder.sector = next++;
+  std::vector<std::pair<fs::path, std::uint32_t>> files;
+  for (const Folder& folder : folders) {
+    for (const fs::path& entry : folder.entries) {
+      if (fs::is_directory(entry)) continue;
+      files.emplace_back(entry, next);
+      next += std::max<std::uint32_t>(1, (fs::file_size(entry) + kSector - 1) / kSector);
+    }
+  }
+  std::string image(next * kSector, '\0');
+  const auto sector_of = [&](const fs::path& entry) {
+    for (const Folder& folder : folders) {
+      if (folder.path == entry) return folder.sector;
+    }
+    return std::ranges::find(files, entry, &std::pair<fs::path, std::uint32_t>::first)->second;
+  };
+  std::string little_table;
+  std::string big_table;
+  for (std::size_t i = 0; i < folders.size(); ++i) {
+    const Folder& folder = folders[i];
+    std::string records = DirectoryRecord(std::string(1, '\0'), folder.sector, kSector, true) +
+                          DirectoryRecord("\1", folders[folder.parent - 1].sector, kSector, true);
+    for (const fs::path& entry : folder.entries) {
+      const bool directory = fs::is_directory(entry);
+      const std::string name = entry.filename().string() + (directory ? "" : ";1");
+      records +=
+          DirectoryRecord(name, sector_of(entry),
+                          directory ? kSector : std::uint32_t(fs::file_size(entry)), directory);
+    }
+    REQUIRE(records.size() <= kSector);
+    image.replace(folder.sector * kSector, records.size(), records);
+    const std::string name = i == 0 ? std::string(1, '\0') : folder.path.filename().string();
+    std::string entry(8 + name.size() + name.size() % 2, '\0');
+    entry[0] = char(name.size());
+    entry.replace(8, name.size(), name);
+    std::string little = entry;
+    std::string big = entry;
+    for (int b = 0; b < 4; ++b) {
+      little[2 + b] = char(folder.sector >> (8 * b));
+      big[5 - b] = char(folder.sector >> (8 * b));
+    }
+    little[6] = char(folder.parent);
+    little[7] = char(folder.parent >> 8);
+    big[6] = char(folder.parent >> 8);
+    big[7] = char(folder.parent);
+    little_table += little;
+    big_table += big;
+  }
+  image.replace(18 * kSector, little_table.size(), little_table);
+  image.replace(19 * kSector, big_table.size(), big_table);
+  for (const auto& [path, sector] : files) {
+    std::ifstream in(path, std::ios::binary);
+    const std::string content{std::istreambuf_iterator<char>(in), {}};
+    image.replace(sector * kSector, content.size(), content);
+  }
+  // The primary volume descriptor.
+  std::string descriptor(kSector, '\0');
+  descriptor.replace(0, 6, "\1CD001");
+  descriptor[6] = 1;
+  descriptor.replace(8, 64, std::string(64, ' '));  // system and volume names
+  descriptor.replace(40, 4, "MIRA");
+  PutBoth(descriptor, 80, next, 4);
+  PutBoth(descriptor, 120, 1, 2);
+  PutBoth(descriptor, 124, 1, 2);
+  PutBoth(descriptor, 128, kSector, 2);
+  PutBoth(descriptor, 132, std::uint32_t(little_table.size()), 4);
+  for (int b = 0; b < 4; ++b) {
+    descriptor[140 + b] = char(18u >> (8 * b));
+    descriptor[151 - b] = char(19u >> (8 * b));
+  }
+  const std::string root = DirectoryRecord(std::string(1, '\0'), folders[0].sector, kSector, true);
+  descriptor.replace(156, root.size(), root);
+  descriptor.replace(190, 623, std::string(623, ' '));  // publisher, preparer and other names
+  for (int date = 0; date < 4; ++date)
+    descriptor.replace(813 + 17 * date, 16, std::string(16, '0'));
+  descriptor[881] = 1;
+  image.replace(16 * kSector, kSector, descriptor);
+  image.replace(17 * kSector, 7,
+                std::string("\xff"
+                            "CD001\1",
+                            7));
+  std::ofstream(iso, std::ios::binary) << image;
 }
 
 PathPrepend::PathPrepend(const fs::path& dir)
