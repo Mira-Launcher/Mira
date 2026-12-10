@@ -1,15 +1,19 @@
 #include "amazon/AmazonSource.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <json.hpp>
 
 #include "amazon/AmazonImporter.h"
 #include "amazon/Nile.h"
+#include "api/EventBus.h"
 #include "core/Json.h"
+#include "core/Log.h"
 #include "core/StoreErrors.h"
 #include "library/InstallSize.h"
 #include "library/StoreProgress.h"
+#include "store/GameStore.h"
 
 namespace mira::amazon {
 namespace {
@@ -33,6 +37,11 @@ Result<void> Download(config::Config& config, store::GameStore& games, api::Even
   }
   AmazonImporter importer(config, games, events);
   if (auto imported = importer.Import(); !imported) return std::unexpected(imported.error());
+  if (verb == "update") {
+    if (const auto changed =
+            games.Update("amazon-" + ref, [](model::Game& g) { g.store_update.clear(); }))
+      events.Publish("game.updated", model::ToJson(*changed));
+  }
   return {};
 }
 
@@ -78,6 +87,29 @@ Result<std::vector<library::CatalogEntry>> AmazonSource::Catalog(
     entries.push_back(std::move(entry));
   }
   return entries;
+}
+
+void AmazonSource::CheckUpdates(const config::Config& config, store::GameStore& games,
+                                api::EventBus& events) {
+  if (!games.SourceEnabled("amazon") || !CheckReady(config)) return;
+  const Result<std::string> output = RunNile(config, {"list-updates", "--json"});
+  if (!output) {
+    log::Warn("couldn't check Amazon for updates: {}", output.error().message);
+    return;
+  }
+  const json updatable = core::ParseJsonTail(*output);
+  if (!updatable.is_array()) return;
+  for (const model::Game& game : games.All()) {
+    if (game.source != "amazon" || !game.id.starts_with("amazon-")) continue;
+    const std::string id = game.id.substr(std::string_view("amazon-").size());
+    // nile names no version: the card's plain Update.
+    const std::string update =
+        std::ranges::contains(updatable, json(id)) ? std::string("New version") : std::string();
+    if (game.store_update == update) continue;
+    if (const auto changed =
+            games.Update(game.id, [&](model::Game& g) { g.store_update = update; }))
+      events.Publish("game.updated", model::ToJson(*changed));
+  }
 }
 
 Result<void> AmazonSource::Install(config::Config& config, store::GameStore& games,

@@ -28,8 +28,9 @@ class MiraUpdater : public QObject {
   const QString& Message() const { return message_; }  // "30 MB of 72 MB"
   const QString& Error() const { return error_; }      // when Failed
 
-  // The whole update, for a release `latest`. Does nothing if the user declines.
-  void Start(const QString& latest);
+  // The whole update, for a release `latest`. Does nothing if the user declines. With `newest`, a
+  // newer release than `latest`, the restarted Mira goes on updating to it.
+  void Start(const QString& latest, const QString& newest = {});
   // While downloading.
   void Cancel();
 
@@ -53,6 +54,7 @@ class MiraUpdater : public QObject {
   QString message_;
   QString error_;
   bool cancel_requested_ = false;
+  bool more_steps_ = false;
   std::string job_;  // the running download's job
 };
 

@@ -144,16 +144,16 @@ void UpdatesPanel::StartMira(QWidget* anchor) {
       entry && (entry->install == "appimage" || entry->install == "deb" || entry->install == "rpm");
   anchor_ = anchor;
   if (can_update) {
-    StartMiraUpdate(QString::fromStdString(entry->latest));
+    StartMiraUpdate(*entry);
   } else {
     ShowBelow(anchor);
   }
 }
 
-void UpdatesPanel::StartMiraUpdate(const QString& latest) {
+void UpdatesPanel::StartMiraUpdate(const UpdateInfo& entry) {
   // A popup would take the confirm prompt's clicks.
   hide();
-  mira_->Start(latest);
+  mira_->Start(QString::fromStdString(entry.latest), QString::fromStdString(entry.newest));
   if (mira_->Busy() && anchor_ != nullptr) ShowBelow(anchor_);
 }
 
@@ -295,8 +295,7 @@ QWidget* UpdatesPanel::BuildMiraRow() {
                           failed ? ButtonKind::Secondary : ButtonKind::Primary, row);
       action->setDefault(!failed);
       action->setToolTip("Update Mira to " + QString::fromStdString(entry.latest));
-      connect(action, &QPushButton::clicked, this,
-              [this, latest = QString::fromStdString(entry.latest)] { StartMiraUpdate(latest); });
+      connect(action, &QPushButton::clicked, this, [this, entry] { StartMiraUpdate(entry); });
       break;
     }
   }

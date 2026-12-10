@@ -37,13 +37,18 @@ case ${1:?usage: draft-release.sh claim|upload} in
     fi
     gh release upload "$tag" out/* --clobber
 
+    # The floor (CMakeLists.txt's MIRA_UPGRADES_FROM), hidden in the notes where updates read it.
+    floor=$(sed -n 's/^set(MIRA_UPGRADES_FROM \([0-9.]*\)).*/\1/p' CMakeLists.txt)
+    notes=$(gh release view "$tag" --json body -q .body | sed '/^<!-- upgrades-from: .* -->$/d')
+    gh release edit "$tag" --notes "$(printf '%s\n<!-- upgrades-from: v%s -->' "$notes" "$floor")"
+
     # An older version's draft that nobody wrote notes for was never going to be released: this one
     # replaces it. A draft with notes is someone's work in progress and stays.
     gh release list --limit 100 --json tagName,isDraft -q '.[] | select(.isDraft) | .tagName' |
       while read -r old; do
         [ "$old" = "$tag" ] && continue
         [ "$(printf '%s\n%s\n' "$old" "$tag" | sort -V | head -n1)" = "$old" ] || continue
-        [ -z "$(gh release view "$old" --json body -q .body)" ] || continue
+        [ -z "$(gh release view "$old" --json body -q .body | sed '/^<!-- upgrades-from: .* -->$/d' | tr -d '[:space:]')" ] || continue
         echo "Removing $old, an older draft with no notes"
         gh release delete "$old" --yes
       done

@@ -79,7 +79,7 @@ logs/           per-game output from the last launches, and mirad.log (mirad's o
 
 Only mirad opens either database. Schema changes are steps appended to `kMigrations`, counted by `PRAGMA user_version`; never edit a shipped step.
 
-An update works directly from any release of the past month; from an older one, update through a release in between. So code that carries old data over (`src/migrate/`) stays for a month after the first release with it, and says when it can go. Schema steps stay for good.
+Each release upgrades directly from `MIRA_UPGRADES_FROM` in CMakeLists.txt onward, and says so in its notes; an update goes to the newest release that takes the installed version, and the restarted Mira goes on from there by itself. Code that carries old data over (`src/migrate/`, or marked `Temporary:`) stays about three minor versions after the first release with it, and the PR that deletes it raises `MIRA_UPGRADES_FROM` to that release (CI checks). Schema steps stay for good.
 
 ## Running the daemon
 

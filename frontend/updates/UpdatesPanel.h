@@ -4,6 +4,7 @@
 #include <set>
 #include <string>
 
+#include "../client/Types.h"
 #include "../components/Popover.h"
 
 class QLabel;
@@ -42,7 +43,7 @@ class UpdatesPanel : public Popover {
   int Pending() const;
 
  private:
-  void StartMiraUpdate(const QString& latest);
+  void StartMiraUpdate(const UpdateInfo& entry);
   void Rebuild();
   QWidget* BuildMiraRow();
   QWidget* BuildRow(const UpdateRow& update, bool first);

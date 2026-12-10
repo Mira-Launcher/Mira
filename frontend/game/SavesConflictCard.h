@@ -26,7 +26,8 @@ class SavesConflictCard : public SheetCard {
   SavesConflictCard(const GameSummary& game, ArtworkStore* artwork, QWidget* parent = nullptr);
 
  signals:
-  // "keep_local", "use_cloud" or "skip"; "" when the launch is cancelled.
+  // "keep_local", "use_cloud", "use_cloud:<leaf id>" (one device's, when several saved apart) or
+  // "skip"; "" when the launch is cancelled.
   void Chosen(std::string choice);
 
  private:

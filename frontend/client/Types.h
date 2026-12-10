@@ -486,6 +486,13 @@ struct SavesJobResult {
   bool taken = false;
   std::string undo;
   std::string state;
+  // Each device's newest saves on the remote, when a check lists them: {id, device, at}.
+  struct Leaf {
+    std::string id;
+    std::string device;
+    std::int64_t at = 0;
+  };
+  std::vector<Leaf> leaves;
 };
 
 // A request whose reply says only whether it worked.
@@ -956,6 +963,7 @@ struct UpdateInfo {
   std::string installed = {};
   std::string latest = {};
   std::string url = {};      // Mira's release page
+  std::string newest = {};   // Mira's newest release, when `latest` is a step on the way to it
   std::string install = {};  // how Mira updates: "appimage", "deb", "rpm", "manual" or "none"
   std::string release = {};  // a runner's new release, as its download is named
   std::string error = {};    // its check failed
