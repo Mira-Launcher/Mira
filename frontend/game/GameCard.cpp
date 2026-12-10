@@ -94,6 +94,9 @@ void GameCard::Build(const GameSummary* title) {
   // the panel's cover.
   right_layout->setContentsMargins(0, kPanelTop - kCardInset, 0, 0);
   stack_ = new QStackedWidget(right);
+  connect(stack_, &QStackedWidget::currentChanged, this, [this] {
+    if (panel_width_ > 0) ApplyPanelWidth();
+  });
   right_layout->addWidget(stack_);
   layout->addWidget(right, 1);
 
@@ -284,12 +287,21 @@ void GameCard::RequestClose() {
 }
 
 void GameCard::SetLayout(int panel_width, int column_width, bool cover, bool compact) {
-  panel_->setFixedWidth(panel_width);
+  panel_width_ = panel_width;
+  ApplyPanelWidth();
   panel_->SetCoverShown(cover);
   panel_->SetCompact(compact);
   column_width_ = column_width;
   if (form_ != nullptr) form_->SetColumnWidth(column_width);
   if (store_info_ != nullptr) store_info_->SetColumnWidth(column_width);
+}
+
+// The art picker's tabs and buttons can need more room than a narrow panel has: its grid gives up
+// a column instead.
+void GameCard::ApplyPanelWidth() {
+  panel_->setFixedWidth(ArtPickerOpen()
+                            ? std::max(panel_width_, panel_->WidthFor(picker_->Controls()))
+                            : panel_width_);
 }
 
 void GameCard::paintEvent(QPaintEvent* event) {
@@ -398,6 +410,7 @@ void GameCard::OpenArtPicker() {
   panel_->DetailsButton()->setChecked(false);
   stack_->setCurrentWidget(picker_);
   panel_->ShowPage("Change art", picker_->Controls());
+  if (panel_width_ > 0) ApplyPanelWidth();
   picker_->Open("cover");
 }
 

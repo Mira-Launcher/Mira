@@ -60,6 +60,8 @@ class GamePanel : public QWidget {
   void ShowJumps();
   // A page's controls under Back and the page's title, in place of the jump list.
   void ShowPage(const QString& title, QWidget* controls);
+  // The panel width that fits `controls` whole.
+  int WidthFor(const QWidget* controls) const;
 
  signals:
   void SavesClicked();

@@ -74,8 +74,7 @@ QString IdentityText(const mira_gui::GameDetail& game) {
       steam += ", " + from->second;
     parts << steam;
   }
-  return parts.isEmpty() ? QString("Not known yet. Its art and details may still match by name.")
-                         : parts.join(" · ");
+  return parts.isEmpty() ? QString("Not identified") : parts.join(" · ");
 }
 
 // The settings a store's card holds for its games, in this order, rather than Overrides.
@@ -226,6 +225,7 @@ GameEditForm::GameEditForm(std::string id, QWidget* parent) : QWidget(parent), i
   identity_text_ = new QLabel(identity_row_);
   SetTextStyle(identity_text_, text::kSubtle);
   identity_text_->setWordWrap(true);
+  identity_text_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);  // ends where controls do
   identity_row_->AddControl(identity_text_, 1);
   identity_row_->hide();
   fix_row_ = new SettingRow("Game fix",

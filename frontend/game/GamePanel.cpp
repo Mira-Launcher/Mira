@@ -311,6 +311,10 @@ void GamePanel::ShowJumps() {
   lower_->setCurrentIndex(0);
 }
 
+int GamePanel::WidthFor(const QWidget* controls) const {
+  return controls->minimumSizeHint().width() + 2 * kPad;
+}
+
 void GamePanel::ShowPage(const QString& title, QWidget* controls) {
   page_title_->setText(title);
   if (page_controls_ != controls) {
