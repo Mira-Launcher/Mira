@@ -34,6 +34,21 @@ TEST_CASE("ClassifyInstall tells how this copy of Mira updates") {
   CHECK(updates::ClassifyInstall("", packaged, Family::Ostree, owned) == "manual");
 }
 
+TEST_CASE("A Mira update goes to the newest release that upgrades from it directly") {
+  const std::vector<updates::Release> releases = {{"v0.30.0", "v0.25.0"},
+                                                  {"v0.27.0", "v0.25.0"},
+                                                  {"v0.25.1", "v0.17.0"},
+                                                  {"v0.24.0", "v0.17.0"},
+                                                  {"v0.16.0"},
+                                                  {"dev"}};
+  CHECK(updates::NextStep("0.21.0", releases) == "v0.25.1");
+  CHECK(updates::NextStep("0.25.1", releases) == "v0.30.0");
+  CHECK(updates::NextStep("0.10.0", releases) == "v0.16.0");  // released before floors
+  CHECK(updates::NextStep("0.30.0", releases).empty());
+  // None takes it directly (the list was cut short): the closest newer one.
+  CHECK(updates::NextStep("0.21.0", {{"v0.30.0", "v0.25.0"}, {"v0.28.0", "v0.25.0"}}) == "v0.28.0");
+}
+
 TEST_CASE("Updating to every commit offers main's build only when it has changes this copy lacks") {
   test::TestEnv env("dev-update");
   REQUIRE(env.config.Set("updates.every_commit", true));

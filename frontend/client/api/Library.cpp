@@ -185,7 +185,7 @@ void GetUpdatesAsync(QObject* context, bool refresh, std::function<void(UpdatesR
                      entry.value("name", std::string()), entry.value("installed", std::string()),
                      entry.value("latest", std::string()), entry.value("url", std::string()),
                      entry.value("install", std::string()), entry.value("release", std::string()),
-                     entry.value("error", std::string())});
+                     entry.value("error", std::string()), entry.value("newest", std::string())});
               }
             });
       },

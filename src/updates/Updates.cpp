@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -76,8 +77,8 @@ bool Behind(const runner::InstalledTool& installed, const runner::ReleaseAsset& 
 
 constexpr const char* kMiraRepo = "Mira-Launcher/Mira";
 
-std::string LatestUrl() {
-  return std::format("https://api.github.com/repos/{}/releases/latest", kMiraRepo);
+std::string ReleasesUrl() {
+  return std::format("https://api.github.com/repos/{}/releases?per_page=100", kMiraRepo);
 }
 
 // CI's build of main's latest commit, kept on one prerelease whose notes name the commit.
@@ -134,6 +135,57 @@ Result<std::string> LatestTag(const std::string& url, const std::string& pattern
     if (!latest) return std::unexpected(latest.error());
     return latest->tag;
   });
+}
+
+// Mira's releases that have an AppImage built, as "tag floor" lines ("-" for none): the floor is
+// the `<!-- upgrades-from: v0.19.0 -->` line the release script adds to the notes.
+Result<std::string> ReleaseList(bool refresh) {
+  return CachedTag(ReleasesUrl(), refresh, []() -> Result<std::string> {
+    const auto releases = runner::CurlJson(ReleasesUrl());
+    if (!releases) return std::unexpected(releases.error());
+    if (!releases->is_array())
+      return Err("release_api_error", "GitHub didn't list Mira's releases: " +
+                                          core::JsonString(*releases, "message", "no answer"));
+    static const std::regex kFloor(R"(<!-- upgrades-from: (\S+) -->)");
+    std::string list;
+    for (const nlohmann::json& release : *releases) {
+      if (!release.is_object() || release.value("draft", false) ||
+          release.value("prerelease", false))
+        continue;
+      const auto assets = release.find("assets");
+      if (assets == release.end() || !assets->is_array() ||
+          std::ranges::none_of(*assets, [](const nlohmann::json& asset) {
+            return core::JsonString(asset, "name").ends_with(".AppImage");
+          }))
+        continue;
+      const std::string notes = core::JsonString(release, "body");
+      std::smatch floor;
+      list += core::JsonString(release, "tag_name") + " " +
+              (std::regex_search(notes, floor, kFloor) ? floor.str(1) : "-") + "\n";
+    }
+    return list;
+  });
+}
+
+struct Steps {
+  std::string next;         // NextStep's
+  std::string newest = {};  // regardless of floors
+};
+
+Result<Steps> MiraSteps(bool refresh) {
+  const auto listed = ReleaseList(refresh);
+  if (!listed) return std::unexpected(listed.error());
+  std::vector<Release> releases;
+  std::istringstream lines(*listed);
+  for (std::string tag, floor; lines >> tag >> floor;)
+    releases.push_back({.tag = tag, .upgrades_from = floor == "-" ? std::string() : floor});
+  Steps steps{.next = NextStep(MIRA_VERSION, releases)};
+  for (const Release& release : releases) {
+    if (steps.newest.empty() ||
+        strverscmp(WithoutV(release.tag).c_str(), WithoutV(steps.newest).c_str()) > 0)
+      steps.newest = release.tag;
+  }
+  return steps;
 }
 
 // The commit the dev build was made from.
@@ -205,18 +257,19 @@ std::optional<Update> MiraDevUpdate(bool refresh) {
 }
 
 std::optional<Update> MiraUpdate(bool refresh) {
-  const auto latest = LatestTag(LatestUrl(), "*.AppImage", {}, refresh);
-  if (!latest) {
-    log::Warn("couldn't check for a Mira update: {}", latest.error().message);
-    return Update{.kind = "mira", .id = "mira", .name = "Mira", .error = latest.error().message};
+  const auto steps = MiraSteps(refresh);
+  if (!steps) {
+    log::Warn("couldn't check for a Mira update: {}", steps.error().message);
+    return Update{.kind = "mira", .id = "mira", .name = "Mira", .error = steps.error().message};
   }
-  if (!IsNewer(*latest)) return std::nullopt;
+  if (steps->next.empty()) return std::nullopt;
   return Update{.kind = "mira",
                 .id = "mira",
                 .name = "Mira",
                 .installed = MIRA_VERSION,
-                .latest = *latest,
-                .url = std::format("https://github.com/{}/releases/tag/{}", kMiraRepo, *latest),
+                .latest = steps->next,
+                .newest = steps->newest != steps->next ? steps->newest : std::string(),
+                .url = std::format("https://github.com/{}/releases/tag/{}", kMiraRepo, steps->next),
                 .install = InstallKind()};
 }
 
@@ -325,6 +378,24 @@ std::optional<Update> WinetricksUpdate(const config::Config& config, bool refres
 
 }  // namespace
 
+std::string NextStep(const std::string& installed, const std::vector<Release>& releases) {
+  const auto older = [](const std::string& a, const std::string& b) {
+    return strverscmp(WithoutV(a).c_str(), WithoutV(b).c_str()) < 0;
+  };
+  std::string step;     // the newest that takes `installed` directly
+  std::string closest;  // the oldest newer one, should none
+  for (const Release& release : releases) {
+    const std::string version = WithoutV(release.tag);
+    if (version.empty() || !std::isdigit(static_cast<unsigned char>(version[0])) ||
+        !older(installed, release.tag))
+      continue;
+    if (closest.empty() || older(release.tag, closest)) closest = release.tag;
+    if (!older(installed, release.upgrades_from) && (step.empty() || older(step, release.tag)))
+      step = release.tag;
+  }
+  return step.empty() ? closest : step;
+}
+
 std::string ClassifyInstall(const std::string& appimage, const fs::path& exe, system::Family family,
                             const std::function<bool(const std::vector<std::string>&)>& succeeds) {
   if (!appimage.empty()) return "appimage";
@@ -347,9 +418,15 @@ Result<nlohmann::json> DownloadMira(
   const std::string& kind = InstallKind();
   if (kind != "appimage" && kind != "deb" && kind != "rpm")
     return Err("update_unsupported", "this copy of Mira can't update itself");
+  std::string url = DevUrl();
+  if (!every_commit) {
+    const auto steps = MiraSteps(/*refresh=*/false);
+    if (!steps) return std::unexpected(steps.error());
+    if (steps->next.empty()) return Err("no_update", "this is already the latest Mira");
+    url = std::format("https://api.github.com/repos/{}/releases/tags/{}", kMiraRepo, steps->next);
+  }
   const auto latest =
-      runner::LatestRelease(every_commit ? DevUrl() : LatestUrl(),
-                            std::format("*.{}", kind == "appimage" ? "AppImage" : kind));
+      runner::LatestRelease(url, std::format("*.{}", kind == "appimage" ? "AppImage" : kind));
   if (!latest) return std::unexpected(latest.error());
   if (every_commit) {
     const auto commit = DevCommit(/*refresh=*/false);

@@ -381,7 +381,15 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
         break;
     }
   });
-  update_checker_->Check();
+  if (QCoreApplication::arguments().contains("--continue-update")) {
+    // Restarted partway through a Mira update that steps across releases: the next step.
+    update_checker_->Check(/*refresh=*/true, [this] {
+      if (mira_gui::MiraEntry(update_checker_->Updates()))
+        updates_panel_->StartMira(top_bar_->updates_button());
+    });
+  } else {
+    update_checker_->Check();
+  }
   connect(top_bar_, &mira_gui::TopBar::RefreshClicked, this, &LibraryWindow::RefreshLibrary);
   connect(top_bar_, &mira_gui::TopBar::ShortcutsClicked, this,
           [this] { common_.reference->trigger(); });

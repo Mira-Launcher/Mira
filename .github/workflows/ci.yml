@@ -26,6 +26,11 @@ jobs:
       CLANG_FORMAT_VERSION: 23.1.1
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # a PR's merge commit and its base, for the floor check
+      - name: Upgrade floor
+        if: github.event_name == 'pull_request'
+        run: .github/scripts/upgrade-floor-check.sh HEAD^1
       - name: clang-format
         run: |
           pip install --user "clang-format==$CLANG_FORMAT_VERSION"

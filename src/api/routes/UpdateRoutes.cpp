@@ -19,6 +19,7 @@ void RegisterUpdateRoutes(Router& http, Services& s) {
       nlohmann::json entry = {{"kind", update.kind},     {"id", update.id},
                               {"name", update.name},     {"installed", update.installed},
                               {"latest", update.latest}, {"url", update.url}};
+      if (!update.newest.empty()) entry["newest"] = update.newest;
       if (!update.install.empty()) entry["install"] = update.install;
       if (!update.release.empty()) entry["release"] = update.release;
       if (!update.error.empty()) entry["error"] = update.error;

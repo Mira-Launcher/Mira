@@ -74,8 +74,9 @@ void MiraUpdater::SetState(State state, const QString& error) {
   emit Changed();
 }
 
-void MiraUpdater::Start(const QString& latest) {
+void MiraUpdater::Start(const QString& latest, const QString& newest) {
   if (Busy()) return;
+  more_steps_ = !newest.isEmpty();
   QStringList closing;
   for (const GameSummary* game : RunningGames(*library_))
     closing << QString::fromStdString(game->name);
@@ -94,6 +95,7 @@ void MiraUpdater::Start(const QString& latest) {
     const QString accept = closing.isEmpty()     ? QString("Update")
                            : closing.size() == 1 ? QString("Close game and update")
                                                  : QString("Close games and update");
+    if (more_steps_) question += QString(" It then goes on to %1.").arg(newest);
     if (!notify::Confirm(window_, "Update Mira to " + latest + "?", question, accept,
                          /*destructive=*/true))
       return;
@@ -176,7 +178,7 @@ void MiraUpdater::WaitForDaemon(int attempts_left) {
     }
     // Nothing to hand over: the new build starts its own mirad.
     display::SetDaemon({}, {});
-    if (!display::Restart({}))
+    if (!display::Restart(more_steps_ ? QStringList{"--continue-update"} : QStringList{}))
       SetState(State::Failed, "Mira is updated, but couldn't restart. Close it and open it again.");
   });
 }
