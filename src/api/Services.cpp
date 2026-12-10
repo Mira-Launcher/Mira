@@ -49,6 +49,7 @@
 #include "saves/Backups.h"
 #include "saves/Manifest.h"
 #include "saves/Match.h"
+#include "saves/Saves.h"
 #include "saves/remote/Apply.h"
 #include "saves/remote/RemoteConfig.h"
 #include "steam/AccountFolders.h"
@@ -1666,8 +1667,13 @@ bool Services::CloudSyncs(const model::Game& game) const {
 }
 
 bool Services::RemoteEligible(const model::Game& game) const {
-  return saves::remote::FindRemote(config, "primary") && !CloudSyncs(game) &&
-         !saves::SteamCloudKeeps(config, game, saves::FindEntry(config, games.Metadata(), game));
+  if (!saves::remote::FindRemote(config, "primary") || CloudSyncs(game) ||
+      saves::SteamCloudKeeps(config, game, saves::FindEntry(config, games.Metadata(), game)))
+    return false;
+  // With nowhere to look, a sync would only say there are no saves, before and after every play.
+  const saves::Survey survey = saves::SurveyFor(config, games.Metadata(), game);
+  return std::ranges::any_of(
+      survey.locations, [](const saves::Location& location) { return !location.path.empty(); });
 }
 
 bool Services::RemoteSyncs(const model::Game& game) const {

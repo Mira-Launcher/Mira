@@ -732,7 +732,9 @@ TEST_CASE("a game plays again at once while its last session's saves are still u
   CHECK(newest == "one\nplayed\nplayed\n");
 }
 
-TEST_CASE("too-large saves wait quietly for the next session, and backups off sync nothing") {
+TEST_CASE(
+    "too-large saves wait quietly for the next session, and backups off or no known save folder "
+    "sync nothing") {
   const fs::path dir = test::TempDir("remote-too-large");
   test::LiveServer server(dir);
   auto client = server.Client();
@@ -770,4 +772,15 @@ TEST_CASE("too-large saves wait quietly for the next session, and backups off sy
   server.services().saves.WaitIdle();
   CHECK(files::ReadFile(dir / "calls").value_or("") == asked);
   CHECK(test::GetJson(client, "/v1/games/itch-1/saves")["cloud"].value("state", "") == "off");
+
+  // Nor while Mira doesn't know where its saves go, and no sync is offered for it.
+  game.overrides = nlohmann::json::object();
+  REQUIRE(server.games().Upsert(game));
+  REQUIRE(server.services().SavesBeforeLaunch(game, ""));
+  server.services().SavesAfterPlay("itch-1", [] {});
+  server.services().saves.WaitIdle();
+  CHECK(files::ReadFile(dir / "calls").value_or("") == asked);
+  CHECK(test::GetJson(client, "/v1/games/itch-1/saves")["cloud"].is_null());
+  CHECK(client.Post("/v1/games/itch-1/saves/cloud", R"({"action": "sync"})", "application/json")
+            ->status == 409);
 }

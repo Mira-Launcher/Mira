@@ -311,8 +311,8 @@ class Services {
   // SyncCloud holding the game's claim.
   Result<nlohmann::json> SyncCloudSaves(const std::string& id, saves::CloudAction action,
                                         std::string_view leaf = {});
-  // Whether `game`'s saves may be synced with the user's own remote: one is connected and no
-  // store's cloud keeps them.
+  // Whether `game`'s saves may be synced with the user's own remote: one is connected, no store's
+  // cloud keeps them, and Mira knows a folder they go in.
   bool RemoteEligible(const model::Game& game) const;
   // RemoteEligible, and not turned off for the game.
   bool RemoteSyncs(const model::Game& game) const;
