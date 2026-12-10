@@ -470,9 +470,17 @@ void TagsPage::SetGames(const std::vector<GameSummary>& games) {
   RecountSoon();  // a game hidden or shown changes the counts
 }
 
+bool TagsPage::Settled() const {
+  // Not while asking or picking: rows changed under the question would lose what it's about.
+  return stack_->currentWidget() == overview_ && bar_->isHidden();
+}
+
+bool TagsPage::Recounts() const {
+  return tags_loaded_ && Settled();
+}
+
 void TagsPage::RecountSoon() {
-  // As RefreshSoon: not under an open picker or question.
-  if (tags_loaded_ && stack_->currentWidget() == overview_ && bar_->isHidden()) Sync();
+  if (Recounts()) Sync();
 }
 
 std::size_t TagsPage::ShownCount(const std::vector<std::string>& ids) const {
@@ -499,7 +507,11 @@ void TagsPage::ClosePicker() {
 void TagsPage::SetShowingHidden(bool showing) {
   showing_hidden_ = showing;
   picker_->SetShowingHidden(showing);
-  RecountSoon();
+  // Every Steam row goes when the next SetGames builds the new mode's: the restyle in between
+  // repolishes a row for about 8 times what building it costs.
+  if (!Recounts()) return;
+  for (const auto& [name, entry] : steam_rows_) steam_columns_->Remove(entry.row);
+  steam_rows_.clear();
 }
 
 void TagsPage::Leave() {
@@ -552,8 +564,7 @@ void TagsPage::FitLeft() {
 }
 
 void TagsPage::RefreshSoon() {
-  // Not while asking or picking: rows changed under the question would lose what it's about.
-  if (stack_->currentWidget() == overview_ && bar_->isHidden()) refresh_timer_->start();
+  if (Settled()) refresh_timer_->start();
 }
 
 void TagsPage::Refresh() {
