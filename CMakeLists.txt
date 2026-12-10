@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(mira LANGUAGES C CXX VERSION 0.21.2)
+project(mira LANGUAGES C CXX VERSION 0.21.3)
 # The oldest release this one upgrades from directly; older ones update through a release between.
 # Raise it in the PR that deletes a migration or other "Temporary:" code (CI checks), to the release
 # that first shipped what replaced it. Published in each release's notes for updates to read.
