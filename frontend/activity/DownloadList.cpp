@@ -262,7 +262,8 @@ QWidget* DownloadList::BuildRow(const DownloadTracker::Entry& entry, bool first)
     cover->setPixmap(EntryCover(*tracker_, artwork_, entry, devicePixelRatioF()));
   } else {
     icons::Glyph glyph = icons::Glyph::Download;
-    if (entry.kind == Kind::Runner || entry.kind == Kind::Tool) glyph = icons::Glyph::Wrench;
+    if (entry.kind == Kind::Runner) glyph = icons::Glyph::Runner;
+    if (entry.kind == Kind::Tool) glyph = icons::Glyph::Wrench;
     if (entry.kind == Kind::Job) {
       if (entry.source == "extract_archive") glyph = icons::Glyph::Layers;
       if (entry.source == "scan") glyph = icons::Glyph::Search;

@@ -39,10 +39,11 @@ class RemovedGames;
 class UpdateChecker;
 struct SourceInfo;
 
-// The window's left side: Library, Runners and Settings, then (scrolling)
-// PINNED, SOURCES and RECENTLY PLAYED, then Add games, fetch missing art and
-// the footer. Source rows drag to reorder, and only show once their source is
-// set up (signed in, installed, or with games) and not hidden or turned off.
+// The window's left side: Library (with its count of games), then (scrolling)
+// PINNED (only with pins), SOURCES and RECENTLY PLAYED, then Add games, Settings, the Downloads,
+// Tags and Runners tiles, and a line while mirad can't be reached. Source rows drag to reorder, and
+// only show once their source is set up (signed in, installed, or with games) and not hidden or
+// turned off.
 class Sidebar : public QWidget {
   Q_OBJECT
 
@@ -56,8 +57,8 @@ class Sidebar : public QWidget {
   void ApplyPrefs(const FrontendPrefs& prefs);
   // Highlights the row of the page on screen; none of them for Settings.
   void SetActive(bool library, bool runners, bool tags, bool downloads, const QString& source_id);
-  // `shown` is the count's text ("43 of 45 games"), followed by "shown".
-  void SetFooter(const QString& shown, bool mirad_reachable);
+  // Says under the buttons when mirad can't be reached.
+  void SetMiradReachable(bool reachable);
   // Add games, Downloads, Tags and Settings, while the grid is covered.
   void SetActionsEnabled(bool enabled);
 
@@ -83,8 +84,6 @@ class Sidebar : public QWidget {
 
   // What PINNED lists.
   std::vector<const GameSummary*> PinnedGames() const;
-  // The Library row's height, which Settings' back row matches.
-  int FirstRowHeight() const;
   SidebarStyleCard::Choices StyleChoices() const;
   // Redraws both sections and stores the choices.
   void SetStyleChoices(const SidebarStyleCard::Choices& choices);
@@ -131,6 +130,8 @@ class Sidebar : public QWidget {
   // Which sources' tools or emulators have a newer release, from UpdateChecker.
   void RefreshUpdates();
   void UpdateSourceTool(const SourceInfo& source);
+  // "19 games" under Library.
+  void UpdateLibraryCount();
   // Both sections, if what they'd show changed.
   void RefreshGames();
   // Rebuilds one section's rows in `style`, only if what they'd show differs
@@ -151,16 +152,18 @@ class Sidebar : public QWidget {
   RemovedGames* removed_games_ = nullptr;
 
   QPushButton* library_nav_ = nullptr;
-  QPushButton* runners_nav_ = nullptr;
+  QLabel* library_tile_ = nullptr;
+  QLabel* library_name_ = nullptr;
+  QLabel* library_detail_ = nullptr;  // "19 games"
+  QToolButton* runners_nav_ = nullptr;
   QPushButton* settings_button_ = nullptr;
   QWidget* sources_heading_ = nullptr;
   QToolButton* manage_sources_button_ = nullptr;
   QPushButton* add_source_button_ = nullptr;  // shown until another source is added
-  QToolButton* add_games_ = nullptr;
-  QToolButton* tags_ = nullptr;       // beside the count of games, checked on the Tags page
+  QPushButton* add_games_ = nullptr;
+  QToolButton* tags_ = nullptr;       // checked on the Tags page
   QToolButton* downloads_ = nullptr;  // beside Add games, checked on the Downloads page
-  QLabel* footer_ = nullptr;
-  StatusLine* offline_ = nullptr;  // under the count while mirad can't be reached
+  StatusLine* offline_ = nullptr;     // under the buttons while mirad can't be reached
   bool library_active_ = true;
   bool runners_active_ = false;
   QString active_source_;

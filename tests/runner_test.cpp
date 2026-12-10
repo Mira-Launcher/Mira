@@ -220,6 +220,16 @@ TEST_CASE("ResolveRef expands \"auto\" to a real installed windows runner, not n
                                    .release = "wine-11.18-amd64"};
   CHECK(runner::PickAuto(config, {tkg, packaged, vanilla}).name == "system");
   CHECK(runner::PickAuto(config, {vanilla, tkg}).name == tkg.name);
+
+  // Listed Proton first, then Wine in the order auto prefers it.
+  const model::RunnerBuild proton{
+      .kind = "proton", .name = "GE-Proton11-7", .release = "GE-Proton11-7"};
+  const auto listed = runner::InAutoOrder(config, {vanilla, tkg, proton, packaged});
+  REQUIRE(listed.size() == 4);
+  CHECK(listed[0].name == proton.name);
+  CHECK(listed[1].name == "system");
+  CHECK(listed[2].name == tkg.name);
+  CHECK(listed[3].name == vanilla.name);
 }
 
 TEST_CASE("A Proton build Steam updates in place keeps its reference across updates") {
@@ -680,4 +690,32 @@ TEST_CASE("ray tracing and upscaler flags follow the GPU a game runs on") {
   CHECK(any.rdna4);
   CHECK(runner::GameGpuFor("integrated", drm).integrated);
   CHECK_FALSE(runner::GameGpuFor("integrated", drm).rdna4);
+}
+
+TEST_CASE("a source's builds are still listed when GitHub stops answering") {
+  test::TestEnv env("releases-rate-limited");
+  const fs::path answered = env.dir / "answered";
+  test::Touch(
+      env.dir / "fake-bin" / "curl",
+      "#!/bin/sh\nif [ -e '" + answered.string() +
+          "' ]; then echo '{\"message\": \"API rate limit exceeded\"}'; else touch '" +
+          answered.string() +
+          "'; echo '[{\"tag_name\": \"Fake-1\", \"assets\": [{\"name\": "
+          "\"Fake-1.tar.gz\", \"browser_download_url\": \"https://example.invalid/f.gz\"}]}]'; "
+          "fi\n",
+      /*executable=*/true);
+  const test::PathPrepend path(env.dir / "fake-bin");
+  runner::RunnerFamily family{.id = "fake",
+                              .kind = "proton",
+                              .label = "Fake",
+                              .repo = "nobody/rate-limited-builds",
+                              .asset_pattern = "Fake-*.tar.gz",
+                              .build_pattern = "Fake-*"};
+  const auto first = runner::ListFamilyReleases(family, /*every=*/true);
+  REQUIRE(first.has_value());
+  REQUIRE(first->size() == 1);
+  runner::ForgetCachedReleases();  // "Check again"
+  const auto again = runner::ListFamilyReleases(family, /*every=*/true);
+  REQUIRE(again.has_value());
+  CHECK(again->size() == 1);
 }

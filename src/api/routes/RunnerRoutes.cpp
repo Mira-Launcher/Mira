@@ -31,7 +31,7 @@ void RegisterRunnerRoutes(Router& http, Services& s) {
   http.Get("/v1/runners", [&s](const Request&, Response& res) {
     const runner::RunnerRegistry registry(s.config);
     json out = json::array();
-    for (const model::RunnerBuild& build : registry.DiscoverAll()) {
+    for (const model::RunnerBuild& build : runner::InAutoOrder(s.config, registry.DiscoverAll())) {
       json entry = model::ToJson(build);
       entry["label"] = runner::BuildLabel(build.kind, build.release);
       if (build.kind == "proton" || build.kind == "wine") {

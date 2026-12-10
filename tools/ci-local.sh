@@ -23,7 +23,7 @@ fi
 step "Sanitizer build with $cxx"
 cmake -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Debug -DMIRA_GLIBC_COMPAT=OFF -DMIRA_ASAN=ON \
   -DCMAKE_C_COMPILER="$cc" -DCMAKE_CXX_COMPILER="$cxx" >/dev/null
-cmake --build build/ci -j6 --target mira_tests mira_gui_tests mira-run
+cmake --build build/ci -j"${CMAKE_BUILD_PARALLEL_LEVEL:-6}" --target mira_tests mira_gui_tests mira-run
 
 step "Tests"
 ./build/ci/mira_tests

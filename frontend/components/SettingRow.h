@@ -41,6 +41,8 @@ class SettingRow : public QWidget {
   void SetBelowFlush(QWidget* widget);
   // Moves the label right, for a row inside an ExpanderRow.
   void SetIndent(int pixels);
+  // No padding above or below its line, for a row of column headings rather than a setting.
+  void SetFlat();
   // Widgets placed between the label and the controls, e.g. a source's kind tag.
   void AddAfterLabel(QWidget* widget);
   // A widget just before the label, e.g. a source's colored initial.

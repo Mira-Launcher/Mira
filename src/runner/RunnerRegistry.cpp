@@ -104,6 +104,19 @@ const model::RunnerBuild& PickFor(const config::Config& config,
 
 }  // namespace
 
+std::vector<model::RunnerBuild> InAutoOrder(const config::Config& config,
+                                            std::vector<model::RunnerBuild> builds) {
+  const auto kind_rank = [](const model::RunnerBuild& build) {
+    return build.kind == "proton" ? 0 : build.kind == "wine" ? 1 : 2;
+  };
+  std::ranges::stable_sort(builds, [&](const model::RunnerBuild& a, const model::RunnerBuild& b) {
+    if (kind_rank(a) != kind_rank(b)) return kind_rank(a) < kind_rank(b);
+    if (kind_rank(a) == 2 || a.kind != b.kind) return false;
+    return AutoRank(config, {}, a) > AutoRank(config, {}, b);
+  });
+  return builds;
+}
+
 std::int64_t BuildOrder(const model::RunnerBuild& build) {
   return ParseVersion(build.version);
 }

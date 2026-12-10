@@ -199,7 +199,7 @@ QWidget#filter_sort_popover QToolButton:checked {
   color: @on_accent;
 }
 
-QWidget#left_sidebar QToolButton#add_games {
+QWidget#left_sidebar QPushButton#add_games {
   background: @accent;
   color: @on_accent;
   border: 1px solid @accent;
@@ -208,17 +208,13 @@ QWidget#left_sidebar QToolButton#add_games {
   font-weight: 600;
 }
 
-QWidget#left_sidebar QToolButton#add_games:hover {
+QWidget#left_sidebar QPushButton#add_games:hover {
   background: @info;
   border-color: @info;
 }
 
-QWidget#left_sidebar QToolButton#add_games::menu-indicator {
-  image: none;
-  width: 0px;
-}
-
-QWidget#left_sidebar QToolButton#sidebar_square {
+QWidget#left_sidebar QToolButton#sidebar_square,
+QWidget#left_sidebar QPushButton#sidebar_square {
   background: transparent;
   border: 1px solid @border;
   border-radius: @radius_control;
@@ -226,7 +222,8 @@ QWidget#left_sidebar QToolButton#sidebar_square {
 }
 
 QWidget#left_sidebar QToolButton#sidebar_square:hover,
-QWidget#left_sidebar QToolButton#sidebar_square:checked {
+QWidget#left_sidebar QToolButton#sidebar_square:checked,
+QWidget#left_sidebar QPushButton#sidebar_square:hover {
   border-color: @accent;
   background: @surface_alt;
 }
@@ -687,6 +684,19 @@ mira_gui--AchievementTile {
   background: @surface;
   border: 1px solid @border;
   border-radius: @radius_card;
+}
+
+/* runners/RunnersPage: an installed build's tile, and a release's cell with a line above it. */
+QFrame#runner_tile {
+  background: transparent;
+  border: 1px solid @border;
+  border-radius: @radius_control;
+}
+
+QFrame#release_cell {
+  background: transparent;
+  border: none;
+  border-top: 1px solid @border;
 }
 
 /* A card over a game's art lets it show through (Card::SetOverArt, the theme's art_card_alpha). */

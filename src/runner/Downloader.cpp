@@ -488,15 +488,24 @@ Result<std::vector<ReleaseAsset>> ListFamilyReleases(const RunnerFamily& family,
     }
   }
   auto releases = FetchReleases(family.repo, family.asset_pattern, family.exclude, every);
-  if (!releases) return releases;
   std::lock_guard lock(release_cache_mutex);
+  if (!releases) {
+    // GitHub allows 60 unauthenticated requests an hour and a full listing takes up to 5: when it
+    // won't answer, the list seen earlier beats an error.
+    if (const auto it = release_cache.find(key); it != release_cache.end()) {
+      log::Warn("{}; using the list from earlier", releases.error().message);
+      return it->second.releases;
+    }
+    return releases;
+  }
   release_cache[key] = {Clock::now(), *releases};
   return releases;
 }
 
 void ForgetCachedReleases() {
   std::lock_guard lock(release_cache_mutex);
-  release_cache.clear();
+  // Expired, not erased, so they still stand in when GitHub won't answer.
+  for (auto& [key, cached] : release_cache) cached.at = {};
   latest_cache.clear();
 }
 

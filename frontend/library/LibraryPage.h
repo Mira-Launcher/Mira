@@ -97,7 +97,6 @@ class LibraryPage : public QWidget {
   std::function<bool(QMenu& menu, const QString& source, const QString& ref)> install_actions;
   // Redraws the store matches' install states.
   void RefreshOwnedStates();
-  int ShownCount() const;
 
   int TileWidth() const { return tile_width_; }
   void SetTileWidth(int width);
@@ -116,8 +115,6 @@ class LibraryPage : public QWidget {
  signals:
   void FilterChanged();
   void SortChanged();
-  // What the grid shows changed: the filter, the search, or the library.
-  void ShownChanged();
   void SelectionChanged();
   void GameActivated(const std::string& id);  // a tile's double click
   // Install pressed on a store match (the store picked, when several sell it).

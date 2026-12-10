@@ -44,7 +44,7 @@ icons::Glyph CategoryGlyph(const QString& category) {
       {"Shortcuts", Glyph::Keyboard},
       {"Library", Glyph::Folder},
       {"Launching", Glyph::PlayCircle},
-      {"Runners", Glyph::Wrench},
+      {"Runners", Glyph::Runner},
       {"Saves", Glyph::Save},
       {"Sources", Glyph::Layers},
       {"Emulators", Glyph::Chip},

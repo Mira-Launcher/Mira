@@ -146,7 +146,7 @@ inline bool WaitsFor(const Game& game, SetupStep step) {
 struct RunnerBuild {
   std::string kind;  // "native", "wine", "proton", ...
   std::string name;
-  std::string path;
+  std::string path{};
   std::string version{};
   // The release its own files name, e.g. "cachyos-11.0-20261005-slr". The
   // same as `name` except for a build updated in place (a distro package,

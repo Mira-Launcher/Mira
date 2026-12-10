@@ -159,7 +159,6 @@ class LibraryWindow : public QMainWindow,
   void SyncUpdates();
   // What toggles hidden mode, as the user has it bound.
   QString HiddenShortcut() const;
-  void UpdateFooter();
   void UpsertGames(const std::vector<mira_gui::GameSummary>& games);
   void RemoveGames(const std::vector<std::string>& ids);
   const mira_gui::GameSummary* FindGame(const std::string& id) const;
@@ -382,9 +381,8 @@ class LibraryWindow : public QMainWindow,
   mira_gui::OwnedTitles* owned_titles_ = nullptr;    // what a library search finds in the stores
   mira_gui::RemovedGames* removed_games_ = nullptr;  // Local's page and the sidebar's count
   mira_gui::DaemonSupervisor* daemon_supervisor_ = nullptr;  // "Start mirad" from a failure
-  bool mirad_reachable_ = true;  // as of the last request or event connection, for the footer
-  int refreshing_ = 0;           // parts of a refresh still running
-  int refresh_round_ = 0;        // which refresh those parts are of
+  int refreshing_ = 0;                                       // parts of a refresh still running
+  int refresh_round_ = 0;                                    // which refresh those parts are of
   bool stream_dropped_ = false;  // the event stream lost mirad; its return resyncs the list
   // Bumped per RefreshGames, so an older reply landing late can't undo a newer one.
   mira_gui::async::Latest games_request_;
