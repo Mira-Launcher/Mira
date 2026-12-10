@@ -55,7 +55,9 @@ class TorBox : public Service {
 
   std::string Name() const override { return "TorBox"; }
 
-  Result<std::string> Add(const std::string& link, bool only_if_cached) override {
+  Result<std::string> Add(const std::string& given, bool only_if_cached) override {
+    // The service is given the real address, not a wrapper around it it can't read.
+    const std::string link = Unwrapped(given);
     const bool torrent = Classify(link) == LinkKind::Torrent;
     std::vector<std::string> args;
     fs::path torrent_file;

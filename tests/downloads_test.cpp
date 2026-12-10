@@ -41,6 +41,48 @@ TEST_CASE("Links are told apart, and a host's address and a file's name are read
   CHECK(NameFromDisposition("inline").empty());
 }
 
+TEST_CASE("A link that wraps another is read as the one it wraps") {
+  // A URL lengthener's base64, a redirect page's percent-encoding, and one wrapped in the other.
+  const std::string mediafire = "https://www.mediafire.com/file/abc/Celeste.zip/file";
+  CHECK(Unwrapped("https://namitjain.com/lengthen?data=aHR0cHM6Ly93d3cubWVkaWFmaXJlLmNvbS9maWxlL2Fi"
+                  "Yy9DZWxlc3RlLnppcC9maWxl") == mediafire);
+  CHECK(Unwrapped("https://out.example/go?to=https%3A%2F%2Fwww.mediafire.com%2Ffile%2Fabc%2F"
+                  "Celeste.zip%2Ffile") == mediafire);
+  CHECK(Classify("https://out.example/go?x=1&to=https%3A%2F%2Fpixeldrain.com%2Fu%2Fabc") ==
+        LinkKind::Host);
+  // A file's own link, or one with nothing wrapped in it, is itself.
+  const std::string file = "https://cdn.example/Celeste.zip?mirror=https%3A%2F%2Fother.example";
+  CHECK(Unwrapped(file) == file);
+  CHECK(Unwrapped("https://example.com/get?id=42") == "https://example.com/get?id=42");
+  CHECK(HostOf("https://WWW.MediaFire.com/file/x") == "mediafire.com");
+  CHECK(IsForwardingHost("www.bit.ly"));
+  CHECK_FALSE(IsForwardingHost("mediafire.com"));
+
+  // A shortener redirects to a wrapper around the file; both are followed to it.
+  test::WebServer server;
+  std::string base;
+  server.routes.Get("/s/abc", [&](const httplib::Request&, httplib::Response& res) {
+    std::string inner = base + "/Celeste.zip";
+    for (std::size_t at; (at = inner.find_first_of(":/")) != std::string::npos;)
+      inner.replace(at, 1, inner[at] == ':' ? "%3A" : "%2F");
+    res.set_redirect(base + "/out?u=" + inner);
+  });
+  server.routes.Get("/out", [](const httplib::Request&, httplib::Response& res) {
+    res.set_content("<html>leaving</html>", "text/html");
+  });
+  server.routes.Get("/Celeste.zip", [](const httplib::Request&, httplib::Response& res) {
+    res.set_content("zipdata", "application/zip");
+  });
+  base = server.Start();
+  CHECK(FinalAddress(base + "/s/abc") == base + "/Celeste.zip");
+  const auto files = Resolve(base + "/s/abc");
+  REQUIRE(files);
+  REQUIRE(files->size() == 1);
+  CHECK(files->front().url == base + "/Celeste.zip");
+  CHECK(files->front().name == "Celeste.zip");
+  CHECK(files->front().size == 7);
+}
+
 TEST_CASE("FindPassword picks the password that opens an archive") {
   const auto seven_zip = runner::SevenZip();
   if (!seven_zip) return;

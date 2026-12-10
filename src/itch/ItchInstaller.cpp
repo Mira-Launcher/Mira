@@ -231,8 +231,9 @@ Result<json> DescribeInstall(const config::Config& config, const std::string& ga
   if (!plan) return std::unexpected(plan.error());
   json builds = json::array();
   const auto add = [&](const Upload& upload) {
-    builds.push_back({{"name", upload.display_name},
-                      {"site", upload.host.empty() ? "itch.io" : SiteName(upload.host)}});
+    builds.push_back(
+        {{"name", upload.display_name},
+         {"site", upload.host.empty() ? std::string("itch.io") : ExternalSite(config, upload)}});
   };
   if (plan->hosted) add(*plan->hosted);
   std::ranges::for_each(plan->external, add);

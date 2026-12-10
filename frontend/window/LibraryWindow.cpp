@@ -1448,10 +1448,11 @@ QString LibraryWindow::HiddenShortcut() const {
 }
 
 void LibraryWindow::ShowingHiddenChanged(bool showing) {
+  // Before the restyle, so it doesn't polish the Tags page's rows the new mode drops.
+  if (tags_page_ != nullptr) tags_page_->SetShowingHidden(showing);
   mira_gui::theme::SetHiddenMode(showing);
   top_bar_->SetHiddenShortcut(showing ? HiddenShortcut() : QString());
   grid_page_->SetHiddenShortcut(HiddenShortcut());
-  if (tags_page_ != nullptr) tags_page_->SetShowingHidden(showing);
   // Hidden mode's grid keeps a size of its own.
   if (!tile_size_synced_) {
     grid_page_->SetTileWidth(showing ? PageTileWidth("hidden") : library_tile_width_);

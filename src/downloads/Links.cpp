@@ -24,11 +24,12 @@ struct Probe {
   std::string content_type;
   std::string disposition;
   std::int64_t size = 0;
+  std::string final_url;  // where the redirects led
 };
 
 constexpr const char* kProbeFormat =
     "%{http_code}\n%header{content-type}\n%header{content-disposition}\n%header{content-length}"
-    "\n%header{content-range}";
+    "\n%header{content-range}\n%{url_effective}";
 
 std::optional<Probe> ReadProbe(const std::string& output) {
   std::istringstream lines(output);
@@ -43,6 +44,7 @@ std::optional<Probe> ReadProbe(const std::string& output) {
   std::getline(lines, probe.disposition);
   std::getline(lines, length);
   std::getline(lines, range);
+  std::getline(lines, probe.final_url);
   // "bytes 0-0/12345" from a ranged request.
   const size_t slash = range.rfind('/');
   probe.size = slash != std::string::npos ? std::strtoll(range.c_str() + slash + 1, nullptr, 10)
@@ -151,20 +153,37 @@ bool IsWebLink(const std::string& link) {
          lower.starts_with("magnet:");
 }
 
-LinkKind Classify(const std::string& link) {
-  const std::string lower = strings::ToLower(link);
-  if (lower.starts_with("magnet:") || lower.ends_with(".torrent")) return LinkKind::Torrent;
-  if (IsPixeldrain(link) || IsMediaFire(link)) return LinkKind::Host;
-  return LinkKind::Direct;
-}
-
-std::string MediaFireAddressIn(const std::string& page) {
-  static const std::regex kAddress(R"(href="(https?://download[^"]*mediafire\.com/[^"]+)\")");
-  std::smatch match;
-  return std::regex_search(page, match, kAddress) ? match[1].str() : std::string();
-}
-
 namespace {
+
+// Standard or URL-safe base64, padded or not; nullopt for anything else.
+std::optional<std::string> Base64Decoded(std::string_view text) {
+  while (text.ends_with('=')) text.remove_suffix(1);
+  std::string out;
+  unsigned bits = 0;
+  int count = 0;
+  for (const char c : text) {
+    int value;
+    if (c >= 'A' && c <= 'Z')
+      value = c - 'A';
+    else if (c >= 'a' && c <= 'z')
+      value = c - 'a' + 26;
+    else if (c >= '0' && c <= '9')
+      value = c - '0' + 52;
+    else if (c == '+' || c == '-')
+      value = 62;
+    else if (c == '/' || c == '_')
+      value = 63;
+    else
+      return std::nullopt;
+    bits = (bits << 6) | static_cast<unsigned>(value);
+    count += 6;
+    if (count >= 8) {
+      count -= 8;
+      out += static_cast<char>((bits >> count) & 0xFF);
+    }
+  }
+  return out;
+}
 
 std::string PercentDecoded(const std::string& text) {
   std::string out;
@@ -180,7 +199,93 @@ std::string PercentDecoded(const std::string& text) {
   return out;
 }
 
+// The query's and fragment's values, as written.
+std::vector<std::string> ParamValues(const std::string& link) {
+  std::vector<std::string> values;
+  const auto start = link.find_first_of("?#");
+  if (start == std::string::npos) return values;
+  std::istringstream pairs(link.substr(start + 1));
+  for (std::string pair; std::getline(pairs, pair, '&');) {
+    const auto equals = pair.find('=');
+    if (equals != std::string::npos) values.push_back(pair.substr(equals + 1));
+  }
+  return values;
+}
+
+// The path's last part has a file's extension ("Celeste.zip"), so the link is the file itself.
+bool NamesAFile(const std::string& link) {
+  const auto scheme = link.find("://");
+  std::string path = link.substr(scheme == std::string::npos ? 0 : scheme + 3);
+  path = path.substr(0, path.find_first_of("?#"));
+  const auto slash = path.find('/');
+  if (slash == std::string::npos) return false;
+  const std::string last = path.substr(path.find_last_of('/') + 1);
+  const auto dot = last.rfind('.');
+  return dot != std::string::npos && dot > 0 && last.size() - dot <= 6;
+}
+
 }  // namespace
+
+std::string Unwrapped(const std::string& link) {
+  std::string current = link;
+  for (int depth = 0; depth < 4 && !NamesAFile(current); ++depth) {
+    std::string inner;
+    for (const std::string& value : ParamValues(current)) {
+      const std::string decoded = PercentDecoded(value);
+      for (const std::optional<std::string>& candidate :
+           {std::optional<std::string>(decoded), Base64Decoded(decoded)}) {
+        if (candidate && IsWebLink(*candidate) &&
+            candidate->find_first_of(" \t\r\n") == std::string::npos) {
+          inner = *candidate;
+          break;
+        }
+      }
+      if (!inner.empty()) break;
+    }
+    if (inner.empty()) break;
+    current = inner;
+  }
+  return current;
+}
+
+std::string FinalAddress(const std::string& link) {
+  const std::string unwrapped = Unwrapped(link);
+  if (unwrapped.starts_with("magnet:")) return unwrapped;
+  const auto probe = Head(unwrapped);
+  if (!probe || probe->final_url.empty()) return unwrapped;
+  return Unwrapped(probe->final_url);
+}
+
+bool IsForwardingHost(std::string_view host) {
+  static constexpr std::string_view kHosts[] = {
+      "bit.ly",  "bitly.com",  "tinyurl.com", "t.co",   "is.gd",   "v.gd",
+      "cutt.ly", "rebrand.ly", "shorturl.at", "ow.ly",  "buff.ly", "rb.gy",
+      "t.ly",    "tiny.cc",    "s.id",        "goo.gl", "lnkd.in", "namitjain.com"};
+  if (host.starts_with("www.")) host.remove_prefix(4);
+  return std::ranges::contains(kHosts, host);
+}
+
+std::string HostOf(const std::string& link) {
+  const auto start = link.find("://");
+  std::string host = strings::ToLower(link.substr(start == std::string::npos ? 0 : start + 3));
+  host = host.substr(0, host.find_first_of("/?#"));
+  if (host.starts_with("www.")) host.erase(0, 4);
+  return host;
+}
+
+LinkKind Classify(const std::string& given) {
+  const std::string link = Unwrapped(given);
+  const std::string lower = strings::ToLower(link);
+  if (lower.starts_with("magnet:") || lower.ends_with(".torrent")) return LinkKind::Torrent;
+  if (IsPixeldrain(link) || IsMediaFire(link)) return LinkKind::Host;
+  return LinkKind::Direct;
+}
+
+std::string MediaFireAddressIn(const std::string& page) {
+  static const std::regex kAddress(R"(href="(https?://download[^"]*mediafire\.com/[^"]+)\")");
+  std::smatch match;
+  return std::regex_search(page, match, kAddress) ? match[1].str() : std::string();
+}
 
 std::string NameFromDisposition(const std::string& header) {
   static const std::regex kName(R"re(filename(\*?)=(?:UTF-8'')?"?([^";\r\n]+)"?)re",
@@ -204,11 +309,17 @@ std::string CleanFileName(const std::string& name, const std::string& url) {
 
 namespace {
 
-Result<std::vector<LinkFile>> ResolveRaw(const std::string& link) {
+Result<std::vector<LinkFile>> ResolveRaw(const std::string& given, int hops = 0) {
+  const std::string link = Unwrapped(given);
   if (IsPixeldrain(link)) return Pixeldrain(link);
   if (IsMediaFire(link)) return MediaFire(link);
   const auto probe = Head(link);
   if (!probe) return std::unexpected(probe.error());
+  // A shortener's link ends at a file host's page or another wrapper, which is read as that.
+  const std::string& landed = probe->final_url;
+  if (hops < 3 && !landed.empty() && landed != link &&
+      (IsPixeldrain(landed) || IsMediaFire(landed) || Unwrapped(landed) != landed))
+    return ResolveRaw(landed, hops + 1);
   if (probe->status == 404 || probe->status == 410)
     return Err("link_not_found", std::format("{} isn't there any more", link));
   if (probe->status >= 500)

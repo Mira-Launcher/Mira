@@ -257,44 +257,54 @@ LoginUrlResult BeginStoreLoginSync(const std::string& source) {
       });
 }
 
-FoundCredentialResult FindStoreCredentialSync(const std::string& source, const std::string& text) {
-  const std::string path = StorePath(source, "login/find");
-  return ReadReply<FoundCredentialResult>(
-      transport::PostJson(path, {{"text", text}}), "POST " + path, Shape::Object,
-      [](FoundCredentialResult& result, const json& body) {
-        if (body.contains("credential") && body["credential"].is_string()) {
-          result.credential = body["credential"].get<std::string>();
-        }
-      });
+// What `path` found in copied text, answered as its `field`.
+FoundCredentialResult FindInTextSync(const std::string& path, const std::string& text,
+                                     const char* field) {
+  return ReadReply<FoundCredentialResult>(transport::PostJson(path, {{"text", text}}),
+                                          "POST " + path, Shape::Object,
+                                          [field](FoundCredentialResult& result, const json& body) {
+                                            if (body.contains(field) && body[field].is_string())
+                                              result.credential = body[field].get<std::string>();
+                                          });
 }
+
+FoundCredentialResult FindStoreCredentialSync(const std::string& source, const std::string& text) {
+  return FindInTextSync(StorePath(source, "login/find"), text, "credential");
+}
+
+FoundCredentialResult FindSteamKeySync(const std::string& text) {
+  return FindInTextSync("/v1/steam/key/find", text, "key");
+}
+
+}  // namespace
+
+void ReadSteamAccounts(SteamAccountsResult& result, const json& body) {
+  for (const json& entry : body.value("accounts", json::array())) {
+    if (!entry.is_object()) continue;
+    result.accounts.push_back({entry.value("steamid64", std::string()),
+                               entry.value("account_name", std::string()),
+                               entry.value("persona_name", std::string())});
+  }
+  result.selected = body.value("selected", std::string());
+  result.installed = body.value("installed", false);
+  result.found = body.value("found", false);
+  result.key = body.value("key", false);
+}
+
+void ReadSteamInstalled(SteamInstalledResult& result, const json& body) {
+  for (const json& entry : body.value("games", json::array())) {
+    if (!entry.is_object()) continue;
+    result.games.push_back(
+        {entry.value("appid", std::string()), entry.value("name", std::string())});
+  }
+  result.found = body.value("found", false);
+}
+
+namespace {
 
 SteamAccountsResult GetSteamAccountsSync() {
-  return ReadReply<SteamAccountsResult>(
-      transport::Get("/v1/steam/accounts"), "GET /v1/steam/accounts", Shape::Object,
-      [](SteamAccountsResult& result, const json& body) {
-        for (const json& entry : body.value("accounts", json::array())) {
-          if (!entry.is_object()) continue;
-          result.accounts.push_back({entry.value("steamid64", std::string()),
-                                     entry.value("account_name", std::string()),
-                                     entry.value("persona_name", std::string())});
-        }
-        result.selected = body.value("selected", std::string());
-        result.installed = body.value("installed", false);
-        result.found = body.value("found", false);
-      });
-}
-
-SteamInstalledResult GetSteamInstalledSync() {
-  return ReadReply<SteamInstalledResult>(
-      transport::Get("/v1/steam/installed"), "GET /v1/steam/installed", Shape::Object,
-      [](SteamInstalledResult& result, const json& body) {
-        for (const json& entry : body.value("games", json::array())) {
-          if (!entry.is_object()) continue;
-          result.games.push_back(
-              {entry.value("appid", std::string()), entry.value("name", std::string())});
-        }
-        result.found = body.value("found", false);
-      });
+  return ReadReply<SteamAccountsResult>(transport::Get("/v1/steam/accounts"),
+                                        "GET /v1/steam/accounts", Shape::Object, ReadSteamAccounts);
 }
 
 LaunchersResult GetLaunchersSync() {
@@ -635,12 +645,13 @@ void FindStoreCredentialAsync(QObject* context, const std::string& source, const
       std::move(callback));
 }
 
-void GetSteamAccountsAsync(QObject* context, std::function<void(SteamAccountsResult)> callback) {
-  async::Run(context, [] { return GetSteamAccountsSync(); }, std::move(callback));
+void FindSteamKeyAsync(QObject* context, const std::string& text,
+                       std::function<void(FoundCredentialResult)> callback) {
+  async::Run(context, [text] { return FindSteamKeySync(text); }, std::move(callback));
 }
 
-void GetSteamInstalledAsync(QObject* context, std::function<void(SteamInstalledResult)> callback) {
-  async::Run(context, [] { return GetSteamInstalledSync(); }, std::move(callback));
+void GetSteamAccountsAsync(QObject* context, std::function<void(SteamAccountsResult)> callback) {
+  async::Run(context, [] { return GetSteamAccountsSync(); }, std::move(callback));
 }
 
 void GetLaunchersAsync(QObject* context, std::function<void(LaunchersResult)> callback) {

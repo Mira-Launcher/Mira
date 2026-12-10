@@ -11,8 +11,10 @@
 #include <sstream>
 
 #include "core/Json.h"
+#include "core/Paths.h"
 #include "runner/BrowserRunner.h"
 #include "runner/Exec.h"
+#include "runner/Gpu.h"
 
 namespace mira::system {
 namespace {
@@ -119,7 +121,34 @@ constexpr Entry kEntries[] = {
       "SDL3", "libSDL3-0"}},
 };
 
+// The Vulkan loader, then the driver for each GPU vendor. NVIDIA's driver comes from NVIDIA (or
+// the distro's own way of installing it), so Mira names no package for it.
+constexpr Tool kVulkanLoader = {"vulkan",
+                                "",
+                                "libvulkan.so.1",
+                                "Lets games draw with Vulkan, which Proton and DXVK need",
+                                "vulkan-icd-loader",
+                                "libvulkan1",
+                                "vulkan-loader",
+                                "libvulkan1"};
+struct VulkanDriver {
+  std::string_view vendor;
+  Tool tool;
+};
+constexpr VulkanDriver kVulkanDrivers[] = {
+    {"1002",
+     {"vulkan-radeon", "", "", "Runs Vulkan on the AMD GPU", "vulkan-radeon", "mesa-vulkan-drivers",
+      "mesa-vulkan-drivers", "libvulkan_radeon", "radeon_icd amd_icd"}},
+    {"8086",
+     {"vulkan-intel", "", "", "Runs Vulkan on the Intel GPU", "vulkan-intel", "mesa-vulkan-drivers",
+      "mesa-vulkan-drivers", "libvulkan_intel", "intel_icd intel_hasvk_icd"}},
+    {"10de",
+     {"vulkan-nvidia", "", "", "Runs Vulkan on the NVIDIA GPU: install NVIDIA's driver", "", "", "",
+      "", "nvidia_icd nouveau_icd"}},
+};
+
 bool Installed(const Tool& tool) {
+  if (!tool.icd.empty()) return HasIcd(tool.icd, IcdDirs());
   if (!tool.library.empty()) {
     void* handle = ::dlopen(std::string(tool.library).c_str(), RTLD_LAZY | RTLD_LOCAL);
     if (handle != nullptr) ::dlclose(handle);
@@ -252,10 +281,46 @@ void SetToolProvider(std::vector<Tool> (*provider)(std::string_view feature)) {
   tool_provider = provider;
 }
 
+std::vector<Tool> VulkanTools(const std::vector<std::string>& vendors) {
+  std::vector<Tool> tools = {kVulkanLoader};
+  for (const VulkanDriver& driver : kVulkanDrivers) {
+    if (std::ranges::contains(vendors, driver.vendor)) tools.push_back(driver.tool);
+  }
+  return tools;
+}
+
+std::vector<std::filesystem::path> IcdDirs() {
+  std::vector<std::filesystem::path> dirs = {"/etc/vulkan/icd.d"};
+  // An AppImage's AppRun puts its own folders first; the system's are still listed after them.
+  for (const std::filesystem::path& dir : paths::DataDirs())
+    dirs.push_back(dir / "vulkan" / "icd.d");
+  for (const char* dir : {"/usr/local/share/vulkan/icd.d", "/usr/share/vulkan/icd.d"}) {
+    if (!std::ranges::contains(dirs, std::filesystem::path(dir))) dirs.emplace_back(dir);
+  }
+  return dirs;
+}
+
+bool HasIcd(std::string_view names, const std::vector<std::filesystem::path>& dirs) {
+  for (const std::filesystem::path& dir : dirs) {
+    for (const std::filesystem::path& file : paths::ListDir(dir)) {
+      const std::string name = file.filename().string();
+      if (!name.ends_with(".json")) continue;
+      std::istringstream prefixes{std::string(names)};
+      for (std::string prefix; prefixes >> prefix;) {
+        if (name.starts_with(prefix)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 std::vector<Tool> ToolsFor(std::string_view feature) {
   std::vector<Tool> tools;
   for (const Entry& entry : kEntries) {
     if (feature.empty() ? !entry.on_demand : entry.feature == feature) tools.push_back(entry.tool);
+  }
+  if (feature.empty() || feature == "vulkan") {
+    for (const Tool& tool : VulkanTools(runner::GpuVendors())) tools.push_back(tool);
   }
   if (tools.empty() && !feature.empty()) {
     if (const auto provider = tool_provider.load()) tools = provider(feature);
@@ -403,7 +468,8 @@ json Report(std::string_view feature) {
       continue;
     }
     missing.push_back({{"tool", tool.id}, {"package", package}, {"purpose", tool.purpose}});
-    packages.push_back(package);
+    // One package can hold several tools (Mesa's Vulkan drivers for AMD and Intel).
+    if (!std::ranges::contains(packages, package)) packages.push_back(package);
   }
   std::vector<std::string> install = InstallCommand(distro.family, packages);
   // Turned on first, with the whole system updated as Arch needs; the packages stay last.

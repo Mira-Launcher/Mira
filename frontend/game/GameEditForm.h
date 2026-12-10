@@ -13,6 +13,7 @@
 namespace mira_gui {
 
 class Badge;
+class PathView;
 class ColumnGrid;
 class ExpanderRow;
 class LaunchOptionsEdit;
@@ -137,7 +138,7 @@ class GameEditForm : public QWidget {
   QWidget* missing_ = nullptr;  // a missing game's way to point it at where its files went
   QLabel* missing_text_ = nullptr;
   QPushButton* detect_ = nullptr;
-  QLineEdit* install_path_edit_ = nullptr;
+  PathView* install_path_edit_ = nullptr;
   QPushButton* open_install_ = nullptr;
   QPushButton* change_install_ = nullptr;
   QPushButton* open_data_dir_ = nullptr;
@@ -149,7 +150,7 @@ class GameEditForm : public QWidget {
   QLineEdit* working_dir_edit_ = nullptr;
   TagEdit* tags_edit_ = nullptr;
   QComboBox* runner_combo_ = nullptr;
-  QLineEdit* data_dir_edit_ = nullptr;
+  PathView* data_dir_edit_ = nullptr;
 
   // Runner options: one row per key the chosen runner's schema lists, editing
   // runner_config_ (the whole object, so keys of other runners are kept).

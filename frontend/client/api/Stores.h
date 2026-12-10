@@ -130,8 +130,12 @@ void BeginStoreLoginAsync(QObject* context, const std::string& source,
 void FindStoreCredentialAsync(QObject* context, const std::string& source, const std::string& text,
                               std::function<void(FoundCredentialResult)> callback);
 
+// POST /v1/steam/key/find: the Web API key in copied text, in `credential`; empty when there's
+// none.
+void FindSteamKeyAsync(QObject* context, const std::string& text,
+                       std::function<void(FoundCredentialResult)> callback);
+
 void GetSteamAccountsAsync(QObject* context, std::function<void(SteamAccountsResult)> callback);
-void GetSteamInstalledAsync(QObject* context, std::function<void(SteamInstalledResult)> callback);
 
 void GetLaunchersAsync(QObject* context, std::function<void(LaunchersResult)> callback);
 

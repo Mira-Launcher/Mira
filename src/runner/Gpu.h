@@ -4,6 +4,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace mira::runner {
 
@@ -20,5 +21,8 @@ struct GameGpu {
   bool rdna4 = false;       // FSR 4
 };
 GameGpu GameGpuFor(std::string_view choice, const std::filesystem::path& drm = "/sys/class/drm");
+
+// The PCI vendor ids of the PC's GPUs ("1002" AMD, "8086" Intel, "10de" NVIDIA), each once.
+std::vector<std::string> GpuVendors(const std::filesystem::path& drm = "/sys/class/drm");
 
 }  // namespace mira::runner

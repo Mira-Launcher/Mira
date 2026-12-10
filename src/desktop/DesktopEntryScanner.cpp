@@ -19,16 +19,6 @@ namespace mira::desktop {
 namespace {
 namespace fs = std::filesystem;
 
-std::vector<fs::path> SplitPathList(const std::string& value) {
-  std::vector<fs::path> out;
-  std::stringstream ss(value);
-  std::string part;
-  while (std::getline(ss, part, ':')) {
-    if (!part.empty()) out.push_back(fs::path(part));
-  }
-  return out;
-}
-
 // Every applications/ dir a real .desktop file could live under, per the
 // freedesktop base-dir spec, plus the two Flatpak export dirs -- Flatpak's
 // own exports aren't always in XDG_DATA_DIRS, depending on how the session
@@ -38,11 +28,7 @@ std::vector<fs::path> SearchDirs(const config::Config& config) {
   dirs.push_back(paths::EnvOr("XDG_DATA_HOME", paths::Home() / ".local" / "share") /
                  "applications");
 
-  const char* data_dirs = std::getenv("XDG_DATA_DIRS");
-  const std::vector<fs::path> base_dirs =
-      (data_dirs && *data_dirs) ? SplitPathList(data_dirs)
-                                : std::vector<fs::path>{"/usr/local/share", "/usr/share"};
-  for (const fs::path& base : base_dirs) dirs.push_back(base / "applications");
+  for (const fs::path& base : paths::DataDirs()) dirs.push_back(base / "applications");
 
   dirs.push_back("/var/lib/flatpak/exports/share/applications");
   dirs.push_back(paths::EnvOr("XDG_DATA_HOME", paths::Home() / ".local" / "share") / "flatpak" /

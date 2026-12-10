@@ -39,12 +39,14 @@
 #include "metadata/MetadataFetcher.h"
 #include "modmanagers/ModManagers.h"
 #include "runner/Exec.h"
+#include "runner/GameMode.h"
 #include "saves/Backups.h"
 #include "steam/FriendsStatus.h"
 #include "steam/QuietInstall.h"
 #include "steam/Shortcuts.h"
 #include "steam/SteamDetector.h"
 #include "steam/SteamWebApi.h"
+#include "system/Packages.h"
 
 namespace mira::api {
 namespace {
@@ -64,6 +66,53 @@ const std::vector<std::string> kSourceIds = [] {
 
 using httplib::Response;
 using nlohmann::json;
+
+// Steam's accounts on this PC and the one Mira reads owned games and playtime for; `key`: whether
+// a Web API key is saved, which lists the games owned but not installed.
+json SteamAccountsJson(Services& s) {
+  json accounts = json::array();
+  std::string selected = steam::LocalSteamId(s.config);
+  const auto root = steam::FindSteamRoot(s.config);
+  if (root) {
+    for (const steam::SteamAccount& account : steam::Accounts(*root)) {
+      accounts.push_back({{"steamid64", account.steamid64},
+                          {"account_name", account.account_name},
+                          {"persona_name", account.persona_name},
+                          {"most_recent", account.most_recent}});
+    }
+  }
+  if (selected.empty() && !accounts.empty()) selected = accounts.front()["steamid64"];
+  // Its program, not its folder: one left behind by a removed Steam stays, and one installed but
+  // never started has none yet.
+  const bool installed = runner::FindOnPath(steam::SteamCommand(s.config).front()).has_value();
+  return {{"installed", installed},
+          {"found", root.has_value()},
+          {"accounts", accounts},
+          {"selected", selected},
+          {"key", !s.config.GetString("steam.web_api_key").empty()}};
+}
+
+// Steam's installed games, the most recently played first.
+json SteamInstalledJson(Services& s) {
+  const auto root = steam::FindSteamRoot(s.config);
+  if (!root) return {{"found", false}, {"games", json::array()}};
+  const auto activity = steam::ReadAppActivity(*root, steam::LocalSteamId(s.config));
+  const auto played = [&activity](const std::string& appid) {
+    const auto it = activity.find(appid);
+    return it == activity.end() ? std::int64_t{0} : it->second.last_played_at;
+  };
+  std::vector<steam::SteamApp> apps = steam::ListApps(*root);
+  std::ranges::stable_sort(apps, std::greater{},
+                           [&played](const steam::SteamApp& app) { return played(app.appid); });
+  json games = json::array();
+  for (const steam::SteamApp& app : apps) {
+    if (s.Conceals("steam-" + app.appid)) continue;
+    json game = {{"appid", app.appid}, {"name", app.name}};
+    if (const std::int64_t at = played(app.appid); at > 0) game["last_played_at"] = at;
+    games.push_back(std::move(game));
+  }
+  return {{"found", true}, {"games", games}};
+}
 
 }  // namespace
 
@@ -528,26 +577,18 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                });
   });
 
-  http.Get("/v1/steam/accounts", [&s](const Request&, Response& res) {
-    json accounts = json::array();
-    std::string selected = steam::LocalSteamId(s.config);
-    const auto root = steam::FindSteamRoot(s.config);
-    if (root) {
-      for (const steam::SteamAccount& account : steam::Accounts(*root)) {
-        accounts.push_back({{"steamid64", account.steamid64},
-                            {"account_name", account.account_name},
-                            {"persona_name", account.persona_name},
-                            {"most_recent", account.most_recent}});
-      }
-    }
-    if (selected.empty() && !accounts.empty()) selected = accounts.front()["steamid64"];
-    // Its program, not its folder: one left behind by a removed Steam stays, and one installed but
-    // never started has none yet.
-    const bool installed = runner::FindOnPath(steam::SteamCommand(s.config).front()).has_value();
-    SendJson(res, {{"installed", installed},
-                   {"found", root.has_value()},
-                   {"accounts", accounts},
-                   {"selected", selected}});
+  http.Get("/v1/steam/accounts",
+           [&s](const Request&, Response& res) { SendJson(res, SteamAccountsJson(s)); });
+
+  // The Web API key in text the user copied, so a client can save it once it's on the clipboard.
+  // `null` when the text holds none.
+  http.Post("/v1/steam/key/find", [](const Request& req, Response& res) {
+    const auto body = BodyObject(req, res, R"({"text": "..."})");
+    if (!body) return;
+    if (!body->contains("text") || !(*body)["text"].is_string())
+      return SendError(res, 400, "invalid_body", R"(expected {"text": "..."})");
+    const std::string key = steam::FindWebApiKey((*body)["text"].get<std::string>());
+    SendJson(res, {{"key", key.empty() ? json(nullptr) : json(key)}});
   });
 
   http.Get("/v1/steam/libraries", [&s](const Request&, Response& res) {
@@ -565,25 +606,21 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     SendJson(res, {{"status", "opened"}});
   });
 
-  http.Get("/v1/steam/installed", [&s](const Request&, Response& res) {
-    const auto root = steam::FindSteamRoot(s.config);
-    if (!root) return SendJson(res, {{"found", false}, {"games", json::array()}});
-    const auto activity = steam::ReadAppActivity(*root, steam::LocalSteamId(s.config));
-    const auto played = [&activity](const std::string& appid) {
-      const auto it = activity.find(appid);
-      return it == activity.end() ? std::int64_t{0} : it->second.last_played_at;
-    };
-    std::vector<steam::SteamApp> apps = steam::ListApps(*root);
-    std::ranges::stable_sort(apps, std::greater{},
-                             [&played](const steam::SteamApp& app) { return played(app.appid); });
-    json games = json::array();
-    for (const steam::SteamApp& app : apps) {
-      if (s.Conceals("steam-" + app.appid)) continue;
-      json game = {{"appid", app.appid}, {"name", app.name}};
-      if (const std::int64_t at = played(app.appid); at > 0) game["last_played_at"] = at;
-      games.push_back(std::move(game));
-    }
-    SendJson(res, {{"found", true}, {"games", games}});
+  http.Get("/v1/steam/installed",
+           [&s](const Request&, Response& res) { SendJson(res, SteamInstalledJson(s)); });
+
+  // What Set up Mira shows it found, in one reply: Steam, its accounts and installed games, the
+  // launchers it can import from, GameMode, and what Vulkan still needs.
+  http.Get("/v1/system/detect", [&s](const Request&, Response& res) {
+    json steam = SteamAccountsJson(s);
+    steam["games"] = SteamInstalledJson(s)["games"];
+    SendJson(res, {{"steam", std::move(steam)},
+                   {"lutris", lutris::FindLutrisDataDir(s.config).has_value()},
+                   {"heroic", heroic::FindHeroicConfigDir(s.config).has_value()},
+                   {"gamemode",
+                    {{"installed", gamemode::IsInstalled()},
+                     {"daemon_running", gamemode::IsDaemonRunning()}}},
+                   {"vulkan", system::Report("vulkan")}});
   });
 
   http.Post("/v1/steam/status", [&s](const Request& req, Response& res) {

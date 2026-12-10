@@ -32,6 +32,9 @@ class ProcessIndex {
   std::unordered_map<pid_t, ProcessInfo> processes_;
 };
 
+// The parent of `pid`, from /proc/<pid>/stat; 0 once it's gone.
+pid_t ParentOf(pid_t pid);
+
 // For Steam's "reaper SteamLaunch AppId=<id> -- <game>" wrapper, which lives
 // exactly as long as Steam considers the game running: the AppId. `rest` is
 // the command line after argv0. Empty for any other process, and for the install or uninstall

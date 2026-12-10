@@ -27,6 +27,9 @@ struct SteamIdText {
 };
 SteamIdText ParseSteamIdText(std::string_view text);
 
+// The Web API key in text copied from Steam's key page (32 hex digits, standing alone), or "".
+std::string FindWebApiKey(std::string_view text);
+
 // steam.steamid64 as a 64-bit ID without going online: a profile name matches an account signed in
 // here; "" when unset or unknown, which on-disk readers take as the last signed-in account.
 std::string LocalSteamId(const config::Config& config);

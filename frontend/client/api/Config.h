@@ -73,9 +73,9 @@ FrontendPrefsResult GetFrontendPrefsBlocking();
 void GetSystemPackagesAsync(QObject* context, const std::string& feature,
                             std::function<void(SystemPackagesResult)> callback);
 
-// GET /v1/gamemode/status: whether the Feral GameMode daemon is installed
-// and reachable. Purely a status check; see GameModeStatusResult.
-void GetGameModeStatusAsync(QObject* context, std::function<void(GameModeStatusResult)> callback);
+// GET /v1/system/detect: Steam, its accounts and games, Lutris and Heroic, GameMode and what Vulkan
+// needs, for Set up Mira.
+void GetSystemDetectAsync(QObject* context, std::function<void(SystemDetectResult)> callback);
 
 // GET /v1/display: the primary monitor's modes and whether it can do HDR.
 void GetDisplayAsync(QObject* context, std::function<void(DisplayResult)> callback);

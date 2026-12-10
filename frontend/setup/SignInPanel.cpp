@@ -226,7 +226,7 @@ SignInPanel::SignInPanel(const QString& id, QWidget* parent, bool header, bool s
   layout->addWidget(log_);
 
   ShowBrowser(false);
-  if (mode_ == Mode::Store) {
+  if (mode_ != Mode::Launcher) {
     connect(QApplication::clipboard(), &QClipboard::dataChanged, this,
             &SignInPanel::CheckClipboard);
   }
@@ -418,7 +418,7 @@ void SignInPanel::OpenPage() {
     // Whatever was copied before the page opened isn't the answer.
     last_clipboard_ = QApplication::clipboard()->text();
     if (window() != nullptr) window()->installEventFilter(this);
-    watching_->setVisible(mode_ == Mode::Store);
+    watching_->setVisible(mode_ != Mode::Launcher);
     ShowSteps();
   };
   if (mode_ == Mode::SteamKey) {
@@ -437,11 +437,20 @@ void SignInPanel::OpenPage() {
 }
 
 void SignInPanel::CheckClipboard() {
-  if (!opened_ || done_ || mode_ != Mode::Store || !isVisible()) return;
+  if (!opened_ || done_ || mode_ == Mode::Launcher || !isVisible()) return;
   if (sign_in_ != nullptr && !sign_in_->isEnabled()) return;  // a sign-in is already on its way
   const QString text = QApplication::clipboard()->text();
   if (text == last_clipboard_ || text.trimmed().isEmpty() || text.size() > 20000) return;
   last_clipboard_ = text;
+  if (mode_ == Mode::SteamKey) {
+    api::FindSteamKeyAsync(this, text.toStdString(), [this](FoundCredentialResult result) {
+      if (!result.ok || result.credential.empty() || done_) return;
+      SaveSteamKey(QString::fromStdString(result.credential));
+      // So nothing else picks the key up from the clipboard.
+      QApplication::clipboard()->clear();
+    });
+    return;
+  }
   api::FindStoreCredentialAsync(this, id_.toStdString(), text.toStdString(),
                                 [this](FoundCredentialResult result) {
                                   if (result.ok && !result.credential.empty() && !done_)

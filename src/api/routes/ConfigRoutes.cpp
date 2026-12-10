@@ -43,13 +43,13 @@ void RegisterConfigRoutes(Router& http, Services& s) {
                    {"commit", updates::BuiltCommit()}});
   });
 
-  // ?for=core|wine|winetricks|archives|performance|controllers; every tool without it.
+  // ?for=core|wine|winetricks|archives|performance|controllers|vulkan; every tool without it.
   http.Get("/v1/system/packages", [&s](const Request& req, Response& res) {
     const std::string feature = Param(req, "for");
     if (!feature.empty() && system::ToolsFor(feature).empty()) {
       return SendError(
           res, 400, "invalid_feature",
-          "?for= must be core, wine, winetricks, archives, performance or controllers");
+          "?for= must be core, wine, winetricks, archives, performance, controllers or vulkan");
     }
     const json report = system::Report(feature);
     system::RecordOffered(s.config.File().parent_path() / "offered-packages.json", feature, report);

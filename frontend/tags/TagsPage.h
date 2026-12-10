@@ -55,6 +55,7 @@ class TagsPage : public QWidget {
   // Back from the picker, its choices dropped, as its back arrow; the window's Esc.
   void ClosePicker();
   // Hidden mode: counts are of hidden games only, else of the rest, and so are the picker's covers.
+  // Drops the Steam rows before the window's restyle; the next SetGames builds the new mode's.
   void SetShowingHidden(bool showing);
   // The window is leaving the page: a rename being typed, an open picker and a question in the bar
   // are all dropped, as Esc or Cancel would.
@@ -129,6 +130,10 @@ class TagsPage : public QWidget {
   const TagSummary* Mine(const std::string& name) const;
 
   // Sync now, unless a picker or question is open.
+  // The overview with no picker or question open, where rows may change.
+  bool Settled() const;
+  // Whether RecountSoon syncs now, rather than once the picker or question is gone.
+  bool Recounts() const;
   void RecountSoon();
   // How many of `ids` the hidden mode shows.
   std::size_t ShownCount(const std::vector<std::string>& ids) const;

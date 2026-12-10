@@ -68,7 +68,7 @@ bool AskForChromium(QWidget* parent, const ApiError& error, const std::function<
   PopupDialog dialog(parent, Tone::Info, "Play web games in Chromium?");
   dialog.SetMessage(
       "Firefox opens web games as a plain browser window. Chromium opens each in a window of its "
-      "own, like any game. It installs from your distribution's packages.");
+      "own, like any game.");
   dialog.AddButton("Play in Firefox", kFirefox);
   dialog.AddButton("Install Chromium", QDialog::Accepted, /*default_button=*/true);
   const int answer = dialog.exec();

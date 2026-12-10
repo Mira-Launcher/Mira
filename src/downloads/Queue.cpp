@@ -115,15 +115,6 @@ std::vector<std::string> ParseStrings(const std::string& text) {
   return core::JsonStrings(json::parse(text, nullptr, false));
 }
 
-// "www.mediafire.com" from "https://www.mediafire.com/file/x", without the "www.".
-std::string HostOf(const std::string& link) {
-  const auto start = link.find("://");
-  std::string host = link.substr(start == std::string::npos ? 0 : start + 3);
-  host = host.substr(0, host.find_first_of("/?#"));
-  if (host.starts_with("www.")) host.erase(0, 4);
-  return host;
-}
-
 // "a, b and c".
 std::string JoinNames(const std::vector<std::string>& names) {
   std::string out;
@@ -1101,7 +1092,7 @@ Result<nlohmann::json> Queue::Add(const std::string& name, const std::vector<std
   download.folder =
       (folder.empty() ? config::DefaultMiraFolder(config_) : paths::Expand(folder)).string();
   if (strings::FolderName(name).empty()) {
-    download.name = GuessGameName(CleanFileName("", links.front()));
+    download.name = GuessGameName(CleanFileName("", Unwrapped(links.front())));
     download.name_guessed = true;
   }
   if (strings::FolderName(download.name).empty()) download.name = "Download";

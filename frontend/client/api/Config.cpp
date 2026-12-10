@@ -323,32 +323,36 @@ PatchConfigResult SaveFrontendPrefsSync(const FrontendPrefs& prefs) {
   return {reply.ok, reply.error};
 }
 
-GameModeStatusResult GetGameModeStatusSync() {
-  return ReadReply<GameModeStatusResult>(
-      transport::Get("/v1/gamemode/status"), "GET /v1/gamemode/status", Shape::Object,
-      [](GameModeStatusResult& result, const json& body) {
-        result.installed = body.value("installed", false);
-        result.daemon_running = body.value("daemon_running", false);
-      });
+}  // namespace
+
+void ReadGameModeStatus(GameModeStatusResult& result, const json& body) {
+  result.ok = true;
+  result.installed = body.value("installed", false);
+  result.daemon_running = body.value("daemon_running", false);
 }
 
+void ReadSystemPackages(SystemPackagesResult& result, const json& body) {
+  result.ok = true;
+  result.distro = body.value("distro", std::string());
+  result.family = body.value("family", std::string());
+  for (const json& item : body.value("missing", json::array())) {
+    if (!item.is_object()) continue;
+    result.missing.push_back(item.value("package", std::string()));
+    result.purposes.push_back(item.value("purpose", std::string()));
+  }
+  for (const json& item : body.value("unavailable", json::array())) {
+    if (item.is_object()) result.unavailable.push_back(item.value("purpose", std::string()));
+  }
+  result.install = body.value("install", std::vector<std::string>());
+  result.restart = body.value("restart", false);
+}
+
+namespace {
+
 SystemPackagesResult GetSystemPackagesSync(const std::string& feature) {
-  return ReadReply<SystemPackagesResult>(
-      transport::Get("/v1/system/packages?for=" + feature), "GET /v1/system/packages",
-      Shape::Object, [](SystemPackagesResult& result, const json& body) {
-        result.distro = body.value("distro", std::string());
-        result.family = body.value("family", std::string());
-        for (const json& item : body.value("missing", json::array())) {
-          if (!item.is_object()) continue;
-          result.missing.push_back(item.value("package", std::string()));
-          result.purposes.push_back(item.value("purpose", std::string()));
-        }
-        for (const json& item : body.value("unavailable", json::array())) {
-          if (item.is_object()) result.unavailable.push_back(item.value("purpose", std::string()));
-        }
-        result.install = body.value("install", std::vector<std::string>());
-        result.restart = body.value("restart", false);
-      });
+  return ReadReply<SystemPackagesResult>(transport::Get("/v1/system/packages?for=" + feature),
+                                         "GET /v1/system/packages", Shape::Object,
+                                         ReadSystemPackages);
 }
 
 }  // namespace
@@ -416,8 +420,24 @@ void GetSystemPackagesAsync(QObject* context, const std::string& feature,
   async::Run(context, [feature] { return GetSystemPackagesSync(feature); }, std::move(callback));
 }
 
-void GetGameModeStatusAsync(QObject* context, std::function<void(GameModeStatusResult)> callback) {
-  async::Run(context, [] { return GetGameModeStatusSync(); }, std::move(callback));
+void GetSystemDetectAsync(QObject* context, std::function<void(SystemDetectResult)> callback) {
+  async::Run(
+      context,
+      [] {
+        return ReadReply<SystemDetectResult>(
+            transport::Get("/v1/system/detect"), "GET /v1/system/detect", Shape::Object,
+            [](SystemDetectResult& result, const json& body) {
+              const json steam = body.value("steam", json::object());
+              ReadSteamAccounts(result.steam, steam);
+              ReadSteamInstalled(result.steam_installed, steam);
+              result.steam.ok = result.steam_installed.ok = true;
+              result.lutris = body.value("lutris", false);
+              result.heroic = body.value("heroic", false);
+              ReadGameModeStatus(result.gamemode, body.value("gamemode", json::object()));
+              ReadSystemPackages(result.vulkan, body.value("vulkan", json::object()));
+            });
+      },
+      std::move(callback));
 }
 
 void GetDisplayAsync(QObject* context, std::function<void(DisplayResult)> callback) {

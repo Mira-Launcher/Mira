@@ -228,6 +228,10 @@ Result<RunnerRegistry::Resolved> RunnerRegistry::Resolve(const std::string& runn
 
   const std::vector<model::RunnerBuild>& builds = BuildsFor(kind);
   if (builds.empty() && kind == "browser") {
+    if (BrowsersFromFlathub()) {
+      return Err("missing_browser", "HTML games need a browser, and none is installed",
+                 "Install Chromium from Flathub, in your software center.", ChromiumFix());
+    }
     // A browser is a system package, so the error offers installing one.
     if (auto required = system::RequireFeature("browser", "HTML games"); !required)
       return std::unexpected(required.error());

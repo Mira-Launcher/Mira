@@ -7,6 +7,7 @@
 
 #include "core/Json.h"
 #include "core/Log.h"
+#include "downloads/Links.h"
 #include "itch/Butlerd.h"
 #include "itch/Itch.h"
 #include "itch/ItchInstaller.h"
@@ -132,7 +133,9 @@ Result<std::vector<library::CatalogEntry>> ItchSource::Catalog(
   // before keeps its answer; butler is only asked about new ones.
   for (library::CatalogEntry& entry : entries) {
     if (entry.installed || !entry.owned) continue;
-    if (const auto known = stored_by_ref.find(entry.ref); known != stored_by_ref.end()) {
+    // A forwarding host stored before Mira followed them is asked again.
+    if (const auto known = stored_by_ref.find(entry.ref);
+        known != stored_by_ref.end() && !downloads::IsForwardingHost(known->second->host)) {
       entry.host = known->second->host;
       continue;
     }
@@ -140,7 +143,7 @@ Result<std::vector<library::CatalogEntry>> ItchSource::Catalog(
     if (!game) continue;
     const Result<InstallPlan> plan = PlanFor(config, *game, /*fresh=*/false);
     if (plan && !plan->hosted && !plan->external.empty())
-      entry.host = SiteName(plan->external.front().host);
+      entry.host = ExternalSite(config, plan->external.front());
   }
 
   // The titles a failed page would have listed stay until it loads again.
