@@ -17,6 +17,7 @@
 #include "core/Strings.h"
 #include "library/Drops.h"
 #include "library/Import.h"
+#include "proc/ProcessIndex.h"
 #include "runner/Exec.h"
 
 namespace mira::library {
@@ -33,18 +34,8 @@ std::string ReadProc(const fs::path& path) {
   return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
-int ParentOf(int pid) {
-  const std::string stat = ReadProc(std::format("/proc/{}/stat", pid));
-  // "pid (name) state ppid", and a name may hold anything.
-  const std::size_t end = stat.rfind(") ");
-  int parent = 0;
-  if (end != std::string::npos && end + 4 < stat.size())
-    std::from_chars(stat.data() + end + 4, stat.data() + stat.size(), parent);
-  return parent;
-}
-
 bool IsOurs(int pid) {
-  for (int step = 0; pid > 1 && step < 8; ++step, pid = ParentOf(pid)) {
+  for (int step = 0; pid > 1 && step < 8; ++step, pid = proc::ParentOf(pid)) {
     if (pid == ::getpid()) return true;
   }
   return false;

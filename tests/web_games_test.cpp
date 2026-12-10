@@ -1,6 +1,11 @@
 #include <doctest.h>
+#include <signal.h>
 
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <json.hpp>
 #include <sstream>
@@ -216,4 +221,97 @@ TEST_CASE(
 
   REQUIRE(env.config.Set("runners.browser_firefox", true));
   CHECK(browser.BuildCommand(game, firefox));
+}
+
+TEST_CASE(
+    "A browser from Flathub plays a web game, and stopping the game stops only the instance it "
+    "started") {
+  if (!test::Has(test::SystemdUserSession(), "systemd user session")) return;
+  test::LiveServer server(test::TempDir("web-flatpak"));
+  const fs::path dir = server.config().File().parent_path();
+  // Only what a launch needs on PATH, so no browser of this computer's is found.
+  const fs::path bin = dir / "bin";
+  fs::create_directories(bin);
+  for (const char* tool : {"sh", "systemd-run", "systemctl", "sleep"}) {
+    const auto found = runner::FindOnPath(tool);
+    REQUIRE(found.has_value());
+    fs::create_symlink(*found, bin / tool);
+  }
+  // Stands in for flatpak: `run` moves itself into a scope of its own, as flatpak does, and stays
+  // as the app until it's stopped.
+  test::Touch(bin / "flatpak",
+              "#!/bin/sh\n"
+              "[ \"$1\" = run ] || exit 1; shift\n"
+              "echo \"$@\" > \"$0.args\"\n"
+              "for arg; do case \"$arg\" in --*) ;; *) id=$arg; break;; esac; done\n"
+              "echo $$ > \"$0.pid\"\n"
+              "exec systemd-run --user --scope --quiet --unit=\"app-flatpak-$id-$$\" sleep 600\n",
+              /*executable=*/true);
+  const test::EnvVar path("PATH", bin.c_str());
+  // Installed for this user the way Flatpak marks an app installed.
+  const fs::path app = dir / "flatpak" / "app" / "org.chromium.Chromium";
+  fs::create_directories(app / "x86_64" / "stable" / "0123abc");
+  fs::create_directory_symlink("0123abc", app / "x86_64" / "stable" / "active");
+  fs::create_directory_symlink("x86_64/stable", app / "current");
+  const test::EnvVar user_dir("FLATPAK_USER_DIR", (dir / "flatpak").c_str());
+  const test::EnvVar system_dir("FLATPAK_SYSTEM_DIR", (dir / "no-system-flatpak").c_str());
+
+  auto client = server.Client();
+  const json runners = test::GetJson(client, "/v1/runners");
+  CHECK(std::ranges::any_of(runners, [](const json& build) {
+    return build["kind"] == "browser" && build["name"] == "org.chromium.Chromium";
+  }));
+
+  model::Game game;
+  game.id = "celeste-classic";
+  game.name = "Celeste Classic";
+  game.platform = model::Platform::Web;
+  game.exe_path = "https://example.com/celeste/";
+  game.install_path = (dir / "Celeste Classic").string();
+  game.data_dir = (dir / "prefixes" / "celeste-classic").string();
+  game.status = model::GameStatus::Ready;
+  fs::create_directories(game.install_path);
+  REQUIRE(server.games().Upsert(game).has_value());
+
+  // The user's own Chromium from Flathub, in a scope of its own like any Flatpak instance.
+  const fs::path own_pid = dir / "own.pid";
+  REQUIRE(std::system(std::format("sh -c 'echo $$ > \"{}\"; exec systemd-run --user --scope "
+                                  "--quiet --unit=app-flatpak-org.chromium.Chromium-own-$$ "
+                                  "sleep 600' >/dev/null 2>&1 &",
+                                  own_pid.string())
+                          .c_str()) == 0);
+  REQUIRE(test::WaitUntil([&] { return !Read(own_pid).empty(); }));
+  const pid_t own = std::stoi(Read(own_pid));
+  pid_t started = 0;
+  struct Instances {
+    const pid_t& own;
+    const pid_t& started;
+    ~Instances() {
+      ::kill(own, SIGKILL);
+      if (started > 0) ::kill(started, SIGKILL);
+    }
+  } instances{own, started};
+
+  const auto launched = client.Post("/v1/games/celeste-classic/launch");
+  REQUIRE(launched != nullptr);
+  REQUIRE(launched->status == 200);
+  REQUIRE(test::WaitUntil([&] { return !Read(bin / "flatpak.pid").empty(); }));
+  started = std::stoi(Read(bin / "flatpak.pid"));
+  // Out of the game's own group, as `flatpak run` is by the time its app shows a window.
+  REQUIRE(test::WaitUntil([&] {
+    return Read(std::format("/proc/{}/cgroup", started)).find("/app-flatpak-") != std::string::npos;
+  }));
+  // Its profile, under the game's own folder, is let into the sandbox, and the page opens.
+  const std::string args = Read(bin / "flatpak.args");
+  CHECK(args.find(game.data_dir) != std::string::npos);
+  CHECK(args.find("https://example.com/celeste/") != std::string::npos);
+  CHECK(Record(client, "celeste-classic")["running"].get<bool>());
+
+  const auto stopped = client.Post("/v1/games/celeste-classic/stop");
+  REQUIRE(stopped != nullptr);
+  CHECK(stopped->status == 200);
+  CHECK(test::WaitUntil([&] { return !Record(client, "celeste-classic")["running"].get<bool>(); },
+                        std::chrono::seconds(10)));
+  CHECK(::kill(started, 0) != 0);
+  CHECK(::kill(own, 0) == 0);  // the user's own browser is left running
 }

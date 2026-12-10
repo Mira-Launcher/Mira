@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <string_view>
 
 #include "runner/IRunner.h"
@@ -13,8 +14,30 @@ inline constexpr std::string_view kBrowsers =
     "brave-browser google-chrome-stable google-chrome microsoft-edge-stable vivaldi-stable vivaldi "
     "firefox librewolf floorp waterfox zen-browser";
 
-// True for a browser in Firefox's family, which takes Firefox's flags.
+// Browsers installed from Flathub, by app id, best first; found where Flatpak installs apps
+// ($FLATPAK_USER_DIR, else ~/.local/share/flatpak, and $FLATPAK_SYSTEM_DIR, else /var/lib/flatpak),
+// after the ones on PATH. Bazzite and SteamOS have no other way to add one.
+inline constexpr std::array<std::string_view, 11> kFlatpakBrowsers = {
+    "org.chromium.Chromium", "io.github.ungoogled_software.ungoogled_chromium",
+    "com.brave.Browser",     "com.google.Chrome",
+    "com.microsoft.Edge",    "com.vivaldi.Vivaldi",
+    "org.mozilla.firefox",   "io.gitlab.librewolf-community",
+    "one.ablaze.floorp",     "net.waterfox.waterfox",
+    "app.zen_browser.zen"};
+
+// True for a browser in Firefox's family, which takes Firefox's flags: its binary's name, or its
+// Flatpak's app id.
 bool IsFirefoxFamily(std::string_view browser);
+
+// True for a build that's a Flatpak (its name an app id from kFlatpakBrowsers), run by `flatpak
+// run`.
+bool IsFlatpakBrowser(const model::RunnerBuild& build);
+
+// Where a missing browser comes from: Flathub on an image-based system (Bazzite, Silverblue,
+// SteamOS), whose packages aren't meant to change, else the distribution's packages.
+bool BrowsersFromFlathub();
+// The fix that gets Chromium there.
+Fix ChromiumFix();
 
 // A web game played online: its exe_path is the page's https:// address.
 inline bool IsOnlinePage(std::string_view exe_path) {
@@ -32,7 +55,8 @@ class BrowserRunner final : public IRunner {
  public:
   explicit BrowserRunner(const config::Config& config) : config_(config) {}
   std::string kind() const override { return "browser"; }
-  // Each browser on PATH, best first, so "browser:auto" takes the first.
+  // Each browser on PATH or installed as a Flatpak, Chromium's family first, so "browser:auto"
+  // takes the best.
   std::vector<model::RunnerBuild> Discover(const config::Config& config) const override;
   Result<void> Provision(const model::Game& game,
                          const std::optional<model::RunnerBuild>& build) const override;

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <cstdlib>
 #include <format>
 #include <fstream>
 #include <sstream>
@@ -14,6 +15,7 @@
 #include "config/Resolver.h"
 #include "core/Strings.h"
 #include "runner/Exec.h"
+#include "system/Packages.h"
 
 namespace mira::runner {
 namespace {
@@ -65,11 +67,44 @@ void WriteFirefoxPrefs(const fs::path& profile) {
            "user_pref(\"browser.tabs.warnOnClose\", false);\n";
 }
 
+// Where Flatpak keeps the user's and the system's apps, as flatpak itself finds them.
+std::vector<fs::path> FlatpakDirs() {
+  const auto env = [](const char* name) -> std::string {
+    const char* value = std::getenv(name);
+    return value != nullptr ? value : "";
+  };
+  std::string user = env("FLATPAK_USER_DIR");
+  if (user.empty()) {
+    const std::string data = env("XDG_DATA_HOME");
+    user = !data.empty() ? data + "/flatpak" : env("HOME") + "/.local/share/flatpak";
+  }
+  std::string system = env("FLATPAK_SYSTEM_DIR");
+  if (system.empty()) system = "/var/lib/flatpak";
+  return {user, system};
+}
+
 }  // namespace
 
 bool IsFirefoxFamily(std::string_view browser) {
   return browser == "firefox" || browser == "librewolf" || browser == "floorp" ||
-         browser == "waterfox" || browser == "zen-browser";
+         browser == "waterfox" || browser == "zen-browser" || browser == "org.mozilla.firefox" ||
+         browser == "io.gitlab.librewolf-community" || browser == "one.ablaze.floorp" ||
+         browser == "net.waterfox.waterfox" || browser == "app.zen_browser.zen";
+}
+
+bool BrowsersFromFlathub() {
+  const system::Family family = system::DetectDistro().family;
+  return family == system::Family::Ostree || family == system::Family::SteamOS;
+}
+
+Fix ChromiumFix() {
+  if (BrowsersFromFlathub())
+    return Fix{"link", "https://flathub.org/apps/org.chromium.Chromium", {}};
+  return Fix{"packages", "chromium", {}};
+}
+
+bool IsFlatpakBrowser(const model::RunnerBuild& build) {
+  return std::ranges::contains(kFlatpakBrowsers, build.name);
 }
 
 int WebGamePort(const model::Game& game) {
@@ -88,6 +123,24 @@ std::vector<model::RunnerBuild> BrowserRunner::Discover(const config::Config&) c
     builds.push_back(
         {.kind = "browser", .name = name, .path = *path, .version = "", .release = name});
   }
+  if (const std::optional<std::string> flatpak = FindOnPath("flatpak")) {
+    for (const std::string_view id : kFlatpakBrowsers) {
+      // Flatpak's own sign that an app is installed in one of its installations.
+      if (!std::ranges::any_of(FlatpakDirs(), [&](const fs::path& dir) {
+            std::error_code ec;
+            return fs::exists(dir / "app" / id / "current" / "active", ec);
+          }))
+        continue;
+      builds.push_back({.kind = "browser",
+                        .name = std::string(id),
+                        .path = *flatpak,
+                        .version = "",
+                        .release = std::string(id)});
+    }
+  }
+  // A browser that opens a game as an app beats one that can't, wherever it came from.
+  std::ranges::stable_partition(
+      builds, [](const model::RunnerBuild& build) { return !IsFirefoxFamily(build.name); });
   return builds;
 }
 
@@ -118,8 +171,10 @@ Result<Command> BrowserRunner::BuildCommand(const model::Game& game,
       })) {
     return Err("chromium_suggested",
                "Web games play best in Chromium, which opens them in a window of their own",
-               "Install Chromium, or turn on \"Play web games in Firefox\".",
-               Fix{"packages", "chromium", {}});
+               BrowsersFromFlathub()
+                   ? "Install Chromium from Flathub, or turn on \"Play web games in Firefox\"."
+                   : "Install Chromium, or turn on \"Play web games in Firefox\".",
+               ChromiumFix());
   }
   if (auto ready = Provision(game, build); !ready) return std::unexpected(ready.error());
   // A game played online opens its page; a local one is served from its folder.
@@ -140,12 +195,15 @@ Result<Command> BrowserRunner::BuildCommand(const model::Game& game,
       online ? game.exe_path : std::format("http://127.0.0.1:{}/{}", port, UrlPath(game.exe_path));
   const bool fullscreen = config::Resolver(config_, game.overrides).GetBool("web.fullscreen");
 
+  // A Flatpak sees only its own files: the profile is let in, and the game is served over
+  // 127.0.0.1, which it can reach.
+  std::vector<std::string> browser = {build->path};
+  if (IsFlatpakBrowser(*build))
+    browser = {build->path, "run", "--filesystem=" + profile.string(), build->name};
   Command command;
-  if (online)
-    command.argv = {build->path};
-  else
-    command.argv = {*mira_run, "--serve",  game.install_path, "--port", std::to_string(port),
-                    "--",      build->path};
+  if (!online)
+    command.argv = {*mira_run, "--serve", game.install_path, "--port", std::to_string(port), "--"};
+  command.argv.insert(command.argv.end(), browser.begin(), browser.end());
   if (IsFirefoxFamily(build->name)) {
     WriteFirefoxPrefs(profile);
     command.argv.insert(command.argv.end(),

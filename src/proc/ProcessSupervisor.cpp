@@ -13,11 +13,13 @@
 #include <cstdlib>
 #include <format>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <set>
 #include <sstream>
 
 #include "core/Log.h"
+#include "core/Paths.h"
 #include "core/Strings.h"
 #include "core/Timing.h"
 #include "proc/Cgroup.h"
@@ -126,6 +128,38 @@ std::optional<std::filesystem::path> WrappedGroup(pid_t wrapper_pid) {
   if (!std::filesystem::is_directory(group, ec))
     return std::nullopt;  // not a mira-run scope (gone, or a reused pid)
   return group;
+}
+
+// The parent of every process, from /proc/<pid>/stat.
+std::map<pid_t, pid_t> Parents() {
+  std::map<pid_t, pid_t> parents;
+  for (const std::filesystem::path& entry : paths::ListDir("/proc")) {
+    const std::string name = entry.filename().string();
+    if (name.empty() || !std::ranges::all_of(name, ::isdigit)) continue;
+    if (const pid_t parent = ParentOf(std::stoi(name)); parent > 0)
+      parents[std::stoi(name)] = parent;
+  }
+  return parents;
+}
+
+// The scopes processes under `root` moved themselves into: `flatpak run` puts its app in
+// app-flatpak-<id>-<instance>.scope, out of mira-run's group, where Stop must reach it too. Only
+// the instances this game started: the user's own copy of the app runs in a scope of its own.
+std::set<std::filesystem::path> FlatpakScopesUnder(pid_t root) {
+  const std::map<pid_t, pid_t> parents = Parents();
+  std::set<pid_t> tree = {root};
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (const auto& [pid, parent] : parents) {
+      if (tree.contains(parent) && tree.insert(pid).second) grew = true;
+    }
+  }
+  std::set<std::filesystem::path> scopes;
+  for (const pid_t pid : tree) {
+    const auto group = cgroup::Of(pid);
+    if (group && group->filename().string().starts_with("app-flatpak-")) scopes.insert(*group);
+  }
+  return scopes;
 }
 
 // `pid` is still a mira-run: after a reboot an old session's pid can belong to anything.
@@ -363,6 +397,9 @@ Result<void> ProcessSupervisor::Stop(const std::string& game_id, std::int64_t ti
     // A mira-run game: everything it started is in its cgroup. No cgroup means mira-run is gone.
     const auto group = WrappedGroup(pid);
     if (!group) return Err("not_running", std::format("\"{}\" is not running", game_id));
+    // Before the game's group: once its processes go, a Flatpak they started can't be found.
+    for (const std::filesystem::path& scope : FlatpakScopesUnder(pid))
+      cgroup::Signal(scope, SIGTERM);
     cgroup::Signal(*group, SIGTERM);
   }
   {
@@ -606,6 +643,7 @@ void ProcessSupervisor::KillIfOverdue(const std::string& game_id, pid_t wrapper_
     kill_deadlines_.erase(deadline);
   }
   log::Warn("{} ignored SIGTERM; sending SIGKILL", game_id);
+  for (const std::filesystem::path& scope : FlatpakScopesUnder(wrapper_pid)) cgroup::Kill(scope);
   if (const auto group = WrappedGroup(wrapper_pid)) cgroup::Kill(*group);
 }
 

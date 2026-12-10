@@ -50,6 +50,22 @@ std::uint64_t StartTime(const std::string& pid) {
   return std::strtoull(field.c_str(), nullptr, 10);
 }
 
+}  // namespace
+
+pid_t ParentOf(pid_t pid) {
+  std::ifstream stat_file("/proc/" + std::to_string(pid) + "/stat");
+  std::string line;
+  std::getline(stat_file, line);
+  const auto close = line.rfind(')');  // comm may contain spaces and parens
+  if (close == std::string::npos) return 0;
+  std::istringstream rest(line.substr(close + 1));
+  std::string state;
+  pid_t parent = 0;
+  return rest >> state >> parent ? parent : 0;
+}
+
+namespace {
+
 ProcessInfo Read(const std::string& pid) {
   ProcessInfo info;
   std::ifstream environ_file("/proc/" + pid + "/environ", std::ios::binary);
