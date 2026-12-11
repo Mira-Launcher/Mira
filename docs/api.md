@@ -1059,7 +1059,7 @@ A new connection (no `Last-Event-ID`) first gets the buffered events replayed, t
 |---|---|
 | `game.added` | The game, plus, for a scanned folder, `auto_install`: whether the scan runs its installer on its own. |
 | `game.updated` | The game. |
-| `games.updated` | `{games}`: every game a `PATCH /v1/games` changed, or, at startup, every game that isn't running (a client open across a restart may still show some as running). |
+| `games.updated` | `{games}`: every game a `PATCH /v1/games` changed. A client open across a restart asks for every game again on reconnecting. |
 | `library.changed` | `{}`: every record may now say something else; refetch `GET /v1/games`. |
 | `game.removed` | `{id}`. |
 | `games.removed` | `{ids}`, from `POST /v1/games/delete`, a store import that found games uninstalled, or Steam finishing an uninstall Mira handed it. |

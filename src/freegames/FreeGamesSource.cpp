@@ -395,7 +395,6 @@ Result<std::vector<library::CatalogEntry>> FreeGamesSource::Catalog(
     entry.url = game.page;
     entry.category = game.category;
     entry.version = game.version;
-    library::MarkTracked(games, entry);
     entries.push_back(std::move(entry));
   }
   return entries;

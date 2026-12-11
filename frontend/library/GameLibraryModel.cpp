@@ -172,7 +172,9 @@ void GameLibraryModel::SetRunning(const std::string& id, bool running) {
 
 void GameLibraryModel::Touch(const std::string& id) {
   if (const auto found = rows_.find(id); found != rows_.end()) {
-    emit dataChanged(index(found->second, 0), index(found->second, 0));
+    // Art and progress only: naming a role the proxies neither sort nor filter by spares them a
+    // re-sort and re-filter of the row each time a cover lands or a frame or tick passes.
+    emit dataChanged(index(found->second, 0), index(found->second, 0), {Qt::DecorationRole});
   }
 }
 

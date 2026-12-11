@@ -94,7 +94,6 @@ Result<std::vector<library::CatalogEntry>> GogSource::Catalog(const config::Conf
     const auto title = titles.find(id);
     entry.title = (title != titles.end() && !title->second.empty()) ? title->second : id;
     if (const auto page = pages.find(id); page != pages.end()) entry.url = page->second;
-    library::MarkTracked(games, entry);
     entries.push_back(std::move(entry));
   }
   return entries;

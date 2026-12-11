@@ -292,10 +292,14 @@ void Watcher::RearmTimer() {
   // wakeup (see the class comment): it only runs while a directory is
   // actively being watched for size stability, and disarms the instant
   // pending_ empties.
-  // Only looking for Steam to be installed is a slow poll.
-  const bool steam_only = pending_.empty() && steam_changed_ms_ == 0 && missing_roots_.empty();
-  const long kPollMs =
-      core::Waited(std::chrono::milliseconds(steam_only ? steam_look_every_ms_ : 500)).count();
+  // Only looking for Steam to be installed, or a library root to come back (a drive not plugged
+  // in), is a slow poll.
+  std::int64_t slow_ms = 5000;
+  if (steam_looked_for)
+    slow_ms =
+        missing_roots_.empty() ? steam_look_every_ms_ : std::min(slow_ms, steam_look_every_ms_);
+  const bool slow_only = pending_.empty() && steam_changed_ms_ == 0;
+  const long kPollMs = core::Waited(std::chrono::milliseconds(slow_only ? slow_ms : 500)).count();
   spec.it_value.tv_sec = kPollMs / 1000;
   spec.it_value.tv_nsec = (kPollMs % 1000) * 1000000L;
   timerfd_settime(timer_fd_, 0, &spec, nullptr);

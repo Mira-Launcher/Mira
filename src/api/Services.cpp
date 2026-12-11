@@ -148,7 +148,7 @@ void Services::TagFromSteam(const std::string& id) {
   if (!steam.is_array() || steam.empty()) return;
   // The user's tags as the library spells them: the other games' and the folder tags.
   std::vector<std::string> mine = config.GetStringArray("tags.folders");
-  for (const model::Game& game : games.All()) {
+  for (const model::Game& game : *games.Snapshot()) {
     if (game.id == id) continue;
     for (const std::string& tag : game.tags) {
       if (library::SameTag(tag, "favorite") || library::SameTag(tag, "hidden") ||
@@ -692,14 +692,8 @@ void Services::ReconcileSessions() {
     if (resolver.GetBool("display.hdr") || !resolver.GetString("display.resolution").empty())
       display.Adopt(id);
   }
-  // A client that stayed open across a restart may still show games from the old daemon as
-  // running. One event, not one per game, so a large library doesn't push the whole buffer out.
-  json idle = json::array();
-  const RecordSettings settings = CurrentRecordSettings();
-  for (const model::Game& game : games.All()) {
-    if (!supervisor.IsRunning(game.id)) idle.push_back(Record(game, &settings));
-  }
-  if (!idle.empty()) events.Publish("games.updated", {{"games", std::move(idle)}});
+  // A client that stayed open across a restart asks for every game once it reconnects, which
+  // clears games the old daemon showed as running.
 }
 
 JobRegistry::Work Services::OneImportAtATime(const std::string& target, JobRegistry::Work work) {
