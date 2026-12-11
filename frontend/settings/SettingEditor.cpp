@@ -24,6 +24,7 @@
 #include "../client/api/Config.h"
 #include "../client/api/SaveRemote.h"
 #include "../components/ChipGroup.h"
+#include "../components/ElidedLineEdit.h"
 #include "../components/FlatCombo.h"
 #include "../components/Format.h"
 #include "../components/IconButton.h"
@@ -204,7 +205,7 @@ SettingRow* SettingEditor::Build(QWidget* parent, const QString& doc) {
     row->AddControl(list->AddButton());
     row->SetBelowFlush(list);
   } else {
-    line = new QLineEdit(row);
+    line = entry.is_secret ? new QLineEdit(row) : new ElidedLineEdit(row);
     // An empty path means Mira finds it (the doc says where), not "nothing"; any other empty
     // text (a script, an id) is nothing at all.
     if (entry.default_display.empty())
