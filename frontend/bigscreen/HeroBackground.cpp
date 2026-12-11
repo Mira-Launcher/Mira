@@ -202,6 +202,9 @@ void HeroBackground::Show(const Item& item) {
   const bool trailers = window_->prefs().big_screen_trailers.value_or(true);
   trailer_key_ = item.game && trailers ? key_ : QString();
   StartWaiting();
+  // Picked once per game, from its cover: the art behind changes as the full hero arrives, and the
+  // focus color mustn't change with it.
+  SetAccent(ArtAccent(window_->Cover(item, QSize(200, 300))));
 
   const auto hero = heroes_.constFind(key_);
   if (hero != heroes_.constEnd() && !logos_.contains(key_)) LoadLogo(key_);
@@ -213,7 +216,6 @@ void HeroBackground::Show(const Item& item) {
 void HeroBackground::Fade(const QPixmap& art) {
   previous_ = current_;
   current_ = art;
-  SetAccent(ArtAccent(current_));
   emit ArtChanged();
   fade_.stop();
   fade_.start();
