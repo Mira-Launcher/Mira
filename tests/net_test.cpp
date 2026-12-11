@@ -123,3 +123,44 @@ TEST_CASE("A server that answered 429 isn't asked again until it said to") {
   CHECK(waited->status == 429);
   CHECK(asked == 2);  // waited out the 2 s, then asked once more
 }
+
+TEST_CASE("A cached answer is reused, revalidated once old, and kept when the request fails") {
+  test::TestEnv env("net-cache");
+  const fs::path folder = fs::path(std::getenv("XDG_CACHE_HOME")) / "mira" / "http";
+  const auto age = [&] {
+    for (const auto& entry : fs::directory_iterator(folder))
+      fs::last_write_time(entry.path(), fs::file_time_type::clock::now() - std::chrono::hours(1));
+  };
+  int asked = 0;
+  std::string if_none_match;
+  bool offline = false;
+  net::SetFake([&](const net::Request& request) -> std::optional<Result<net::Response>> {
+    ++asked;
+    if (offline) return Err("fetch_failed", "offline");
+    for (const std::string& header : request.headers) {
+      if (header.starts_with("If-None-Match: ")) if_none_match = header.substr(15);
+    }
+    if (!if_none_match.empty()) return net::Response{.status = 304, .url = request.url};
+    return net::Response{
+        .status = 200, .body = "list", .url = request.url, .headers = {{"etag", "\"v1\""}}};
+  });
+  const net::Request request{.url = "https://example.test/list",
+                             .cache_for = std::chrono::minutes(10)};
+  CHECK(net::Fetch(request)->body == "list");
+  CHECK(net::Fetch(request)->body == "list");
+  CHECK(asked == 1);  // the second came from disk
+
+  age();
+  const auto revalidated = net::Fetch(request);
+  REQUIRE(revalidated.has_value());
+  CHECK(revalidated->body == "list");
+  CHECK(if_none_match == "\"v1\"");
+  CHECK(asked == 2);
+  CHECK(net::Fetch(request)->body == "list");
+  CHECK(asked == 2);  // the 304 made it current again
+
+  age();
+  offline = true;
+  CHECK(net::Fetch(request)->body == "list");  // an old answer stands in for a failed request
+  net::SetFake({});
+}

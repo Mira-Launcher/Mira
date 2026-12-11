@@ -58,6 +58,8 @@ cmake/        AppImage build
 
 Route files register through a `Router`, which runs every handler behind one gate that sees the parsed body (httplib's pre-routing handler runs before the body is read). While hidden games are locked, the gate answers a request naming one as a missing game; list routes skip them through `Services::Conceals`, and `EventBus`'s filter drops or rewrites events about them.
 
+HTTP goes through `net::Fetch` (libcurl). A GET with `cache_for` set (Mira's release list, runner release lists) is also kept under `$XDG_CACHE_HOME/mira/http`: answers under 2 MB, the folder trimmed to 8 MB and 30 days, never for requests with an Authorization header. An answer younger than `cache_for` is returned without a request, an older one is revalidated with its ETag/Last-Modified, and a failed request returns the stored answer. The umu and anti-cheat lists are files, so they are asked about with If-Modified-Since from the file's mtime instead.
+
 ## Storage
 
 All user state lives in `$XDG_CONFIG_HOME/mira` (normally `~/.config/mira`):

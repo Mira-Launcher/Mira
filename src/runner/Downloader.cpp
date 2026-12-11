@@ -181,8 +181,10 @@ Result<std::vector<ReleaseAsset>> FetchReleases(const std::string& repo, const s
   const int per_page = every ? 100 : 10;
   std::vector<ReleaseAsset> releases;
   for (int page = 1; page <= (every ? 5 : 1); ++page) {
-    const Result<json> listed = CurlJson(std::format(
-        "https://api.github.com/repos/{}/releases?per_page={}&page={}", repo, per_page, page));
+    const Result<json> listed =
+        CurlJson(std::format("https://api.github.com/repos/{}/releases?per_page={}&page={}", repo,
+                             per_page, page),
+                 30, std::chrono::minutes(10));
     // Older pages are extra: the newer ones still count without them.
     if (!listed && page > 1) break;
     if (!listed)

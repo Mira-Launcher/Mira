@@ -140,8 +140,9 @@ Result<std::string> LatestTag(const std::string& url, const std::string& pattern
 // Mira's releases that have an AppImage built, as "tag floor" lines ("-" for none): the floor is
 // the `<!-- upgrades-from: v0.19.0 -->` line the release script adds to the notes.
 Result<std::string> ReleaseList(bool refresh) {
-  return CachedTag(ReleasesUrl(), refresh, []() -> Result<std::string> {
-    const auto releases = runner::CurlJson(ReleasesUrl());
+  return CachedTag(ReleasesUrl(), refresh, [refresh]() -> Result<std::string> {
+    const auto releases = runner::CurlJson(
+        ReleasesUrl(), 30, refresh ? std::chrono::seconds(0) : std::chrono::minutes(10));
     if (!releases) return std::unexpected(releases.error());
     if (!releases->is_array())
       return Err("release_api_error", "GitHub didn't list Mira's releases: " +

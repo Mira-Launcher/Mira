@@ -16,15 +16,19 @@ Result<void> CurlDownload(const std::string& url, const std::filesystem::path& d
                           std::uintmax_t max_bytes = 0);
 
 // Downloads `url` over `dest` when `dest` is missing or older than `max_age`, through a partial
-// file so a failed download keeps the old copy.
+// file so a failed download keeps the old copy. An existing `dest` is asked about with
+// If-Modified-Since, and a 304 only renews its time.
 Result<void> RefreshDownload(const std::string& url, const std::filesystem::path& dest,
                              std::chrono::hours max_age, std::uintmax_t max_bytes = 0);
 
-// Fetches `url` as text, giving up after `max_time_s`.
-Result<std::string> CurlText(const std::string& url, int max_time_s = 30);
+// Fetches `url` as text, giving up after `max_time_s`. A `cache_for` above zero keeps a small
+// answer on disk (net::Request::cache_for).
+Result<std::string> CurlText(const std::string& url, int max_time_s = 30,
+                             std::chrono::seconds cache_for = std::chrono::seconds(0));
 
 // Fetches `url` and parses it as JSON, giving up after `max_time_s`. Err("fetch_failed") with what
 // came back when it isn't JSON.
-Result<nlohmann::json> CurlJson(const std::string& url, int max_time_s = 30);
+Result<nlohmann::json> CurlJson(const std::string& url, int max_time_s = 30,
+                                std::chrono::seconds cache_for = std::chrono::seconds(0));
 
 }  // namespace mira::runner

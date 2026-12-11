@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "core/Log.h"
+#include "net/HttpCache.h"
 
 namespace mira::net {
 
@@ -446,7 +447,61 @@ Result<Response> Fetch(const Request& request) {
   return std::move(FetchAll({request}).front());
 }
 
+namespace {
+
+std::vector<Result<Response>> FetchNetwork(const std::vector<Request>& requests);
+
+}  // namespace
+
 std::vector<Result<Response>> FetchAll(const std::vector<Request>& requests) {
+  if (std::ranges::none_of(requests, cache::Eligible)) return FetchNetwork(requests);
+  std::vector<Result<Response>> results(requests.size(),
+                                        Result<Response>(Err("fetch_failed", "not fetched")));
+  std::vector<std::optional<cache::Stored>> stored(requests.size());
+  std::vector<Request> send;
+  std::vector<size_t> sent;
+  for (size_t i = 0; i < requests.size(); ++i) {
+    Request request = requests[i];
+    if (cache::Eligible(request)) {
+      stored[i] = cache::Lookup(request);
+      if (stored[i] && stored[i]->fresh) {
+        results[i] = std::move(stored[i]->response);
+        continue;
+      }
+      if (stored[i]) {
+        const std::string etag = stored[i]->response.Header("etag");
+        const std::string modified = stored[i]->response.Header("last-modified");
+        if (!etag.empty()) request.headers.push_back("If-None-Match: " + etag);
+        if (!modified.empty()) request.headers.push_back("If-Modified-Since: " + modified);
+      }
+    }
+    send.push_back(std::move(request));
+    sent.push_back(i);
+  }
+  auto answers = FetchNetwork(send);
+  for (size_t k = 0; k < sent.size(); ++k) {
+    const size_t i = sent[k];
+    Result<Response>& answer = answers[k];
+    if (!cache::Eligible(requests[i])) {
+      results[i] = std::move(answer);
+    } else if (answer && answer->status == 304 && stored[i]) {
+      cache::Touch(requests[i]);
+      results[i] = std::move(stored[i]->response);
+    } else if (answer && answer->status == 200) {
+      cache::Save(requests[i], *answer);
+      results[i] = std::move(answer);
+    } else if ((!answer || answer->status >= 400) && stored[i]) {
+      results[i] = std::move(stored[i]->response);  // stale beats an error
+    } else {
+      results[i] = std::move(answer);
+    }
+  }
+  return results;
+}
+
+namespace {
+
+std::vector<Result<Response>> FetchNetwork(const std::vector<Request>& requests) {
   std::vector<Result<Response>> results(requests.size(),
                                         Result<Response>(Err("fetch_failed", "not fetched")));
   std::vector<size_t> pending;
@@ -548,6 +603,8 @@ std::vector<Result<Response>> FetchAll(const std::vector<Request>& requests) {
   }
   return results;
 }
+
+}  // namespace
 
 std::string Encode(const Params& params) {
   static constexpr char kHex[] = "0123456789ABCDEF";
