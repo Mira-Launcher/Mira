@@ -30,6 +30,10 @@ bool AnyOpenForWriting(const std::vector<std::filesystem::path>& paths);
 // or an archive's next volume isn't there yet.
 bool StillDownloading(const std::filesystem::path& path);
 
+// A PC game's disc image: an .iso with a setup or autorun at its root, opened like an archive. Any
+// other disc image (a console's) stays whole, as its emulator wants it.
+bool IsPcDiscImage(const std::filesystem::path& path);
+
 // `dest`, or "<dest> (2)" and so on when something is already there.
 std::filesystem::path FreeName(const std::filesystem::path& dest);
 

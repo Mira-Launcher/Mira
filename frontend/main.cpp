@@ -51,6 +51,7 @@ int main(int argc, char** argv) {
   mira_gui::display::ForgetEnv();
   QApplication::setApplicationName("Mira");
   QApplication::setOrganizationName("mira");
+  mira_gui::theme::SetSeeThroughPopups(mira_gui::display::Composited());
   mira_gui::theme::KeepTextSize();
   mira_gui::theme::WriteUserCopies();
   mira_gui::SetUpSmoothWheel();

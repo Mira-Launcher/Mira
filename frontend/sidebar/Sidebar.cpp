@@ -207,6 +207,7 @@ Sidebar::Sidebar(GameLibraryModel* library, ArtworkStore* artwork, UpdateChecker
   runners_nav_ = new QToolButton(this);
   runners_nav_->setObjectName("sidebar_square");
   runners_nav_->setCheckable(true);
+  runners_nav_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   runners_nav_->setToolTip("Runners");
   connect(runners_nav_, &QToolButton::clicked, this, &Sidebar::RunnersClicked);
   settings_button_ = new QPushButton("Settings", this);
@@ -225,16 +226,16 @@ Sidebar::Sidebar(GameLibraryModel* library, ArtworkStore* artwork, UpdateChecker
   tags_->setCheckable(true);
   tags_->setToolTip("Tags");
   connect(tags_, &QToolButton::clicked, this, &Sidebar::TagsClicked);
-  // Add games with Downloads and Tags beside it; under them Settings, as wide as Add games and one
-  // tile, with Runners in the last tile's column.
+  // Add games with Downloads and Tags beside it; under them Settings, as wide as Add games, and
+  // Runners across both tiles' columns.
   auto* buttons = new QGridLayout();
   buttons->setSpacing(6);
   buttons->setColumnStretch(0, 1);
   buttons->addWidget(add_games_, 0, 0);
   buttons->addWidget(downloads_, 0, 1);
   buttons->addWidget(tags_, 0, 2);
-  buttons->addWidget(settings_button_, 1, 0, 1, 2);
-  buttons->addWidget(runners_nav_, 1, 2);
+  buttons->addWidget(settings_button_, 1, 0);
+  buttons->addWidget(runners_nav_, 1, 1, 1, 2);
   add_games_->installEventFilter(this);
   layout->addSpacing(6);
   layout->addLayout(buttons);
@@ -457,7 +458,8 @@ bool Sidebar::eventFilter(QObject* watched, QEvent* event) {
   // The tiles are squares as tall as Add games, whatever the theme's padding makes it.
   if (watched == add_games_ && event->type() == QEvent::Resize) {
     const int side = add_games_->height();
-    for (QToolButton* tile : {downloads_, tags_, runners_nav_}) tile->setFixedSize(side, side);
+    for (QToolButton* tile : {downloads_, tags_}) tile->setFixedSize(side, side);
+    runners_nav_->setFixedHeight(side);
     settings_button_->setFixedHeight(side);
     return false;
   }

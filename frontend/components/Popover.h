@@ -25,6 +25,8 @@ class Popover : public QWidget {
  protected:
   // Placed again when its content grows or shrinks while open, so it stays inside the window.
   void resizeEvent(QResizeEvent* event) override;
+  // Its stylesheet box, which Qt leaves undrawn on a see-through window.
+  void paintEvent(QPaintEvent* event) override;
 
  private:
   void Place();

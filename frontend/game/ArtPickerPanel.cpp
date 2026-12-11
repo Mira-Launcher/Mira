@@ -386,6 +386,9 @@ ArtPickerPanel::ArtPickerPanel(std::string game_id, QWidget* parent, bool title)
   grid_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
   grid_->verticalScrollBar()->setSingleStep(24);
   grid_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  // Always there (a pixel, undrawn): a bar coming and going would resize the cells, which can
+  // bring it back and forth again.
+  grid_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
   grid_->setFrameShape(QFrame::NoFrame);
   grid_->setMouseTracking(true);
   SeeThrough(grid_, SeeThroughPart::Viewport);
@@ -1313,13 +1316,15 @@ void ArtPickerPanel::UpdateGridSize() {
   // QSS padding: Qt takes padding as one width for both sides.
   const int inset = kCardInset - kInset;
   static_cast<ThumbGrid*>(grid_)->setViewportMargins(inset, 8, inset, 8);
-  const int width = grid_->width() - 2 * inset;
+  // The viewport, as the margins and the scroll bar leave it.
+  const int width = grid_->viewport()->width();
   // SteamGridDB heroes are 96:31, covers 2:3; logos vary, so a wide box, and icons are square.
   const bool hero = slot_ == "hero";
   const bool logo = slot_ == "logo";
   const bool icon = slot_ == "icon";
   const int columns = std::max(2, width / (hero ? 230 : logo ? 200 : icon ? 96 : 118));
-  const int cell = std::max(40, (width - 1) / columns);  // a pixel spare, or the last column wraps
+  // A pixel spare: a row exactly as wide as the viewport wraps its last column.
+  const int cell = std::max(40, (width - 1) / columns);
   const int art = cell - 2 * kInset;
   const int height = qRound(art * (hero   ? 31.0 / 96.0
                                    : logo ? 0.5

@@ -52,6 +52,9 @@ std::vector<std::filesystem::path> TestsRoots();
 void Touch(const std::filesystem::path& path, std::string_view content = "",
            bool executable = false);
 
+// Writes the folder `from` as an ISO 9660 disc image at `iso`, as a downloaded disc would be.
+void WriteIso(const std::filesystem::path& iso, const std::filesystem::path& from);
+
 // Polls `done` until it holds or `timeout` passes: what a test waits on instead of a fixed sleep.
 bool WaitUntil(const std::function<bool()>& done,
                std::chrono::milliseconds timeout = std::chrono::seconds(10));

@@ -71,6 +71,7 @@ class GameCard : public CardBackdrop {
   void TagFilterRequested(QString tag);
 
  private:
+  void ApplyPanelWidth();
   // Both constructors' common part; `title` is null for a game.
   void Build(const GameSummary* title);
   void paintEvent(QPaintEvent* event) override;
@@ -124,6 +125,7 @@ class GameCard : public CardBackdrop {
   AchievementsPage* achievements_page_ = nullptr;
   StoreInfoPage* store_info_ = nullptr;
   int column_width_ = 0;  // SetLayout's, for a page made after it
+  int panel_width_ = 0;   // SetLayout's; the art picker widens it
   std::optional<AchievementsResult> achievements_;
   SavesPage* saves_page_ = nullptr;
   std::optional<SavesResult> saves_;

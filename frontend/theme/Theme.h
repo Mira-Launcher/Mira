@@ -161,6 +161,9 @@ Tokens Peek(const QString& name);
 // (a label's text style goes through components/Text's SetTextStyle). Qt does not restyle a widget
 // when a property changes after it has been polished, so this re-polishes one that already is.
 void SetStyleProperty(QWidget* widget, const char* name, const QString& value);
+// Whether popups (menus, dropdown lists, popovers, tooltips) are see-through outside their rounded
+// corners. Only with a compositor: without one those corners would be black. Off until set.
+void SetSeeThroughPopups(bool on);
 // Runs `hook` on every widget the app's style polishes (when it first shows, and on a restyle).
 void OnPolish(std::function<void(QWidget*)> hook);
 
