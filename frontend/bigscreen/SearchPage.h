@@ -7,7 +7,7 @@
 namespace mira_gui::bigscreen {
 
 // An on-screen keyboard, store filters and the games that match, installed
-// or not.
+// ones first.
 class SearchPage : public Page {
   Q_OBJECT
 
@@ -34,7 +34,7 @@ class SearchPage : public Page {
   void SaveRecent();
 
   QString query_;
-  QStringList filters_;  // "All", "Installed", then source names
+  QStringList filters_;  // "All", "Installed", "Not installed", then source names
   std::vector<Item> results_;
   Zone zone_ = Zone::Field;
   int key_ = 0;

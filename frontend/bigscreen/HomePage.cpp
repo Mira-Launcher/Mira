@@ -50,6 +50,9 @@ HomePage::HomePage(BigScreenWindow* window) : Page(window) {
   const LibraryServices& services = window->services();
   connect(services.library, &GameLibraryModel::Changed, &rebuild_, qOverload<>(&QTimer::start));
   connect(services.downloads, &DownloadTracker::Changed, this, [this] {
+    QStringList keys;
+    for (const Item& item : Installs()) keys << item.key;
+    if (keys != installs_) rebuild_.start();
     update();
     emit HintsChanged();
   });
@@ -73,6 +76,9 @@ void HomePage::Rebuild() {
 
   const LibraryServices& services = window_->services();
   std::vector<Row> rows;
+  Row downloading{"Downloading", kDownloadingRow, Installs()};
+  installs_.clear();
+  for (const Item& item : downloading.items) installs_ << item.key;
   Row recent{"Continue playing", "recent"};
   for (const GameSummary* game : services.library->RecentlyPlayed(12)) {
     if (window_->Browsable(*game) && (game->last_played_at || game->running))
@@ -107,8 +113,8 @@ void HomePage::Rebuild() {
       by_tag.try_emplace(name, Row{name, "tag:" + name}).first->second.items.push_back(item);
     }
   }
-  // Owned games that aren't installed are on the Downloads tab, not here.
-  std::vector<Row*> order{&recent, &pinned, &media};
+  // Owned games that aren't installed are found in Search, not here.
+  std::vector<Row*> order{&downloading, &recent, &pinned, &media};
   for (auto& [name, row] : by_tag) order.push_back(&row);
   // One source would only repeat Installed.
   if (by_source.size() > 1) {
@@ -116,7 +122,9 @@ void HomePage::Rebuild() {
   }
   order.push_back(&installed);
   order.push_back(&apps);
-  for (Row* row : order) SortRow(*row);
+  for (Row* row : order) {
+    if (row != &downloading) SortRow(*row);
+  }
   for (Row* row : order) {
     if (row->items.empty()) continue;
     if (const auto found = focused.find(row->id); found != focused.end()) {
@@ -133,6 +141,40 @@ void HomePage::Rebuild() {
   for (size_t i = 0; i < rows_.size(); ++i) {
     if (rows_[i].id == focused_row) row_ = int(i);
   }
+  FocusChanged();
+}
+
+std::vector<Item> HomePage::Installs() const {
+  std::vector<Item> items;
+  const DownloadTracker& downloads = *window_->services().downloads;
+  for (const DownloadTracker::Entry& entry : downloads.Entries()) {
+    const bool live = entry.state == DownloadTracker::State::Running ||
+                      entry.state == DownloadTracker::State::Paused;
+    if (!live ||
+        (entry.kind != DownloadTracker::Kind::Title && entry.kind != DownloadTracker::Kind::Game))
+      continue;
+    const QString key =
+        entry.kind == DownloadTracker::Kind::Game ? entry.ref : entry.source + "-" + entry.ref;
+    if (window_->IsHiddenKey(key)) continue;
+    Item item = window_->Find(key);
+    if (item.key.isEmpty())
+      item = {key, downloads.NameFor(entry), entry.source, entry.ref, std::nullopt};
+    // A title's install is tracked by source and ref even once the game exists.
+    if (entry.kind == DownloadTracker::Kind::Title) item.ref = entry.ref;
+    items.push_back(std::move(item));
+  }
+  std::ranges::stable_sort(items, std::greater{}, [this](const Item& item) {
+    const DownloadTracker::Entry* entry = window_->Download(item);
+    return entry != nullptr && entry->state == DownloadTracker::State::Running;
+  });
+  return items;
+}
+
+void HomePage::FocusRow(const QString& id) {
+  Rebuild();
+  const auto at = std::ranges::find(rows_, id, &Row::id);
+  if (at == rows_.end()) return;
+  row_ = int(at - rows_.begin());
   FocusChanged();
 }
 
@@ -244,6 +286,8 @@ bool HomePage::Navigate(Nav nav) {
       break;
     }
     case Nav::Sort: {
+      // The running install leads, whatever the order.
+      if (row.id == kDownloadingRow) return false;
       const QString key = row.items[size_t(row.focus)].key;
       orders_[row.id] = Order((int(OrderOf(row)) + 1) % int(Order::kCount));
       SortRow(row);
@@ -271,8 +315,11 @@ QList<Hint> HomePage::Hints() const {
     hints.append({Nav::Action, "Details"});
     static const char* const kOrderNames[] = {"A–Z", "Recent", "Most played"};
     // The row's order now; View moves to the next.
-    hints.append({Nav::Sort, QString("Sorted: ") + kOrderNames[int(OrderOf(rows_[size_t(row_)]))]});
-    if (OrderOf(rows_[size_t(row_)]) == Order::Name) hints.append({Nav::NextLetter, "Next letter"});
+    const Row& row = rows_[size_t(row_)];
+    if (row.id != kDownloadingRow) {
+      hints.append({Nav::Sort, QString("Sorted: ") + kOrderNames[int(OrderOf(row))]});
+      if (OrderOf(row) == Order::Name) hints.append({Nav::NextLetter, "Next letter"});
+    }
   }
   hints.append({Nav::Search, "Search"});
   return hints;

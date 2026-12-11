@@ -61,7 +61,7 @@ void SearchPage::Search() {
   }
   std::ranges::sort(sources);
   const QString chosen = filters_.value(filter_, "All");
-  filters_ = QStringList{"All", "Installed"} + sources;
+  filters_ = QStringList{"All", "Installed", "Not installed"} + sources;
   filter_ = std::max(0, int(filters_.indexOf(chosen)));
   // A source with nothing left falls back to All.
   const QString filter = filters_[filter_];
@@ -77,10 +77,12 @@ void SearchPage::Search() {
         !TagMatches(item, query))
       continue;
     if (filter == "Installed" && !item.installed()) continue;
-    if (filter != "All" && filter != "Installed" && GameSourceName(item.source) != filter) continue;
+    if (filter == "Not installed" && item.installed()) continue;
+    if (filters_.indexOf(filter) > 2 && GameSourceName(item.source) != filter) continue;
     results_.push_back(std::move(item));
   }
   std::ranges::sort(results_, [](const Item& a, const Item& b) {
+    if (a.installed() != b.installed()) return a.installed();
     return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
   });
   if (const auto at = std::ranges::find(results_, focused, &Item::key);

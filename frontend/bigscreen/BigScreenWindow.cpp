@@ -36,7 +36,6 @@
 #include "../library/OwnedTitles.h"
 #include "../theme/Theme.h"
 #include "CollectionsPage.h"
-#include "DownloadsPage.h"
 #include "GameKeyboard.h"
 #include "GamePage.h"
 #include "GameWindow.h"
@@ -358,8 +357,8 @@ BigScreenWindow::BigScreenWindow(LibraryServices services, QWidget* parent)
   stack_ = new QStackedWidget(this);
   stack_->setAttribute(Qt::WA_TranslucentBackground);
   tabs_ = {new HomePage(this), new CollectionsPage(this), new SearchPage(this),
-           new DownloadsPage(this), new SettingsPage(this)};
-  tab_names_ = {"Home", "Collections", "Search", "Downloads", "Settings"};
+           new SettingsPage(this)};
+  tab_names_ = {"Home", "Collections", "Search", "Settings"};
   for (Page* page : tabs_) stack_->addWidget(page);
   game_page_ = new GamePage(this);
   stack_->addWidget(game_page_);
@@ -1225,7 +1224,14 @@ void BigScreenWindow::Guide() {
               [this, id] { actions::Stop(this, id); });
     });
   }
-  menu.entries.emplace_back("Downloads", [this] { SelectTab(kDownloadsTab); });
+  if (std::ranges::any_of(services_.downloads->Entries(), [](const DownloadTracker::Entry& entry) {
+        return entry.state == DownloadTracker::State::Running;
+      })) {
+    menu.entries.emplace_back("Downloads", [this] {
+      SelectTab(kHomeTab);
+      static_cast<HomePage*>(tabs_[kHomeTab])->FocusRow(HomePage::kDownloadingRow);
+    });
+  }
   DismissMenu();  // a question it replaces is answered as cancelled
   menu_ = std::move(menu);
   chrome_->update();

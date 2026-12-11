@@ -9,7 +9,8 @@
 
 namespace mira_gui::bigscreen {
 
-// Rows of covers (Continue playing, Pinned, Media, each tag, each source, Installed, Apps)
+// Rows of covers (Downloading, Continue playing, Pinned, Media, each tag, each source, Installed,
+// Apps)
 // under the focused game's name and status. View cycles a row's order. The focused row stays put
 // and rows above it slide out of view.
 class HomePage : public Page {
@@ -22,6 +23,10 @@ class HomePage : public Page {
   QList<Hint> Hints() const override;
   void Shown() override;
   void StartBump(int x, int y);
+  // Moves focus to the row with this id, when it's shown.
+  void FocusRow(const QString& id);
+  // The running and paused installs, while there are any.
+  static inline const QString kDownloadingRow = "downloading";
   // Rows ease down while the hero is showcased, and back after.
   void ShowcaseChanged() { animation_.start(); }
 
@@ -38,6 +43,8 @@ class HomePage : public Page {
   };
 
   void Rebuild();
+  // The running and paused installs of games and store titles big screen lists, running first.
+  std::vector<Item> Installs() const;
   const Item* Focused() const;
   void FocusChanged();
   double TargetScroll(const Row& row) const;
@@ -48,6 +55,8 @@ class HomePage : public Page {
 
   // Each row's order, by label, when changed from its own.
   QHash<QString, Order> orders_;
+  // The installs the Downloading row was built from, to rebuild when one starts or ends.
+  QStringList installs_;
 
   std::vector<Row> rows_;
   int row_ = 0;
