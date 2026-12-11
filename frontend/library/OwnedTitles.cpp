@@ -1,5 +1,6 @@
 #include "OwnedTitles.h"
 
+#include <QHash>
 #include <algorithm>
 #include <map>
 #include <set>
@@ -42,7 +43,12 @@ std::vector<OwnedMatch> GroupOwned(const std::vector<StoreTitle>& titles, const 
   for (const StoreTitle& title : titles) {
     const QString name = QString::fromStdString(title.title);
     if (!title.owned || !name.contains(needle, Qt::CaseInsensitive)) continue;
-    const QString key = SameGameKey(name);
+    // Asked of the same ~10k titles on every refresh and search, so each key is worked out once.
+    static QHash<QString, QString> keys;
+    if (keys.size() > 100000) keys.clear();
+    auto cached = keys.find(name);
+    if (cached == keys.end()) cached = keys.insert(name, SameGameKey(name));
+    const QString& key = *cached;
     if (title.installed) {
       installed.insert(key);
       continue;

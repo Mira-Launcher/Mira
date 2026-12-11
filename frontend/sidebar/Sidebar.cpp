@@ -248,6 +248,7 @@ Sidebar::Sidebar(GameLibraryModel* library, ArtworkStore* artwork, UpdateChecker
     RefreshGames();
   });
   connect(library_, &GameLibraryModel::ShowingHiddenChanged, this, [this] {
+    owned_counts_.reset();
     UpdateLibraryCount();
     UpdateSources();
     RefreshGames();
@@ -255,8 +256,14 @@ Sidebar::Sidebar(GameLibraryModel* library, ArtworkStore* artwork, UpdateChecker
   });
   // Game rows draw their cover, icon or hero, or take their color from it.
   const auto art_changed = [this](const QString& id) {
-    if (ShowsArtOf(id)) RefreshGames();
-    if (source_cover_ids_.contains(id)) UpdateSources();
+    const bool pending = art_games_ || art_sources_;
+    art_games_ = art_games_ || ShowsArtOf(id);
+    art_sources_ = art_sources_ || source_cover_ids_.contains(id);
+    if (pending || !(art_games_ || art_sources_)) return;
+    QTimer::singleShot(100, this, [this] {
+      if (std::exchange(art_games_, false)) RefreshGames();
+      if (std::exchange(art_sources_, false)) UpdateSources();
+    });
   };
   connect(artwork_, &ArtworkStore::CoverChanged, this, art_changed);
   connect(artwork_, &ArtworkStore::SlotArtChanged, this, art_changed);
@@ -616,12 +623,15 @@ void Sidebar::SetRemovedGames(RemovedGames* removed) {
 
 void Sidebar::SetOwnedTitles(OwnedTitles* titles) {
   owned_titles_ = titles;
-  connect(owned_titles_, &OwnedTitles::Changed, this, &Sidebar::UpdateSources);
+  connect(owned_titles_, &OwnedTitles::Changed, this, [this] {
+    owned_counts_.reset();
+    UpdateSources();
+  });
   UpdateSources();
 }
 
 void Sidebar::UpdateSources() {
-  const std::map<std::string, int> owned = OwnedCounts();
+  const std::map<std::string, int>& owned = OwnedCounts();
   // Each source's games under the hidden mode, for its count and its row's covers.
   std::map<std::string, int> counts;
   std::map<std::string, std::vector<const GameSummary*>> shown;
@@ -740,8 +750,9 @@ void Sidebar::UpdateSources() {
   emit SourcesChanged();
 }
 
-std::map<std::string, int> Sidebar::OwnedCounts() const {
-  std::map<std::string, int> owned;
+const std::map<std::string, int>& Sidebar::OwnedCounts() const {
+  if (owned_counts_) return *owned_counts_;
+  std::map<std::string, int>& owned = owned_counts_.emplace();
   if (owned_titles_ != nullptr) {
     for (const StoreTitle& title : owned_titles_->Titles()) {
       if (title.owned && title.hidden == library_->ShowingHidden()) ++owned[title.source];
@@ -751,7 +762,7 @@ std::map<std::string, int> Sidebar::OwnedCounts() const {
 }
 
 std::vector<SourceEntry> Sidebar::SourceEntries() const {
-  const std::map<std::string, int> owned = OwnedCounts();
+  const std::map<std::string, int>& owned = OwnedCounts();
   std::map<std::string, int> counts;
   for (const GameSummary& game : library_->Games()) {
     for (const std::string& source : SourcesOf(game)) ++counts[source];

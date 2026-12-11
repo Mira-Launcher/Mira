@@ -17,6 +17,7 @@
 #include <QWheelEvent>
 #include <algorithm>
 #include <map>
+#include <optional>
 
 #include "../app/Notify.h"
 #include "../client/api/Stores.h"
@@ -610,8 +611,11 @@ void LibraryPage::UpdateOwnedMatches() {
         owned_titles_->Titles(), std::back_inserter(titles),
         [this](const StoreTitle& title) { return title.hidden == library_->ShowingHidden(); });
   }
+  // Not installed's count, of every title the search leaves out too.
+  std::optional<std::size_t> all_count;
   if (not_installed_) {
     owned_matches_ = GroupOwned(titles, query);
+    if (query.isEmpty()) all_count = owned_matches_.size();
     // From every owned title, hidden or not, so a store picked in one mode survives the other.
     std::vector<QString> stores;
     static const std::vector<StoreTitle> kNone;
@@ -669,7 +673,8 @@ void LibraryPage::UpdateOwnedMatches() {
   // The tab names it already.
   owned_heading_->setVisible(!not_installed_);
   owned_section_->setVisible(!owned_matches_.empty());
-  tabs_->SetCount(kNotInstalled, static_cast<int>(GroupOwned(titles, QString()).size()));
+  tabs_->SetCount(kNotInstalled,
+                  static_cast<int>(all_count ? *all_count : GroupOwned(titles, QString()).size()));
   UpdateEmptyState();
   UpdateOutside();
   FitGrid();

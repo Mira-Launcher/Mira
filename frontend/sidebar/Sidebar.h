@@ -10,6 +10,7 @@
 #include <QWidget>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -148,7 +149,8 @@ class Sidebar : public QWidget {
   GameLibraryModel* library_ = nullptr;
   ArtworkStore* artwork_ = nullptr;
   OwnedTitles* owned_titles_ = nullptr;
-  std::map<std::string, int> OwnedCounts() const;  // owned titles per source, under hidden mode
+  // Owned titles per source, under hidden mode; counted again only once the titles or mode change.
+  const std::map<std::string, int>& OwnedCounts() const;
   RemovedGames* removed_games_ = nullptr;
 
   QPushButton* library_nav_ = nullptr;
@@ -208,7 +210,11 @@ class Sidebar : public QWidget {
   UpdateChecker* updates_ = nullptr;
   bool show_source_counts_ = true;
   bool show_source_covers_ = true;
-  QSet<QString> source_cover_ids_;           // the games source rows show covers of
+  QSet<QString> source_cover_ids_;  // the games source rows show covers of
+  mutable std::optional<std::map<std::string, int>> owned_counts_;
+  // Art that loaded meanwhile: covers load in bursts, so their rows redraw once per burst.
+  bool art_games_ = false;
+  bool art_sources_ = false;
   QSet<QString> empty_decks_;                // sources whose rows have no covers to show
   QWidget* source_nav_container_ = nullptr;  // accepts source row drops
   QWidget* source_drop_line_ = nullptr;
