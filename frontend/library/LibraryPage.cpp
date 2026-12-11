@@ -841,10 +841,11 @@ void LibraryPage::UpdateCounts() {
   }
   // Counted over the games this page can show, like the keys above.
   std::vector<GameSummary> in_library;
-  std::ranges::copy_if(
-      library_->Games(), std::back_inserter(in_library), [&](const GameSummary& game) {
-        return library_->InLibrary(game) && GameFilterProxy::MatchesSearch(game, search);
-      });
+  std::ranges::copy_if(library_->Games(), std::back_inserter(in_library),
+                       [&](const GameSummary& game) {
+                         return library_->InLibrary(game) &&
+                                (search.isEmpty() || GameFilterProxy::MatchesSearch(game, search));
+                       });
   QList<FilterSortPill::TagCount> tags;
   for (const LibraryTag& tag :
        TagsUnder(in_library, FilterKey(), apps_, library_->ShowingHidden())) {

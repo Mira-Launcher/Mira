@@ -177,6 +177,7 @@ Result<void> MetadataStore::Open() {
 void MetadataStore::Load() {
   std::lock_guard lock(mutex_);
   versions_.clear();
+  fields_.clear();
   if (auto opened = Open(); !opened) {
     log::Error("could not open the metadata cache: {}", opened.error().message);
     db_.Close();
@@ -246,20 +247,24 @@ bool MetadataStore::Has(const std::string& id) const {
   return row && *row;
 }
 
-std::unordered_map<std::string, json> MetadataStore::Field(std::string_view key) const {
-  std::unordered_map<std::string, json> out;
+std::shared_ptr<const MetadataStore::FieldValues> MetadataStore::Field(
+    const std::string& key) const {
   std::lock_guard lock(mutex_);
-  if (!db_.IsOpen()) return out;
+  if (const auto found = fields_.find(key); found != fields_.end()) return found->second;
+  auto values = std::make_shared<FieldValues>();
+  FieldValues& out = *values;
+  if (!db_.IsOpen()) return values;
   // `->` gives JSON text for any value (json_extract would give a string unquoted); json_quote
   // matches the key as written whatever it contains.
   auto select = db_.Prepare("SELECT id, info -> ('$.' || json_quote(?)) FROM metadata");
-  if (!select) return out;
-  select->Bind(1, std::string(key));
+  if (!select) return values;
+  select->Bind(1, key);
   for (auto row = select->Step(); row && *row; row = select->Step()) {
     out[select->Text(0)] =
         select->IsNull(1) ? json() : json::parse(select->Text(1), nullptr, false);
   }
-  return out;
+  fields_[key] = values;
+  return values;
 }
 
 json MetadataStore::ReadList(const std::string& name) const {
@@ -614,6 +619,7 @@ void MetadataStore::StaleCatalog(const std::string& source) {
 }
 
 Result<void> MetadataStore::WriteLocked(const std::string& id, const json& info) {
+  fields_.clear();
   auto upsert = db_.Prepare(
       "INSERT INTO metadata(id, info, updated_at) VALUES(?, ?, ?) "
       "ON CONFLICT(id) DO UPDATE SET info = excluded.info, updated_at = excluded.updated_at");
@@ -690,6 +696,7 @@ void MetadataStore::Remove(const std::string& id) {
     versions_.erase(id);
     tiers_.erase(id);
     matches_.erase(id);
+    fields_.clear();
     DropGameRowsLocked(id);
     if (db_.IsOpen()) {
       if (auto remove = db_.Prepare("DELETE FROM metadata WHERE id = ?")) {

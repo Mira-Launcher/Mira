@@ -12,6 +12,7 @@
 #include "gog/Comet.h"
 #include "gog/Gog.h"
 #include "gog/GogInstaller.h"
+#include "net/Http.h"
 #include "runner/Exec.h"
 
 namespace mira::gog {
@@ -57,17 +58,28 @@ Result<std::vector<library::CatalogEntry>> GogSource::Catalog(const config::Conf
   std::unordered_map<std::string, std::string> pages;  // links.product_card
   // Owned packs (a bundle's own entry), DLC and promo items aren't games to install.
   std::unordered_set<std::string> not_games;
+  // The batches asked together; the ones that fail are asked once more.
+  std::vector<net::Request> pending;
   for (std::size_t start = 0; start < ids.size(); start += kIdsPerRequest) {
     std::string joined;
     for (std::size_t i = start; i < std::min(ids.size(), start + kIdsPerRequest); ++i) {
       joined += (joined.empty() ? "" : ",") + ids[i];
     }
-    bool fetched = false;
-    for (int attempt = 0; attempt < 2 && !fetched; ++attempt) {
-      const Result<json> products =
-          GetJson(std::format("https://api.gog.com/products?ids={}", joined), *token);
-      if (!products || !products->is_array()) continue;
-      for (const json& product : *products) {
+    pending.push_back({.url = std::format("https://api.gog.com/products?ids={}", joined),
+                       .headers = {"Authorization: Bearer " + *token},
+                       .timeout = std::chrono::seconds(10),
+                       .fail_on_error = true});
+  }
+  for (int attempt = 0; attempt < 2 && !pending.empty(); ++attempt) {
+    const std::vector<Result<net::Response>> answers = net::FetchAll(pending);
+    std::vector<net::Request> failed;
+    for (std::size_t i = 0; i < answers.size(); ++i) {
+      const json products = answers[i] ? json::parse(answers[i]->body, nullptr, false) : json();
+      if (!products.is_array()) {
+        failed.push_back(std::move(pending[i]));
+        continue;
+      }
+      for (const json& product : products) {
         const std::string id = std::to_string(core::JsonInt(product, "id"));
         titles[id] = core::JsonString(product, "title");
         if (const auto links = product.find("links"); links != product.end()) {
@@ -79,12 +91,12 @@ Result<std::vector<library::CatalogEntry>> GogSource::Catalog(const config::Conf
         if ((!type.empty() && type != "game") || !core::JsonBool(product, "is_installable", true))
           not_games.insert(id);
       }
-      fetched = true;
     }
-    if (!fetched)
-      return Err("gog_api_error", "GOG's API didn't answer",
-                 "Check the internet connection and try again.");
+    pending = std::move(failed);
   }
+  if (!pending.empty())
+    return Err("gog_api_error", "GOG's API didn't answer",
+               "Check the internet connection and try again.");
 
   for (const std::string& id : ids) {
     if (not_games.contains(id)) continue;

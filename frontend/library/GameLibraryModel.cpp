@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QTimer>
 #include <algorithm>
+#include <iterator>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -369,21 +370,24 @@ std::vector<std::string> TagOrder(const std::vector<GameSummary>& games) {
 
 std::vector<LibraryTag> TagsUnder(const std::vector<GameSummary>& games, const QString& key,
                                   AppsIn apps, bool hidden) {
-  const auto is_folder = [&](const std::string& tag) {
-    return std::ranges::any_of(games, [&](const GameSummary& game) {
-      return std::ranges::any_of(game.folder_tags.value_or(std::vector<std::string>()),
-                                 [&](const std::string& f) { return SameTag(f, tag); });
-    });
-  };
+  std::vector<std::string> folder_tags;
+  for (const GameSummary& game : games)
+    if (game.folder_tags) std::ranges::copy(*game.folder_tags, std::back_inserter(folder_tags));
+  std::ranges::sort(folder_tags);
+  folder_tags.erase(std::ranges::unique(folder_tags).begin(), folder_tags.end());
+  const std::vector<std::string> order = TagOrder(games);
   std::vector<LibraryTag> tags;
-  for (const std::string& tag : TagOrder(games))
-    tags.push_back({QString::fromStdString(tag), 0, is_folder(tag)});
+  for (const std::string& tag : order) {
+    const bool folder =
+        std::ranges::any_of(folder_tags, [&](const std::string& f) { return SameTag(f, tag); });
+    tags.push_back({QString::fromStdString(tag), 0, folder});
+  }
   for (const GameSummary& game : games) {
     if (IsHidden(game) != hidden || !GameFilterProxy::MatchesKey(game, key, apps)) continue;
-    for (LibraryTag& tag : tags) {
-      if (std::ranges::any_of(
-              game.tags, [&](const std::string& t) { return SameTag(t, tag.tag.toStdString()); }))
-        ++tag.count;
+    for (std::size_t i = 0; i < order.size(); ++i) {
+      if (std::ranges::any_of(game.tags,
+                              [&](const std::string& t) { return SameTag(t, order[i]); }))
+        ++tags[i].count;
     }
   }
   // A tag no game under the filter has is left out, unless it's a folder tag.

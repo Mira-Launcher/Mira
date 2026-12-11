@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <format>
+#include <future>
 
 #include "core/Paths.h"
 #include "core/Strings.h"
@@ -71,7 +72,12 @@ bool HasInstalled(const std::vector<model::RunnerBuild>& builds, const ReleaseAs
 
 std::vector<RunnerUpdate> FindRunnerUpdates(const config::Config& config,
                                             const RunnerRegistry& registry) {
-  std::vector<RunnerUpdate> out;
+  struct Candidate {
+    model::RunnerBuild build;
+    RunnerFamily family;
+    std::vector<model::RunnerBuild> builds;  // its kind's, to tell an installed release
+  };
+  std::vector<Candidate> candidates;
   for (const std::string kind : {"proton", "wine"}) {
     const std::vector<model::RunnerBuild> builds = BuildsOfKind(registry, kind);
     for (const model::RunnerBuild& build : builds) {
@@ -81,15 +87,26 @@ std::vector<RunnerUpdate> FindRunnerUpdates(const config::Config& config,
       if (!family) continue;
       // One row per family, from its newest build: an older one updates to the same release.
       const auto same = std::ranges::find(
-          out, family->id, [](const RunnerUpdate& update) { return update.family.id; });
-      if (same != out.end()) {
+          candidates, family->id, [](const Candidate& candidate) { return candidate.family.id; });
+      if (same != candidates.end()) {
         if (BuildOrder(build) > BuildOrder(same->build)) same->build = build;
         continue;
       }
-      auto releases = ListFamilyReleases(*family);
-      if (!releases || releases->empty() || HasInstalled(builds, releases->front())) continue;
-      out.push_back({build, std::move(*family), releases->front()});
+      candidates.push_back({build, std::move(*family), builds});
     }
+  }
+  // The families asked together.
+  std::vector<std::future<Result<std::vector<ReleaseAsset>>>> asked;
+  for (const Candidate& candidate : candidates)
+    asked.push_back(std::async(
+        std::launch::async, [&family = candidate.family] { return ListFamilyReleases(family); }));
+  std::vector<RunnerUpdate> out;
+  for (std::size_t i = 0; i < candidates.size(); ++i) {
+    const auto releases = asked[i].get();
+    if (!releases || releases->empty() || HasInstalled(candidates[i].builds, releases->front()))
+      continue;
+    out.push_back(
+        {std::move(candidates[i].build), std::move(candidates[i].family), releases->front()});
   }
   return out;
 }

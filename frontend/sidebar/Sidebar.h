@@ -122,6 +122,7 @@ class Sidebar : public QWidget {
   void ShowActive();
   // Greys out and moves down the sources with nothing set up yet.
   void UpdateSources();
+  void UpdateSourcesSoon();
   std::vector<QString> SourceOrder() const;
   // Moves `id` to just before the visible row `before` (end if -1).
   void MoveSource(const QString& id, int before);
@@ -215,6 +216,7 @@ class Sidebar : public QWidget {
   // Art that loaded meanwhile: covers load in bursts, so their rows redraw once per burst.
   bool art_games_ = false;
   bool art_sources_ = false;
+  bool sources_soon_ = false;
   QSet<QString> empty_decks_;                // sources whose rows have no covers to show
   QWidget* source_nav_container_ = nullptr;  // accepts source row drops
   QWidget* source_drop_line_ = nullptr;

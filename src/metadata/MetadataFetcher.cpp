@@ -2137,7 +2137,7 @@ Result<ThumbBatch> FetchCandidateThumbs(const config::Config& config,
 std::unordered_map<std::string, std::optional<std::vector<std::string>>> StoredSteamTags(
     const store::MetadataStore& cache) {
   std::unordered_map<std::string, std::optional<std::vector<std::string>>> out;
-  for (auto& [id, record] : cache.Field("steam_tags")) {
+  for (const auto& [id, record] : *cache.Field("steam_tags")) {
     std::optional<std::vector<std::string>>& tags = out[id];
     if (!record.is_object()) continue;
     tags.emplace();

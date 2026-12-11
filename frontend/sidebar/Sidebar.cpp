@@ -595,7 +595,7 @@ void Sidebar::LoadSources(bool recheck_stores) {
       if (!status.ok || !request.Current()) return;
       source_ready_[id] = status.authenticated;
       source_account_[id] = QString::fromStdString(status.account);
-      UpdateSources();
+      UpdateSourcesSoon();
     });
   }
   api::GetLaunchersAsync(this, [this](LaunchersResult result) {
@@ -603,7 +603,7 @@ void Sidebar::LoadSources(bool recheck_stores) {
     for (const LauncherInfo& launcher : result.launchers) {
       source_ready_[QString::fromStdString(launcher.id)] = launcher.installed;
     }
-    UpdateSources();
+    UpdateSourcesSoon();
   });
   // An emulator once it's there to run.
   api::GetEmulatorsAsync(this, [this](EmulatorsResult result) {
@@ -611,7 +611,7 @@ void Sidebar::LoadSources(bool recheck_stores) {
     for (const EmulatorInfo& emulator : result.emulators) {
       source_ready_[QString::fromStdString(emulator.id)] = emulator.installed;
     }
-    UpdateSources();
+    UpdateSourcesSoon();
   });
 }
 
@@ -628,6 +628,15 @@ void Sidebar::SetOwnedTitles(OwnedTitles* titles) {
     UpdateSources();
   });
   UpdateSources();
+}
+
+void Sidebar::UpdateSourcesSoon() {
+  // One rebuild for the replies that land together (a store's status each, launchers, emulators).
+  if (std::exchange(sources_soon_, true)) return;
+  QTimer::singleShot(0, this, [this] {
+    sources_soon_ = false;
+    UpdateSources();
+  });
 }
 
 void Sidebar::UpdateSources() {
