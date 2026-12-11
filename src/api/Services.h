@@ -39,6 +39,7 @@
 #include "saves/remote/RemoteSync.h"
 #include "steam/Shortcuts.h"
 #include "store/GameStore.h"
+#include "voice/Voice.h"
 
 namespace httplib {
 struct Request;
@@ -101,6 +102,7 @@ class Services {
   library::CatalogCache catalogs;
   Lane catalog_checks{"catalog-checks", 2};  // after `catalogs`, so its tasks stop first
   downloads::Queue downloads{config, games, events};
+  voice::LocalServer voice;
   display::Switcher display{games};
   // Folders scans found that could be any of several games moved by hand.
   library::UnclearMoves unclear_moves{events};

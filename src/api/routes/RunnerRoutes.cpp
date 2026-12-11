@@ -17,6 +17,7 @@
 #include "runner/RunnerUpdates.h"
 #include "runner/Winetricks.h"
 #include "saves/remote/Rclone.h"
+#include "voice/Voice.h"
 
 namespace mira::api {
 namespace {
@@ -175,12 +176,12 @@ void RegisterRunnerRoutes(Router& http, Services& s) {
         }));
   });
 
-  http.Post(R"(/v1/runners/tools/(umu|winetricks|rclone)/setup)", [&s](const Request& req,
-                                                                       Response& res) {
+  http.Post(R"(/v1/runners/tools/(umu|winetricks|rclone|whisper)/setup)", [&s](const Request& req,
+                                                                               Response& res) {
     const std::string id = req.matches[1];
     s.StartJob(
-        req, res, "setup", id, "Setting up " + id,
-        [&s, id](JobRegistry::Progress&) -> Result<json> {
+        req, res, "setup", id, id == "whisper" ? "Setting up voice typing" : "Setting up " + id,
+        [&s, id](JobRegistry::Progress& progress) -> Result<json> {
           s.events.Publish(id + ".setup.started", json::object());  // only once a job runs
           Result<void> installed;
           if (id == "umu") {
@@ -196,6 +197,12 @@ void RegisterRunnerRoutes(Router& http, Services& s) {
             }
           } else if (id == "rclone") {
             installed = saves::remote::InstallRclone(s.config);
+          } else if (id == "whisper") {
+            // Set up again once it's there: whisper.cpp's newest build, keeping the model.
+            installed = voice::SetUp(s.config, !voice::ManagedServerPath(s.config).empty(),
+                                     [&progress](int percent, const std::string& message) {
+                                       progress.Report(percent, 100, message);
+                                     });
           } else {
             installed = runner::InstallWinetricks();
           }

@@ -48,6 +48,8 @@ struct Request {
   // Saved here instead of into Response::body; a retry continues from what's on disk.
   std::filesystem::path out{};
   std::filesystem::path cookie_jar{};  // read before and written after
+  // Connects to this socket instead of the URL's host, which then only names the Host header.
+  std::filesystem::path unix_socket{};
   // A GET kept on disk (see HttpCache.h): an answer this young is returned without asking, an
   // older one is revalidated, and when the request fails the stored one stands in. 0 = off.
   std::chrono::seconds cache_for{0};

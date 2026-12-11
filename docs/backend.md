@@ -45,6 +45,7 @@ src/
   setup/      `mira setup`: wrapper script, desktop entry and icon for the AppImage
   system/     Packages: the distro packages each feature needs, and the command that installs them
   updates/    What has a newer version: Mira, runners, store tools and emulators
+  voice/      Voice typing: whisper.cpp's server and models Mira downloads and runs, or the user's own server
   api/        EventBus (in-memory pub/sub), Jobs, Services and Server; routes/ holds the REST routes by area
   cli/        `mira`
   wrapper/    `mira-run`, the process that owns a launched game's session
@@ -102,6 +103,7 @@ The daemon should cost nothing when idle:
 - Shutdown uses `sigwait`, not a polled flag. Stopping wakes every background wait at once (open event streams, the external-game watcher, the per-game exit watchers), so quitting never waits out a poll interval.
 - Background work runs on `Lane`s (`src/core/Lane.h`): named pools whose threads start when work arrives and exit after 30 idle seconds, so an idle mirad keeps only a handful of threads.
 - `butlerd` (itch.io) stops after five quiet minutes and starts again on the next call.
+- whisper.cpp's server, for voice typing managed by Mira, starts for the first recording and stops after ten quiet minutes, since it holds its model in memory. Its watcher thread sleeps until a server starts.
 - The external-game watcher scans `/proc` every 3 seconds while there are Steam or store-launcher games to look for, and every 15 otherwise. It rebuilds that list only when `GameStore::Revision()` or `Config::Revision()` changes.
 - `library::Watcher` blocks in `epoll_wait` on inotify, an eventfd and a timerfd. The timer is armed only while a new folder is still growing, to wait until a copy finishes, or while Steam is still writing an app manifest. There is one non-recursive watch per library root and per sorting folder in it, and one per Steam library's `steamapps`, whose manifest writes start a Steam import (`Services::ScanSteamLater`) once they stop for 3 seconds.
 
