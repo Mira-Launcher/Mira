@@ -103,13 +103,14 @@ echo "(0,)"
                            std::format("(while [ -e '{}' ]; do sleep 0.1; done) & echo $! > '{}'",
                                        running.string(), successor.string()));
   if (!cmd) return;
-  const auto started = std::chrono::steady_clock::now();
   auto ran = std::async(std::launch::async, [&] { return runner::RunAndWait(*cmd); });
 
   CHECK(test::WaitUntil([&] {
     const auto pid = Lines(successor);
     return !pid.empty() && std::ranges::contains(Lines(clients), pid.front());
   }));
+  // Timed from here, when mira-run is surely running: starting it can take a while.
+  const auto started = std::chrono::steady_clock::now();
   // NOLINT(mira-test-sleep): the session must outlast the 1 s threshold under test
   std::this_thread::sleep_until(started + std::chrono::milliseconds(1100));
   fs::remove(running);
