@@ -13,6 +13,7 @@
 
 #include "../activity/DownloadTracker.h"
 #include "../client/Types.h"
+#include "LibrarySort.h"
 
 namespace mira_gui {
 
@@ -53,6 +54,10 @@ class GameLibraryModel : public QAbstractListModel {
 
   const GameSummary* Find(const std::string& id) const;
   const std::vector<GameSummary>& Games() const { return games_; }
+  // The cached name keys of the game in `row`, or of `game` when it is one of Games(); null for
+  // any other copy.
+  const NameKeys& KeysAt(int row) const { return keys_[row]; }
+  const NameKeys* KeysOf(const GameSummary& game) const;
 
   // Hidden mode (Ctrl+H): every view lists only hidden games, instead of only the rest.
   bool ShowingHidden() const { return showing_hidden_; }
@@ -97,6 +102,7 @@ class GameLibraryModel : public QAbstractListModel {
   static constexpr int kMaxRemovedRuns = 16;
 
   std::vector<GameSummary> games_;
+  std::vector<NameKeys> keys_;                 // parallel to games_
   std::unordered_map<std::string, int> rows_;  // id -> row
   bool change_pending_ = false;
   bool showing_hidden_ = false;
@@ -141,7 +147,9 @@ class GameFilterProxy : public QSortFilterProxyModel {
   // Whether `game` matches every word of `search`: a plain word is in its name or starts one of its
   // tags, a "#word" starts one of its tags. The tags Mira gives a meaning to (pinned, hidden, app)
   // never match, since they have filters of their own.
-  static bool MatchesSearch(const GameSummary& game, const QString& search);
+  // `keys` are the game's cached name keys, when it has them.
+  static bool MatchesSearch(const GameSummary& game, const QString& search,
+                            const NameKeys* keys = nullptr);
   // Whether `game` has every one of `tags`, ignoring case.
   static bool HasTags(const GameSummary& game, const QStringList& tags);
 

@@ -587,6 +587,7 @@ QWidget* LibraryPage::BuildOwnedSection() {
 
 void LibraryPage::SetOwnedTitles(OwnedTitles* titles) {
   owned_titles_ = titles;
+  connect(titles, &OwnedTitles::Changed, this, [this] { owned_cache_.valid = false; });
   connect(titles, &OwnedTitles::Changed, this, &LibraryPage::UpdateOwnedMatches);
   // Kept current ahead of the first search, so typing never waits on a store.
   connect(search_, &QLineEdit::textEdited, titles, &OwnedTitles::RefreshIfStale);
@@ -605,29 +606,30 @@ void LibraryPage::SetNotInstalled(bool on) {
 
 void LibraryPage::UpdateOwnedMatches() {
   const QString query = search_->text().trimmed();
-  std::vector<StoreTitle> titles;
-  if (owned_titles_ != nullptr) {
-    std::ranges::copy_if(
-        owned_titles_->Titles(), std::back_inserter(titles),
-        [this](const StoreTitle& title) { return title.hidden == library_->ShowingHidden(); });
-  }
-  // Not installed's count, of every title the search leaves out too.
-  std::optional<std::size_t> all_count;
-  if (not_installed_) {
-    owned_matches_ = GroupOwned(titles, query);
-    if (query.isEmpty()) all_count = owned_matches_.size();
-    // From every owned title, hidden or not, so a store picked in one mode survives the other.
-    std::vector<QString> stores;
+  // The parts a search leaves alone, kept until the titles or the hidden mode change.
+  if (!owned_cache_.valid || owned_cache_.hidden != library_->ShowingHidden()) {
+    owned_cache_ = {};
+    owned_cache_.valid = true;
+    owned_cache_.hidden = library_->ShowingHidden();
     static const std::vector<StoreTitle> kNone;
     const std::vector<StoreTitle>& all = owned_titles_ != nullptr ? owned_titles_->Titles() : kNone;
+    std::ranges::copy_if(all, std::back_inserter(owned_cache_.titles),
+                         [this](const StoreTitle& t) { return t.hidden == owned_cache_.hidden; });
+    owned_cache_.grouped = GroupOwned(owned_cache_.titles, QString());
+    // From every owned title, hidden or not, so a store picked in one mode survives the other.
     for (const OwnedMatch& match : GroupOwned(all, QString())) {
       for (const auto& [store, ref] : match.copies) {
-        if (std::ranges::find(stores, store) == stores.end()) stores.push_back(store);
+        if (std::ranges::find(owned_cache_.stores, store) == owned_cache_.stores.end())
+          owned_cache_.stores.push_back(store);
       }
     }
+  }
+  const std::vector<StoreTitle>& titles = owned_cache_.titles;
+  if (not_installed_) {
+    owned_matches_ = query.isEmpty() ? owned_cache_.grouped : GroupOwned(titles, query);
     {
       const QSignalBlocker block(title_filters_);
-      title_filters_->SetStores(stores);
+      title_filters_->SetStores(owned_cache_.stores);
     }
     std::erase_if(owned_matches_,
                   [this](const OwnedMatch& match) { return !title_filters_->Matches(match); });
@@ -673,8 +675,7 @@ void LibraryPage::UpdateOwnedMatches() {
   // The tab names it already.
   owned_heading_->setVisible(!not_installed_);
   owned_section_->setVisible(!owned_matches_.empty());
-  tabs_->SetCount(kNotInstalled,
-                  static_cast<int>(all_count ? *all_count : GroupOwned(titles, QString()).size()));
+  tabs_->SetCount(kNotInstalled, static_cast<int>(owned_cache_.grouped.size()));
   UpdateEmptyState();
   UpdateOutside();
   FitGrid();
@@ -834,18 +835,20 @@ void LibraryPage::UpdateCounts() {
           return library_->Shown(game) && library_->InLibrary(game) &&
                  GameFilterProxy::MatchesKey(game, key, apps) &&
                  GameFilterProxy::HasTags(game, picked) &&
-                 (search.isEmpty() || GameFilterProxy::MatchesSearch(game, search));
+                 (search.isEmpty() ||
+                  GameFilterProxy::MatchesSearch(game, search, library_->KeysOf(game)));
         });
     pill_->SetCount(key, static_cast<int>(count));
     tabs_->SetCount(key, static_cast<int>(count));
   }
   // Counted over the games this page can show, like the keys above.
   std::vector<GameSummary> in_library;
-  std::ranges::copy_if(library_->Games(), std::back_inserter(in_library),
-                       [&](const GameSummary& game) {
-                         return library_->InLibrary(game) &&
-                                (search.isEmpty() || GameFilterProxy::MatchesSearch(game, search));
-                       });
+  std::ranges::copy_if(
+      library_->Games(), std::back_inserter(in_library), [&](const GameSummary& game) {
+        return library_->InLibrary(game) &&
+               (search.isEmpty() ||
+                GameFilterProxy::MatchesSearch(game, search, library_->KeysOf(game)));
+      });
   QList<FilterSortPill::TagCount> tags;
   for (const LibraryTag& tag :
        TagsUnder(in_library, FilterKey(), apps_, library_->ShowingHidden())) {

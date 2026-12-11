@@ -317,3 +317,29 @@ TEST_CASE(
   REQUIRE(hidden.size() == 1);
   CHECK(hidden[0]->id == "secret");
 }
+
+TEST_CASE("Sort and search follow a game's name through a rename and a removal") {
+  GameLibraryModel library;
+  library.Replace(
+      {Game("a", "The Zebra"), Game("b", "Éclair"), Game("c", "apple"), Game("d", "Dune")});
+  GameFilterProxy proxy(&library);
+  proxy.SetSort("name", false);
+  proxy.sort(0);
+  CHECK(Shown(proxy) == std::vector<std::string>{"c", "d", "b", "a"});
+  proxy.SetSearch("eclair");
+  CHECK(Shown(proxy) == std::vector<std::string>{"b"});
+
+  library.Upsert({Game("b", "Zéro")});  // renamed: sorts and searches under its new name
+  proxy.SetSearch("");
+  CHECK(Shown(proxy) == std::vector<std::string>{"c", "d", "a", "b"});
+  proxy.SetSearch("eclair");
+  CHECK(Shown(proxy).empty());
+  proxy.SetSearch("zero");
+  CHECK(Shown(proxy) == std::vector<std::string>{"b"});
+
+  library.Remove({"c"});  // the rows after it keep their own keys
+  proxy.SetSearch("");
+  CHECK(Shown(proxy) == std::vector<std::string>{"d", "a", "b"});
+  proxy.SetSearch("the zeb");
+  CHECK(Shown(proxy) == std::vector<std::string>{"a"});
+}
