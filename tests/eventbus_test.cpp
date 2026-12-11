@@ -13,23 +13,23 @@ TEST_CASE("WaitNext delivers a concurrent event, times out cleanly, and wakes on
   // handoff that Server.cpp relies on.
   api::EventBus bus;
   std::atomic<bool> stop{false};
-  std::optional<model::Event> received;
+  std::shared_ptr<const api::StoredEvent> received;
   std::thread subscriber([&] { received = bus.WaitNext(0, stop, std::chrono::seconds(5)); });
   // NOLINT(mira-test-sleep): lets it start waiting; passes either way
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
   bus.Publish("game.added", {{"id", "celeste"}});
   subscriber.join();
-  REQUIRE(received.has_value());
+  REQUIRE(received != nullptr);
   CHECK(received->type == "game.added");
   CHECK(received->payload.value("id", "") == "celeste");
 
   // No event and no stop.
-  CHECK_FALSE(bus.WaitNext(received->id, stop, std::chrono::milliseconds(50)).has_value());
+  CHECK(bus.WaitNext(received->id, stop, std::chrono::milliseconds(50)) == nullptr);
 
   // Stop set before the wait, then during it (shutdown's shape).
   stop = true;
   auto start = std::chrono::steady_clock::now();
-  CHECK_FALSE(bus.WaitNext(received->id, stop, std::chrono::seconds(30)).has_value());
+  CHECK(bus.WaitNext(received->id, stop, std::chrono::seconds(30)) == nullptr);
   CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(10));
   stop = false;
   start = std::chrono::steady_clock::now();
@@ -39,7 +39,7 @@ TEST_CASE("WaitNext delivers a concurrent event, times out cleanly, and wakes on
     stop = true;
     bus.WakeWaiters();
   });
-  CHECK_FALSE(bus.WaitNext(received->id, stop, std::chrono::seconds(30)).has_value());
+  CHECK(bus.WaitNext(received->id, stop, std::chrono::seconds(30)) == nullptr);
   stopper.join();
   CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(10));
 }
