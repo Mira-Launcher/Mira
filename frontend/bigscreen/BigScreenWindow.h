@@ -152,7 +152,7 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
     int focus = 1;  // 0 confirm, 1 cancel
   };
 
-  enum Tab { kHomeTab, kCollectionsTab, kSearchTab, kSettingsTab };
+  enum Tab { kHomeTab, kTagsTab, kSearchTab, kSettingsTab };
   void Navigate(Nav nav);
   void SelectTab(int index);
   void ShowPage(Page* page);

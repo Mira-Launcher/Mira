@@ -35,7 +35,6 @@
 #include "../library/GamePresentation.h"
 #include "../library/OwnedTitles.h"
 #include "../theme/Theme.h"
-#include "CollectionsPage.h"
 #include "GameKeyboard.h"
 #include "GamePage.h"
 #include "GameWindow.h"
@@ -49,6 +48,7 @@
 #include "Session.h"
 #include "SettingsPage.h"
 #include "Sounds.h"
+#include "TagsPage.h"
 
 namespace mira_gui::bigscreen {
 
@@ -356,9 +356,8 @@ BigScreenWindow::BigScreenWindow(LibraryServices services, QWidget* parent)
   hero_ = new HeroBackground(this);
   stack_ = new QStackedWidget(this);
   stack_->setAttribute(Qt::WA_TranslucentBackground);
-  tabs_ = {new HomePage(this), new CollectionsPage(this), new SearchPage(this),
-           new SettingsPage(this)};
-  tab_names_ = {"Home", "Collections", "Search", "Settings"};
+  tabs_ = {new HomePage(this), new TagsPage(this), new SearchPage(this), new SettingsPage(this)};
+  tab_names_ = {"Home", "Tags", "Search", "Settings"};
   for (Page* page : tabs_) stack_->addWidget(page);
   game_page_ = new GamePage(this);
   stack_->addWidget(game_page_);
