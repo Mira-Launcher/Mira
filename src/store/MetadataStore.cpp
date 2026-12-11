@@ -228,7 +228,7 @@ void MetadataStore::Load() {
 json MetadataStore::Read(const std::string& id) const {
   std::lock_guard lock(mutex_);
   if (!db_.IsOpen()) return json::object();
-  auto select = db_.Prepare("SELECT info FROM metadata WHERE id = ?");
+  auto select = db_.Cached("SELECT info FROM metadata WHERE id = ?");
   if (!select) return json::object();
   select->Bind(1, id);
   auto row = select->Step();
@@ -240,7 +240,7 @@ json MetadataStore::Read(const std::string& id) const {
 bool MetadataStore::Has(const std::string& id) const {
   std::lock_guard lock(mutex_);
   if (!db_.IsOpen()) return false;
-  auto select = db_.Prepare("SELECT 1 FROM metadata WHERE id = ?");
+  auto select = db_.Cached("SELECT 1 FROM metadata WHERE id = ?");
   if (!select) return false;
   select->Bind(1, id);
   auto row = select->Step();
@@ -546,7 +546,7 @@ std::optional<std::string> MetadataStore::CatalogTitle(const std::string& source
 std::string MetadataStore::CatalogUrl(const std::string& source, const std::string& ref) const {
   std::lock_guard lock(mutex_);
   if (!db_.IsOpen()) return {};
-  auto select = db_.Prepare("SELECT url FROM catalog WHERE source = ? AND ref = ? LIMIT 1");
+  auto select = db_.Cached("SELECT url FROM catalog WHERE source = ? AND ref = ? LIMIT 1");
   if (!select) return {};
   auto row = select->Bind(1, source).Bind(2, ref).Step();
   return row && *row ? select->Text(0) : std::string();
@@ -620,7 +620,7 @@ void MetadataStore::StaleCatalog(const std::string& source) {
 
 Result<void> MetadataStore::WriteLocked(const std::string& id, const json& info) {
   fields_.clear();
-  auto upsert = db_.Prepare(
+  auto upsert = db_.Cached(
       "INSERT INTO metadata(id, info, updated_at) VALUES(?, ?, ?) "
       "ON CONFLICT(id) DO UPDATE SET info = excluded.info, updated_at = excluded.updated_at");
   if (!upsert) return std::unexpected(upsert.error());
@@ -628,7 +628,7 @@ Result<void> MetadataStore::WriteLocked(const std::string& id, const json& info)
   if (auto done = upsert->Bind(1, id).Bind(2, text).Bind(3, model::NowSeconds()).Run(); !done)
     return done;
 
-  if (auto done = db_.Run("DELETE FROM artwork WHERE id = ?", id); !done) return done;
+  if (auto done = db_.RunCached("DELETE FROM artwork WHERE id = ?", id); !done) return done;
   json versions = json::object();
   for (const auto& [slot, key] : kSlots) {
     if (!info.contains(key)) continue;
@@ -636,7 +636,7 @@ Result<void> MetadataStore::WriteLocked(const std::string& id, const json& info)
     if (name.empty()) continue;
     const std::string version = FileVersion(ArtworkDir(id) / name);
     if (version.empty()) continue;  // no file, no art
-    auto add = db_.Prepare(
+    auto add = db_.Cached(
         "INSERT INTO artwork(id, slot, file, content_type, version) VALUES(?, ?, ?, ?, ?)");
     if (!add) return std::unexpected(add.error());
     const std::string content_type = info[key].value("content_type", std::string("image/jpeg"));
@@ -743,7 +743,7 @@ std::optional<MetadataStore::Art> MetadataStore::ArtFor(const std::string& id,
                                                         std::string_view slot) const {
   std::lock_guard lock(mutex_);
   if (!db_.IsOpen() || InfoKey(slot).empty()) return std::nullopt;
-  auto select = db_.Prepare("SELECT file, content_type FROM artwork WHERE id = ? AND slot = ?");
+  auto select = db_.Cached("SELECT file, content_type FROM artwork WHERE id = ? AND slot = ?");
   if (!select) return std::nullopt;
   select->Bind(1, id).Bind(2, slot);
   auto row = select->Step();

@@ -9,6 +9,8 @@
 namespace mira::store {
 namespace {
 
+constexpr std::size_t kCacheLimit = 64;
+
 // "database_damaged" only for a file SQLite can't read as a database, so a busy or failing disk
 // isn't mistaken for one.
 std::string ErrorCode(sqlite3* db) {
@@ -19,7 +21,15 @@ std::string ErrorCode(sqlite3* db) {
 }  // namespace
 
 Statement::~Statement() {
-  sqlite3_finalize(stmt_);
+  if (!cached_) {
+    sqlite3_finalize(stmt_);
+    return;
+  }
+  if (!stmt_) return;  // moved from
+  sqlite3_reset(stmt_);
+  sqlite3_clear_bindings(stmt_);
+  cached_->busy = false;
+  if (cached_->orphaned) sqlite3_finalize(stmt_);
 }
 
 Statement& Statement::Bind(int index, std::string_view text) {
@@ -103,7 +113,19 @@ Result<void> Database::Open(const std::filesystem::path& file) {
   return Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;");
 }
 
+void Database::ClearCache() {
+  for (auto& [sql, entry] : cache_) {
+    if (entry->busy) {
+      entry->orphaned = true;
+    } else {
+      sqlite3_finalize(entry->stmt);
+    }
+  }
+  cache_.clear();
+}
+
 void Database::Close() {
+  ClearCache();
   if (db_) sqlite3_close_v2(db_);
   db_ = nullptr;
 }
@@ -130,7 +152,27 @@ Result<Statement> Database::Prepare(std::string_view sql) {
   return Statement(stmt);
 }
 
+Result<Statement> Database::Cached(std::string_view sql) {
+  auto found = cache_.find(sql);
+  if (found != cache_.end() && !found->second->busy) {
+    found->second->busy = true;
+    return Statement(found->second->stmt, found->second);
+  }
+  if (found != cache_.end() || cache_.size() >= kCacheLimit) return Prepare(sql);
+  sqlite3_stmt* stmt = nullptr;
+  if (sqlite3_prepare_v3(db_, sql.data(), static_cast<int>(sql.size()), SQLITE_PREPARE_PERSISTENT,
+                         &stmt, nullptr) != SQLITE_OK) {
+    return std::unexpected(LastError("database"));
+  }
+  auto entry = std::make_shared<CachedStatement>();
+  entry->stmt = stmt;
+  entry->busy = true;
+  cache_.emplace(std::string(sql), entry);
+  return Statement(stmt, entry);
+}
+
 Result<void> Database::Migrate(std::span<const std::string_view> steps) {
+  ClearCache();
   std::size_t applied = 0;
   {
     // Finished before the steps run: an open statement keeps a step from dropping a table.
@@ -167,6 +209,7 @@ Result<void> Database::CheckSound() {
 }
 
 Result<void> Database::BackUp(const std::filesystem::path& file) {
+  ClearCache();
   std::filesystem::path temp = file;
   temp += ".tmp";
   std::error_code ec;

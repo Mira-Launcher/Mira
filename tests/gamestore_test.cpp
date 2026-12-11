@@ -515,3 +515,34 @@ TEST_CASE("removing a Lutris game moved into Mira leaves its slug dropped until 
   REQUIRE(store.ForgetLutrisDropped("some-slug").has_value());
   CHECK_FALSE(store.LutrisDropped("some-slug"));
 }
+
+TEST_CASE("a cached statement can be nested, and the cache survives writes and reads") {
+  store::Database db;
+  REQUIRE(db.Open(TempFile("cached-statements.db")).has_value());
+  REQUIRE(db.Exec("CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)").has_value());
+  for (std::int64_t i = 1; i <= 3; ++i)
+    REQUIRE(
+        db.RunCached("INSERT INTO t(id, name) VALUES(?, ?)", i, std::format("n{}", i)).has_value());
+
+  constexpr std::string_view kAll = "SELECT id, name FROM t ORDER BY id";
+  auto outer = db.Cached(kAll);
+  REQUIRE(outer.has_value());
+  REQUIRE(outer->Step().value());
+  {
+    auto inner = db.Cached(kAll);  // the cached one is busy: a one-off prepare
+    REQUIRE(inner.has_value());
+    int rows = 0;
+    while (inner->Step().value()) ++rows;
+    CHECK(rows == 3);
+  }
+  CHECK(outer->Int(0) == 1);
+  CHECK(outer->Step().value());
+  CHECK(outer->Text(1) == "n2");
+
+  REQUIRE(
+      db.RunCached("UPDATE t SET name = ? WHERE id = ?", "renamed", std::int64_t{3}).has_value());
+  auto again = db.Cached("SELECT name FROM t WHERE id = ?");
+  REQUIRE(again.has_value());
+  REQUIRE(again->Bind(1, std::int64_t{3}).Step().value());
+  CHECK(again->Text(0) == "renamed");
+}

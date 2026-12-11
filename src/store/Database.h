@@ -2,10 +2,13 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 
 #include "core/Result.h"
@@ -15,11 +18,25 @@ struct sqlite3_stmt;
 
 namespace mira::store {
 
+// A statement kept by Database::Cached between uses. `busy` while a Statement holds it; a cache
+// clear while busy sets `orphaned`, and the holder finalizes it on release.
+struct CachedStatement {
+  sqlite3_stmt* stmt = nullptr;
+  bool busy = false;
+  bool orphaned = false;
+};
+
 // One prepared statement. Bind with 1-based indexes, Step until it returns false.
+// A cached one is reset and unbound on destruction and goes back to its cache.
 class Statement {
  public:
   explicit Statement(sqlite3_stmt* stmt) : stmt_(stmt) {}
-  Statement(Statement&& other) noexcept : stmt_(std::exchange(other.stmt_, nullptr)) {}
+  Statement(sqlite3_stmt* stmt, std::shared_ptr<CachedStatement> cached)
+      : stmt_(stmt), cached_(std::move(cached)) {}
+  Statement(Statement&& other) noexcept
+      : stmt_(std::exchange(other.stmt_, nullptr)),
+        cached_(std::move(other.cached_)),
+        bind_rc_(other.bind_rc_) {}
   Statement& operator=(Statement&&) = delete;
   Statement(const Statement&) = delete;
   ~Statement();
@@ -45,6 +62,7 @@ class Statement {
   }
 
   sqlite3_stmt* stmt_;
+  std::shared_ptr<CachedStatement> cached_;
   int bind_rc_ = 0;  // SQLITE_OK
 };
 
@@ -60,10 +78,22 @@ class Database {
 
   Result<void> Exec(std::string_view sql);
   Result<Statement> Prepare(std::string_view sql);
+  // Like Prepare, for fixed SQL only (never text with values baked in): the compiled statement is
+  // kept for the next call. A copy already in use gets a one-off prepare instead. Not thread-safe
+  // on its own; callers hold the lock that guards the Database.
+  Result<Statement> Cached(std::string_view sql);
   // Prepares `sql`, binds `args` to ?1, ?2... in order and runs it: a statement with no rows.
   template <typename... Args>
   Result<void> Run(std::string_view sql, const Args&... args) {
     auto statement = Prepare(sql);
+    if (!statement) return std::unexpected(statement.error());
+    int index = 1;
+    (statement->Bind(index++, args), ...);
+    return statement->Run();
+  }
+  template <typename... Args>
+  Result<void> RunCached(std::string_view sql, const Args&... args) {
+    auto statement = Cached(sql);
     if (!statement) return std::unexpected(statement.error());
     int index = 1;
     (statement->Bind(index++, args), ...);
@@ -78,9 +108,19 @@ class Database {
   Result<void> BackUp(const std::filesystem::path& file);
 
  private:
+  struct SqlHash {
+    using is_transparent = void;
+    std::size_t operator()(std::string_view text) const {
+      return std::hash<std::string_view>{}(text);
+    }
+  };
+
   Error LastError(std::string_view what) const;
+  void ClearCache();
 
   sqlite3* db_ = nullptr;
+  std::unordered_map<std::string, std::shared_ptr<CachedStatement>, SqlHash, std::equal_to<>>
+      cache_;
 };
 
 // Rolls back unless committed. Not nestable: a caller already inside one doesn't open another.

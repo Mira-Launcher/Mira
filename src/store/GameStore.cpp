@@ -800,12 +800,14 @@ Result<void> GameStore::Write(model::Game& game) {
   } else if (game.status == model::GameStatus::NotSetUp && game.setup == model::SetupStep::None) {
     game.setup = model::SetupStep::Failed;
   }
-  const std::vector<std::string_view> columns = Columns();
-  std::string sql = std::format("INSERT INTO games({}) VALUES({}) ON CONFLICT(id) DO UPDATE SET {}",
-                                Joined(columns, "{}"),
-                                Joined(std::vector<std::string_view>(columns.size(), "?"), "{}"),
-                                Joined(columns, "{0} = excluded.{0}"));
-  auto insert = db_.Prepare(sql);
+  static const std::string sql = [] {
+    const std::vector<std::string_view> columns = Columns();
+    return std::format("INSERT INTO games({}) VALUES({}) ON CONFLICT(id) DO UPDATE SET {}",
+                       Joined(columns, "{}"),
+                       Joined(std::vector<std::string_view>(columns.size(), "?"), "{}"),
+                       Joined(columns, "{0} = excluded.{0}"));
+  }();
+  auto insert = db_.Cached(sql);
   if (!insert) return std::unexpected(insert.error());
 
   const json document = model::ToJson(game);
@@ -824,8 +826,9 @@ Result<void> GameStore::Write(model::Game& game) {
   }
   if (auto done = insert->Run(); !done) return done;
 
-  if (auto done = db_.Run("DELETE FROM game_tags WHERE game_id = ?", game.id); !done) return done;
-  auto add = db_.Prepare("INSERT OR IGNORE INTO game_tags(game_id, position, tag) VALUES(?, ?, ?)");
+  if (auto done = db_.RunCached("DELETE FROM game_tags WHERE game_id = ?", game.id); !done)
+    return done;
+  auto add = db_.Cached("INSERT OR IGNORE INTO game_tags(game_id, position, tag) VALUES(?, ?, ?)");
   if (!add) return std::unexpected(add.error());
   std::int64_t position = 0;
   for (const std::string& tag : game.tags) {
