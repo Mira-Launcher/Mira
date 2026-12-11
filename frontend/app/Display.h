@@ -30,6 +30,9 @@ void FixX11Scale(char** argv);
 // Removes what Prepare and FixX11Scale set once Qt has read it, so mirad and the games it starts
 // don't inherit Mira's scale or platform.
 void ForgetEnv();
+// Whether a compositor draws the windows, so a window's see-through parts show what's under it:
+// always on Wayland, on X11 when one holds _NET_WM_CM_S<screen>.
+bool Composited();
 
 // Restarting gives up the single-instance lock and activation socket, and hands over a mirad this
 // process started.

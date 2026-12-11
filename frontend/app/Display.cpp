@@ -17,6 +17,11 @@
 #include <QSettings>
 #include <cstdlib>
 #include <filesystem>
+#include <string>
+
+#ifdef MIRA_HAVE_XCB
+#include <xcb/xcb.h>
+#endif
 
 #include "../client/Async.h"
 
@@ -258,6 +263,33 @@ QString StretchHint() {
              "Switch the display server to Wayland, or set System Settings › Display & "
              "Monitor › Legacy applications (X11) to Apply scaling themselves.")
       .arg(stretch, 0, 'g', 3);
+}
+
+bool Composited() {
+  if (QGuiApplication::platformName().startsWith("wayland")) return true;
+#ifdef MIRA_HAVE_XCB
+  if (QGuiApplication::platformName() != "xcb") return false;
+  int screen = 0;
+  xcb_connection_t* connection = xcb_connect(nullptr, &screen);
+  bool owned = false;
+  if (xcb_connection_has_error(connection) == 0) {
+    const std::string name = "_NET_WM_CM_S" + std::to_string(screen);
+    xcb_intern_atom_reply_t* atom = xcb_intern_atom_reply(
+        connection, xcb_intern_atom(connection, 0, std::uint16_t(name.size()), name.c_str()),
+        nullptr);
+    if (atom != nullptr) {
+      xcb_get_selection_owner_reply_t* owner = xcb_get_selection_owner_reply(
+          connection, xcb_get_selection_owner(connection, atom->atom), nullptr);
+      owned = owner != nullptr && owner->owner != XCB_NONE;
+      std::free(owner);
+      std::free(atom);
+    }
+  }
+  xcb_disconnect(connection);
+  return owned;
+#else
+  return false;
+#endif
 }
 
 }  // namespace mira_gui::display
