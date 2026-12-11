@@ -196,6 +196,25 @@ TEST_CASE(
   CHECK_FALSE(fs::exists(outside / "Games"));
 }
 
+TEST_CASE("Watcher picks up a library root created under a folder that doesn't exist yet") {
+  test::TestEnv env("watch-missing-root");
+  const fs::path parent = env.dir / "drive";
+  const fs::path root = parent / "Games";
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({root.string()})).has_value());
+  REQUIRE(env.config.Set("scan.delay_s", 0.1).has_value());
+  library::Watcher watcher(env.config, env.games, env.events);
+  std::thread watcher_thread([&] { watcher.Run(); });
+  // NOLINT(mira-test-sleep): nothing observable marks the missing root as noticed
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+
+  fs::create_directories(parent);
+  Touch(root / "Tboi" / "tboi", "", /*executable=*/true);
+  CHECK(test::WaitUntil([&] { return env.games.Find("tboi").has_value(); }));
+
+  watcher.Stop();
+  watcher_thread.join();
+}
+
 TEST_CASE("Watcher imports a Steam game once Steam has finished installing it") {
   test::TestEnv env("watch-steam");
   const fs::path steamapps = env.config.GetPath("steam.root") / "steamapps";

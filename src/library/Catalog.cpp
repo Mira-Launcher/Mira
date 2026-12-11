@@ -51,11 +51,6 @@ std::string StorePage(store::GameStore& games, const model::Game& game) {
   return games.Metadata().CatalogUrl(game.source, game.source_ref);
 }
 
-void MarkTracked(const store::GameStore& games, CatalogEntry& entry) {
-  const std::optional<model::Game> game = games.Find(entry.source + "-" + entry.ref);
-  MarkTrackedBy(entry, game ? &*game : nullptr);
-}
-
 std::string InstalledVersion(const std::string& install_path) {
   if (install_path.empty()) return {};
   const auto text = files::ReadFile(std::filesystem::path(install_path) / ".mira-version");

@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QTimer>
 #include <algorithm>
+#include <iterator>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -46,6 +47,7 @@ void GameLibraryModel::Upsert(const std::vector<GameSummary>& games) {
       continue;
     }
     if (games_[found->second] == game) continue;
+    if (games_[found->second].name != game.name) keys_[found->second] = MakeNameKeys(game.name);
     games_[found->second] = game;
     emit dataChanged(index(found->second, 0), index(found->second, 0));
   }
@@ -55,6 +57,7 @@ void GameLibraryModel::Upsert(const std::vector<GameSummary>& games) {
     for (const GameSummary* game : added) {
       rows_[game->id] = static_cast<int>(games_.size());
       games_.push_back(*game);
+      keys_.push_back(MakeNameKeys(game->name));
     }
     endInsertRows();
   }
@@ -87,9 +90,12 @@ void GameLibraryModel::Remove(const std::vector<std::string>& ids) {
     for (const int row : rows) dropped[row] = true;
     std::size_t kept = 0;
     for (std::size_t row = 0; row < games_.size(); ++row) {
-      if (!dropped[row]) games_[kept++] = std::move(games_[row]);
+      if (dropped[row]) continue;
+      keys_[kept] = std::move(keys_[row]);
+      games_[kept++] = std::move(games_[row]);
     }
     games_.resize(kept);
+    keys_.erase(keys_.begin() + kept, keys_.end());
     RebuildIndex();
     endResetModel();
     NoteChanged();
@@ -102,6 +108,7 @@ void GameLibraryModel::Remove(const std::vector<std::string>& ids) {
     for (++i; i < rows.size() && rows[i] == first - 1; ++i) --first;
     beginRemoveRows(QModelIndex(), first, last);
     games_.erase(games_.begin() + first, games_.begin() + last + 1);
+    keys_.erase(keys_.begin() + first, keys_.begin() + last + 1);
     RebuildIndex();
     endRemoveRows();
   }
@@ -172,8 +179,16 @@ void GameLibraryModel::SetRunning(const std::string& id, bool running) {
 
 void GameLibraryModel::Touch(const std::string& id) {
   if (const auto found = rows_.find(id); found != rows_.end()) {
-    emit dataChanged(index(found->second, 0), index(found->second, 0));
+    // Art and progress only: naming a role the proxies neither sort nor filter by spares them a
+    // re-sort and re-filter of the row each time a cover lands or a frame or tick passes.
+    emit dataChanged(index(found->second, 0), index(found->second, 0), {Qt::DecorationRole});
   }
+}
+
+const NameKeys* GameLibraryModel::KeysOf(const GameSummary& game) const {
+  if (games_.empty() || &game < games_.data() || &game >= games_.data() + games_.size())
+    return nullptr;
+  return &keys_[&game - games_.data()];
 }
 
 const GameSummary* GameLibraryModel::Find(const std::string& id) const {
@@ -367,21 +382,24 @@ std::vector<std::string> TagOrder(const std::vector<GameSummary>& games) {
 
 std::vector<LibraryTag> TagsUnder(const std::vector<GameSummary>& games, const QString& key,
                                   AppsIn apps, bool hidden) {
-  const auto is_folder = [&](const std::string& tag) {
-    return std::ranges::any_of(games, [&](const GameSummary& game) {
-      return std::ranges::any_of(game.folder_tags.value_or(std::vector<std::string>()),
-                                 [&](const std::string& f) { return SameTag(f, tag); });
-    });
-  };
+  std::vector<std::string> folder_tags;
+  for (const GameSummary& game : games)
+    if (game.folder_tags) std::ranges::copy(*game.folder_tags, std::back_inserter(folder_tags));
+  std::ranges::sort(folder_tags);
+  folder_tags.erase(std::ranges::unique(folder_tags).begin(), folder_tags.end());
+  const std::vector<std::string> order = TagOrder(games);
   std::vector<LibraryTag> tags;
-  for (const std::string& tag : TagOrder(games))
-    tags.push_back({QString::fromStdString(tag), 0, is_folder(tag)});
+  for (const std::string& tag : order) {
+    const bool folder =
+        std::ranges::any_of(folder_tags, [&](const std::string& f) { return SameTag(f, tag); });
+    tags.push_back({QString::fromStdString(tag), 0, folder});
+  }
   for (const GameSummary& game : games) {
     if (IsHidden(game) != hidden || !GameFilterProxy::MatchesKey(game, key, apps)) continue;
-    for (LibraryTag& tag : tags) {
-      if (std::ranges::any_of(
-              game.tags, [&](const std::string& t) { return SameTag(t, tag.tag.toStdString()); }))
-        ++tag.count;
+    for (std::size_t i = 0; i < order.size(); ++i) {
+      if (std::ranges::any_of(game.tags,
+                              [&](const std::string& t) { return SameTag(t, order[i]); }))
+        ++tags[i].count;
     }
   }
   // A tag no game under the filter has is left out, unless it's a folder tag.
@@ -389,22 +407,14 @@ std::vector<LibraryTag> TagsUnder(const std::vector<GameSummary>& games, const Q
   return tags;
 }
 
-namespace {
-// Case and accents left out, so "pokemon" finds "Pokémon" and "uber" finds "Über".
-QString Folded(const QString& text) {
-  QString folded;
-  for (const QChar c : text.normalized(QString::NormalizationForm_KD))
-    if (c.category() != QChar::Mark_NonSpacing) folded += c;
-  return folded.toCaseFolded();
-}
-}  // namespace
-
-bool GameFilterProxy::MatchesSearch(const GameSummary& game, const QString& search) {
-  const QString name = Folded(QString::fromStdString(game.name));
+bool GameFilterProxy::MatchesSearch(const GameSummary& game, const QString& search,
+                                    const NameKeys* keys) {
+  const QString name =
+      keys != nullptr ? keys->folded : FoldedName(QString::fromStdString(game.name));
   const QStringList words = search.split(QChar(' '), Qt::SkipEmptyParts);
   return std::ranges::all_of(words, [&](const QString& word) {
     if (word.startsWith(QChar('#'))) return AnyTagStartsWith(game, word.mid(1));
-    return name.contains(Folded(word)) || AnyTagStartsWith(game, word);
+    return name.contains(FoldedName(word)) || AnyTagStartsWith(game, word);
   });
 }
 
@@ -488,7 +498,7 @@ bool GameFilterProxy::filterAcceptsRow(int source_row, const QModelIndex&) const
 bool GameFilterProxy::Accepts(const GameSummary& game) const {
   if (!library_->Shown(game)) return false;
   if (only_ && !only_->contains(game.id)) return false;
-  if (!search_.isEmpty() && !MatchesSearch(game, search_)) return false;
+  if (!search_.isEmpty() && !MatchesSearch(game, search_, library_->KeysOf(game))) return false;
   if (!HasTags(game, tags_)) return false;
   if (!source_.empty()) return InSource(game, source_);
   if (!library_->InLibrary(game)) return false;
@@ -500,7 +510,8 @@ bool GameFilterProxy::Accepts(const GameSummary& game) const {
 
 bool GameFilterProxy::lessThan(const QModelIndex& left, const QModelIndex& right) const {
   const auto& games = library_->Games();
-  return GameLess(games[left.row()], games[right.row()], sort_key_, descending_);
+  return GameLess(games[left.row()], games[right.row()], sort_key_, descending_,
+                  library_->KeysAt(left.row()), library_->KeysAt(right.row()));
 }
 
 void OnRowsChanged(const QAbstractItemModel* model, QObject* context,

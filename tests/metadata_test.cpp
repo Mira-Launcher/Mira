@@ -5,6 +5,7 @@
 #include <stb_image.h>
 #include <stb_image_write.h>
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <json.hpp>
@@ -395,7 +396,7 @@ TEST_CASE("The fetch queue runs each game once and reports failures, and titles 
   CHECK_FALSE(metadata::TitleNeedsFetch(config, cache, "gog-1"));
   write(model::NowSeconds(), 1);  // fetched before Steam's trailer streams
   CHECK(metadata::TitleNeedsFetch(config, cache, "gog-1"));
-  write(model::NowSeconds() - 31 * 86400);
+  write(model::NowSeconds() - 37 * 86400);  // past 30 days and a game's 20% spread
   CHECK(metadata::TitleNeedsFetch(config, cache, "gog-1"));
   REQUIRE(config.Set("metadata.refresh_days", 0).has_value());
   CHECK_FALSE(metadata::TitleNeedsFetch(config, cache, "gog-1"));
@@ -531,4 +532,60 @@ TEST_CASE("Fetching turned off under the old setting's name stays off") {
   on.config.Load();
   migrate::TurnMetadataOff(on.config);
   CHECK(on.config.GetBool("metadata.fetch"));
+}
+
+namespace {
+
+// Steam's answers for apps 411 and 412: their store items, and pages with a full screenshot and
+// its thumbnail, or a full one alone.
+std::optional<std::string> SteamAnswer(const std::string& url, std::atomic<int>* item_requests) {
+  if (url.contains("GetItems")) {
+    if (item_requests != nullptr) ++*item_requests;
+    return R"({"response": {"store_items": [{"appid": 411, "success": 1}, {"appid": 412, "success": 1}]}})";
+  }
+  if (url.contains("appdetails")) {
+    const std::string appid = url.contains("appids=411") ? "411" : "412";
+    return "{\"" + appid +
+           R"(": {"success": true, "data": {"screenshots": [{"path_full": "https://s/full.jpg", "path_thumbnail": "https://s/thumb.jpg"}, {"path_full": "https://s/old.jpg"}]}}})";
+  }
+  return "{}";
+}
+
+}  // namespace
+
+TEST_CASE("A game's screenshots are kept with their thumbnails") {
+  MetadataEnv env("metadata-thumbs");
+  const test::FakeNet net([](const std::string& url) { return SteamAnswer(url, nullptr); });
+  REQUIRE(env.cache.Write("g411", nlohmann::json{{"source", "steam"}}).has_value());
+  model::Game game = GameNamed("g411");
+  game.runner_ref = "steam:411";
+  REQUIRE(metadata::RefreshDetails(env.config, env.cache, game).has_value());
+  // The thumbnail, or the full image where Steam gave none.
+  const nlohmann::json steam = env.cache.Read("g411")["steam"];
+  CHECK(steam["screenshots"] == nlohmann::json::array({"https://s/full.jpg", "https://s/old.jpg"}));
+  CHECK(steam["screenshot_thumbs"] ==
+        nlohmann::json::array({"https://s/thumb.jpg", "https://s/old.jpg"}));
+}
+
+TEST_CASE("Steam games queued together ask for their store items in one request") {
+  MetadataEnv env("metadata-steam-batch");
+  std::atomic<int> item_requests = 0;
+  const test::FakeNet net(
+      [&item_requests](const std::string& url) { return SteamAnswer(url, &item_requests); });
+  std::vector<model::Game> games;
+  for (const char* app : {"411", "412"}) {
+    model::Game game = GameNamed(std::string("g") + app);
+    game.runner_ref = std::string("steam:") + app;
+    REQUIRE(env.cache.Write(game.id, nlohmann::json{{"source", "steam"}}).has_value());
+    games.push_back(game);
+  }
+  api::EventBus events;
+  {
+    metadata::FetchQueue queue(env.cache);
+    queue.EnqueueStale(env.config, events, games);
+    queue.WaitIdle();
+  }
+  CHECK(item_requests == 1);
+  for (const char* id : {"g411", "g412"})
+    CHECK(env.cache.Read(id)["steam"].contains("screenshot_thumbs"));
 }

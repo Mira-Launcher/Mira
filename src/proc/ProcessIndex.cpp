@@ -1,10 +1,13 @@
 #include "proc/ProcessIndex.h"
 
 #include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <unordered_set>
@@ -37,17 +40,21 @@ namespace {
 
 // Field 22 of /proc/<pid>/stat; differs when a pid is reused. 0 if unreadable.
 std::uint64_t StartTime(const std::string& pid) {
-  std::ifstream stat_file("/proc/" + pid + "/stat");
-  std::string line;
-  std::getline(stat_file, line);
-  const auto close = line.rfind(')');  // comm may contain spaces and parens
-  if (close == std::string::npos) return 0;
-  std::istringstream rest(line.substr(close + 1));
-  std::string field;
-  for (int i = 3; i <= 22; ++i) {
-    if (!(rest >> field)) return 0;
+  char buffer[1024];
+  const int fd = ::open(("/proc/" + pid + "/stat").c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return 0;
+  const ssize_t size = ::read(fd, buffer, sizeof(buffer) - 1);
+  ::close(fd);
+  if (size <= 0) return 0;
+  buffer[size] = '\0';
+  const char* close = std::strrchr(buffer, ')');  // comm may contain spaces and parens
+  if (!close) return 0;
+  const char* cursor = close + 1;
+  for (int i = 3; i < 22; ++i) {  // skip fields 3..21
+    while (*cursor == ' ') ++cursor;
+    while (*cursor && *cursor != ' ') ++cursor;
   }
-  return std::strtoull(field.c_str(), nullptr, 10);
+  return std::strtoull(cursor, nullptr, 10);
 }
 
 }  // namespace

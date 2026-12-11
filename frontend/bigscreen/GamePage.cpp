@@ -1,6 +1,5 @@
 #include "GamePage.h"
 
-#include <QNetworkAccessManager>
 #include <QPainter>
 #include <QPainterPath>
 #include <QTextDocumentFragment>
@@ -11,6 +10,7 @@
 #include "../client/api/Games.h"
 #include "../client/api/Runners.h"
 #include "../components/paint/Rail.h"
+#include "../game/StoreInfoPage.h"
 #include "../library/ArtworkStore.h"
 #include "../library/GameLibraryModel.h"
 #include "../library/GamePresentation.h"
@@ -71,8 +71,7 @@ void DrawShot(QPainter& painter, const QRectF& rect, const QPixmap& shot, double
 
 }  // namespace
 
-GamePage::GamePage(BigScreenWindow* window)
-    : Page(window), network_(new QNetworkAccessManager(this)) {
+GamePage::GamePage(BigScreenWindow* window) : Page(window) {
   const LibraryServices& services = window->services();
   connect(services.library, &GameLibraryModel::Changed, this, &GamePage::Refresh);
   // Saves work starting and ending changes a row only.
@@ -124,7 +123,7 @@ void GamePage::LoadDetails(const QString& key) {
                        .toPlainText()
                        .simplified();
     proton_tier_ = QString::fromStdString(meta.protondb_tier).toLower();
-    FetchShots(key, meta.screenshots);
+    FetchShots(key, meta);
     update();
   });
   api::GetGameSessionsAsync(this, key.toStdString(), 1, [this, key](GameSessionsResult result) {
@@ -134,10 +133,11 @@ void GamePage::LoadDetails(const QString& key) {
   });
 }
 
-void GamePage::FetchShots(const QString& key, const std::vector<std::string>& urls) {
-  for (size_t i = 0; i < std::min(shots_.size(), urls.size()); ++i) {
-    FetchWebImage(network_, QString::fromStdString(urls[i]), this,
-                  [this, key, i](const QPixmap& pixmap) {
+void GamePage::FetchShots(const QString& key, const GameMetadata& meta) {
+  // The tiles are small: thumbnails, never the full image.
+  for (size_t i = 0; i < std::min(shots_.size(), meta.screenshots.size()); ++i) {
+    FetchWebImage(StoreInfoPage::ImageNetwork(), QString::fromStdString(meta.ScreenshotThumb(i)),
+                  this, [this, key, i](const QPixmap& pixmap) {
                     if (key != item_.key) return;
                     shots_[i] = pixmap;
                     update();

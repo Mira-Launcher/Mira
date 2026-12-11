@@ -75,18 +75,16 @@ void RegisterEventRoutes(Router& http, Services& s) {
           }
           auto event = s.events.WaitNext(after_id, s.stopping, std::chrono::milliseconds(20000));
           if (!event) return sink.is_writable() && !s.stopping.load(std::memory_order_relaxed);
-          // `replace`: a payload with bytes that aren't UTF-8 (a game's name, a tool's output) must
-          // not throw here.
-          std::string frame =
-              std::format("id: {}\nevent: {}\ndata: {}\n\n", event->id, event->type,
-                          event->payload.dump(-1, ' ', false, json::error_handler_t::replace));
+          std::string frame;
           if (synced && event->id > after_id + 1) {
             frame = std::format("event: stream.gap\ndata: {{\"missed\": {}}}\n\n",
-                                event->id - after_id - 1) +
-                    frame;
+                                event->id - after_id - 1);
           }
           synced = true;
           after_id = event->id;
+          const std::string& text = event->Frame();
+          if (frame.empty()) return sink.write(text.data(), text.size());
+          frame += text;
           return sink.write(frame.data(), frame.size());
         },
         [](bool) { streams.fetch_sub(1); });

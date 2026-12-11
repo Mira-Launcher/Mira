@@ -173,11 +173,7 @@ TEST_CASE("Legendary is found, read for its saved session, and imported from and
   REQUIRE(installed != entries->end());
   REQUIRE(owned_only != entries->end());
 
-  CHECK(installed->installed);
-  CHECK(installed->game_id == "epic-abc");
   CHECK(owned_only->title == "Not Installed");
-  CHECK_FALSE(owned_only->installed);
-  CHECK(owned_only->game_id.empty());
 }
 
 TEST_CASE("Playtime syncs with Epic both ways, counting each played second once") {

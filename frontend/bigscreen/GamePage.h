@@ -7,8 +7,6 @@
 #include "../client/Types.h"
 #include "Page.h"
 
-class QNetworkAccessManager;
-
 namespace mira_gui::bigscreen {
 
 // One game: its cover, status and play time, with Play, Install, Pause,
@@ -41,13 +39,12 @@ class GamePage : public Page {
   std::vector<Button> Buttons() const;
   void Refresh();
   void LoadDetails(const QString& key);
-  void FetchShots(const QString& key, const std::vector<std::string>& urls);
+  void FetchShots(const QString& key, const GameMetadata& meta);
   void LoadOwnShots();
 
   Item item_;
   Page* from_ = nullptr;
   int focus_ = 0;
-  QNetworkAccessManager* network_ = nullptr;
   QString description_;
   QString proton_tier_;     // lowercase, e.g. "gold"
   QString runner_name_;     // the game's runner's name, once the runner list arrives

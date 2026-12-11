@@ -16,6 +16,7 @@
 #include "core/Paths.h"
 #include "core/Strings.h"
 #include "library/Relocate.h"
+#include "net/Http.h"
 #include "runner/Curl.h"
 #include "runner/Downloader.h"
 #include "runner/Exec.h"
@@ -788,15 +789,12 @@ void MoveBack(const std::vector<std::pair<fs::path, fs::path>>& moved) {
 }
 
 // The newest file matching `asset` the folder listing at `listing_url` links to, by version.
-Result<runner::ReleaseAsset> NewestListed(const config::Config& config, const Emulator& emulator) {
-  const fs::path page = ToolDir(config, emulator).parent_path() / (emulator.id + "-listing.html");
-  std::error_code ec;
-  fs::create_directories(page.parent_path(), ec);
-  if (auto fetched = runner::CurlDownload(emulator.listing_url, page, 5000000); !fetched)
-    return std::unexpected(fetched.error());
-  std::ifstream in(page);
-  const std::string html((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  fs::remove(page, ec);
+Result<runner::ReleaseAsset> NewestListed(const Emulator& emulator) {
+  // Compressed, a mirror's listing is about a tenth of its size.
+  const auto fetched =
+      net::Fetch({.url = emulator.listing_url, .max_bytes = 5000000, .fail_on_error = true});
+  if (!fetched) return std::unexpected(fetched.error());
+  const std::string& html = fetched->body;
   static const std::regex href(R"re(href="([^"/?]+)")re");
   std::string newest;
   for (auto it = std::sregex_iterator(html.begin(), html.end(), href); it != std::sregex_iterator();
@@ -984,7 +982,7 @@ Result<runner::ReleaseAsset> Latest(const config::Config& config, const Emulator
   }
   if (!emulator.release_url.empty())
     return runner::LatestRelease(emulator.release_url, emulator.asset, emulator.exclude);
-  if (!emulator.listing_url.empty()) return NewestListed(config, emulator);
+  if (!emulator.listing_url.empty()) return NewestListed(emulator);
   // One fixed file, named by its version.
   runner::ReleaseAsset asset;
   asset.asset_name = fs::path(emulator.download_url).filename().string();

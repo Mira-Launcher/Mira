@@ -967,7 +967,8 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                                    BoolParam(req, "fresh"));
     if (!entries) return SendError(res, 400, entries.error());
     const auto steam_tags = metadata::StoredSteamTags(s.games.Metadata());
-    const auto reviews = s.games.Metadata().Field("steam_reviews");
+    const auto reviews_field = s.games.Metadata().Field("steam_reviews");
+    const auto& reviews = *reviews_field;
     const std::set<std::string> hidden_keys = s.games.HiddenKeys();
     json out = json::array();
     const bool locked = s.hidden.Locked();

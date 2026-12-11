@@ -68,3 +68,19 @@ TEST_CASE("A game installed from one store isn't offered from another") {
   };
   CHECK(MatchOwned(titles, "celeste").empty());
 }
+
+TEST_CASE("A game coming or going flips its title's installed state locally") {
+  std::vector<StoreTitle> titles = {Title("steam", "10", "Ten"),
+                                    Title("gog", "20", "Twenty", true)};
+  GameSummary ten;
+  ten.id = "steam-10";
+  ten.tags = {"hidden"};
+  GameSummary other;
+  other.id = "steam-999";  // no such title: ignored
+
+  CHECK(ApplyInstalled(titles, {ten, other}));
+  CHECK(titles[0].installed);
+  CHECK(titles[0].hidden);
+  CHECK_FALSE(titles[1].installed);  // its game is gone
+  CHECK_FALSE(ApplyInstalled(titles, {ten, other}));
+}

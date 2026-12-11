@@ -17,7 +17,6 @@ Result<std::vector<library::CatalogEntry>> OfficeSource::Catalog(
     entry.source = "office";
     entry.ref = app.ref;
     entry.title = app.name;
-    library::MarkTracked(games, entry);
     entries.push_back(std::move(entry));
   }
   return entries;

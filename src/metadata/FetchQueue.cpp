@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <format>
+#include <memory>
 
 #include "core/Log.h"
 #include "metadata/MetadataFetcher.h"
@@ -112,9 +113,57 @@ void FetchQueue::StartWorkers(const config::Config& config, api::EventBus& event
   }
 }
 
+std::string FetchQueue::SteamAppid(const Job& job) {
+  if (job.kind != Kind::Full && job.kind != Kind::Details) return {};
+  constexpr std::string_view kPrefix = "steam:";
+  if (!job.game.runner_ref.starts_with(kPrefix)) return {};
+  std::string appid = job.game.runner_ref.substr(kPrefix.size());
+  const bool numeric = !appid.empty() && appid.size() < 18 &&
+                       std::ranges::all_of(appid, [](char c) { return c >= '0' && c <= '9'; });
+  return numeric ? appid : std::string();
+}
+
+std::vector<std::pair<std::string, std::string>> FetchQueue::ClaimSteamPeers(const Job& job) {
+  std::vector<std::pair<std::string, std::string>> peers;
+  if (SteamAppid(job).empty()) return peers;
+  for (std::deque<Job>* queue : {&games_, &titles_}) {
+    for (Job& waiting : *queue) {
+      if (peers.size() + 1 == kSteamBatch) return peers;
+      if (waiting.items || waiting.claimed) continue;
+      const std::string appid = SteamAppid(waiting);
+      if (appid.empty()) continue;
+      waiting.claimed = true;
+      peers.emplace_back(waiting.game.id, appid);
+    }
+  }
+  return peers;
+}
+
+void FetchQueue::ShareSteamItems(const config::Config& config, api::EventBus& events, Job& job,
+                                 const std::vector<std::pair<std::string, std::string>>& peers) {
+  std::vector<std::string> appids = {SteamAppid(job)};
+  for (const auto& [id, appid] : peers) appids.push_back(appid);
+  const auto items = std::make_shared<const SteamItems>(FetchSteamItems(appids));
+  job.items = items;
+  std::lock_guard lock(mutex_);
+  for (std::deque<Job>* queue : {&games_, &titles_}) {
+    for (Job& waiting : *queue) {
+      // Only this request's games: another worker may be asking for others meanwhile.
+      if (!waiting.claimed || std::ranges::none_of(peers, [&](const auto& peer) {
+            return peer.first == waiting.game.id;
+          }))
+        continue;
+      waiting.claimed = false;
+      waiting.items = items;
+    }
+  }
+  StartWorkers(config, events);  // the claimed games can run now
+}
+
 void FetchQueue::Work(const config::Config& config, api::EventBus& events) {
   for (;;) {
     Job job;
+    std::vector<std::pair<std::string, std::string>> peers;  // {game id, appid} waiting with it
     {
       std::lock_guard lock(mutex_);
       // A game already running waits its turn, so two workers never write one game's files.
@@ -123,8 +172,10 @@ void FetchQueue::Work(const config::Config& config, api::EventBus& events) {
       if (!stopping_) {
         for (std::deque<Job>* queue : {&games_, &titles_}) {
           next = std::find_if(queue->begin(), queue->end(), [this](const Job& waiting) {
-            return std::ranges::none_of(
-                Ids(waiting), [this](const std::string& id) { return running_ids_.contains(id); });
+            return !waiting.claimed &&
+                   std::ranges::none_of(Ids(waiting), [this](const std::string& id) {
+                     return running_ids_.contains(id);
+                   });
           });
           if (next != queue->end()) {
             from = queue;
@@ -141,7 +192,9 @@ void FetchQueue::Work(const config::Config& config, api::EventBus& events) {
       from->erase(next);
       for (const std::string& id : Ids(job)) running_ids_.insert(id);
       ++running_;
+      if (!job.items) peers = ClaimSteamPeers(job);
     }
+    if (!peers.empty()) ShareSteamItems(config, events, job, peers);
     bool ok = false;
     try {
       // A catalog title isn't in the library; one that was and is gone by the end was removed.
@@ -185,7 +238,8 @@ bool FetchQueue::Run(const config::Config& config, api::EventBus& events, const 
     return true;
   }
   if (job.kind == Kind::Details) {
-    if (const Result<void> refreshed = RefreshDetails(config, cache_, game); !refreshed) {
+    if (const Result<void> refreshed = RefreshDetails(config, cache_, game, job.items.get());
+        !refreshed) {
       log::Debug("couldn't refresh {}'s details: {}", game.id, refreshed.error().message);
       return false;
     }
@@ -204,7 +258,7 @@ bool FetchQueue::Run(const config::Config& config, api::EventBus& events, const 
     return true;
   }
 
-  if (auto fetched = Fetch(config, cache_, game); !fetched) {
+  if (auto fetched = Fetch(config, cache_, game, job.items.get()); !fetched) {
     const Error& error = fetched.error();
     // Expected on every start without a SteamGridDB key, so not a warning then.
     if (error.code == "no_steamgriddb_key")

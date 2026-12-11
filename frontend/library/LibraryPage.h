@@ -186,6 +186,15 @@ class LibraryPage : public QWidget {
   QStandardItemModel* owned_model_ = nullptr;
   OwnedTitles* owned_titles_ = nullptr;
   std::vector<OwnedMatch> owned_matches_;
+  // What UpdateOwnedMatches works out without the search text: the titles of the hidden mode, their
+  // groups, and the stores of every title.
+  struct OwnedCache {
+    bool valid = false;
+    bool hidden = false;
+    std::vector<StoreTitle> titles;
+    std::vector<OwnedMatch> grouped;
+    std::vector<QString> stores;
+  } owned_cache_;
   std::set<QString> covers_asked_;  // "<source>-<ref>" whose cover fetch was queued
   int tile_width_ = 0;
   ZoomSettle* zoom_settle_ = nullptr;

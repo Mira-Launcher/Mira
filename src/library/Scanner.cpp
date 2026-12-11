@@ -1,5 +1,7 @@
 #include "library/Scanner.h"
 
+#include <sys/stat.h>
+
 #include <algorithm>
 #include <format>
 #include <iterator>
@@ -7,6 +9,7 @@
 #include <mutex>
 #include <set>
 #include <unordered_map>
+#include <utility>
 
 #include "core/Lane.h"
 #include "core/Log.h"
@@ -299,6 +302,7 @@ Scanner::Scanner(config::Config& config, store::GameStore& games, api::EventBus&
 
 ScanSummary Scanner::ScanAll() {
   ScanSummary total;
+  sync_menu_ = false;
   for (const fs::path& root : config::LibraryRoots(config_)) {
     ScanSummary partial = ScanRoot(root);
     total.added += partial.added;
@@ -317,7 +321,18 @@ ScanSummary Scanner::ScanAll() {
   total.added += roms.added;
   std::ranges::move(roms.added_games, std::back_inserter(total.added_games));
   if (config_.GetBool("auto_setup")) RetryBrokenProvisioning(config_, games_, events_);
+  sync_menu_ = true;
+  SyncMenu();
   return total;
+}
+
+void Scanner::SyncMenu() {
+  // The application menu follows the library: a game that just became launchable gains an entry,
+  // one that vanished loses it.
+  if (auto synced = desktop::DesktopEntries(config_, games_.Metadata()).Sync(*games_.Snapshot());
+      !synced) {
+    log::Warn("could not update application menu entries: {}", synced.error().message);
+  }
 }
 
 ScanSummary Scanner::ScanRoot(const fs::path& root) {
@@ -336,6 +351,15 @@ ScanSummary Scanner::ScanRoot(const fs::path& root) {
   std::ranges::move(config::StoreInstallRoots(config_), std::back_inserter(excluded_roots));
   std::ranges::move(config::PathsOf(config_, "emulators.roms_root"),
                     std::back_inserter(excluded_roots));
+  // Each stated once, so a folder costs one stat to compare against them all.
+  const auto file_id = [](const fs::path& path) -> std::optional<std::pair<dev_t, ino_t>> {
+    struct stat st{};
+    if (::stat(path.c_str(), &st) != 0) return std::nullopt;
+    return std::pair{st.st_dev, st.st_ino};
+  };
+  std::set<std::pair<dev_t, ino_t>> excluded_ids;
+  for (const fs::path& excluded_root : excluded_roots)
+    if (const auto id = file_id(excluded_root)) excluded_ids.insert(*id);
   const DetectorSettings detector_settings = SettingsFromConfig(config_);
   const Detector detector(detector_settings);
   AutoSetup auto_setup(config_, games_, events_);
@@ -514,11 +538,7 @@ ScanSummary Scanner::ScanRoot(const fs::path& root) {
       if (dir.filename().string().starts_with(kExtractingPrefix))
         continue;  // an archive mid-extraction
 
-      const bool excluded = std::ranges::any_of(excluded_roots, [&](const fs::path& excluded_root) {
-        std::error_code eq;
-        return fs::equivalent(dir, excluded_root, eq) || (!eq && dir == excluded_root);
-      });
-      if (excluded) continue;
+      if (const auto id = file_id(dir); id && excluded_ids.contains(*id)) continue;
 
       const std::string install_path = dir.string();
       const auto known_game = by_install_path.find(install_path);
@@ -682,13 +702,7 @@ ScanSummary Scanner::ScanRoot(const fs::path& root) {
     if (game) QueueAutoInstall(*game, config_, games_, events_, metadata_fetches_, installs_);
   }
 
-  // The application menu follows the library: a game that just became
-  // launchable gains an entry, one that vanished loses it.
-  if (auto synced = desktop::DesktopEntries(config_, games_.Metadata()).Sync(*games_.Snapshot());
-      !synced) {
-    log::Warn("could not update application menu entries: {}", synced.error().message);
-  }
-
+  if (sync_menu_) SyncMenu();
   return summary;
 }
 

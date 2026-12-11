@@ -165,7 +165,7 @@ int main(int argc, char** argv) {
       // again whole; anything else only refreshes its details.
       if (mira::metadata::ArtFilesMissing(config, game.id, info)) {
         services.fetches.Enqueue(config, events, std::move(game));
-      } else if (!mira::metadata::DetailsFresh(config, info)) {
+      } else if (!mira::metadata::DetailsFresh(config, info, false, game.id)) {
         stale.push_back(std::move(game));
       }
     }

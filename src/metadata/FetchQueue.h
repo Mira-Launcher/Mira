@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -12,6 +13,7 @@
 #include "api/EventBus.h"
 #include "config/Config.h"
 #include "core/Lane.h"
+#include "metadata/MetadataFetcher.h"
 #include "model/Types.h"
 #include "store/MetadataStore.h"
 
@@ -71,6 +73,10 @@ class FetchQueue {
     std::vector<model::Game> batch;  // SteamTitles: fetched together, `game` is the first
     bool announce = false;
     std::vector<Done> done;  // one per Enqueue merged into this job
+    // Steam's store items for this and the Steam games queued with it, asked for in one request.
+    // Lives until the last of those jobs is done.
+    std::shared_ptr<const SteamItems> items = nullptr;
+    bool claimed = false;  // waiting for a worker to share the items it's asking for
   };
 
   // Requests share connections, and a host that answers 429 is waited out, so six run at once.
@@ -83,6 +89,14 @@ class FetchQueue {
   bool Queued(const std::string& id) const;
   int EnqueueLow(const config::Config& config, api::EventBus& events,
                  std::vector<model::Game> games, Kind kind);
+  // The appid of a Steam game's Full or Details job, else empty.
+  static std::string SteamAppid(const Job& job);
+  // Marks the waiting Steam jobs (up to a request's worth with `job`) to wait for `job`'s
+  // worker's batched request: {game id, appid} of each. Needs mutex_.
+  std::vector<std::pair<std::string, std::string>> ClaimSteamPeers(const Job& job);
+  // Asks Steam for `job`'s and its `peers`' items at once and hands them to each.
+  void ShareSteamItems(const config::Config& config, api::EventBus& events, Job& job,
+                       const std::vector<std::pair<std::string, std::string>>& peers);
   // Starts workers up to kWorkers while there's work for them. Needs mutex_.
   void StartWorkers(const config::Config& config, api::EventBus& events);
   void Work(const config::Config& config, api::EventBus& events);

@@ -87,6 +87,7 @@ class Scanner {
  private:
   // Points `moved` at `found`, with its tags following the new place under `root` (left as they are
   // outside every library folder).
+  void SyncMenu();
   Result<model::Game> Follow(const model::Game& moved, const std::filesystem::path& found,
                              bool loose, const std::filesystem::path& root, const SortRules& rules);
 
@@ -98,6 +99,7 @@ class Scanner {
   UnclearMoves* unclear_moves_ = nullptr;
   std::function<bool(const std::string&)> is_running_;
   std::set<std::filesystem::path> unsettled_;
+  bool sync_menu_ = true;  // off while ScanAll goes through the roots; it syncs once after
 };
 
 // Provisions again every Windows game a missing or failing

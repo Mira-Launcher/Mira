@@ -1,5 +1,6 @@
 #include "StoreInfoPage.h"
 
+#include <QApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
@@ -97,7 +98,7 @@ class Clickable : public QLabel {
 }  // namespace
 
 StoreInfoPage::StoreInfoPage(std::string id, QWidget* parent)
-    : QWidget(parent), id_(std::move(id)), network_(new QNetworkAccessManager(this)) {
+    : QWidget(parent), id_(std::move(id)) {
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
   scroll_ = new QScrollArea(this);
@@ -130,6 +131,11 @@ StoreInfoPage::StoreInfoPage(std::string id, QWidget* parent)
   grid_->Place(screenshots_, 2, 1);
   grid_->Place(requirements_, 2, 1);
   Load();
+}
+
+QNetworkAccessManager* StoreInfoPage::ImageNetwork() {
+  static QNetworkAccessManager* network = new QNetworkAccessManager(qApp);
+  return network;
 }
 
 void StoreInfoPage::SetColumnWidth(int width) {
@@ -230,7 +236,7 @@ void StoreInfoPage::Show(const GameMetadataResult& result) {
     Row(about_, site);
   }
 
-  AddScreenshots(metadata.screenshots);
+  AddScreenshots(metadata);
   if (!metadata.requirements_min.empty() || !metadata.requirements_rec.empty()) {
     // Steam's HTML carries its own "Minimum:" / "Recommended:" headings.
     Row(requirements_, Text(nullptr,
@@ -252,29 +258,35 @@ void StoreInfoPage::Show(const GameMetadataResult& result) {
   grid_->Reflow();
 }
 
-void StoreInfoPage::AddScreenshots(const std::vector<std::string>& urls) {
+void StoreInfoPage::AddScreenshots(const GameMetadata& metadata) {
+  full_.clear();
   auto* holder = new QWidget();
   auto* flow = new FlowLayout(holder, 8);
   flow->setContentsMargins(0, 0, 0, 0);
   int shown = 0;
-  for (const std::string& url : urls) {
-    if (WebUrl(url).isEmpty()) continue;
+  for (std::size_t i = 0; i < metadata.screenshots.size(); ++i) {
+    const std::string& full = metadata.screenshots[i];
+    if (WebUrl(full).isEmpty()) continue;
     if (shown++ == kMaxShots) break;
     auto* shot = new Clickable(holder);
     shot->setFixedSize(kShot);
     shot->setObjectName("screenshot");
     shot->setToolTip("Show larger");
     flow->addWidget(shot);
-    FetchWebImage(network_, QString::fromStdString(url), shot, [this, shot](const QPixmap& full) {
-      const qreal ratio = shot->devicePixelRatioF();
-      const QSize size = kShot * ratio;
-      QPixmap thumb = full.scaled(size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-      thumb = thumb.copy(QRect(
-          QPoint((thumb.width() - size.width()) / 2, (thumb.height() - size.height()) / 2), size));
-      thumb.setDevicePixelRatio(ratio);
-      shot->setPixmap(thumb);
-      shot->clicked = [this, full] { ShowLarge(full); };
-    });
+    // The thumbnail fills the tile; the full image is only fetched when the tile is opened.
+    FetchWebImage(ImageNetwork(), QString::fromStdString(metadata.ScreenshotThumb(i)), shot,
+                  [this, shot, full = QString::fromStdString(full)](const QPixmap& loaded) {
+                    const qreal ratio = shot->devicePixelRatioF();
+                    const QSize size = kShot * ratio;
+                    QPixmap thumb = loaded.scaled(size, Qt::KeepAspectRatioByExpanding,
+                                                  Qt::SmoothTransformation);
+                    thumb = thumb.copy(QRect(QPoint((thumb.width() - size.width()) / 2,
+                                                    (thumb.height() - size.height()) / 2),
+                                             size));
+                    thumb.setDevicePixelRatio(ratio);
+                    shot->setPixmap(thumb);
+                    shot->clicked = [this, loaded, full] { ShowLarge(loaded, full); };
+                  });
   }
   if (shown == 0) {
     delete holder;
@@ -283,7 +295,7 @@ void StoreInfoPage::AddScreenshots(const std::vector<std::string>& urls) {
   Row(screenshots_, holder);
 }
 
-void StoreInfoPage::ShowLarge(const QPixmap& pixmap) {
+void StoreInfoPage::ShowLarge(const QPixmap& shown, const QString& url) {
   if (large_ != nullptr) large_->deleteLater();
   auto* large = new Clickable(this);
   large->setObjectName("screenshot_large");
@@ -291,13 +303,25 @@ void StoreInfoPage::ShowLarge(const QPixmap& pixmap) {
   large->setAlignment(Qt::AlignCenter);
   large->setGeometry(rect());
   large->setToolTip("Close");
-  const qreal ratio = devicePixelRatioF();
-  QPixmap scaled =
-      pixmap.scaled(size() * ratio * 0.94, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-  scaled.setDevicePixelRatio(ratio);
-  large->setPixmap(scaled);
+  const auto fit = [this, large](const QPixmap& pixmap) {
+    const qreal ratio = devicePixelRatioF();
+    QPixmap scaled =
+        pixmap.scaled(size() * ratio * 0.94, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    scaled.setDevicePixelRatio(ratio);
+    large->setPixmap(scaled);
+  };
   large->clicked = [large] { large->deleteLater(); };
   large_ = large;
+  if (const auto cached = full_.find(url); cached != full_.end()) {
+    fit(*cached);
+  } else {
+    // The thumbnail meanwhile; the full image replaces it when it comes.
+    fit(shown);
+    FetchWebImage(ImageNetwork(), url, large, [this, url, fit](const QPixmap& full) {
+      full_.insert(url, full);
+      fit(full);
+    });
+  }
   large->show();
   large->raise();
 }

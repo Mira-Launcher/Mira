@@ -7,6 +7,7 @@
 #include <deque>
 #include <functional>
 #include <json.hpp>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -22,6 +23,21 @@ namespace mira::api {
 // buffer rather than persisted: SSE reconnect-and-replay only needs to
 // survive the *frontend* restarting, not the daemon, so there is nothing to
 // gain from writing every event to disk.
+// An event as the ring keeps it, shared by every subscriber that reads it. Immutable once
+// published; a refilter replaces it with a new one.
+class StoredEvent : public model::Event {
+ public:
+  explicit StoredEvent(model::Event event) : model::Event(std::move(event)) {}
+  // The event as one SSE frame, built on first use (so one with no stream reading it never pays
+  // for the text) and then shared. The payload stays as json too, for the in-process readers
+  // (Since, tests) and because the frame can't be turned back into it.
+  const std::string& Frame() const;
+
+ private:
+  mutable std::once_flag framed_;
+  mutable std::string frame_;
+};
+
 class EventBus {
  public:
   // Ids start from the clock, not 1, so a client resuming with an id from
@@ -44,11 +60,11 @@ class EventBus {
   // timeout is only there so a connection whose client vanished without
   // closing cleanly gets periodically checked rather than parking its thread
   // forever. That check is not an idle-budget wakeup, and it only runs for the
-  // lifetime of an actual open connection. Returns nullopt on timeout or if
+  // lifetime of an actual open connection. Returns null on timeout or if
   // `stop` is set concurrently (shutdown); the caller distinguishes the two
   // via `stop`.
-  std::optional<model::Event> WaitNext(std::int64_t after_id, const std::atomic<bool>& stop,
-                                       std::chrono::milliseconds timeout);
+  std::shared_ptr<const StoredEvent> WaitNext(std::int64_t after_id, const std::atomic<bool>& stop,
+                                              std::chrono::milliseconds timeout);
 
   // Wakes every WaitNext, so one whose `stop` was just set returns at once.
   void WakeWaiters();
@@ -91,7 +107,7 @@ class EventBus {
   std::atomic<std::uint64_t> refilters_{0};  // Refilter runs so far
   mutable std::mutex mutex_;
   std::condition_variable cv_;
-  std::deque<model::Event> events_;
+  std::deque<std::shared_ptr<const StoredEvent>> events_;
   std::int64_t next_id_;
   size_t capacity_;
 };

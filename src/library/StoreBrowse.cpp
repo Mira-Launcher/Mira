@@ -13,6 +13,7 @@
 #include "core/Json.h"
 #include "itch/Butlerd.h"
 #include "itch/Itch.h"
+#include "net/Http.h"
 #include "runner/Curl.h"
 
 namespace mira::library {
@@ -233,9 +234,14 @@ std::string Tag(const std::string& item, std::string_view name) {
 Result<std::vector<StoreItem>> ItchFreeNow() {
   std::vector<StoreItem> items;
   // The feed is ordered by popularity, not discount: a few pages find the 100%-off ones.
+  std::vector<net::Request> pages;
+  for (int page = 1; page <= 3; ++page)
+    pages.push_back({.url = std::format("https://itch.io/games/on-sale.xml?page={}", page)});
+  const std::vector<Result<net::Response>> answers = net::FetchAll(pages);
   for (int page = 1; page <= 3; ++page) {
-    const auto feed =
-        runner::CurlText(std::format("https://itch.io/games/on-sale.xml?page={}", page));
+    const auto& answer = answers[page - 1];
+    const Result<std::string> feed =
+        answer ? Result<std::string>(answer->body) : std::unexpected(answer.error());
     if (!feed || !feed->contains("<rss")) {
       if (page > 1) break;  // later pages are a bonus
       return std::unexpected(Unavailable(

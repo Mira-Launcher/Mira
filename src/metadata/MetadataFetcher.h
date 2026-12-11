@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -16,6 +17,12 @@
 
 namespace mira::metadata {
 
+// Steam GetItems store items by appid, asked for together and handed to the fetches of those games.
+using SteamItems = std::map<std::string, nlohmann::json>;
+// The items (with details) of `appids` (numeric), 50 to a request. A game Steam didn't answer for
+// is left out, and its fetch asks alone.
+SteamItems FetchSteamItems(std::span<const std::string> appids);
+
 // Cover art + store metadata for a game, cached on disk under
 // paths::UserDir() (never in games.toml, since it's always re-fetchable).
 // Steam-owned games use Steam's store API + ProtonDB + Steam's CDN, all
@@ -23,7 +30,7 @@ namespace mira::metadata {
 // fails with no_steamgriddb_key). Synchronous; see
 // metadata/FetchQueue.h for the background-safe wrapper.
 Result<void> Fetch(const config::Config& config, store::MetadataStore& cache,
-                   const model::Game& game);
+                   const model::Game& game, const SteamItems* items = nullptr);
 
 // A store title not installed yet: its details (store info, ProtonDB tier) and a small cover, each
 // only while missing. The store's own cover where there is one, else SteamGridDB's. Installing
@@ -34,7 +41,7 @@ Result<void> FetchTitle(const config::Config& config, store::MetadataStore& cach
 // A tracked game's details (store info, reviews, ProtonDB tier) fetched again into its cached
 // record, art untouched. For details older than metadata.refresh_days.
 Result<void> RefreshDetails(const config::Config& config, store::MetadataStore& cache,
-                            const model::Game& game);
+                            const model::Game& game, const SteamItems* items = nullptr);
 
 // FetchTitle for Steam titles (runner_ref "steam:<appid>"), up to about 50: one store request for
 // all their info, reviews and cover addresses. Results line up with `titles`.
@@ -48,8 +55,9 @@ bool TitleNeedsFetch(const config::Config& config, const store::MetadataStore& c
                      const std::string& id);
 
 // Whether `info`'s details were fetched within metadata.refresh_days, by a Mira new enough for a
-// game, or with `title` for a store title.
-bool DetailsFresh(const config::Config& config, const nlohmann::json& info, bool title = false);
+// game, or with `title` for a store title. A game's limit varies up to 20% by its `id`.
+bool DetailsFresh(const config::Config& config, const nlohmann::json& info, bool title = false,
+                  std::string_view id = {});
 // Whether `info` names an art file of the game's that's gone from disk; Fetch downloads it again.
 bool ArtFilesMissing(const config::Config& config, const std::string& game_id,
                      const nlohmann::json& info);

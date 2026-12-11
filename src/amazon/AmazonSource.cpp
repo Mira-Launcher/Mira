@@ -83,7 +83,6 @@ Result<std::vector<library::CatalogEntry>> AmazonSource::Catalog(
     entry.title = product.contains("title") && product["title"].is_string()
                       ? product["title"].get<std::string>()
                       : entry.ref;
-    library::MarkTracked(games, entry);
     entries.push_back(std::move(entry));
   }
   return entries;

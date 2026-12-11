@@ -1,5 +1,6 @@
 #include "OwnedTitles.h"
 
+#include <QHash>
 #include <algorithm>
 #include <map>
 #include <set>
@@ -42,7 +43,12 @@ std::vector<OwnedMatch> GroupOwned(const std::vector<StoreTitle>& titles, const 
   for (const StoreTitle& title : titles) {
     const QString name = QString::fromStdString(title.title);
     if (!title.owned || !name.contains(needle, Qt::CaseInsensitive)) continue;
-    const QString key = SameGameKey(name);
+    // Asked of the same ~10k titles on every refresh and search, so each key is worked out once.
+    static QHash<QString, QString> keys;
+    if (keys.size() > 100000) keys.clear();
+    auto cached = keys.find(name);
+    if (cached == keys.end()) cached = keys.insert(name, SameGameKey(name));
+    const QString& key = *cached;
     if (title.installed) {
       installed.insert(key);
       continue;
@@ -109,6 +115,27 @@ void OwnedTitles::Refresh(bool fresh) {
     fetched_ = QDateTime::currentDateTimeUtc();
     emit Changed();
   });
+}
+
+bool ApplyInstalled(std::vector<StoreTitle>& titles, const std::vector<GameSummary>& games) {
+  std::map<std::string, const GameSummary*> by_id;
+  for (const GameSummary& game : games) by_id.emplace(game.id, &game);
+  bool changed = false;
+  for (StoreTitle& title : titles) {
+    const auto found = by_id.find(title.source + "-" + title.ref);
+    const bool installed = found != by_id.end();
+    if (installed == title.installed) continue;
+    title.installed = installed;
+    if (installed) title.hidden = IsHidden(*found->second);
+    changed = true;
+  }
+  return changed;
+}
+
+void OwnedTitles::SyncInstalled(const std::vector<GameSummary>& games) {
+  if (!Listed()) return;
+  if (loading_) again_ = true;  // what's in flight may predate the change
+  if (ApplyInstalled(titles_, games)) emit Changed();
 }
 
 void OwnedTitles::RefreshIfStale() {

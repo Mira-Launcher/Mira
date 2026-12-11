@@ -5,6 +5,11 @@
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <poll.h>
+#include <sys/eventfd.h>
+#include <sys/syscall.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -256,11 +261,88 @@ std::set<pid_t> FindDirProcesses(const std::string& data_dir, const std::string&
 
 ProcessSupervisor::ProcessSupervisor(store::GameStore& games, api::EventBus& events,
                                      std::int64_t stop_timeout_s)
-    : games_(games), events_(events), stop_timeout_s_(stop_timeout_s) {}
+    : games_(games), events_(events), stop_timeout_s_(stop_timeout_s) {
+#ifdef __linux__
+  stop_fd_ = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+#endif
+}
 
 ProcessSupervisor::~ProcessSupervisor() {
   Stop();
+  if (stop_fd_ >= 0) ::close(stop_fd_);
 }
+
+// What a watcher of one process waits on: the process's pidfd, and an eventfd Stop() signals when
+// it sets a kill deadline. Without a pidfd (an old kernel, or not Linux) it polls each second.
+class ProcessSupervisor::ExitWait {
+ public:
+  ExitWait(ProcessSupervisor& supervisor, std::string game_id, pid_t pid)
+      : supervisor_(supervisor), game_id_(std::move(game_id)) {
+#ifdef __linux__
+    if (pid > 0) pidfd_ = static_cast<int>(::syscall(SYS_pidfd_open, pid, 0));
+    wake_ = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (wake_ >= 0) {
+      std::lock_guard lock(supervisor_.mutex_);
+      supervisor_.wake_fds_[game_id_] = wake_;
+    }
+#else
+    (void)pid;
+#endif
+  }
+  ExitWait(const ExitWait&) = delete;
+  ExitWait& operator=(const ExitWait&) = delete;
+  ~ExitWait() {
+    if (wake_ >= 0) {
+      {
+        std::lock_guard lock(supervisor_.mutex_);
+        // A newer watcher of the same game may have registered its own since.
+        if (const auto found = supervisor_.wake_fds_.find(game_id_);
+            found != supervisor_.wake_fds_.end() && found->second == wake_)
+          supervisor_.wake_fds_.erase(found);
+      }
+      ::close(wake_);
+    }
+    if (pidfd_ >= 0) ::close(pidfd_);
+  }
+
+  // Waits for the process to exit, a kill deadline to come due or be set, or the supervisor to
+  // stop; true once it is stopping. `exited` is set when the pidfd says the process is gone.
+  // `short_wait` keeps the poll at a second, for a watcher still looking for something.
+  bool Wait(bool short_wait, bool& exited) {
+#ifdef __linux__
+    if (pidfd_ < 0 || wake_ < 0 || supervisor_.stop_fd_ < 0) return supervisor_.PollWaitStopping();
+    int timeout_ms = -1;
+    if (short_wait) {
+      timeout_ms = static_cast<int>(core::Waited(kPollInterval).count());
+    } else {
+      std::lock_guard lock(supervisor_.mutex_);
+      if (const auto it = supervisor_.kill_deadlines_.find(game_id_);
+          it != supervisor_.kill_deadlines_.end()) {
+        timeout_ms = static_cast<int>(
+            std::clamp<std::int64_t>(it->second - model::NowSeconds(), 0, 86400) * 1000);
+      }
+    }
+    pollfd fds[] = {{pidfd_, POLLIN, 0}, {supervisor_.stop_fd_, POLLIN, 0}, {wake_, POLLIN, 0}};
+    ::poll(fds, 3, timeout_ms);  // EINTR just comes round again
+    if (fds[0].revents != 0) exited = true;
+    if (fds[2].revents != 0) {
+      std::uint64_t count = 0;
+      [[maybe_unused]] const auto drained = ::read(wake_, &count, sizeof(count));
+    }
+    return supervisor_.stopping_.load(std::memory_order_relaxed);
+#else
+    (void)short_wait;
+    (void)exited;
+    return supervisor_.PollWaitStopping();
+#endif
+  }
+
+ private:
+  ProcessSupervisor& supervisor_;
+  std::string game_id_;
+  int pidfd_ = -1;
+  int wake_ = -1;
+};
 
 void ProcessSupervisor::Stop() {
   {
@@ -268,6 +350,12 @@ void ProcessSupervisor::Stop() {
     stopping_.store(true, std::memory_order_relaxed);
   }
   stop_wake_.notify_all();
+#ifdef __linux__
+  if (stop_fd_ >= 0) {
+    const std::uint64_t one = 1;  // never read: stays readable for every watcher
+    [[maybe_unused]] const auto written = ::write(stop_fd_, &one, sizeof(one));
+  }
+#endif
   // Games are deliberately left running: quitting the daemon shouldn't kill
   // what the player is playing. The watchers just stop watching.
   std::map<std::string, Watcher> watchers;
@@ -410,6 +498,12 @@ Result<void> ProcessSupervisor::Stop(const std::string& game_id, std::int64_t ti
       kill_deadlines_[game_id] =
           model::NowSeconds() + (timeout_s > 0 ? timeout_s : stop_timeout_s_.load());
       stop_requested_.insert(game_id);
+#ifdef __linux__
+      if (const auto wake = wake_fds_.find(game_id); wake != wake_fds_.end()) {
+        const std::uint64_t one = 1;
+        [[maybe_unused]] const auto written = ::write(wake->second, &one, sizeof(one));
+      }
+#endif
     }
   }
   return {};
@@ -659,6 +753,7 @@ void ProcessSupervisor::WatchWrapped(std::string game_id, pid_t wrapper_pid,
   // pid no longer leads to the group.
   std::optional<std::filesystem::path> group;
   int status = 0;
+  ExitWait wait(*this, game_id, wrapper_pid);
   while (!stopping_.load(std::memory_order_relaxed)) {
     if (!group) group = WrappedGroup(wrapper_pid);
     const pid_t waited = ::waitpid(wrapper_pid, &status, WNOHANG);
@@ -666,7 +761,8 @@ void ProcessSupervisor::WatchWrapped(std::string game_id, pid_t wrapper_pid,
     if (waited < 0 && errno != EINTR) break;  // wrapper_pid vanished; treat as exited
 
     KillIfOverdue(game_id, wrapper_pid);
-    if (PollWaitStopping()) break;
+    bool exited = false;  // waitpid above says so
+    if (wait.Wait(!group, exited)) break;
   }
   if (stopping_.load(std::memory_order_relaxed)) return;  // daemon going away
   EndOrphanedGame(game_id, group);
@@ -761,11 +857,14 @@ void ProcessSupervisor::FinalizeWrappedSession(const std::string& game_id,
 void ProcessSupervisor::WatchReconciledLive(std::string game_id, pid_t wrapper_pid,
                                             std::int64_t started_at) {
   std::optional<std::filesystem::path> group;
-  // Not this mirad's child, so waitpid() can't work -- poll liveness instead.
-  while (!stopping_.load(std::memory_order_relaxed) && IsMiraRun(wrapper_pid)) {
+  // Not this mirad's child, so waitpid() can't work: its pidfd says when it exits, and without
+  // one liveness is polled.
+  ExitWait wait(*this, game_id, wrapper_pid);
+  bool exited = false;
+  while (!stopping_.load(std::memory_order_relaxed) && !exited && IsMiraRun(wrapper_pid)) {
     if (!group) group = WrappedGroup(wrapper_pid);
     KillIfOverdue(game_id, wrapper_pid);
-    if (PollWaitStopping()) break;
+    if (wait.Wait(!group, exited)) break;
   }
   if (stopping_.load(std::memory_order_relaxed)) return;  // daemon going away
   EndOrphanedGame(game_id, group);

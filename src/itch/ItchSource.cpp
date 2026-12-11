@@ -40,7 +40,6 @@ Result<std::vector<library::CatalogEntry>> ItchSource::Catalog(
     entry.owned = owned;
     if (std::string url = game.value("url", std::string()); url.starts_with("https://"))
       entry.url = std::move(url);
-    library::MarkTracked(games, entry);
     entries.push_back(std::move(entry));
   };
   // One entry butlerd sent with a null or mistyped field is skipped, not the whole list. `owned`
@@ -161,7 +160,6 @@ Result<std::vector<library::CatalogEntry>> ItchSource::Catalog(
       entry.host = row.host;
       entry.category = row.category;
       entry.version = row.version;
-      library::MarkTracked(games, entry);
       entries.push_back(std::move(entry));
     }
   }

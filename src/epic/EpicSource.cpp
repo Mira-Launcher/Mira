@@ -36,7 +36,6 @@ Result<std::vector<library::CatalogEntry>> EpicSource::Catalog(
     // the same thing "title" -- accept either.
     entry.title = core::JsonString(item, "app_title", core::JsonString(item, "title"));
     if (entry.title.empty()) entry.title = entry.ref;
-    library::MarkTracked(games, entry);
     entries.push_back(std::move(entry));
   }
   return entries;

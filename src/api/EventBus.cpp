@@ -1,10 +1,21 @@
 #include "api/EventBus.h"
 
 #include <algorithm>
+#include <format>
 
 #include "core/Lane.h"
 
 namespace mira::api {
+
+const std::string& StoredEvent::Frame() const {
+  std::call_once(framed_, [this] {
+    // `replace`: a payload with bytes that aren't UTF-8 (a game's name, a tool's output) must not
+    // throw here.
+    frame_ = std::format("id: {}\nevent: {}\ndata: {}\n\n", id, type,
+                         payload.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+  });
+  return frame_;
+}
 
 EventBus::EventBus(size_t capacity)
     : next_id_(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -69,11 +80,14 @@ void EventBus::Refilter() {
   if (!filter) return;
   std::lock_guard lock(mutex_);
   ++refilters_;
-  for (model::Event& event : events_) {
+  // A reader may hold the old event, so each is replaced by a new one in the same place.
+  for (auto& stored : events_) {
+    model::Event event = *stored;
     if (!filter(event.type, event.payload, /*live=*/false)) {
       event.type = "concealed";
       event.payload = nlohmann::json::object();
     }
+    stored = std::make_shared<const StoredEvent>(std::move(event));
   }
 }
 
@@ -87,7 +101,7 @@ model::Event EventBus::Publish(std::string type, nlohmann::json payload) {
     filter = filter_;
   }
   if (filter && !filter(type, payload, /*live=*/true)) return {};
-  model::Event event;
+  std::shared_ptr<const StoredEvent> stored;
   {
     std::lock_guard lock(mutex_);
     // A Refilter that ran since may have missed this event, so the current filter checks it again.
@@ -98,12 +112,13 @@ model::Event EventBus::Publish(std::string type, nlohmann::json payload) {
         payload = nlohmann::json::object();
       }
     }
-    event = {next_id_++, model::NowSeconds(), std::move(type), std::move(payload)};
-    events_.push_back(event);
+    stored = std::make_shared<const StoredEvent>(
+        model::Event{next_id_++, model::NowSeconds(), std::move(type), std::move(payload)});
+    events_.push_back(stored);
     while (events_.size() > capacity_) events_.pop_front();
   }
   cv_.notify_all();
-  return event;
+  return *stored;
 }
 
 model::Event EventBus::PublishNotification(model::NotifyLevel level, std::string message,
@@ -113,16 +128,17 @@ model::Event EventBus::PublishNotification(model::NotifyLevel level, std::string
   return Publish("notification", std::move(extra));
 }
 
-std::optional<model::Event> EventBus::WaitNext(std::int64_t after_id, const std::atomic<bool>& stop,
-                                               std::chrono::milliseconds timeout) {
+std::shared_ptr<const StoredEvent> EventBus::WaitNext(std::int64_t after_id,
+                                                      const std::atomic<bool>& stop,
+                                                      std::chrono::milliseconds timeout) {
   std::unique_lock lock(mutex_);
   const bool got = cv_.wait_for(lock, timeout, [&] {
     return stop.load(std::memory_order_relaxed) ||
-           (!events_.empty() && events_.back().id > after_id);
+           (!events_.empty() && events_.back()->id > after_id);
   });
-  if (!got || stop.load(std::memory_order_relaxed)) return std::nullopt;
+  if (!got || stop.load(std::memory_order_relaxed)) return nullptr;
   // Ids are consecutive, so the next one's place is arithmetic, not a walk under the lock.
-  const std::int64_t first = events_.front().id;
+  const std::int64_t first = events_.front()->id;
   return events_[after_id < first ? 0 : static_cast<size_t>(after_id + 1 - first)];
 }
 
@@ -135,8 +151,8 @@ void EventBus::WakeWaiters() {
 std::vector<model::Event> EventBus::Since(std::int64_t after_id) const {
   std::lock_guard lock(mutex_);
   std::vector<model::Event> out;
-  for (const model::Event& event : events_) {
-    if (event.id > after_id) out.push_back(event);
+  for (const auto& event : events_) {
+    if (event->id > after_id) out.push_back(*event);
   }
   return out;
 }
@@ -148,7 +164,7 @@ std::int64_t EventBus::ResumeId() const {
 
 std::int64_t EventBus::LatestId() const {
   std::lock_guard lock(mutex_);
-  return events_.empty() ? 0 : events_.back().id;
+  return events_.empty() ? 0 : events_.back()->id;
 }
 
 void AddHintAndFix(nlohmann::json& out, const Error& error) {

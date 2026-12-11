@@ -1,5 +1,6 @@
 #include "library/Watcher.h"
 
+#include <fcntl.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
@@ -95,6 +96,7 @@ Watcher::~Watcher() {
   if (timer_fd_ >= 0) ::close(timer_fd_);
   if (stop_fd_ >= 0) ::close(stop_fd_);
   if (reload_fd_ >= 0) ::close(reload_fd_);
+  if (mounts_fd_ >= 0) ::close(mounts_fd_);
 }
 
 void Watcher::Stop() {
@@ -171,7 +173,10 @@ void RemoveUnfinishedExtractions(const config::Config& config) {
 
 void Watcher::WatchRoots() {
   for (const auto& [wd, watched] : watches_) inotify_rm_watch(inotify_fd_, wd);
+  for (const int wd : parent_wds_)
+    if (!watches_.contains(wd)) inotify_rm_watch(inotify_fd_, wd);
   watches_.clear();
+  parent_wds_.clear();
   // An archive another app has is still followed.
   std::erase_if(pending_, [](const auto& pending) { return !pending.second.is_archive; });
   if (roots_watched_ == 0) RemoveUnfinishedExtractions(config_);
@@ -238,6 +243,7 @@ void Watcher::WatchRoots() {
       watches_[wd] = {.root = steamapps, .dir = steamapps, .steam = true};
     }
   }
+  WatchMissingParents();
   RearmTimer();
   ++roots_watched_;  // events queue in inotify from here, read once the loop runs
 }
@@ -284,7 +290,10 @@ void Watcher::Rewatch() {
 void Watcher::RearmTimer() {
   itimerspec spec{};
   const bool steam_looked_for = steam_missing_ || !steam_unwatched_.empty();
-  if (pending_.empty() && steam_changed_ms_ == 0 && missing_roots_.empty() && !steam_looked_for) {
+  // A missing root is waited for by mount changes and its nearest parent's watch, unless one of
+  // those couldn't be set up.
+  const bool roots_polled = !missing_roots_.empty() && (mounts_fd_ < 0 || parent_watch_failed_);
+  if (pending_.empty() && steam_changed_ms_ == 0 && !roots_polled && !steam_looked_for) {
     timerfd_settime(timer_fd_, 0, &spec, nullptr);  // all-zero disarms it
     return;
   }
@@ -292,10 +301,13 @@ void Watcher::RearmTimer() {
   // wakeup (see the class comment): it only runs while a directory is
   // actively being watched for size stability, and disarms the instant
   // pending_ empties.
-  // Only looking for Steam to be installed is a slow poll.
-  const bool steam_only = pending_.empty() && steam_changed_ms_ == 0 && missing_roots_.empty();
-  const long kPollMs =
-      core::Waited(std::chrono::milliseconds(steam_only ? steam_look_every_ms_ : 500)).count();
+  // Only looking for Steam to be installed, or a library root to come back (a drive not plugged
+  // in), is a slow poll.
+  std::int64_t slow_ms = 5000;
+  if (steam_looked_for)
+    slow_ms = roots_polled ? std::min(slow_ms, steam_look_every_ms_) : steam_look_every_ms_;
+  const bool slow_only = pending_.empty() && steam_changed_ms_ == 0;
+  const long kPollMs = core::Waited(std::chrono::milliseconds(slow_only ? slow_ms : 500)).count();
   spec.it_value.tv_sec = kPollMs / 1000;
   spec.it_value.tv_nsec = (kPollMs % 1000) * 1000000L;
   timerfd_settime(timer_fd_, 0, &spec, nullptr);
@@ -347,10 +359,11 @@ void Watcher::Run() {
   }
 
   WatchRoots();
+  CheckMissingRoots();
   // Editors save by writing a new file and renaming it over, so the folder is watched, not the
   // file.
   settings_wd_ = inotify_add_watch(inotify_fd_, config_.File().parent_path().c_str(),
-                                   IN_CLOSE_WRITE | IN_MOVED_TO);
+                                   IN_CLOSE_WRITE | IN_MOVED_TO | IN_MASK_ADD);
 
   epoll_event ev{};
   ev.events = EPOLLIN;
@@ -362,6 +375,17 @@ void Watcher::Run() {
   epoll_ctl(epoll_fd_, EPOLL_CTL_ADD, stop_fd_, &ev);
   ev.data.fd = reload_fd_;
   epoll_ctl(epoll_fd_, EPOLL_CTL_ADD, reload_fd_, &ev);
+  // A mount change (a drive plugged in) wakes it: a missing root may be back.
+  mounts_fd_ = ::open("/proc/self/mountinfo", O_RDONLY | O_CLOEXEC);
+  if (mounts_fd_ >= 0) {
+    ev.events = EPOLLPRI | EPOLLERR;
+    ev.data.fd = mounts_fd_;
+    if (epoll_ctl(epoll_fd_, EPOLL_CTL_ADD, mounts_fd_, &ev) < 0) {
+      ::close(mounts_fd_);
+      mounts_fd_ = -1;
+    }
+  }
+  RearmTimer();
 
   epoll_event fired[8];
   while (true) {
@@ -407,6 +431,8 @@ void Watcher::Run() {
               metadata_fetches_->EnqueueNew(config_, events_, game);
           }
         }
+      } else if (fired[i].data.fd == mounts_fd_) {
+        CheckMissingRoots();
       } else if (fired[i].data.fd == inotify_fd_) {
         HandleInotify();
       } else if (fired[i].data.fd == timer_fd_) {
@@ -428,6 +454,7 @@ void Watcher::HandleInotify() {
   std::set<std::string> roms_deleted;  // emulators to import into once it is
   bool settings_saved = false;
   bool overflowed = false;
+  bool parent_changed = false;
 
   // Computed once per call, not per event: a runner build being downloaded
   // (runner/Downloader.cpp) into runner_search_paths/wine_search_paths must
@@ -459,6 +486,10 @@ void Watcher::HandleInotify() {
           }
         }
         continue;
+      }
+      if (parent_wds_.contains(event->wd)) {
+        parent_changed = true;
+        if (event->mask & IN_IGNORED) parent_wds_.erase(event->wd);
       }
       const auto watched = watches_.find(event->wd);
       if (watched == watches_.end()) continue;
@@ -554,6 +585,7 @@ void Watcher::HandleInotify() {
     }
   }
   if (settings_saved && on_settings_saved_) on_settings_saved_();
+  if (parent_changed || !missing_roots_.empty()) CheckMissingRoots();
   if (!roms_deleted.empty()) ImportRoms(roms_deleted);
   // A deletion needs no debounce: rescan now so a removed game is marked
   // missing promptly. Once per root, however many entries went at once.
@@ -627,27 +659,58 @@ void Watcher::PrepareScanner(Scanner& scanner) {
   scanner.LeaveForLater(std::move(unsettled));
 }
 
-void Watcher::HandleDebounceTick() {
-  const std::int64_t now = NowMs();
-  const auto debounce_ms = std::llround(config_.GetDouble("scan.delay_s") * 1000);
-  std::vector<std::string> settled;
-  if (!missing_roots_.empty()) {
+void Watcher::CheckMissingRoots() {
+  if (missing_roots_.empty()) return;
+  const auto found = [this] {
     std::set<fs::path> back;
     for (const fs::path& root : missing_roots_) {
       std::error_code ec;
       if (fs::is_directory(root, ec)) back.insert(root);
     }
-    if (!back.empty()) {
-      Rewatch();
-      library::Scanner scanner(config_, games_, events_);
-      PrepareScanner(scanner);
-      for (const fs::path& root : back) {
-        const ScanSummary summary = scanner.ScanRoot(root);
-        for (const model::Game& game : summary.added_games)
-          metadata_fetches_->EnqueueNew(config_, events_, game);
-      }
-    }
+    return back;
+  };
+  std::set<fs::path> back = found();
+  if (back.empty()) {
+    WatchMissingParents();  // the nearest folder that exists may have changed
+    back = found();         // one made before the watch was in place is looked for again
   }
+  if (back.empty()) {
+    RearmTimer();
+    return;
+  }
+  Rewatch();
+  library::Scanner scanner(config_, games_, events_);
+  PrepareScanner(scanner);
+  for (const fs::path& root : back) {
+    const ScanSummary summary = scanner.ScanRoot(root);
+    for (const model::Game& game : summary.added_games)
+      metadata_fetches_->EnqueueNew(config_, events_, game);
+  }
+}
+
+void Watcher::WatchMissingParents() {
+  parent_watch_failed_ = false;
+  for (const fs::path& root : missing_roots_) {
+    fs::path parent = root.parent_path();
+    std::error_code ec;
+    while (!parent.empty() && !fs::is_directory(parent, ec)) parent = parent.parent_path();
+    // IN_MASK_ADD: the folder may already be watched for something else.
+    const int wd = parent.empty()
+                       ? -1
+                       : inotify_add_watch(inotify_fd_, parent.c_str(),
+                                           IN_CREATE | IN_MOVED_TO | IN_ONLYDIR | IN_MASK_ADD);
+    if (wd < 0)
+      parent_watch_failed_ = true;
+    else
+      parent_wds_.insert(wd);
+  }
+}
+
+void Watcher::HandleDebounceTick() {
+  const std::int64_t now = NowMs();
+  const auto debounce_ms = std::llround(config_.GetDouble("scan.delay_s") * 1000);
+  std::vector<std::string> settled;
+  CheckMissingRoots();
   // Steam installed after Mira started, or a Steam library's disk mounted: watched, and imported.
   if ((steam_missing_ || !steam_unwatched_.empty()) &&
       now - steam_looked_ms_ >= steam_look_every_ms_) {
@@ -680,7 +743,8 @@ void Watcher::HandleDebounceTick() {
     if (now - entry.stable_since_ms < debounce_ms) continue;
     std::error_code ec;
     const std::uintmax_t current_size = entry.is_archive ? ArchiveSize(path) : TotalSize(path);
-    if (current_size != entry.last_size || (entry.is_archive && !ArchiveIsFree(path, entry, now))) {
+    if (current_size != entry.last_size || (entry.is_archive && !ArchiveIsFree(path, entry, now)) ||
+        StillDownloading(path)) {
       entry.last_size = current_size;
       entry.stable_since_ms = now;
       continue;

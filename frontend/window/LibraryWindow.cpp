@@ -233,7 +233,7 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
     if (ids == library_ids_) return;
     const bool first = library_ids_.empty();
     library_ids_ = std::move(ids);
-    if (!first) owned_titles_->Refresh();
+    if (!first) owned_titles_->SyncInstalled(library_->Games());
   });
   removed_games_ = new mira_gui::RemovedGames(this);
   downloads_->game_name = [this](const std::string& id) {
@@ -1348,7 +1348,9 @@ void LibraryWindow::RefreshLibrary() {
     RefreshGames(part_done, give_up);  // with what the scan found
   });
   RefreshGames(part_done, give_up);
-  update_checker_->Check(/*refresh=*/true, part_done);
+  // Answers from the last ten minutes: GitHub allows 60 unsigned requests an hour, and a forced
+  // check asks it once per tool. The Updates panel's Check asks again.
+  update_checker_->Check(/*refresh=*/false, part_done);
   owned_titles_->Refresh(/*fresh=*/true);  // the stores asked now, not their lists from earlier
   // mirad fetches art on its own only for a game it just found, so one that failed stays bare
   // until asked again.

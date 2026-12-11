@@ -102,6 +102,10 @@ class Watcher {
   bool ArchiveIsFree(const std::filesystem::path& archive, Pending& entry, std::int64_t now);
   void PrepareScanner(Scanner& scanner);
   void RearmTimer();
+  // Scans and watches any missing library root that is there now.
+  void CheckMissingRoots();
+  // Watches the nearest existing folder above each missing root for a new entry.
+  void WatchMissingParents();
   // Drops every root watch and adds the library folders, each added emulator's games folder and
   // each Mira folder afresh. Run()'s thread only.
   void WatchRoots();
@@ -130,10 +134,14 @@ class Watcher {
   int timer_fd_ = -1;
   int stop_fd_ = -1;
   int reload_fd_ = -1;
+  int mounts_fd_ = -1;        // /proc/self/mountinfo, readable-priority when a mount changes
+  std::set<int> parent_wds_;  // inotify watches on folders above missing roots
+  bool parent_watch_failed_ = false;
   int settings_wd_ = -1;  // settings.toml's folder
   std::function<void()> on_settings_saved_;
   std::function<void()> on_steam_changed_;
-  std::set<std::filesystem::path> missing_roots_;  // library roots not there, retried each tick
+  std::set<std::filesystem::path>
+      missing_roots_;  // library roots not there, looked for on mount changes and new folders
   std::int64_t steam_changed_ms_ = 0;  // when Steam last wrote a manifest; 0 once scanned
   bool steam_missing_ = false;         // no Steam yet: looked for every kSteamLookMs
   std::vector<std::filesystem::path> steam_unwatched_;  // libraries' steamapps on disks not there
