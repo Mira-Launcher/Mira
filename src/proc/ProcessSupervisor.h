@@ -156,6 +156,7 @@ class ProcessSupervisor {
     std::thread thread;
     std::shared_ptr<std::atomic<bool>> done;
   };
+  class ExitWait;  // waits for a watched process to exit or a kill deadline
   // Starts `body` on a thread watching `game_id`; mutex_ must be held.
   void AdoptWatcher(const std::string& game_id, std::function<void()> body);
   // SIGKILLs the game's cgroup once a Stop() deadline has passed.
@@ -199,7 +200,9 @@ class ProcessSupervisor {
   std::vector<Watcher> retired_;
   std::atomic<bool> stopping_{false};
   std::mutex stop_mutex_;
-  std::condition_variable stop_wake_;  // ends a watcher's poll wait as soon as stopping_ is set
+  int stop_fd_ = -1;  // eventfd Stop() signals, for the watchers waiting on a pidfd
+  std::map<std::string, int> wake_fds_;  // game id -> its watcher's eventfd; under mutex_
+  std::condition_variable stop_wake_;    // ends a watcher's poll wait as soon as stopping_ is set
 
   // Waits one poll interval; true once the supervisor is shutting down.
   bool PollWaitStopping();
