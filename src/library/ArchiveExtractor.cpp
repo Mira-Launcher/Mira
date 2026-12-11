@@ -99,8 +99,7 @@ Result<ArchiveListing> ListArchive(const fs::path& archive,
     if (!listed && listed.error().code == "exec_timeout") return listing;  // extracted unseen
     if (!listed) return std::unexpected(listed.error());
     if (listed->exit_code != 0)
-      return Err("extract_failed",
-                 std::format("tar can't read {}: {}", archive.filename().string(), listed->output));
+      return std::unexpected(runner::ArchiveError(archive, listed->output));
     for (std::string line : strings::Split(listed->output, '\n')) {
       if (line.starts_with("./")) line.erase(0, 2);
       if (!line.empty() && !line.ends_with('/')) listing.entries.push_back({line});
@@ -132,8 +131,7 @@ Result<ArchiveListing> ListArchive(const fs::path& archive,
     // The names are encrypted too, so listing is the test.
     if (listed->output.find("rong password") == std::string::npos &&
         listed->output.find("Enter password") == std::string::npos)
-      return Err("extract_failed", std::format("7-Zip can't read {}: {}",
-                                               archive.filename().string(), listed->output));
+      return std::unexpected(runner::ArchiveError(archive, listed->output));
     for (const std::string& candidate : candidates) {
       auto attempt = list(candidate);
       if (!attempt || attempt->exit_code != 0) continue;

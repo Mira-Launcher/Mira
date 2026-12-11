@@ -1005,14 +1005,10 @@ void Queue::Finish(const std::string& id) {
     if (needs_password) return SetState(*download, "password");
     // A corrupt archive from a direct link would only be resumed as it is: Retry downloads it
     // whole. A torrent's pieces were checked, and a full disk says nothing about the archives.
-    const std::string& why = extracted.error().message;
     const bool verified = std::ranges::any_of(download->links, [](const std::string& link) {
       return Classify(link) == LinkKind::Torrent;
     });
-    if (extracted.error().code == "extract_failed" && !verified &&
-        why.find("No space left") == std::string::npos &&
-        why.find("not enough space") == std::string::npos)
-      fs::remove_all(dir, ec);
+    if (extracted.error().code == "extract_failed" && !verified) fs::remove_all(dir, ec);
     return SetState(*download, "failed", extracted.error());
   }
   fs::remove_all(dir, ec);

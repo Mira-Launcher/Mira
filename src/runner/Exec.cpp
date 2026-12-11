@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "core/Lane.h"
+#include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Strings.h"
 #include "system/Packages.h"
@@ -577,6 +578,32 @@ std::optional<std::filesystem::path> WrappedInno(const std::filesystem::path& ou
   return exe;
 }
 
+Error ArchiveError(const std::filesystem::path& archive, std::string_view output) {
+  log::Warn("couldn't open {}:\n{}", archive.string(), output);
+  const auto has = [&](std::string_view text) {
+    return output.find(text) != std::string_view::npos;
+  };
+  std::string code = "extract_failed";
+  std::string reason = "it isn't an archive Mira can open";
+  std::string hint = "Download it again, or open it with another program.";
+  if (has("rong password")) {
+    reason = "the password is wrong";
+    hint = "Enter the archive's password.";
+  } else if (has("No space left") || has("not enough space")) {
+    code = "disk_full";
+    reason = "the drive is full";
+    hint = "Free up space on the drive and try again.";
+  } else if (has("Missing volume") || has("Unexpected end") || has("Headers Error") ||
+             has("Unconfirmed start") || has("data after the end") || has("CRC Failed") ||
+             has("Data Error") || has("Unexpected end of file")) {
+    reason = "it's incomplete or damaged";
+    hint = "If it's still downloading, wait until it's done; otherwise download it again.";
+  }
+  return Error{.code = std::move(code),
+               .message = std::format("Couldn't open {}: {}.", archive.filename().string(), reason),
+               .hint = std::move(hint)};
+}
+
 Result<void> Extract(const std::filesystem::path& archive, const std::filesystem::path& out_dir,
                      const std::string& password,
                      const std::function<void(int percent)>& on_progress) {
@@ -626,8 +653,7 @@ Result<void> Extract(const std::filesystem::path& archive, const std::filesystem
   const Result<ExecResult> result = RunAndWait(command, on_progress ? OutputFn(watch) : OutputFn());
   if (!result) return std::unexpected(result.error());
   if (result->exit_code != 0) {
-    return Err("extract_failed",
-               std::format("{} exited {}: {}", command.argv[0], result->exit_code, result->output));
+    return std::unexpected(ArchiveError(archive, result->output));
   }
   if (strings::ToLower(archive.extension().string()) != ".exe") return {};
   const std::optional<std::filesystem::path> inner = WrappedInno(out_dir, before);
