@@ -25,6 +25,10 @@ std::vector<std::filesystem::path> VolumesOf(const std::filesystem::path& archiv
 
 // True while any process has one of `paths` open for writing.
 bool AnyOpenForWriting(const std::vector<std::filesystem::path>& paths);
+// Whether `path` (a folder, or an archive) is still downloading: a file in the folder, or one
+// beside the archive, carries a downloader's unfinished suffix (.part, .crdownload, .aria2, ...),
+// or an archive's next volume isn't there yet.
+bool StillDownloading(const std::filesystem::path& path);
 
 // `dest`, or "<dest> (2)" and so on when something is already there.
 std::filesystem::path FreeName(const std::filesystem::path& dest);

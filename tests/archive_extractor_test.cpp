@@ -1,6 +1,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 
@@ -130,4 +131,23 @@ TEST_CASE("An archive's listing gives its files, and what could start it") {
   REQUIRE(found.candidates.size() == 1);
   CHECK(found.candidates[0].rel_path == "Hades/Hades.exe");
   CHECK(std::ranges::contains(library::OutputsOf(archive), dir / "Hades"));
+}
+
+TEST_CASE("A folder or archive still downloading isn't taken as finished") {
+  const fs::path dir = test::TempDir("still-downloading");
+  test::Touch(dir / "Game" / "Game.part01.rar.part");
+  CHECK(library::StillDownloading(dir / "Game"));
+  test::Touch(dir / "Game.zip");
+  test::Touch(dir / "Game.zip.aria2");
+  CHECK(library::StillDownloading(dir / "Game.zip"));
+
+  // A split set lists whole only once its last volume is there.
+  test::Touch(dir / "Split" / "src" / "a.bin", std::string(300000, 'x'));
+  REQUIRE(std::system(("cd '" + (dir / "Split").string() +
+                       "' && 7z a -mx0 -v100k Game.7z src > /dev/null && rm -r src")
+                          .c_str()) == 0);
+  CHECK_FALSE(library::StillDownloading(dir / "Split"));
+  const fs::path last = library::VolumesOf(dir / "Split" / "Game.7z.001").back();
+  fs::rename(last, dir / "held");
+  CHECK(library::StillDownloading(dir / "Split"));
 }

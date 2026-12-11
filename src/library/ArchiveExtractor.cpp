@@ -228,6 +228,48 @@ void RemoveEscapingLinks(const fs::path& dir) {
   }
 }
 
+bool StillDownloading(const fs::path& path) {
+  static constexpr std::array kUnfinished = {
+      std::string_view{".part"}, std::string_view{".crdownload"}, std::string_view{".aria2"},
+      std::string_view{".!qB"},  std::string_view{".download"},   std::string_view{".opdownload"}};
+  std::vector<fs::path> sets;  // each archive's first volume
+  std::error_code ec;
+  if (!fs::is_directory(path, ec)) {
+    // A file: its downloader keeps a control file beside it (aria2's .aria2) until it's done.
+    if (std::ranges::any_of(kUnfinished, [&](std::string_view suffix) {
+          return fs::exists(path.string() + std::string(suffix), ec);
+        }))
+      return true;
+    const std::optional<Volume> volume = VolumeOf(path);
+    if (volume && volume->index == 1) sets.push_back(path);
+  }
+  for (fs::directory_iterator it(path, ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string name = it->path().filename().string();
+    if (std::ranges::any_of(kUnfinished,
+                            [&](std::string_view suffix) { return name.ends_with(suffix); }))
+      return true;
+    const std::optional<Volume> volume = VolumeOf(it->path());
+    if (volume && volume->index == 1) sets.push_back(it->path());
+  }
+  const std::optional<std::string> seven_zip = runner::SevenZip();
+  if (!seven_zip) return false;
+  for (const fs::path& first : sets) {
+    // A set whose next volume isn't there yet: RAR says which is missing, a split 7z or zip ends
+    // early.
+    Command command;
+    command.timeout_s = 60;
+    command.argv = {*seven_zip, "l",
+                    "-p"
+                    "mira-no-password",
+                    first.string()};
+    const auto listed = runner::RunAndWait(command);
+    if (listed && (listed->output.find("Missing volume") != std::string::npos ||
+                   listed->output.find("Unexpected end of archive") != std::string::npos))
+      return true;
+  }
+  return false;
+}
+
 bool LooksLikeArchive(const fs::path& path) {
   return !SuffixOf(path).empty() && !IsLaterVolume(path);
 }
