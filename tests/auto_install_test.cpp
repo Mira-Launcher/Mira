@@ -6,6 +6,7 @@
 #include <optional>
 #include <set>
 
+#include "core/Paths.h"
 #include "core/Strings.h"
 #include "library/AutoInstall.h"
 #include "library/InstallSize.h"
@@ -234,7 +235,10 @@ TEST_CASE(
     const auto game = server.games().Find("prefix");
     REQUIRE(game);
     CHECK(model::WaitsFor(*game, model::SetupStep::Confirm));
-    CHECK(game->install_path == installed.string());
+    // Moved out of the prefix into the library, a link left where the installer put it.
+    CHECK(game->install_path == (root / "Celeste Classic").string());
+    CHECK(fs::is_symlink(installed));
+    CHECK(fs::equivalent(installed / "Celeste.exe", root / "Celeste Classic" / "Celeste.exe"));
     CHECK(game->exe_path == "Celeste.exe");
     CHECK(game->name == "Celeste Classic");
     CHECK(game->installer_dir == (root / "setup_celeste_1.4").string());
@@ -246,18 +250,21 @@ TEST_CASE(
   {  // A recognised installer runs quietly into its prefix, logging as it goes
     const fs::path state = test::TempDir("auto-install-quiet");
     const fs::path release = state / "release";
-    // "Inno Setup" in the file is what marks it as one; it installs where /DIR= says, C: being the
-    // prefix's drive_c, and waits for `release` so the test can read the log meanwhile.
+    const fs::path library = state / "Games";
+    fs::create_directories(library);
+    REQUIRE(server.MutableConfig().Set("other_folders", nlohmann::json::array({library.string()})));
+    // Already in the prefix folder, so it's kept for an installer outside the library.
+    const fs::path prefix = server.config().GetPath("prefix_root") / "quiet";
+    // "Inno Setup" in the file is what marks it as one; it installs where /DIR= says, Z: being /,
+    // and waits for `release` so the test can read the log meanwhile.
     const model::Game waiting =
         AddWaitingGame(server, "quiet", state / "setup_celeste",
                        "# Inno Setup\necho \"$@\" > \"$0.args\"\n"
                        "cat /proc/self/cgroup > \"$0.cgroup\"\n"
                        "for arg; do case \"$arg\" in\n"
-                       "  /DIR=C:*) dir=" +
-                           (state / "prefix" / "drive_c").string() +
-                           "/$(printf '%s' \"${arg#/DIR=C:}\" | tr '\\\\' /) ;;\n"
-                           "  /LOG=C:*) echo 'Inno: extracting' > " +
-                           (state / "prefix" / "drive_c").string() +
+                       "  /DIR=Z:*) dir=$(printf '%s' \"${arg#/DIR=Z:}\" | tr '\\\\' /) ;;\n"
+                       "  /LOG=C:*) echo 'Inno: extracting' > " +
+                           (prefix / "drive_c").string() +
                            "/\"$(printf '%s' \"${arg#/LOG=C:}\" | tr '\\\\' /)\" ;;\n"
                            "esac; done\n"
                            "echo unpacking fg-01.bin\n"
@@ -265,6 +272,8 @@ TEST_CASE(
                            release.string() +
                            "' ]; do sleep 0.05; done\n"
                            "mkdir -p \"$dir\"\nprintf game > \"$dir/Celeste.exe\"\n");
+    fs::create_directories(prefix / "drive_c");
+    REQUIRE(server.games().Update("quiet", [&](model::Game& g) { g.data_dir = prefix.string(); }));
     REQUIRE(server.MutableConfig().Set("install.inno_args", "/QUIET /SP-"));
     REQUIRE(server.MutableConfig().Set("install.show_progress", false));
     httplib::Client client = server.Client();
@@ -285,7 +294,7 @@ TEST_CASE(
     test::Touch(release);
     REQUIRE(WaitForEvent(server, "game.install.finished", "quiet"));
 
-    const fs::path target = state / "prefix" / "drive_c" / "Games" / waiting.name;
+    const fs::path target = library / waiting.name;
     const auto game = server.games().Find("quiet");
     REQUIRE(game);
     CHECK(model::WaitsFor(*game, model::SetupStep::Confirm));
@@ -295,7 +304,8 @@ TEST_CASE(
     std::ifstream args(state / "setup_celeste" / "setup_celeste.exe.args");
     std::string passed;
     std::getline(args, passed);
-    CHECK(passed.contains("/DIR=C:\\Games\\" + waiting.name));  // into the folder Mira picked
+    // Into the library folder Mira picked, as a Z: path.
+    CHECK(passed.contains("/DIR=" + paths::ZDrivePath(target)));
     // Its own scope, so running out of memory takes the installer, not mirad.
     const auto cgroup_of = [](const fs::path& file) {
       std::ifstream in(file);
@@ -311,7 +321,8 @@ TEST_CASE(
     REQUIRE(ended != nullptr);
     const auto ended_log = nlohmann::json::parse(ended->body);
     CHECK(ended_log["lines"].dump().contains("exited with code 0"));
-    CHECK(ended_log["lines"].dump().contains("Inno: extracting"));
+    CHECK_MESSAGE(ended_log["lines"].dump().contains("Inno: extracting"),
+                  ended_log["lines"].dump());
     CHECK(ended_log["active"] == false);
 
     auto progress = client.Get("/v1/games/quiet/install/progress");
@@ -324,6 +335,7 @@ TEST_CASE(
     auto again = client.Post("/v1/games/quiet/install");
     REQUIRE(again != nullptr);
     CHECK(again->status == 409);
+    REQUIRE(server.MutableConfig().Set("other_folders", nlohmann::json::array()));
   }
   {  // An installer's progress is guessed from the storage Steam's requirements ask for
     const fs::path state = test::TempDir("auto-install-estimate");
@@ -393,7 +405,7 @@ TEST_CASE(
     }));
     const auto game = server.games().Find("hades");
     REQUIRE(game);
-    CHECK(game->install_path == installed.string());
+    CHECK(game->install_path == (root / "Hades").string());
     CHECK(game->download_links == links);
   };
 
@@ -408,7 +420,7 @@ TEST_CASE(
   REQUIRE(test::AwaitJob(client, client.Delete("/v1/games/hades?delete_files=true"))["state"] ==
           "finished");
   REQUIRE_FALSE(server.games().Contains("hades"));
-  CHECK_FALSE(fs::exists(installed));
+  CHECK_FALSE(fs::exists(root / "Hades"));
 
   // Downloaded again: the installer's folder is found by a scan as the removed game, waiting to
   // install, with what it kept.

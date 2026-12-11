@@ -373,16 +373,6 @@ std::string RemoveWithSteamClosed(const config::Config& config, const std::vecto
   return "quiet";
 }
 
-std::uintmax_t TreeSize(const fs::path& root) {
-  std::uintmax_t total = 0;
-  std::error_code ec;
-  for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-    std::error_code size_ec;
-    if (it->is_regular_file(size_ec)) total += it->file_size(size_ec);
-  }
-  return total;
-}
-
 // Follows Steam's download of the game until it's installed ("quiet"), or until Steam is closed or
 // the download stalls, when it's left to Steam to finish ("handed"). Steam writes its counts into
 // the manifest only now and then, so the download folder's growth is followed between those.
@@ -424,7 +414,7 @@ Result<std::string> Follow(const config::Config& config, const fs::path& manifes
         total = field("bytestodownload");
         done = field("bytesdownloaded");
       } else {
-        done = std::max(done, static_cast<std::int64_t>(TreeSize(downloading)));
+        done = std::max(done, static_cast<std::int64_t>(paths::TreeBytes(downloading)));
       }
       if (total > 0) {
         const std::int64_t now = std::clamp(std::max(shown, done), std::int64_t{0}, total);

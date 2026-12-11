@@ -17,6 +17,15 @@
 namespace mira::library {
 namespace fs = std::filesystem;
 
+fs::path MoveRoot(const config::Config& config) {
+  const std::vector<fs::path> roots = config::LibraryRoots(config);
+  if (const fs::path into = config.GetPath("relocate.install_root");
+      paths::IsWithin(into, roots, /*allow_equal=*/true)) {
+    return into;
+  }
+  return roots.empty() ? fs::path() : roots.front();
+}
+
 void RepointLinks(const fs::path& from, const fs::path& to) {
   const fs::path old_root = from.lexically_normal();
   std::error_code ec;
@@ -206,12 +215,8 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
     fs::path target;
     if (request.install_path) {
       target = *request.install_path;
-    } else if (const fs::path into = config.GetPath("relocate.install_root");
-               paths::IsWithin(into, library_roots, /*allow_equal=*/true)) {
-      target = NamedDir(config, game, PlacedParent(config, into, game), game.install_path);
-    } else if (!library_roots.empty()) {
-      target = NamedDir(config, game, PlacedParent(config, library_roots.front(), game),
-                        game.install_path);
+    } else if (const fs::path root = MoveRoot(config); !root.empty()) {
+      target = NamedDir(config, game, PlacedParent(config, root, game), game.install_path);
     }
     if (target.empty()) {
       return Err("no_library_root", "there's no library folder to move it into",

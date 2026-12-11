@@ -20,7 +20,9 @@
 #include "core/Timing.h"
 #include "desktop/DesktopEntries.h"
 #include "gog/GameInfo.h"
+#include "library/ArchiveExtractor.h"
 #include "library/Detector.h"
+#include "library/FolderTags.h"
 #include "library/GameSetup.h"
 #include "library/InstallSize.h"
 #include "library/PeVersion.h"
@@ -220,15 +222,71 @@ std::optional<model::Candidate> FirstGameExe(const Detector::Result& detected, c
   return std::nullopt;
 }
 
-// Where a quiet install puts the game: C:\Games\<name> in its prefix, where an installer left to
-// itself would put it, so the installer's own folder keeps only the installer. Without spaces for
-// msiexec, which splits its TARGETDIR= at them.
-fs::path SilentTarget(const model::Game& game, const fs::path& prefix, InstallerFormat format) {
+// A folder in the library for a game installed from `game`'s folder: beside it when it's in a
+// library folder, else `into` when the user picked one, else where Relocate moves games by
+// default. Empty when there is no library folder.
+fs::path LibraryParent(const config::Config& config, const model::Game& game,
+                       const fs::path& into) {
+  fs::path root = RootOf(config, game.install_path);
+  if (root.empty()) root = into;
+  if (root.empty()) root = MoveRoot(config);
+  return root.empty() ? fs::path() : PlacedParent(config, root, game);
+}
+
+// Where a quiet install puts the game: a free folder in the library, so it isn't counted as its
+// prefix's, else C:\Games\<name> in the prefix, where an installer left to itself would put it.
+// That's also for an MSI whose library path has spaces, which msiexec splits TARGETDIR= at.
+fs::path SilentTarget(const config::Config& config, const model::Game& game, const fs::path& prefix,
+                      InstallerFormat format, const fs::path& into) {
   std::string name = game.name;
   const std::string_view bad = format == InstallerFormat::kMsi ? "<>:\"/\\|?* " : "<>:\"/\\|?*";
   std::erase_if(name, [&](char c) { return bad.contains(c); });
   if (name.empty()) name = game.id;
+  if (const fs::path parent = LibraryParent(config, game, into); !parent.empty()) {
+    const std::string text = parent.string();
+    const bool unsafe =
+        text.contains('"') || (format == InstallerFormat::kMsi && text.contains(' '));
+    if (!unsafe) return FreeName(parent / name);
+  }
   return prefix / "drive_c" / "Games" / name;
+}
+
+// `dir` as the installer is told it: C:\... inside the prefix, else through drive Z:.
+std::string WindowsPath(const fs::path& dir, const fs::path& prefix) {
+  const fs::path drive_c = prefix / "drive_c";
+  if (!paths::IsWithin(dir, {drive_c})) return paths::ZDrivePath(dir);
+  std::string out = "C:\\" + dir.lexically_relative(drive_c).string();
+  std::ranges::replace(out, '/', '\\');
+  return out;
+}
+
+// A game an installer put inside its prefix's drive_c moves to the library, with a link left at
+// the old place for the paths the installer registered. Stays where it is when that fails.
+void MoveOutOfPrefix(const config::Config& config, const model::Game& installer_game,
+                     const fs::path& into, model::Game& done) {
+  const fs::path from = done.install_path;
+  const fs::path drive_c = fs::path(done.data_dir) / "drive_c";
+  const fs::path parent = LibraryParent(config, installer_game, into);
+  if (parent.empty() || !paths::IsWithin(from, {drive_c})) return;
+  // Only a game's own folder: never Program Files, users or windows as a whole.
+  static const std::set<std::string> kShared = {
+      "program files", "program files (x86)", "programdata", "users", "windows", "games"};
+  const fs::path inside = from.lexically_normal().lexically_relative(drive_c);
+  if (std::distance(inside.begin(), inside.end()) == 1 &&
+      kShared.contains(strings::ToLower(inside.string())))
+    return;
+  const fs::path to = FreeName(parent / from.filename());
+  if (auto moved = safefs::Move(from, to, config::LibraryRoots(config)); !moved) {
+    log::Warn("couldn't move {} to the library: {}", from.string(), moved.error().message);
+    return;
+  }
+  std::error_code ec;
+  fs::create_directory_symlink(to, from, ec);
+  if (ec) log::Warn("couldn't leave a link at {}: {}", from.string(), ec.message());
+  done.install_path = to.string();
+  if (fs::path(done.exe_path).is_absolute()) {
+    done.exe_path = (to / fs::path(done.exe_path).lexically_relative(from)).string();
+  }
 }
 
 constexpr std::string_view kInstallLogMark = "[mira] install ";
@@ -275,8 +333,10 @@ bool NeedsDotnet(std::string_view msi_log) {
 }
 
 // `with_dotnet` installs .NET Framework 4.8 first, on the runner it installs on.
+// `into`: the library folder the user picked for an installer outside the library, if any.
 Result<model::Game> RunInstaller(config::Config& config, const model::Game& game, InstallMode mode,
-                                 const fs::path& log_file, bool with_dotnet = false) {
+                                 const fs::path& log_file, const fs::path& into,
+                                 bool with_dotnet = false) {
   const fs::path installer = fs::path(game.install_path) / game.exe_path;
   const InstallerFormat format = DetectInstallerFormat(installer);
   const bool silent = format != InstallerFormat::kUnknown && mode != InstallMode::kInteractive;
@@ -319,15 +379,12 @@ Result<model::Game> RunInstaller(config::Config& config, const model::Game& game
     run.argv.insert(run.argv.begin(), {*systemd_run, "--user", "--scope", "--quiet", "--collect",
                                        "--description", "Mira: installing " + game.name, "--"});
   }
-  const fs::path target = SilentTarget(provisioned, provisioned.data_dir, format);
+  const fs::path target = SilentTarget(config, provisioned, provisioned.data_dir, format, into);
   if (silent) {
-    std::string windows_target =
-        "C:\\" + target.lexically_relative(fs::path(provisioned.data_dir) / "drive_c").string();
-    std::ranges::replace(windows_target, '/', '\\');
     const char* flag = format == InstallerFormat::kInnoSetup ? "/DIR="
                        : format == InstallerFormat::kMsi     ? "TARGETDIR="
                                                              : "/D=";
-    run.argv.push_back(flag + windows_target);
+    run.argv.push_back(flag + WindowsPath(target, provisioned.data_dir));
   }
   // Inno Setup and msiexec print nothing; their own log says what a failed run was doing. Copied
   // into the game's log after the run.
@@ -418,7 +475,7 @@ Result<model::Game> RunInstaller(config::Config& config, const model::Game& game
     model::Game again = game;
     again.data_dir = provisioned.data_dir;
     install_log.close();
-    return RunInstaller(config, again, mode, log_file, /*with_dotnet=*/true);
+    return RunInstaller(config, again, mode, log_file, into, /*with_dotnet=*/true);
   }
   if (!result) {
     // Wine's own processes leave the installer's group, so they're ended through the prefix.
@@ -473,6 +530,7 @@ Result<model::Game> RunInstaller(config::Config& config, const model::Game& game
 
   done.exe_path = exe->rel_path;
   done.candidates = detected.candidates;
+  MoveOutOfPrefix(config, game, into, done);
   // The user confirms what was found; a store's game was never a guess.
   const bool confirm = game.source == "scan" || game.source == "manual";
   done.setup = confirm ? model::SetupStep::Confirm : model::SetupStep::None;
@@ -1109,8 +1167,8 @@ static Result<model::Game> InstallImpl(config::Config& config, store::GameStore&
     placed.install_path = target->string();  // the root itself, so never a game folder's own
     game->data_dir = PrefixDir(config, games, placed).string();
   }
-  const Result<model::Game> done =
-      RunInstaller(config, *game, mode, proc::GameLogPath(games.Dir(), id));
+  const Result<model::Game> done = RunInstaller(
+      config, *game, mode, proc::GameLogPath(games.Dir(), id), target.value_or(fs::path()));
   // Still installing until its folder and prefix are renamed, so a launch waits for the move.
   if (!done) Finish(id, done.error().message);
   if (done) {

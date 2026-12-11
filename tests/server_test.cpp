@@ -2319,7 +2319,8 @@ TEST_CASE("An installer on a disc gets its prefix off the disc, silent or shown"
             .value("state", "") == "finished");
   const model::Game quiet = *server.games().Find("quiet");
   CHECK(model::WaitsFor(quiet, model::SetupStep::Confirm));
-  CHECK(quiet.install_path == (fs::path(quiet.data_dir) / "drive_c" / "Games" / "Disc Game"));
+  // Into the library folder picked, not the prefix.
+  CHECK(quiet.install_path == (root / "Disc Game").string());
   CHECK(quiet.installer_dir == disc.string());
 
   // With no target picked, the first root.
@@ -2329,7 +2330,8 @@ TEST_CASE("An installer on a disc gets its prefix off the disc, silent or shown"
             .value("state", "") == "finished");
   const model::Game shown = *server.games().Find("shown");
   CHECK(model::WaitsFor(shown, model::SetupStep::Confirm));
-  CHECK(paths::IsWithin(shown.install_path, {shown.data_dir}));
+  // Moved out of the prefix into the library.
+  CHECK(paths::IsWithin(shown.install_path, {root}));
 
   for (const model::Game& game : {quiet, shown}) {
     CHECK_FALSE(paths::IsWithin(game.data_dir, {disc}, /*allow_equal=*/true));

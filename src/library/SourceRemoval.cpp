@@ -19,6 +19,7 @@
 #include "library/Relocate.h"
 #include "library/SafeFs.h"
 #include "library/Stores.h"
+#include "library/WinePrefix.h"
 #include "metadata/MetadataFetcher.h"
 #include "modmanagers/ModManagers.h"
 #include "modmanagers/Purge.h"
@@ -26,7 +27,26 @@
 
 namespace mira::library {
 namespace {
+
 namespace fs = std::filesystem;
+
+// An installed game Mira moved out of its prefix left a link at its C:\ place: once the game's
+// files are deleted, that link goes too, or the next install there couldn't make the folder.
+void DropLinksTo(const fs::path& data_dir, const std::vector<fs::path>& gone) {
+  std::error_code ec;
+  const fs::path drive_c = PrefixRoot(fs::path(data_dir)) / "drive_c";
+  for (fs::recursive_directory_iterator
+           it(drive_c, fs::directory_options::skip_permission_denied, ec),
+       end;
+       !ec && it != end; it.increment(ec)) {
+    if (it.depth() >= 3) it.disable_recursion_pending();
+    if (!it->is_symlink(ec)) continue;
+    const fs::path target = fs::read_symlink(it->path(), ec).lexically_normal();
+    if (std::ranges::any_of(
+            gone, [&](const fs::path& path) { return path.lexically_normal() == target; }))
+      fs::remove(it->path(), ec);
+  }
+}
 using nlohmann::json;
 
 bool IsStore(std::string_view source) {
@@ -266,6 +286,7 @@ Result<void> DeleteGameFiles(const config::Config& config, const model::Game& ga
       roots.push_back(fs::weakly_canonical(path).parent_path());
     if (auto deleted = safefs::Delete(path, roots, shared); !deleted) return deleted;
   }
+  if (!game.data_dir.empty()) DropLinksTo(game.data_dir, files->paths);
   return {};
 }
 

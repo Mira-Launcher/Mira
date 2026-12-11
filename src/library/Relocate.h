@@ -34,6 +34,10 @@ struct RelocateRequest {
 // source_ref is this plus its Lutris slug, so LutrisImporter skips that row.
 inline constexpr std::string_view kClaimedLutrisPrefix = "lutris:";
 
+// The library folder games move into by default: relocate.install_root when it is a library
+// folder, else the first one. Empty when there are none.
+std::filesystem::path MoveRoot(const config::Config& config);
+
 // What `game`'s install folder can't be moved or deleted over: the library folders and where the
 // other games in `library` are.
 safefs::Shared InstallHolders(const config::Config& config, const model::Game& game,
