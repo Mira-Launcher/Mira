@@ -7,6 +7,7 @@
 #include <QPixmap>
 #include <QTimer>
 #include <QVariantAnimation>
+#include <QVideoFrame>
 #include <QVideoSink>
 #include <QWidget>
 
@@ -35,9 +36,11 @@ class HeroBackground : public QWidget {
   void Release();
   // The game's logo art (transparent PNG), once fetched; null when it has none or isn't loaded.
   QPixmap Logo(const QString& key) const;
-  // Focus has rested on the game for the start delay: pages step back to show its hero, and its
-  // trailer when it has one.
+  // Focus has rested on the game for the start delay and its trailer has a frame to show: pages
+  // step back while it plays.
   bool Showcasing() const { return reveal_; }
+  // How far Home's rows have sunk for a trailer, 0 to 1: the bottom shade sinks with them.
+  void SetRowsDrop(double drop);
 
  signals:
   // A logo arrived, or the accent color changed with the focused game.
@@ -60,6 +63,9 @@ class HeroBackground : public QWidget {
   void StopTrailer();
   // Starts the wait before showcasing and the trailer's load, unless held.
   void StartWaiting();
+  // Shows the trailer from its waiting frame and plays it on.
+  void Reveal();
+  void ShowFrame(const QVideoFrame& frame);
 
   static constexpr int kKeepHeroes = 4;
   static constexpr int kKeepLogos = 8;
@@ -93,13 +99,17 @@ class HeroBackground : public QWidget {
   // Lowers the sound before a trailer that's left stops, instead of cutting it.
   QVariantAnimation volume_fade_;
   qint64 skip_us_ = 0;  // frames before this are not drawn
-  // Shows the trailer once focus has rested for the start delay.
+  // Ends the start delay; the trailer shows then, or once its first frame is ready if later.
   QTimer trailer_reveal_;
+  bool due_ = false;
+  // The trailer's first frame past the skip, held while the start delay runs.
+  QVideoFrame ready_;
   bool reveal_ = false;
   QVariantAnimation trailer_fade_;
   // The game whose trailer is wanted; empty when none.
   QString trailer_key_;
   bool held_ = false;
+  double rows_drop_ = 0;
 };
 
 }  // namespace mira_gui::bigscreen

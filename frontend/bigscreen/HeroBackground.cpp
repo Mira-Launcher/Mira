@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 #include "../client/api/Artwork.h"
 #include "../library/CoverArt.h"
@@ -110,23 +111,48 @@ HeroBackground::HeroBackground(BigScreenWindow* window) : QWidget(window), windo
   });
   trailer_reveal_.setSingleShot(true);
   connect(&trailer_reveal_, &QTimer::timeout, this, [this] {
-    reveal_ = true;
-    emit ShowcaseChanged();
-    if (player_ != nullptr && trailer_key_ == key_ &&
-        player_->playbackState() == QMediaPlayer::PausedState && window_->isActiveWindow()) {
-      player_->play();
-    }
+    due_ = true;
+    if (ready_.isValid()) Reveal();
   });
+}
+
+void HeroBackground::Reveal() {
+  reveal_ = true;
+  emit ShowcaseChanged();
+  ShowFrame(std::exchange(ready_, {}));
+  if (player_->playbackState() == QMediaPlayer::PausedState && window_->isActiveWindow())
+    player_->play();
+}
+
+void HeroBackground::ShowFrame(const QVideoFrame& frame) {
+  QImage image = frame.toImage();
+  if (image.isNull()) return;
+  const bool first = frame_.isNull();
+  if (first) {
+    audio_->setMuted(!window_->prefs().big_screen_trailer_sound.value_or(false));
+    // Blurred from a small copy, so it costs next to nothing.
+    frame_blur_ = BlurredCover(
+        QPixmap::fromImage(image.scaled(320, 180, Qt::KeepAspectRatio, Qt::FastTransformation)),
+        QSize(480, 270));
+  }
+  frame_ = std::move(image);
+  if (first) {
+    trailer_fade_.setDirection(QAbstractAnimation::Forward);
+    trailer_fade_.start();
+  }
+  update();
 }
 
 void HeroBackground::StartWaiting() {
   const bool was_showcasing = reveal_;
   reveal_ = false;
+  due_ = false;
+  ready_ = {};
   trailer_reveal_.stop();
   trailer_delay_.stop();
   if (!held_) {
     const int delay = std::max(0, window_->prefs().big_screen_trailer_delay_ms.value_or(3000));
-    if (!key_.isEmpty()) trailer_reveal_.start(delay);
+    if (!trailer_key_.isEmpty()) trailer_reveal_.start(delay);
     if (!trailer_key_.isEmpty()) trailer_delay_.start(std::min(delay, kLoadAfterMs));
   }
   if (was_showcasing) emit ShowcaseChanged();
@@ -152,6 +178,7 @@ void HeroBackground::Leave() {
 void HeroBackground::StopTrailer() {
   trailer_delay_.stop();
   playing_key_.clear();  // its frames are dropped from here on
+  ready_ = {};
   // A trailer with sound fades out; a silent one just stops.
   if (player_ != nullptr && player_->playbackState() == QMediaPlayer::PlayingState &&
       !audio_->isMuted()) {
@@ -175,6 +202,9 @@ void HeroBackground::Show(const Item& item) {
   const bool trailers = window_->prefs().big_screen_trailers.value_or(true);
   trailer_key_ = item.game && trailers ? key_ : QString();
   StartWaiting();
+  // Picked once per game, from its cover: the art behind changes as the full hero arrives, and the
+  // focus color mustn't change with it.
+  SetAccent(ArtAccent(window_->Cover(item, QSize(200, 300))));
 
   const auto hero = heroes_.constFind(key_);
   if (hero != heroes_.constEnd() && !logos_.contains(key_)) LoadLogo(key_);
@@ -186,7 +216,6 @@ void HeroBackground::Show(const Item& item) {
 void HeroBackground::Fade(const QPixmap& art) {
   previous_ = current_;
   current_ = art;
-  SetAccent(ArtAccent(current_));
   emit ArtChanged();
   fade_.stop();
   fade_.start();
@@ -235,33 +264,18 @@ void HeroBackground::CreatePlayer() {
     // Skips the rating card and logos most trailers open with.
     if (frame.startTime() >= 0 && frame.startTime() < skip_us_) return;
     if (player_->playbackRate() != 1.0) player_->setPlaybackRate(1.0);
-    // Loaded early: waits here, paused, until the start delay has passed.
-    if (!reveal_) {
-      if (player_->playbackState() == QMediaPlayer::PlayingState) player_->pause();
-      return;
-    }
-    const bool first = frame_.isNull();
-    if (first && window_->prefs().big_screen_trailer_hd_only.value_or(false) &&
-        frame.height() < 720) {
+    if (reveal_) return ShowFrame(frame);
+    // The first frame past the skip: the trailer is ready, so nothing on screen moves for it
+    // before it can play. It waits here, paused, until the start delay has passed.
+    if (ready_.isValid()) return;
+    if (window_->prefs().big_screen_trailer_hd_only.value_or(false) && frame.height() < 720) {
       player_->stop();
       trailer_key_.clear();
       return;
     }
-    QImage image = frame.toImage();
-    if (image.isNull()) return;
-    if (first) {
-      audio_->setMuted(!window_->prefs().big_screen_trailer_sound.value_or(false));
-      // Blurred from a small copy, so it costs next to nothing.
-      frame_blur_ = BlurredCover(
-          QPixmap::fromImage(image.scaled(320, 180, Qt::KeepAspectRatio, Qt::FastTransformation)),
-          QSize(480, 270));
-    }
-    frame_ = std::move(image);
-    if (first) {
-      trailer_fade_.setDirection(QAbstractAnimation::Forward);
-      trailer_fade_.start();
-    }
-    update();
+    if (player_->playbackState() == QMediaPlayer::PlayingState) player_->pause();
+    ready_ = frame;
+    if (due_) Reveal();
   });
   connect(player_, &QMediaPlayer::mediaStatusChanged, this,
           [this](QMediaPlayer::MediaStatus status) {
@@ -283,6 +297,9 @@ void HeroBackground::CreatePlayer() {
 
 void HeroBackground::EndTrailer() {
   if (player_ != nullptr) player_->stop();
+  ready_ = {};
+  // The rows come back up with the hero once the trailer is over.
+  if (std::exchange(reveal_, false)) emit ShowcaseChanged();
   trailer_fade_.setDirection(QAbstractAnimation::Backward);
   trailer_fade_.start();
 }
@@ -298,6 +315,12 @@ void HeroBackground::Release() {
   heroes_.clear();
   logos_.clear();
   previous_ = QPixmap();
+}
+
+void HeroBackground::SetRowsDrop(double drop) {
+  if (drop == rows_drop_) return;
+  rows_drop_ = drop;
+  update();
 }
 
 QPixmap HeroBackground::Logo(const QString& key) const {
@@ -346,26 +369,29 @@ void HeroBackground::paintEvent(QPaintEvent*) {
     painter.setOpacity(1.0);
   }
 
+  // Lighter and narrower while a trailer shows, so it's seen rather than shaded: just enough
+  // behind the game's name at the top left.
+  const double k =
+      frame_.isNull() ? 0.0 : std::clamp(trailer_fade_.currentValue().toDouble(), 0.0, 1.0);
+  const auto ease = [](double t, double from, double to) { return from + (to - from) * t; };
   QColor solid = base, clear = base;
   clear.setAlpha(0);
   QLinearGradient left(0, 0, width(), 0);
   QColor heavy = base, mid = base;
-  heavy.setAlpha(242);
-  mid.setAlpha(190);
+  heavy.setAlpha(int(ease(k, 242, 160)));
+  mid.setAlpha(int(ease(k, 190, 70)));
   left.setColorAt(0, heavy);
-  left.setColorAt(0.38, mid);
-  left.setColorAt(0.75, clear);
+  left.setColorAt(ease(k, 0.38, 0.3), mid);
+  left.setColorAt(ease(k, 0.75, 0.55), clear);
   painter.fillRect(rect(), left);
-  // Lower while a trailer shows, so more of it is seen.
-  const double k =
-      frame_.isNull() ? 0.0 : std::clamp(trailer_fade_.currentValue().toDouble(), 0.0, 1.0);
-  const auto ease = [k](double from, double to) { return from + (to - from) * k; };
+  // Behind Home's rows, sinking as they do.
+  const double d = rows_drop_;
   QLinearGradient bottom(0, height(), 0, 0);
   QColor dense = base;
-  dense.setAlpha(230);
+  dense.setAlpha(int(ease(d, 230, 200)));
   bottom.setColorAt(0, solid);
-  bottom.setColorAt(ease(0.42, 0.18), dense);
-  bottom.setColorAt(ease(0.75, 0.42), clear);
+  bottom.setColorAt(ease(d, 0.42, 0.18), dense);
+  bottom.setColorAt(ease(d, 0.75, 0.36), clear);
   painter.fillRect(rect(), bottom);
 }
 

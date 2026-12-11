@@ -81,6 +81,8 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
   // From the page in front only; a page refreshing behind it leaves the hero alone.
   void ShowHero(const Item& item, const Page* from);
   bool Showcasing() const;
+  // How far Home's rows have sunk for a trailer, for the shade behind them.
+  void SetRowsDrop(double drop);
   void OpenGame(const Item& item);
   void Toast(const QString& text);
   // Hints show keys (true) or the controller's buttons.
@@ -152,7 +154,7 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
     int focus = 1;  // 0 confirm, 1 cancel
   };
 
-  enum Tab { kHomeTab, kCollectionsTab, kSearchTab, kDownloadsTab, kSettingsTab };
+  enum Tab { kHomeTab, kTagsTab, kSearchTab, kSettingsTab };
   void Navigate(Nav nav);
   void SelectTab(int index);
   void ShowPage(Page* page);
