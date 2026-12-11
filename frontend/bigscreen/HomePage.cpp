@@ -9,6 +9,7 @@
 #include <numbers>
 #include <ranges>
 
+#include "../client/api/Stores.h"
 #include "../library/ArtworkStore.h"
 #include "../library/GameLibraryModel.h"
 #include "../library/GamePresentation.h"
@@ -59,9 +60,23 @@ HomePage::HomePage(BigScreenWindow* window) : Page(window) {
   connect(services.artwork, &ArtworkStore::CoverChanged, this, qOverload<>(&QWidget::update));
   connect(services.artwork, &ArtworkStore::RequestsDropped, this, qOverload<>(&QWidget::update));
   Rebuild();
+  LoadSourceOrder();
+}
+
+void HomePage::LoadSourceOrder() {
+  api::ListSourcesAsync(this, [this](SourcesResult result) {
+    if (!result.ok) return;
+    std::vector<QString> order;
+    for (const SourceState& source : result.sources)
+      order.push_back(QString::fromStdString(source.id));
+    if (order == source_order_) return;
+    source_order_ = std::move(order);
+    Rebuild();
+  });
 }
 
 void HomePage::Shown() {
+  LoadSourceOrder();
   Rebuild();
   FocusChanged();
 }
@@ -89,8 +104,9 @@ void HomePage::Rebuild() {
   // Media apps get their own row; other apps (when shown) go last.
   Row media{"Media", "media"};
   Row apps{"Apps", "apps"};
-  // A row per source, then per tag, sorted by name.
+  // A row per source and per tag, ordered below.
   std::map<QString, Row> by_source, by_tag;
+  std::vector<GameSummary> browsable;
   for (const GameSummary& game : services.library->Games()) {
     if (!window_->Browsable(game)) continue;
     const Item item = window_->ItemFor(game);
@@ -109,18 +125,34 @@ void HomePage::Rebuild() {
         .first->second.items.push_back(item);
     for (const std::string& tag : game.tags) {
       if (IsMeaningTag(tag) || tag == "media") continue;
+      // Keyed as SameTag compares tags, so two spellings make one row.
       const QString name = QString::fromStdString(tag);
-      by_tag.try_emplace(name, Row{name, "tag:" + name}).first->second.items.push_back(item);
+      by_tag.try_emplace(name.toLower(), Row{name, "tag:" + name.toLower()})
+          .first->second.items.push_back(item);
     }
+    browsable.push_back(game);
   }
-  // Owned games that aren't installed are found in Search, not here.
-  std::vector<Row*> order{&downloading, &recent, &pinned, &media};
-  for (auto& [name, row] : by_tag) order.push_back(&row);
+  // As on the desktop: what's going on, then the library, its sources as the sidebar lists them,
+  // its tags as the Tags page lists them, and apps last. Owned games that aren't installed are
+  // found in Search, not here.
+  std::vector<Row*> order{&downloading, &recent, &pinned, &installed};
   // One source would only repeat Installed.
   if (by_source.size() > 1) {
-    for (auto& [name, row] : by_source) order.push_back(&row);
+    std::vector<Row*> sources;
+    for (auto& [name, row] : by_source) sources.push_back(&row);
+    const auto rank = [this](const Row* row) {
+      const auto at = std::ranges::find_if(
+          source_order_, [&](const QString& id) { return GameSourceName(id) == row->label; });
+      return at - source_order_.begin();
+    };
+    std::ranges::stable_sort(sources, {}, rank);
+    order.insert(order.end(), sources.begin(), sources.end());
   }
-  order.push_back(&installed);
+  for (const std::string& tag : TagOrder(browsable)) {
+    const auto at = by_tag.find(QString::fromStdString(tag).toLower());
+    if (at != by_tag.end()) order.push_back(&at->second);
+  }
+  order.push_back(&media);
   order.push_back(&apps);
   for (Row* row : order) {
     if (row != &downloading) SortRow(*row);

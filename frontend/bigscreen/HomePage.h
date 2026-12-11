@@ -9,8 +9,8 @@
 
 namespace mira_gui::bigscreen {
 
-// Rows of covers (Downloading, Continue playing, Pinned, Media, each tag, each source, Installed,
-// Apps)
+// Rows of covers in the desktop's order (Downloading, Continue playing, Pinned, Installed, each
+// source as the sidebar orders them, each tag as the Tags page orders them, Media, Apps)
 // under the focused game's name and status. View cycles a row's order. The focused row stays put
 // and rows above it slide out of view.
 class HomePage : public Page {
@@ -57,6 +57,9 @@ class HomePage : public Page {
   QHash<QString, Order> orders_;
   // The installs the Downloading row was built from, to rebuild when one starts or ends.
   QStringList installs_;
+  // Source ids in the sidebar's order, from mirad.
+  std::vector<QString> source_order_;
+  void LoadSourceOrder();
 
   std::vector<Row> rows_;
   int row_ = 0;
