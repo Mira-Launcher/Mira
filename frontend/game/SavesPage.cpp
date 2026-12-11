@@ -35,6 +35,7 @@
 #include "../library/GamePresentation.h"
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
+#include "ErrorCodes.h"
 #include "HeroBackdrop.h"
 #include "SavesConflictCard.h"
 #include "SavesText.h"
@@ -543,7 +544,7 @@ void SavesPage::Sync(const std::string& action) {
   api::SyncCloudSavesAsync(this, id_, action, [this](SavesJobResult result) {
     SetBusy(-1);
     // A conflict is what the cloud card shows next, with its two choices.
-    if (!result.ok && result.error.code != "saves_conflict")
+    if (!result.ok && result.error.code != mira::codes::kSavesConflict)
       notify::FailedRequest(this, "Could not sync the saves", result.error);
   });
 }

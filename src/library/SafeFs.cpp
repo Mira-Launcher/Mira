@@ -4,6 +4,7 @@
 #include <format>
 #include <fstream>
 
+#include "api/ErrorCodes.h"
 #include "core/Files.h"
 #include "core/Log.h"
 #include "core/Paths.h"
@@ -88,27 +89,27 @@ std::string HeldBy(const fs::path& path, const Shared& shared) {
 Result<void> Delete(const fs::path& path, const Roots& roots, const Shared& shared) {
   if (path.empty()) return Err("nothing_to_delete", "no path recorded");
   if (const std::string bad = NotFullPath(path, "delete"); !bad.empty())
-    return Err("path_outside_root", bad);
+    return Err(codes::kPathOutsideRoot, bad);
   std::error_code ec;
   const fs::path resolved = fs::weakly_canonical(path, ec);
   if (ec) return Err("path_error", ec.message());
   if (!paths::IsWithin(resolved, roots))
-    return Err("path_outside_root",
+    return Err(codes::kPathOutsideRoot,
                std::format("Mira won't delete \"{}\" because it's outside your "
                            "library folders",
                            path.string()));
   if (IsProtected(resolved))
     return Err(
-        "path_outside_root",
+        codes::kPathOutsideRoot,
         std::format("Mira won't delete \"{}\" because it's a folder Mira keeps", path.string()));
   // A Wine prefix's whole C: drive is never one game's files (its prefix goes as a whole).
   if (resolved.filename() == "drive_c" && fs::exists(resolved.parent_path() / "system.reg", ec))
     return Err(
-        "path_outside_root",
+        codes::kPathOutsideRoot,
         std::format("Mira won't delete \"{}\" because it's a whole Wine C: drive", path.string()));
   if (const std::string holder = HeldBy(resolved, shared); !holder.empty())
     return Err(
-        "shared_folder",
+        codes::kSharedFolder,
         std::format("\"{}\" also holds {}, so its files weren't deleted", path.string(), holder),
         "Delete the files by hand, or move the game to a folder of its own first.");
   fs::remove_all(resolved, ec);
@@ -121,9 +122,9 @@ Result<void> Delete(const fs::path& path, const Roots& roots, const Shared& shar
 Result<void> Move(const fs::path& from, const fs::path& to, const Roots& roots,
                   const Shared& shared, bool copy_across) {
   if (const std::string bad = NotFullPath(from, "move"); !bad.empty())
-    return Err("path_outside_root", bad);
+    return Err(codes::kPathOutsideRoot, bad);
   if (const std::string bad = NotFullPath(to, "move to"); !bad.empty())
-    return Err("path_outside_root", bad);
+    return Err(codes::kPathOutsideRoot, bad);
   std::error_code ec;
   if (!fs::exists(fs::symlink_status(from, ec))) {
     if (ec)
@@ -132,19 +133,20 @@ Result<void> Move(const fs::path& from, const fs::path& to, const Roots& roots,
   }
   if (IsProtected(from))
     return Err(
-        "path_outside_root",
+        codes::kPathOutsideRoot,
         std::format("Mira won't move \"{}\" because it's a folder Mira keeps", from.string()));
   if (const std::string holder = HeldBy(fs::weakly_canonical(from, ec), shared); !holder.empty())
     return Err(
-        "shared_folder",
+        codes::kSharedFolder,
         std::format("\"{}\" also holds {}, so it can't move with this game", from.string(), holder),
         "Put the game in a folder of its own, then point the game at it.");
   if (!paths::IsWithin(to, roots))
-    return Err("path_outside_root", std::format("Mira won't move anything to \"{}\" because it's "
-                                                "outside your library folders",
-                                                to.string()));
+    return Err(codes::kPathOutsideRoot,
+               std::format("Mira won't move anything to \"{}\" because it's "
+                           "outside your library folders",
+                           to.string()));
   if (IsProtected(to))
-    return Err("path_outside_root",
+    return Err(codes::kPathOutsideRoot,
                std::format("Mira won't move anything to \"{}\" because it's a folder Mira keeps",
                            to.string()));
   // The same entry under another case (a case-insensitive drive) is a rename, not a clash.

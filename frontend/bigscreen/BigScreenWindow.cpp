@@ -35,6 +35,7 @@
 #include "../library/GamePresentation.h"
 #include "../library/OwnedTitles.h"
 #include "../theme/Theme.h"
+#include "ErrorCodes.h"
 #include "GameKeyboard.h"
 #include "GamePage.h"
 #include "GameWindow.h"
@@ -975,7 +976,7 @@ void BigScreenWindow::SyncSaves(const Item& item, const std::string& action) {
   Toast(SavesDoingLabel("syncing"));
   api::SyncCloudSavesAsync(this, item.game->id, action, [this, item](SavesJobResult result) {
     // Both sides changed: the menu comes back with the two choices.
-    if (!result.ok && result.error.code == "saves_conflict") return ShowSaves(item);
+    if (!result.ok && result.error.code == mira::codes::kSavesConflict) return ShowSaves(item);
     Toast(result.ok ? item.name + "'s saves are in sync"
                     : "Could not sync " + item.name + "'s saves");
   });

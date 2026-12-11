@@ -4,6 +4,7 @@
 #include <chrono>
 #include <format>
 
+#include "api/ErrorCodes.h"
 #include "core/Command.h"
 #include "runner/Exec.h"
 #include "steam/AppCache.h"
@@ -23,7 +24,7 @@ Result<std::vector<library::CatalogEntry>> SteamSource::Catalog(
     const auto root = FindSteamRoot(config);
     // An error, not an empty list, so the games listed before stay until Steam is back.
     if (!root)
-      return Err("steam_not_found", "Mira couldn't find a Steam installation",
+      return Err(codes::kSteamNotFound, "Mira couldn't find a Steam installation",
                  "Install Steam, or add a Steam Web API key in Settings.",
                  Fix::Setting("steam.web_api_key"));
     owned = OwnedFromAppCache(*root);

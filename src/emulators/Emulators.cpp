@@ -11,6 +11,7 @@
 #include <regex>
 #include <set>
 
+#include "api/ErrorCodes.h"
 #include "core/AtomicFile.h"
 #include "core/Log.h"
 #include "core/Paths.h"
@@ -730,7 +731,7 @@ std::string Slug(const Emulator& emulator, const fs::path& rom_dir, const Found&
 Result<void> CheckFree(const fs::path& from, const fs::path& to) {
   std::error_code ec;
   if (fs::exists(to, ec) && !fs::equivalent(from, to, ec)) {
-    return Err("already_there", std::format("{} already exists", to.string()));
+    return Err(codes::kAlreadyThere, std::format("{} already exists", to.string()));
   }
   return {};
 }
@@ -1057,7 +1058,7 @@ Result<void> AddFirmware(const config::Config& config, const Emulator& emulator,
     if (!firmware.install_flag.empty()) {
       const fs::path binary = Binary(config, emulator);
       if (binary.empty())
-        return Err("emulator_missing",
+        return Err(codes::kEmulatorMissing,
                    std::format("Install {} first, then add its firmware.", emulator.name));
       Command command;
       command.argv = LaunchArgv(binary, emulator);
@@ -1234,7 +1235,7 @@ Result<library::ImportSummary> AddFiles(config::Config& config, store::GameStore
     // Two different files with one name would collide in the ROM folder.
     if (std::ranges::find(transfers.begin(), it, it->second,
                           &std::pair<fs::path, fs::path>::second) != it)
-      return Err("already_there",
+      return Err(codes::kAlreadyThere,
                  std::format("two files are named {}", it->second.filename().string()));
   }
   // A track another cue beside it also names (one not added now) is copied, not moved, so that cue
@@ -1348,7 +1349,7 @@ Result<model::Game> MoveGame(config::Config& config, store::GameStore& games,
     const fs::path target = to_dir / file.lexically_relative(from_dir);
     std::error_code ec;
     if (fs::exists(target, ec))
-      return Err("already_there", std::format("{} already has {}", to.name, game.name));
+      return Err(codes::kAlreadyThere, std::format("{} already has {}", to.name, game.name));
     (shared.contains(file.lexically_normal()) ? copies : moves).emplace_back(file, target);
   }
   if (auto copied = TransferAll(copies, false, to_dir); !copied)

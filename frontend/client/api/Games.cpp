@@ -12,6 +12,7 @@
 #include "../Jobs.h"
 #include "../JsonMapping.h"
 #include "../Transport.h"
+#include "ErrorCodes.h"
 #include "Request.h"
 
 namespace mira_gui::api {
@@ -203,7 +204,7 @@ GameSessionsResult GetGameSessionsSync(const std::string& id, int limit) {
 
 AchievementsResult GetAchievementsSync(const std::string& id) {
   const transport::Reply reply = transport::Get("/v1/games/" + PercentEncode(id) + "/achievements");
-  if (reply.status == 404 && reply.error.code == "no_achievements") {
+  if (reply.status == 404 && reply.error.code == mira::codes::kNoAchievements) {
     AchievementsResult result;
     result.missing = true;
     return result;

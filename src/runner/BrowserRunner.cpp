@@ -12,6 +12,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "api/ErrorCodes.h"
 #include "config/Resolver.h"
 #include "core/Strings.h"
 #include "runner/Exec.h"
@@ -169,7 +170,7 @@ Result<Command> BrowserRunner::BuildCommand(const model::Game& game,
       std::ranges::all_of(Discover(config_), [](const model::RunnerBuild& found) {
         return IsFirefoxFamily(found.name);
       })) {
-    return Err("chromium_suggested",
+    return Err(codes::kChromiumSuggested,
                "Web games play best in Chromium, which opens them in a window of their own",
                BrowsersFromFlathub()
                    ? "Install Chromium from Flathub, or turn on \"Play web games in Firefox\"."

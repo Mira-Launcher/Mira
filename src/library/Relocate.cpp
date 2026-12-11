@@ -4,6 +4,7 @@
 #include <format>
 #include <system_error>
 
+#include "api/ErrorCodes.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Strings.h"
@@ -170,14 +171,14 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
                            game.name));
   }
   if (shared_prefix && request.data_dir) {
-    return Err("shared_prefix",
+    return Err(codes::kSharedPrefix,
                std::format("{}'s prefix is shared with its launcher and the launcher's other games",
                            game.name),
                "Move the launcher's prefix folder yourself, then point each of its games at the "
                "new folder.");
   }
   if (prefix_shared && request.data_dir) {
-    return Err("shared_prefix",
+    return Err(codes::kSharedPrefix,
                std::format("{}'s prefix is also used by {}", game.name, sharer->name));
   }
 
@@ -194,7 +195,7 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
                            !prefix_shared && !steam_prefix &&
                            (request.data_dir || !request.only_given);
   if (move_prefix && request.data_dir && !paths::IsWithin(*request.data_dir, PrefixRoots(config))) {
-    return Err("path_outside_root",
+    return Err(codes::kPathOutsideRoot,
                std::format("\"{}\" is not inside a prefix folder", request.data_dir->string()),
                "Pick a folder inside the prefix folder, or change that setting.",
                Fix::Setting("prefix_root"));
@@ -223,7 +224,7 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
                  "Add a library folder.", Fix::Setting("other_folders"));
     }
     if (!paths::IsWithin(target, library_roots)) {
-      return Err("path_outside_root",
+      return Err(codes::kPathOutsideRoot,
                  std::format("\"{}\" is not inside a configured library root", target.string()),
                  "Pick a folder inside one of the library folders, or add it as one.",
                  Fix::Setting("other_folders"));
@@ -237,7 +238,7 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
       const std::string shared =
           plan.single_file ? std::string() : SharedFolder(config, game, library);
       if (!shared.empty()) {
-        return Err("shared_folder",
+        return Err(codes::kSharedFolder,
                    std::format("\"{}\" also holds {}, so it can't move with this game",
                                game.install_path, shared),
                    "Put the game in a folder of its own, then point the game at it.");

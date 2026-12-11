@@ -10,6 +10,7 @@
 #include <mutex>
 #include <thread>
 
+#include "api/ErrorCodes.h"
 #include "core/AtomicFile.h"
 #include "core/Command.h"
 #include "core/Files.h"
@@ -389,7 +390,7 @@ Result<std::string> Follow(const config::Config& config, const fs::path& manifes
   for (;;) {
     if (ThisTaskStop().stop_requested())
       return ThisTaskCancelled()
-                 ? Err("cancelled", "Cancelled")
+                 ? Err(codes::kCancelled, "Cancelled")
                  : Err("shutting_down", "Mira closed while Steam was downloading it.",
                        "Steam goes on with it; the game shows up once Steam has installed it.");
     const auto text = files::ReadFile(manifest);
@@ -445,12 +446,13 @@ Result<std::string> Follow(const config::Config& config, const fs::path& manifes
 Result<std::string> Start(const config::Config& config, const std::string& appid,
                           const fs::path& library, bool follow, fs::path& manifest_out) {
   const auto lock = LockRestarts(true);
-  if (!lock) return Err("cancelled", "Cancelled");
+  if (!lock) return Err(codes::kCancelled, "Cancelled");
   if (appid.empty() || appid.find_first_not_of("0123456789") != std::string::npos)
     return Err("invalid_appid", std::format("\"{}\" isn't a Steam app id", appid));
   const auto root = FindSteamRoot(config);
   if (!root && !runner::FindOnPath("steam"))
-    return Err("steam_not_found", "Steam isn't installed.", "Set up Steam from its source page.");
+    return Err(codes::kSteamNotFound, "Steam isn't installed.",
+               "Set up Steam from its source page.");
   if (!root) return OpenDialog(config, appid, "Steam's folder wasn't found");
 
   const std::vector<InstallLibrary> libraries = InstallLibraries(config);
@@ -510,7 +512,7 @@ Result<std::string> Start(const config::Config& config, const std::string& appid
   SteamSession session;
   if (const std::string blocker = RestartBlocker(*root, pid_file, session, true);
       blocker == "cancelled") {
-    return Err("cancelled", "Cancelled");
+    return Err(codes::kCancelled, "Cancelled");
   } else if (!blocker.empty()) {
     return OpenDialog(config, appid, blocker);
   }
@@ -560,7 +562,7 @@ Result<std::string> Start(const config::Config& config, const std::string& appid
       needed = true;
       return OpenDialog(config, appid, "Steam didn't close");
     }
-    if (restart == Restart::kCancelled) return Err("cancelled", "Cancelled");
+    if (restart == Restart::kCancelled) return Err(codes::kCancelled, "Cancelled");
   } else {
     write();
     if (saved) StartAgain(config, session);
@@ -586,7 +588,7 @@ Result<std::string> Start(const config::Config& config, const std::string& appid
     }
     if (ThisTaskStop().stop_requested()) {
       take_back();
-      return Err("cancelled", "Cancelled");
+      return Err(codes::kCancelled, "Cancelled");
     }
     std::this_thread::sleep_for(2s);
   }
@@ -609,13 +611,13 @@ Result<std::string> InstallWithoutDialog(const config::Config& config, const std
   };
   auto followed = Follow(config, manifest, appid, watched);
   --following;
-  if (!followed && followed.error().code == "cancelled") {
+  if (!followed && followed.error().code == codes::kCancelled) {
     // Undone: what Steam has downloaded goes with the manifest, which Mira's install started (its
     // folder wasn't there before).
     const std::string installdir = InstallDirOf(manifest);
     if (RemoveWithSteamClosed(
             config, {{manifest.parent_path().parent_path(), appid, installdir, false}}) == "prompt")
-      return Err("cancelled", "Cancelled", "Steam asks to remove what it downloaded.");
+      return Err(codes::kCancelled, "Cancelled", "Steam asks to remove what it downloaded.");
     return followed;
   }
   // Closed again once nothing else needs it: no other download Mira follows, and still Mira's.
@@ -632,7 +634,7 @@ Result<std::string> UninstallWithoutDialog(const config::Config& config,
       return Err("invalid_appid", std::format("\"{}\" isn't a Steam app id", appid));
   }
   const auto root = FindSteamRoot(config);
-  if (!root) return Err("steam_not_found", "Steam isn't installed.");
+  if (!root) return Err(codes::kSteamNotFound, "Steam isn't installed.");
   std::vector<Removal> games;
   bool prompted = false;
   for (const std::string& appid : appids) {

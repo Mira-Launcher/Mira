@@ -10,6 +10,7 @@
 #include <format>
 #include <regex>
 
+#include "api/ErrorCodes.h"
 #include "api/Http.h"
 #include "api/Routes.h"
 #include "core/Lane.h"
@@ -151,14 +152,14 @@ void Server::RegisterRoutes() {
       [this](const httplib::Request& req, httplib::Response& res) {
         if (!s_.hidden.Locked()) return false;
         if (NamesConcealed(s_, req)) {
-          SendError(res, 404, "game_not_found", "no such game");
+          SendError(res, 404, codes::kGameNotFound, "no such game");
           return true;
         }
         static const std::regex job_path(R"(^/v1/jobs/([^/]+))");
         if (std::smatch match; std::regex_search(req.path, match, job_path)) {
           const auto job = s_.jobs.Find(match[1].str());
           if (job && s_.Conceals(job->value("target", std::string()))) {
-            SendError(res, 404, "job_not_found", "no such job, or it finished too long ago");
+            SendError(res, 404, codes::kJobNotFound, "no such job, or it finished too long ago");
             return true;
           }
         }

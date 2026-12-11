@@ -2,6 +2,7 @@
 
 #include <format>
 
+#include "api/ErrorCodes.h"
 #include "api/Http.h"
 #include "api/Routes.h"
 #include "api/Services.h"
@@ -27,7 +28,7 @@ void RegisterHiddenRoutes(Router& http, Services& s) {
     }
     const auto set =
         s.hidden.SetPassword(b.value("current", std::string()), b["password"].get<std::string>());
-    if (!set) return SendError(res, set.error().code == "wrong_password" ? 403 : 500, set.error());
+    if (!set) return SendError(res, codes::StatusOf(set.error().code, 500), set.error());
     s.PublishHiddenState();
     SendJson(res, s.HiddenState());
   });

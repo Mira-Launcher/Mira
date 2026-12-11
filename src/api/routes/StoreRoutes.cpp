@@ -6,6 +6,7 @@
 #include <map>
 #include <mutex>
 
+#include "api/ErrorCodes.h"
 #include "api/Http.h"
 #include "api/Routes.h"
 #include "api/Services.h"
@@ -90,8 +91,7 @@ json StoreItemsJson(const Services& s, const std::string& store,
 }
 
 int StoreBrowseStatus(const Error& error) {
-  if (error.code == "not_searchable" || error.code == "no_free_list") return 404;
-  return error.code == "store_unavailable" ? 502 : 400;
+  return codes::StatusOf(error.code, 400);
 }
 
 std::mutex& SetupMutex(const std::string& store) {
@@ -382,7 +382,7 @@ void RegisterStoreRoutes(Router& http, Services& s) {
           if (!downloaded) return std::unexpected(downloaded.error());
           if (!*downloaded) {
             // A redeemed key with no Humble-hosted files, most likely.
-            return Err("nothing_to_download", "this bundle has nothing to download from Humble",
+            return Err(codes::kNothingToDownload, "this bundle has nothing to download from Humble",
                        "It may be a key to redeem in another store.");
           }
           log::Info("humble download finished: {}", bundle_key);

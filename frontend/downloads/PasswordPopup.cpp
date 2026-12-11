@@ -12,6 +12,7 @@
 #include "../components/Button.h"
 #include "../components/Labels.h"
 #include "../components/Metrics.h"
+#include "ErrorCodes.h"
 #include "LinkDownloads.h"
 
 namespace mira_gui {
@@ -83,7 +84,7 @@ void PasswordPopup::Refresh() {
   name_->setText(QString::fromStdString(download.name));
   name_->setToolTip(name_->text());
   count_->setText(waiting.size() > 1 ? QString("%1 waiting").arg(waiting.size()) : QString());
-  error_->setVisible(download.error.code == "wrong_password");
+  error_->setVisible(download.error.code == mira::codes::kWrongPassword);
   extract_->setEnabled(!password_->text().isEmpty());
   adjustSize();
 }

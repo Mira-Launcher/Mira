@@ -13,6 +13,7 @@
 #include "../client/api/Games.h"
 #include "../client/api/Stores.h"
 #include "../components/Format.h"
+#include "ErrorCodes.h"
 
 namespace mira_gui {
 namespace {
@@ -480,7 +481,7 @@ bool DownloadTracker::HandleEvent(const std::string& type, const std::string& da
 }
 
 bool DownloadTracker::DropIfCancelled(const Entry& entry) {
-  if (entry.state != State::Failed || entry.error.code != "cancelled") return false;
+  if (entry.state != State::Failed || entry.error.code != mira::codes::kCancelled) return false;
   cancelled_since_load_.insert(entry.key);
   const QString key = entry.key;
   std::erase_if(entries_, [&key](const Entry& e) { return e.key == key; });

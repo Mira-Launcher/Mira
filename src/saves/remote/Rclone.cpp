@@ -10,6 +10,7 @@
 #include <format>
 #include <system_error>
 
+#include "api/ErrorCodes.h"
 #include "core/Files.h"
 #include "core/Log.h"
 #include "core/Strings.h"
@@ -92,21 +93,22 @@ Error RcloneError(int exit_code, std::string_view log) {
   if (says({"401 Unauthorized", "403 Forbidden", "unable to authenticate", "invalid_grant",
             "expired_access_token", "InvalidAuthenticationToken", "SignatureDoesNotMatch",
             "InvalidAccessKeyId", "StatusCode: 403"}))
-    return {
-        .code = "remote_sign_in", .message = "The remote didn't accept the sign-in.", .hint = {}};
+    return {.code = codes::kRemoteSignIn,
+            .message = "The remote didn't accept the sign-in.",
+            .hint = {}};
   if (exit_code == 3 || exit_code == 4 ||
       says({"directory not found", "object not found", "404 Not Found"}))
     return {.code = "remote_not_found", .message = "The remote doesn't have that.", .hint = {}};
   if (exit_code == 5 || says({"dial tcp", "no such host", "i/o timeout", "connection refused",
                               "connection reset", "network is unreachable"}))
-    return {.code = "remote_offline", .message = "The remote can't be reached.", .hint = {}};
+    return {.code = codes::kRemoteOffline, .message = "The remote can't be reached.", .hint = {}};
   return {.code = "remote_failed", .message = "rclone couldn't move the saves.", .hint = {}};
 }
 
 Result<std::string> RunRclone(const config::Config& config, const Remote& remote,
                               std::vector<std::string> args) {
   const runner::ToolStatus tool = DetectRclone(config);
-  if (!tool.installed) return Err("rclone_missing", "rclone isn't installed.");
+  if (!tool.installed) return Err(codes::kRcloneMissing, "rclone isn't installed.");
 
   // Logs go to a file: the output is the answer.
   std::string log_file = (fs::temp_directory_path() / "mira-rclone-XXXXXX").string();

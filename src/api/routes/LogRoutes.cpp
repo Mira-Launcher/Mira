@@ -6,6 +6,7 @@
 #include <fstream>
 #include <optional>
 
+#include "api/ErrorCodes.h"
 #include "api/Http.h"
 #include "api/Routes.h"
 #include "api/Services.h"
@@ -79,7 +80,7 @@ void RegisterLogRoutes(Router& http, Services& s) {
            [&s, lines_param](const httplib::Request& req, httplib::Response& res) {
              const std::string id = req.matches[1];
              if (!s.games.Contains(id))
-               return SendError(res, 404, "game_not_found", "no such game");
+               return SendError(res, 404, codes::kGameNotFound, "no such game");
              const std::optional<int> tail = lines_param(req, res, 200);
              if (!tail) return;
              SendJson(res, {{"lines", GameLog(s, id, std::nullopt, *tail)["lines"]}});
@@ -102,7 +103,7 @@ void RegisterLogRoutes(Router& http, Services& s) {
     }
     if (channel.starts_with("game:")) {
       const std::string id = channel.substr(5);
-      if (!s.games.Contains(id)) return SendError(res, 404, "game_not_found", "no such game");
+      if (!s.games.Contains(id)) return SendError(res, 404, codes::kGameNotFound, "no such game");
       return SendJson(res, GameLog(s, id, after, tail));
     }
     const loghub::Page page = loghub::Read(channel, after ? &*after : nullptr, tail);

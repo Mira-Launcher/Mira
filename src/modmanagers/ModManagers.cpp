@@ -6,6 +6,7 @@
 #include <mutex>
 #include <set>
 
+#include "api/ErrorCodes.h"
 #include "core/AtomicFile.h"
 #include "core/Log.h"
 #include "core/Paths.h"
@@ -307,7 +308,7 @@ Error OpenError(const ModManager& manager, std::string_view game_name) {
 Result<model::Game> AddToGame(config::Config& config, store::GameStore& games,
                               const ModManager& manager, const std::string& game_id) {
   const auto game = games.Find(game_id);
-  if (!game) return Err("game_not_found", "no such game");
+  if (!game) return Err(codes::kGameNotFound, "no such game");
   if (!CanAdd(*game)) {
     return Err("not_windows_game",
                std::format("{} runs in a Windows game's prefix, and {} has none", manager.name,

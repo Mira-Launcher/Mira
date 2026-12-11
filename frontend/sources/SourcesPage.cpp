@@ -33,6 +33,7 @@
 #include "../system/PackageInstall.h"
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
+#include "ErrorCodes.h"
 #include "SourceCatalog.h"
 #include "SourceSetupCard.h"
 #include "Sources.h"
@@ -277,7 +278,7 @@ void SourcesPage::OpenSetup(const QString& id) {
       if (!r.ok) return notify::FailedRequest(this, "Could not add that source", r.error);
       api::ScanSteamAsync(this, [this, id](SteamScanResult scan) {
         // Without Steam, its page's setup card says how to get it.
-        if (!scan.ok && scan.error.code != "steam_not_found")
+        if (!scan.ok && scan.error.code != mira::codes::kSteamNotFound)
           notify::FailedRequest(this, "Could not scan the Steam library", scan.error);
         emit Imported(id);
         emit OpenRequested(id);

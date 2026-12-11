@@ -8,6 +8,7 @@
 #include <set>
 
 #include "amazon/Nile.h"
+#include "api/ErrorCodes.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "emulators/Emulators.h"
@@ -218,7 +219,7 @@ Result<OwnFiles> FilesToDelete(const config::Config& config, const model::Game& 
     return files;
   }
   if (const std::string shared = SharedFolder(config, game, library); !shared.empty()) {
-    return Err("shared_folder",
+    return Err(codes::kSharedFolder,
                std::format("\"{}\" also holds {}, so its files weren't deleted", game.install_path,
                            shared),
                "Delete the files by hand, or move the game to a folder of its own first.");

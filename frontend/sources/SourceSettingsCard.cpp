@@ -22,6 +22,7 @@
 #include "../components/Switch.h"
 #include "../components/Text.h"
 #include "../theme/Theme.h"
+#include "ErrorCodes.h"
 #include "SourceText.h"
 
 namespace mira_gui {
@@ -299,7 +300,7 @@ void SourceSettingsCard::ShowRunner(const SourceRunnerResult& runner) {
     runner_->setEnabled(false);
     runner_note_->setText(source_.kind == SourceInfo::Kind::Launcher
                               ? "Install " + source_.name + " to choose its runner."
-                          : runner.error.code == "no_runner"
+                          : runner.error.code == mira::codes::kNoRunner
                               ? "Its games don't need one."
                               : "Could not ask mirad: " + error_help::Describe(runner.error));
     return;

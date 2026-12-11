@@ -108,6 +108,7 @@
 #include "../updates/UpdateRows.h"
 #include "../updates/UpdatesPanel.h"
 #include "AboutCard.h"
+#include "ErrorCodes.h"
 #include "TopBar.h"
 
 namespace {
@@ -1712,7 +1713,7 @@ void LibraryWindow::OfferArchive(const mira_gui::FoundArchive& archive) {
       card_loading_ = true;
       mira_gui::api::InspectArchiveAsync(
           this, path, std::string(), [this, key](mira_gui::ArchiveContentsResult contents) {
-            if (!contents.ok && contents.error.code != "archive_not_found")
+            if (!contents.ok && contents.error.code != mira::codes::kArchiveNotFound)
               mira_gui::notify::FailedRequest(this, "Could not read an archive", contents.error);
             if (!contents.ok) return ShowLoadedCard(key, nullptr);
             auto* card = new mira_gui::GameSetupCard(contents, artwork_);
@@ -2704,7 +2705,7 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
 
   if (mira_gui::StoreEvent store; live && type == "library.install.failed" &&
                                   mira_gui::events::ParseStoreEvent(type, data, &store) &&
-                                  store.error.code != "cancelled") {
+                                  store.error.code != mira::codes::kCancelled) {
     const mira_gui::DownloadTracker::Entry* entry =
         downloads_->Find(mira_gui::DownloadTracker::KeyFor(mira_gui::DownloadTracker::Kind::Title,
                                                            QString::fromStdString(store.source),
@@ -2742,7 +2743,7 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
     const QString name = game != nullptr ? QString::fromStdString(game->name) : QString("A game");
     if (!live) {
       // History: the grid below still picks up the result.
-    } else if (install.state == "failed" && install.error.code != "cancelled") {
+    } else if (install.state == "failed" && install.error.code != mira::codes::kCancelled) {
       mira_gui::notify::FailedRequest(this, "Could not install " + name + ".", install.error);
     } else if (install.state == "finished") {
       mira_gui::notify::Notice(this, name + " is installed.");
@@ -2795,9 +2796,9 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
       const QString name =
           crashed != nullptr ? QString::fromStdString(crashed->name) : QString("The game");
       const std::string& code = state.error.code;
-      const QString what = code == "start_failed" ? " couldn't start."
-                           : code == "killed"     ? " was killed."
-                                                  : " crashed.";
+      const QString what = code == mira::codes::kStartFailed ? " couldn't start."
+                           : code == mira::codes::kKilled    ? " was killed."
+                                                             : " crashed.";
       mira_gui::notify::FailedRequest(this, name + what, state.error);
     }
     return;
@@ -2813,7 +2814,7 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
     // The one failure worth interrupting for: it's fixable and never
     // transient: no SteamGridDB key means every non-Steam game keeps its
     // placeholder forever.
-    if (event.code == "no_steamgriddb_key") {
+    if (event.code == mira::codes::kNoSteamgriddbKey) {
       ShowSteamGridDbNotice(event.error);
       return;
     }

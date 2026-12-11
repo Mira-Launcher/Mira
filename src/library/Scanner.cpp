@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "api/ErrorCodes.h"
 #include "core/Lane.h"
 #include "core/Log.h"
 #include "core/Strings.h"
@@ -216,7 +217,7 @@ Result<model::Game> Scanner::Follow(const model::Game& moved, const fs::path& fo
 Result<model::Game> Scanner::Repoint(const std::string& id, const fs::path& found) {
   auto folders_lock = games_.LockFolders();
   const auto game = games_.Find(id);
-  if (!game) return Err("game_not_found", "no such game");
+  if (!game) return Err(codes::kGameNotFound, "no such game");
   if (const std::string kept = TrackedByStore(*game); !kept.empty()) {
     return Err("store_managed", std::format("{}'s files can't be pointed elsewhere: {}", game->name,
                                             strings::ToLower(kept.substr(0, 1)) + kept.substr(1)));
@@ -268,7 +269,7 @@ Result<model::Game> Scanner::Settle(const fs::path& folder, const std::optional<
   model::Game settled;
   if (id) {
     const auto game = games_.Find(*id);
-    if (!game) return Err("game_not_found", "no such game");
+    if (!game) return Err(codes::kGameNotFound, "no such game");
     auto followed = Follow(*game, folder, loose, root, rules);
     if (!followed) return followed;
     PruneEmptyContainers(config_, SortingFolderOf(rules, *game), *games_.Snapshot());

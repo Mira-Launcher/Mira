@@ -17,6 +17,7 @@
 #include <thread>
 #include <utility>
 
+#include "api/ErrorCodes.h"
 #include "core/AtomicFile.h"
 #include "core/Lane.h"
 #include "core/Log.h"
@@ -406,7 +407,7 @@ Result<void> RunInstaller(config::Config& config, const Launcher& launcher, cons
         for (pid_t found : proc::FindPrefixProcesses(game.data_dir)) ::kill(found, SIGKILL);
       }
       ReapOrphans(*pid);
-      return cancelled ? Err("cancelled", "the installer was cancelled")
+      return cancelled ? Err(codes::kCancelled, "the installer was cancelled")
                        : Err("shutting_down", "mirad stopped before the installer finished");
     }
     std::this_thread::sleep_for(std::chrono::seconds(2));
@@ -424,7 +425,7 @@ Result<void> RunInstaller(config::Config& config, const Launcher& launcher, cons
         WIFEXITED(status)     ? std::format("exited with code {}", WEXITSTATUS(status))
         : WIFSIGNALED(status) ? std::format("was killed by signal {}", WTERMSIG(status))
                               : "finished";
-    return Err("launcher_not_installed",
+    return Err(codes::kLauncherNotInstalled,
                std::format("{} {} but {} wasn't installed", file, how, launcher.name),
                logged
                    ? std::format("Its output, with Wine's errors, is in {}", output_file.string())

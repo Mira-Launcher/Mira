@@ -12,6 +12,7 @@
 #include <set>
 #include <thread>
 
+#include "api/ErrorCodes.h"
 #include "api/EventBus.h"
 #include "core/GameClaims.h"
 #include "core/Log.h"
@@ -995,7 +996,8 @@ bool HoldsOnlyInstallerFiles(const fs::path& folder) {
 Result<void> DeleteInstallerFolder(const config::Config& config, const model::Game& game,
                                    const std::vector<model::Game>& library) {
   if (game.installer_dir.empty()) {
-    return Err("no_installer_dir", "this game has no installer folder left over from its install");
+    return Err(codes::kNoInstallerDir,
+               "this game has no installer folder left over from its install");
   }
   std::error_code canon_ec;
   const fs::path folder = fs::weakly_canonical(game.installer_dir, canon_ec);
@@ -1141,7 +1143,7 @@ static Result<model::Game> InstallImpl(config::Config& config, store::GameStore&
   std::optional<model::Game> game = games.Find(id);
   if (!game) {
     Finish(id, "no such game");
-    return Err("game_not_found", "no such game");
+    return Err(codes::kGameNotFound, "no such game");
   }
   // Held until its folder and prefix are renamed: no launch, move or delete meanwhile, and none
   // under way when it starts.
@@ -1149,7 +1151,7 @@ static Result<model::Game> InstallImpl(config::Config& config, store::GameStore&
   if (!hold) {
     const std::string held_for = GameClaims::Shared().HeldFor(id);
     Finish(id, std::format("it's being {}", held_for));
-    return Err("game_busy", std::format("\"{}\" is being {}", id, held_for),
+    return Err(codes::kGameBusy, std::format("\"{}\" is being {}", id, held_for),
                "Wait for it to finish, then try again.");
   }
   const bool installable = model::WaitsFor(*game, model::SetupStep::Install) ||
@@ -1223,7 +1225,7 @@ static Result<model::Game> InstallImpl(config::Config& config, store::GameStore&
     } else {
       stored.data_dir = game->data_dir;  // a prefix moved to the target's disk was made there
       // Stopped on purpose: nothing went wrong with it.
-      if (done.error().code == "cancelled" || done.error().code == "shutting_down") return;
+      if (done.error().code == codes::kCancelled || done.error().code == "shutting_down") return;
       // The installer ran: running it again won't help, picking what it installed will.
       stored.last_error =
           done.error().code == "no_executable"

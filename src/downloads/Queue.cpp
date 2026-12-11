@@ -12,6 +12,7 @@
 #include <regex>
 #include <stop_token>
 
+#include "api/ErrorCodes.h"
 #include "api/Http.h"
 #include "core/GameClaims.h"
 #include "core/Json.h"
@@ -1236,7 +1237,7 @@ Result<void> Queue::Pause(const std::string& id) {
       return {};
     }
     if (download->state != "downloading")
-      return Err("not_running", "that download can't be paused now");
+      return Err(codes::kNotRunning, "that download can't be paused now");
     for (const QueuedFile& file : download->files) {
       if (file.status.state != "complete") gids.push_back(file.gid);
     }

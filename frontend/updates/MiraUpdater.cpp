@@ -19,6 +19,7 @@
 #include "../components/Format.h"
 #include "../library/GameLibraryModel.h"
 #include "../system/PackageInstall.h"
+#include "ErrorCodes.h"
 
 namespace mira_gui {
 namespace {
@@ -106,7 +107,7 @@ void MiraUpdater::Start(const QString& latest, const QString& newest) {
   api::UpdateMiraAsync(this, [this](MiraUpdateResult result) {
     if (!result.ok) {
       // Cancelling is no failure: the row offers Update again.
-      if (result.error.code == "cancelled") return SetState(State::Idle);
+      if (result.error.code == mira::codes::kCancelled) return SetState(State::Idle);
       return SetState(State::Failed, error_help::Describe(result.error));
     }
     if (result.install.empty()) return CloseGames();  // an AppImage, already swapped

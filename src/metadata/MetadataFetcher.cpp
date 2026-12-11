@@ -27,6 +27,7 @@
 #include <thread>
 
 #include "amazon/Nile.h"
+#include "api/ErrorCodes.h"
 #include "config/Resolver.h"
 #include "core/AtomicFile.h"
 #include "core/Command.h"
@@ -56,7 +57,7 @@ namespace fs = std::filesystem;
 using nlohmann::json;
 
 std::unexpected<Error> NoGriddbKey(std::string message) {
-  return Err("no_steamgriddb_key", std::move(message),
+  return Err(codes::kNoSteamgriddbKey, std::move(message),
              "Add a free SteamGridDB API key. Steam games don't need one.",
              Fix::Setting("steamgriddb.api_key"));
 }
@@ -1915,11 +1916,11 @@ Result<json> FetchCandidatePage(const config::Config& config, store::MetadataSto
     bool refused = false;
     const std::optional<std::int64_t> found = FindGriddbId(auth_header, name, &refused);
     if (!found && refused) {
-      return Err("steamgriddb_key_rejected", "SteamGridDB refused the API key",
+      return Err(codes::kSteamgriddbKeyRejected, "SteamGridDB refused the API key",
                  "Check the SteamGridDB API key in settings.", Fix::Setting("steamgriddb.api_key"));
     }
     if (!found) {
-      return Err("steamgriddb_unreachable", "couldn't reach SteamGridDB",
+      return Err(codes::kSteamgriddbUnreachable, "couldn't reach SteamGridDB",
                  "Check the internet connection. SteamGridDB also limits requests, so waiting a "
                  "minute can help.");
     }
@@ -1955,7 +1956,7 @@ Result<json> FetchCandidatePage(const config::Config& config, store::MetadataSto
     response = FetchGriddbPage(config, auth_header, endpoint, griddb_id, page, filter);
   }  // the counts' threads joined
   if (response.is_discarded() || !Value(response, "success", false)) {
-    return Err("steamgriddb_unreachable", "couldn't reach SteamGridDB",
+    return Err(codes::kSteamgriddbUnreachable, "couldn't reach SteamGridDB",
                "Check the internet connection. SteamGridDB also limits requests, so waiting a "
                "minute can help.");
   }

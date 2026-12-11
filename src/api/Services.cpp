@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "achievements/Achievements.h"
+#include "api/ErrorCodes.h"
 #include "api/Http.h"
 #include "config/Resolver.h"
 #include "core/Command.h"
@@ -718,7 +719,7 @@ JobRegistry::Work Services::OneImportAtATime(const std::string& target, JobRegis
     const std::lock_guard held(*lock);
     // Cancelled while the one before it ran.
     if (ThisTaskCancelled() || ThisTaskStop().stop_requested())
-      return Result<json>(Err("cancelled", "Cancelled"));
+      return Result<json>(Err(codes::kCancelled, "Cancelled"));
     return work(progress);
   };
 }
@@ -761,7 +762,7 @@ Result<json> Services::RefreshMetadata(std::vector<model::Game> games,
       return Err("shutting_down", "mirad stopped before the refresh finished");
     }
     // Cancelled: the fetches already queued still land; the job stops waiting on them.
-    if (ThisTaskStop().stop_requested()) return Err("cancelled", "Cancelled");
+    if (ThisTaskStop().stop_requested()) return Err(codes::kCancelled, "Cancelled");
     tally->changed.wait_for(lock, std::chrono::milliseconds(250));
     if (tally->done == reported) continue;
     reported = tally->done;
@@ -895,9 +896,9 @@ void Services::ProvisionLater(const model::Game& game, bool sort_after) {
       "provision", game.id, "Setting up " + game.name,
       [this, id = game.id, sort_after](JobRegistry::Progress&) -> Result<json> {
         const auto current = games.Find(id);
-        if (!current) return Err("game_not_found", "the game was removed");
+        if (!current) return Err(codes::kGameNotFound, "the game was removed");
         // Stopped by mirad stopping: still Setting up, so the next start sets it up.
-        if (ThisTaskStop().stop_requested()) return Err("cancelled", "Cancelled");
+        if (ThisTaskStop().stop_requested()) return Err(codes::kCancelled, "Cancelled");
         // A scan is setting it up already, or it's being moved or deleted.
         const auto hold = library::HoldForSetup(id);
         if (!hold) return Record(*current);
@@ -937,7 +938,7 @@ void Services::DropPrefixLater(const model::Game& windows) {
         const auto claim = Claim(windows.id, "deleted");
         if (!claim) return std::unexpected(claim.error());
         const auto current = games.Find(windows.id);
-        if (!current) return Err("game_not_found", "the game was removed");
+        if (!current) return Err(codes::kGameNotFound, "the game was removed");
         // Turned back, or given another prefix, since: nothing to drop.
         if (current->platform != model::Platform::Native || current->data_dir != windows.data_dir)
           return json{{"dropped", false}};
@@ -948,7 +949,7 @@ void Services::DropPrefixLater(const model::Game& windows) {
           auto taken = saves::TakeSnapshot(config, windows,
                                            saves::SurveyFor(config, games.Metadata(), windows),
                                            saves::kBeforeNative);
-          if (!taken && taken.error().code != "saves_not_found") {
+          if (!taken && taken.error().code != codes::kSavesNotFound) {
             Error kept = taken.error();
             kept.message = std::format("{}'s prefix was kept: {}", windows.name, kept.message);
             return std::unexpected(kept);
@@ -1161,7 +1162,7 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
       prefix = false;
     } else if (sharer != others.end()) {
       return Err(
-          "shared_prefix",
+          codes::kSharedPrefix,
           std::format("\"{}\" also uses {}, so it wasn't deleted", sharer->name, game.data_dir),
           "Remove the launcher it came with to delete its prefix.");
     }
@@ -1213,7 +1214,8 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
       CheckSaveManifest();
       const auto taken = saves::TakeSnapshot(
           config, game, saves::SurveyFor(config, games.Metadata(), game), saves::kBeforeDelete);
-      if (!taken && taken.error().code != "saves_not_found") return std::unexpected(taken.error());
+      if (!taken && taken.error().code != codes::kSavesNotFound)
+        return std::unexpected(taken.error());
     }
     // Also one kept in the game's own folder (a disk with no Mira folder), when that folder is
     // the library's.
@@ -1276,7 +1278,7 @@ Result<steam::ShortcutChange> Services::SetMiraShortcut(
 
 Result<steam::ShortcutChange> Services::WriteMiraShortcutLocked() {
   const auto root = steam::FindSteamRoot(config);
-  if (!root) return Err("steam_not_found", "Steam isn't installed");
+  if (!root) return Err(codes::kSteamNotFound, "Steam isn't installed");
   auto change = mira_shortcut_
                     ? steam::EnsureShortcut(*root, steam::kMiraShortcut, mira_shortcut_->first,
                                             mira_shortcut_->second)
@@ -1455,7 +1457,7 @@ void Services::RemoveAfterExit(const std::string& game_id,
 
 Result<json> Services::RefreshAchievements(const std::string& id) {
   const auto game = games.Find(id);
-  if (!game) return Err("game_not_found", "the game was removed");
+  if (!game) return Err(codes::kGameNotFound, "the game was removed");
   auto fetched = achievements::Fetch(config, *game);
   if (!fetched) return std::unexpected(fetched.error());
   store::MetadataStore& cache = games.Metadata();
@@ -1623,7 +1625,7 @@ Result<json> Services::BackUpSaves(const std::string& id, std::string_view reaso
 
 Result<json> Services::BackUpSavesHeld(const std::string& id, std::string_view reason) {
   const auto game = games.Find(id);
-  if (!game) return Err("game_not_found", "no such game");
+  if (!game) return Err(codes::kGameNotFound, "no such game");
   const SavesWork work(*this, id, "backing_up");
   CheckSaveManifest();
   auto taken =
@@ -1636,15 +1638,16 @@ Result<json> Services::RestoreSaves(const std::string& id, const std::string& sn
   const auto claim = Claim(id, "saves");
   if (!claim) return std::unexpected(claim.error());
   const auto game = games.Find(id);
-  if (!game) return Err("game_not_found", "no such game");
+  if (!game) return Err(codes::kGameNotFound, "no such game");
   const auto snapshot = saves::FindGameSnapshot(config, id, snapshot_id);
-  if (!snapshot) return Err("snapshot_not_found", "no such backup");
+  if (!snapshot) return Err(codes::kSnapshotNotFound, "no such backup");
 
   const SavesWork work(*this, id, "restoring");
   auto before =
       saves::TakeSnapshot(config, *game, saves::SurveyFor(config, games.Metadata(), *game),
                           saves::kBeforeRestore, snapshot->id);
-  if (!before && before.error().code != "saves_not_found") return std::unexpected(before.error());
+  if (!before && before.error().code != codes::kSavesNotFound)
+    return std::unexpected(before.error());
   auto restored = saves::RestoreSnapshot(config, *game, *snapshot);
   events.Publish("game.saves_changed", {{"id", id}});
   if (!restored) {
@@ -1662,7 +1665,7 @@ Result<json> Services::SyncCloudSaves(const std::string& id, saves::CloudAction 
   auto claim = Claim(id, "saves");
   if (!claim) return std::unexpected(claim.error());
   const auto game = games.Find(id);
-  if (!game) return Err("game_not_found", "no such game");
+  if (!game) return Err(codes::kGameNotFound, "no such game");
   return SyncCloud(*game, action, [] { return Result<void>(); }, Releasing(*claim), leaf);
 }
 
@@ -1674,7 +1677,7 @@ Result<json> Services::SyncCloud(const model::Game& game, saves::CloudAction act
     if (auto ready = before_download(); !ready) return ready;
     auto taken = saves::TakeSnapshot(config, game, saves::SurveyFor(config, games.Metadata(), game),
                                      saves::kBeforeCloudDownload);
-    if (!taken && taken.error().code != "saves_not_found")
+    if (!taken && taken.error().code != codes::kSavesNotFound)
       return Result<void>(std::unexpected(taken.error()));
     return Result<void>();
   };
@@ -1767,7 +1770,7 @@ Result<json> Services::SyncAllRemote(JobRegistry::Progress& progress) {
   int synced = 0;
   json failed = json::array();
   for (const model::Game& game : all) {
-    if (ThisTaskStop().stop_requested()) return Err("cancelled", "the sync was stopped");
+    if (ThisTaskStop().stop_requested()) return Err(codes::kCancelled, "the sync was stopped");
     progress.Report(done++, static_cast<int>(all.size()), Conceals(game) ? "" : game.name);
     if (!RemoteSyncs(game)) continue;  // disconnected meanwhile
     auto claim = Claim(game.id, "saves");
@@ -1781,8 +1784,8 @@ Result<json> Services::SyncAllRemote(JobRegistry::Progress& progress) {
     }
     if (!Conceals(game)) failed.push_back({{"id", game.id}, {"code", result.error().code}});
     // The rest would fail the same way.
-    if (result.error().code == "remote_offline" || result.error().code == "remote_sign_in" ||
-        result.error().code == "rclone_missing")
+    if (result.error().code == codes::kRemoteOffline ||
+        result.error().code == codes::kRemoteSignIn || result.error().code == codes::kRcloneMissing)
       return std::unexpected(result.error());
   }
   return json{{"synced", synced}, {"failed", std::move(failed)}};
@@ -1845,8 +1848,8 @@ void Services::NoteRemote(const model::Game& game, const Result<json>& synced) {
     return;
   }
   const auto row = games.RemoteSyncOf(game.id, "primary");
-  if (synced.error().code == "saves_conflict" || synced.error().code == "cancelled" || !row ||
-      !row->pending)
+  if (synced.error().code == codes::kSavesConflict || synced.error().code == codes::kCancelled ||
+      !row || !row->pending)
     return;
   // Activity hears of an outage at once; the desktop only once it has lasted a day.
   const std::int64_t now = model::NowSeconds();
@@ -1875,7 +1878,7 @@ void Services::RetryRemoteSyncs() {
       const auto synced = SyncCloud(
           *game, saves::CloudAction::Sync, [] { return Result<void>(); }, Releasing(*claim));
       // A conflict waits for the user.
-      if (synced || synced.error().code == "saves_conflict") OweCloud(id, false);
+      if (synced || synced.error().code == codes::kSavesConflict) OweCloud(id, false);
     });
   if (!saves::remote::FindRemote(config, "primary")) return;
   for (const std::string& id : games.PendingRemoteSyncs("mirror")) MirrorSaves(id);
@@ -1890,7 +1893,7 @@ void Services::RetryRemoteSyncs() {
       if (!claim) return;
       auto synced = SyncCloud(
           *game, saves::CloudAction::Sync, [] { return Result<void>(); }, Releasing(*claim));
-      if (!synced && synced.error().code == "saves_conflict")
+      if (!synced && synced.error().code == codes::kSavesConflict)
         NotifySavesConflict(*game, synced.error(), "since they were last in sync");
     });
 }
@@ -1919,7 +1922,7 @@ Result<void> Services::SavesBeforeLaunch(const model::Game& game, std::string_vi
       if (auto taken = saves::TakeSnapshot(config, game, survey, saves::kFirst);
           taken && taken->value("taken", false))
         events.Publish("game.saves_changed", {{"id", game.id}});
-      else if (!taken && taken.error().code != "saves_not_found")
+      else if (!taken && taken.error().code != codes::kSavesNotFound)
         log::Warn("couldn't back up {}'s saves before playing: {}", game.id, taken.error().message);
     }
   }
@@ -1944,13 +1947,13 @@ Result<void> Services::SyncBeforeLaunch(const model::Game& game, std::string_vie
   const saves::CloudAction action = choice == "keep_local"  ? saves::CloudAction::Upload
                                     : choice == "use_cloud" ? saves::CloudAction::Download
                                                             : saves::CloudAction::Sync;
-  Result<json> synced = Err("cancelled", "the cloud took too long");
+  Result<json> synced = Err(codes::kCancelled, "the cloud took too long");
   RunCancellable(expired.get_token(), [&] {
     synced = SyncCloud(
         game, action,
         [&]() -> Result<void> {
           const std::lock_guard lock(mutex);
-          if (expired.stop_requested()) return Err("cancelled", "the cloud took too long");
+          if (expired.stop_requested()) return Err(codes::kCancelled, "the cloud took too long");
           moving = true;
           return {};
         },
@@ -1963,7 +1966,7 @@ Result<void> Services::SyncBeforeLaunch(const model::Game& game, std::string_vie
     log::Info("synced {}'s cloud saves before playing in {} ms", game.id, took.count());
     return {};
   }
-  if (synced.error().code == "saves_conflict") {
+  if (synced.error().code == codes::kSavesConflict) {
     NotifySavesConflict(game, synced.error(), "since they were last in sync");
     return std::unexpected(synced.error());
   }
@@ -1996,13 +1999,13 @@ void Services::SavesAfterPlay(const std::string& id, std::function<void()> then)
     if (!claim) return;
     auto synced = SyncCloud(
         *game, saves::CloudAction::Sync, [] { return Result<void>(); }, Releasing(*claim));
-    OweCloud(id, !synced && synced.error().code != "saves_conflict" &&
-                     synced.error().code != "cancelled" && CloudSyncs(*game));
+    OweCloud(id, !synced && synced.error().code != codes::kSavesConflict &&
+                     synced.error().code != codes::kCancelled && CloudSyncs(*game));
     if (synced) return;
     log::Warn("couldn't sync {}'s cloud saves after playing: {}", id, synced.error().message);
     // Saves changed on another computer while this one played: neither side is overwritten, and
     // the user is told, since saves that silently stay here would be confusing.
-    if (synced.error().code == "saves_conflict")
+    if (synced.error().code == codes::kSavesConflict)
       NotifySavesConflict(*game, synced.error(), "while you played");
   });
 }
@@ -2029,9 +2032,10 @@ void Services::BackUpAfterPlay(const model::Game& game) {
       }))
     return;
   auto taken = BackUpSaves(game.id, saves::kAfterPlay);
-  if (!taken && (taken.error().code == "saves_not_found" || taken.error().code == "cancelled" ||
-                 taken.error().code == "game_running" || taken.error().code == "game_busy" ||
-                 taken.error().code == "saves_busy"))
+  if (!taken &&
+      (taken.error().code == codes::kSavesNotFound || taken.error().code == codes::kCancelled ||
+       taken.error().code == codes::kGameRunning || taken.error().code == codes::kGameBusy ||
+       taken.error().code == codes::kSavesBusy))
     return;
   const std::filesystem::path dir = saves::GameBackups(config, game.id);
   const json before = saves::LastFailure(dir);

@@ -10,6 +10,7 @@
 #include <json.hpp>
 #include <mutex>
 
+#include "api/ErrorCodes.h"
 #include "core/AtomicFile.h"
 #include "core/Files.h"
 #include "core/Json.h"
@@ -72,7 +73,7 @@ bool HostKeysOk(std::string_view text) {
 Result<std::string> SignIn(const config::Config& config, const std::string& provider,
                            const std::function<void(const std::string&)>& on_url) {
   const runner::ToolStatus tool = DetectRclone(config);
-  if (!tool.installed) return Err("rclone_missing", "rclone isn't installed.");
+  if (!tool.installed) return Err(codes::kRcloneMissing, "rclone isn't installed.");
   Command command;
   command.argv = {tool.path,   "--config", RcloneConfigFile(config).string(),
                   "authorize", provider,   "--auth-no-open-browser"};
@@ -93,7 +94,7 @@ Result<std::string> SignIn(const config::Config& config, const std::string& prov
   });
   if (!run) return std::unexpected(run.error());
   if (!told && run->output.contains("address already in use"))
-    return Err("remote_sign_in", "Another sign-in is already waiting on this computer.");
+    return Err(codes::kRemoteSignIn, "Another sign-in is already waiting on this computer.");
   const std::size_t arrow = run->output.find("--->");
   const std::size_t start =
       arrow == std::string::npos ? std::string::npos : run->output.find('{', arrow);
@@ -102,7 +103,7 @@ Result<std::string> SignIn(const config::Config& config, const std::string& prov
                          ? json()
                          : json::parse(run->output.substr(start, end - start), nullptr, false);
   if (!token.is_object() || core::JsonString(token, "access_token").empty())
-    return Err("remote_sign_in", "The sign-in wasn't finished.");
+    return Err(codes::kRemoteSignIn, "The sign-in wasn't finished.");
   return token.dump();
 }
 
@@ -120,7 +121,7 @@ Result<void> AddDrive(RemoteRequest& request) {
   const std::string id = drive.is_object() ? core::JsonString(drive, "id") : std::string();
   const std::string type = drive.is_object() ? core::JsonString(drive, "driveType") : std::string();
   if (id.empty() || type.empty())
-    return Err("remote_sign_in", "That account has no OneDrive Mira can use.");
+    return Err(codes::kRemoteSignIn, "That account has no OneDrive Mira can use.");
   request.values["drive_id"] = id;
   request.values["drive_type"] = type;
   return {};
@@ -209,7 +210,7 @@ Result<json> ScanHost(const std::string& host, const std::string& port) {
   for (const std::string& line : strings::Split(run->output, '\n'))
     if (!line.starts_with('#') && HostKeysOk(line)) keys += line + "\n";
   if (keys.empty())
-    return Err("remote_offline", std::format("No SSH server answered at {}.", host));
+    return Err(codes::kRemoteOffline, std::format("No SSH server answered at {}.", host));
   std::string file = (fs::temp_directory_path() / "mira-host-XXXXXX").string();
   const int fd = ::mkostemp(file.data(), O_CLOEXEC);
   if (fd < 0) return Err("remote_failed", "couldn't make a temporary file");

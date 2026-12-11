@@ -12,6 +12,7 @@
 #include <string_view>
 #include <thread>
 
+#include "api/ErrorCodes.h"
 #include "core/AtomicFile.h"
 #include "core/Paths.h"
 #include "core/Strings.h"
@@ -427,7 +428,7 @@ Result<void> PurgeBeforeDelete(const model::Game& game, std::span<const model::G
 Result<model::Game> PurgeFromGame(store::GameStore& games, const ModManager& manager,
                                   const std::string& game_id) {
   const auto game = games.Find(game_id);
-  if (!game) return Err("game_not_found", "no such game");
+  if (!game) return Err(codes::kGameNotFound, "no such game");
   // Its deployment records name Windows paths, which need the prefix to find.
   if (manager.id == "vortex" && game->data_dir.empty() && HasManifest(game->install_path)) {
     return Err("no_prefix", "the game has no prefix to find what Vortex deployed in",

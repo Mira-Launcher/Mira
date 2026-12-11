@@ -14,6 +14,7 @@
 #include "../components/Labels.h"
 #include "../sources/SourceText.h"
 #include "../system/PackageInstall.h"
+#include "ErrorCodes.h"
 
 namespace mira_gui {
 
@@ -122,7 +123,7 @@ void EmulatorPanel::SendFirmware(const std::string& firmware_id,
   api::AddEmulatorFirmwareAsync(
       this, emulator_.id, firmware_id, paths, replace,
       [this, firmware_id, paths](StoreActionResult result) {
-        if (!result.ok && result.error.code == "already_there") {
+        if (!result.ok && result.error.code == mira::codes::kAlreadyThere) {
           const QPointer<EmulatorPanel> self(
               this);  // the panel can be rebuilt while the prompt is up
           if (notify::Confirm(this, "Replace firmware",

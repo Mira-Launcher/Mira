@@ -6,6 +6,7 @@
 #include <fstream>
 #include <string>
 
+#include "api/ErrorCodes.h"
 #include "core/Command.h"
 #include "core/Files.h"
 #include "runner/Exec.h"
@@ -46,7 +47,7 @@ bool SteamRunning(const std::filesystem::path& pid_file) {
 Result<void> SetFriendsStatus(std::string_view status, const std::filesystem::path& pid_file,
                               std::vector<std::string> steam) {
   if (status != "online" && status != "invisible") {
-    return Err("invalid_status", std::format("unknown Steam status \"{}\"", status),
+    return Err(codes::kInvalidStatus, std::format("unknown Steam status \"{}\"", status),
                "Use online or invisible.");
   }
   if (!SteamRunning(pid_file)) {

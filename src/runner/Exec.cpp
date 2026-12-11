@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "api/ErrorCodes.h"
 #include "core/Lane.h"
 #include "core/Log.h"
 #include "core/Paths.h"
@@ -308,11 +309,11 @@ Result<pid_t> SpawnDetached(const Command& command, int output_fd) {
 
   ::waitpid(pid, nullptr, 0);
   if (failure[0] == 1) {
-    return Err("exec_failed", std::format("couldn't open the folder \"{}\": {}", prepared.cwd,
-                                          std::strerror(failure[1])));
+    return Err(codes::kExecFailed, std::format("couldn't open the folder \"{}\": {}", prepared.cwd,
+                                               std::strerror(failure[1])));
   }
-  return Err("exec_failed", std::format("couldn't start \"{}\": {}", command.argv.front(),
-                                        std::strerror(failure[1])));
+  return Err(codes::kExecFailed, std::format("couldn't start \"{}\": {}", command.argv.front(),
+                                             std::strerror(failure[1])));
 }
 
 Result<void> SpawnReaped(const Command& command, int output_fd) {
@@ -491,7 +492,7 @@ Result<ExecResult> RunAndWait(const Command& command, const OutputFn& on_output)
 
   if (!reaped && waitpid(pid, &status, 0) < 0) return Err("exec_wait_failed", std::strerror(errno));
   if (stopped && ThisTaskCancelled())
-    return Err("cancelled", std::format("{} was cancelled", command.argv[0]));
+    return Err(codes::kCancelled, std::format("{} was cancelled", command.argv[0]));
   if (stopped)
     return Err("shutting_down",
                std::format("{} was stopped because mirad is shutting down", command.argv[0]));

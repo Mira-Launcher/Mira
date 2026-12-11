@@ -6,6 +6,7 @@
 #include <exception>
 #include <format>
 
+#include "api/ErrorCodes.h"
 #include "core/Log.h"
 
 namespace mira::api {
@@ -156,8 +157,8 @@ Result<void> JobRegistry::Cancel(const std::string& id) {
   }
   const bool known =
       std::ranges::any_of(jobs_, [&](const json& job) { return job.value("id", "") == id; });
-  return known ? Err("not_running", "the job has already ended")
-               : Err("job_not_found", "no such job");
+  return known ? Err(codes::kNotRunning, "the job has already ended")
+               : Err(codes::kJobNotFound, "no such job");
 }
 
 int JobRegistry::RunningCount() const {

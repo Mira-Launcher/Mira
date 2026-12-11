@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "api/ErrorCodes.h"
 #include "core/Strings.h"
 #include "runner/Exec.h"
 
@@ -103,7 +104,7 @@ Result<Command> NativeRunner::BuildCommand(const model::Game& game,
     if (MissingExecuteBit(exe)) MakeExecutable(exe);
     if (MissingExecuteBit(exe)) {
       return Err(
-          "not_executable",
+          codes::kNotExecutable,
           std::format("\"{}\" isn't allowed to run, and Mira couldn't change that", exe.string()),
           "Make the file executable (chmod +x), or check the folder isn't read-only.");
     }
@@ -111,7 +112,7 @@ Result<Command> NativeRunner::BuildCommand(const model::Game& game,
                              : std::vector<std::string>{exe.string(), "--appimage-extract-and-run"};
   } else {
     if (MissingExecuteBit(exe)) {
-      return Err("not_executable",
+      return Err(codes::kNotExecutable,
                  std::format("\"{}\" isn't marked as a program that can run", exe.string()),
                  "Make it executable (chmod +x), or choose the game's real launcher instead.",
                  Fix::Game(game.id, "exe"));
@@ -119,7 +120,7 @@ Result<Command> NativeRunner::BuildCommand(const model::Game& game,
     // A missing interpreter fails exec out of sight when the program starts in a scope of its own.
     if (const std::string interpreter = Interpreter(exe);
         !interpreter.empty() && !std::filesystem::exists(interpreter)) {
-      return Err("exec_failed",
+      return Err(codes::kExecFailed,
                  std::format("\"{}\" needs {}, which isn't installed", exe.string(), interpreter),
                  "Install it, or choose the game's real launcher instead.");
     }

@@ -4,6 +4,7 @@
 #include <format>
 #include <optional>
 
+#include "api/ErrorCodes.h"
 #include "config/Resolver.h"
 #include "core/Json.h"
 #include "core/Log.h"
@@ -341,7 +342,7 @@ Result<json> RunCloud(const config::Config& config, store::MetadataStore& cache,
   for (const Look& look : looks) states.push_back(look.state);
   if (action == CloudAction::Sync && std::ranges::contains(states, kConflict))
     return Err(
-        "saves_conflict",
+        codes::kSavesConflict,
         std::format("{}'s saves changed both here and in {}'s cloud since they were last "
                     "in sync.",
                     game.name, side->Name()),

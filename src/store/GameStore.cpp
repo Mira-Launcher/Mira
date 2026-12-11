@@ -7,6 +7,7 @@
 #include <set>
 #include <toml.hpp>
 
+#include "api/ErrorCodes.h"
 #include "core/AtomicFile.h"
 #include "core/Json.h"
 #include "core/Log.h"
@@ -1431,7 +1432,7 @@ Result<void> GameStore::Rekey(const std::string& from, const std::string& to) {
   auto open = db_.Prepare("SELECT 1 FROM sessions WHERE game_id = ? AND finished = 0 LIMIT 1");
   if (!open) return std::unexpected(open.error());
   open->Bind(1, from);
-  if (auto row = open->Step(); row && *row) return Err("game_running", "the game is running");
+  if (auto row = open->Step(); row && *row) return Err(codes::kGameRunning, "the game is running");
   model::Game moved = *it;
   moved.id = to;
   const auto written = Transact([&]() -> Result<void> {
@@ -1458,7 +1459,8 @@ Result<model::Game> GameStore::Update(const std::string& id,
                                       std::function<void(model::Game&)> mutator) {
   std::lock_guard lock(mutex_);
   const auto it = std::ranges::find(Games(), id, &model::Game::id);
-  if (it == Games().end()) return Err("game_not_found", std::format("no game with id \"{}\"", id));
+  if (it == Games().end())
+    return Err(codes::kGameNotFound, std::format("no game with id \"{}\"", id));
   model::Game updated = *it;
   mutator(updated);
   updated.updated_at = model::NowSeconds();
@@ -1473,7 +1475,7 @@ Result<model::Game> GameStore::FinishSession(const PlaySession& session,
   std::lock_guard lock(mutex_);
   const auto it = std::ranges::find(Games(), session.game_id, &model::Game::id);
   if (it == Games().end())
-    return Err("game_not_found", std::format("no game with id \"{}\"", session.game_id));
+    return Err(codes::kGameNotFound, std::format("no game with id \"{}\"", session.game_id));
   model::Game updated = *it;
   mutator(updated);
   updated.updated_at = model::NowSeconds();
@@ -1604,7 +1606,7 @@ Result<std::vector<std::string>> GameStore::RemoveMany(const std::vector<std::st
 Result<void> GameStore::Remove(const std::string& id, bool forget) {
   auto removed = RemoveMany({id}, forget);
   if (!removed) return std::unexpected(removed.error());
-  if (removed->empty()) return Err("game_not_found", std::format("no game with id \"{}\"", id));
+  if (removed->empty()) return Err(codes::kGameNotFound, std::format("no game with id \"{}\"", id));
   return {};
 }
 

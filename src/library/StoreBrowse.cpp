@@ -10,6 +10,7 @@
 #include <mutex>
 #include <regex>
 
+#include "api/ErrorCodes.h"
 #include "core/Json.h"
 #include "itch/Butlerd.h"
 #include "itch/Itch.h"
@@ -40,7 +41,7 @@ std::string Encode(std::string_view text) {
 
 // The store didn't answer as it should: blocked, rate limited or down.
 Error Unavailable(std::string_view store, const std::string& why) {
-  return Error{.code = "store_unavailable",
+  return Error{.code = codes::kStoreUnavailable,
                .message = std::format("{} didn't answer as expected: {}", store, why),
                .hint = "Try again later."};
 }
@@ -353,7 +354,7 @@ bool HasFreeNow(std::string_view store) {
 Result<std::vector<StoreItem>> SearchStore(const config::Config& config, std::string_view store,
                                            const std::string& query, bool free_only) {
   if (!CanSearch(store))
-    return Err("not_searchable", std::format("{} can't be searched from Mira", store));
+    return Err(codes::kNotSearchable, std::format("{} can't be searched from Mira", store));
   const std::string key = std::format("search|{}|{}|{}", store, free_only, query);
   return Remembered(key, [&]() -> Result<std::vector<StoreItem>> {
     if (store == "steam") return SteamSearch(query, free_only);
@@ -365,7 +366,7 @@ Result<std::vector<StoreItem>> SearchStore(const config::Config& config, std::st
 
 Result<std::vector<StoreItem>> FreeNow(const config::Config&, std::string_view store) {
   if (!HasFreeNow(store))
-    return Err("no_free_list", std::format("{} lists no free games Mira can read", store));
+    return Err(codes::kNoFreeList, std::format("{} lists no free games Mira can read", store));
   return Remembered(std::format("free|{}", store), [&]() -> Result<std::vector<StoreItem>> {
     if (store == "steam") return SteamFreeNow();
     if (store == "itch") return ItchFreeNow();

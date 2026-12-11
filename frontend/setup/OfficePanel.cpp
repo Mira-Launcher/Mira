@@ -21,6 +21,7 @@
 #include "../system/PackageInstall.h"
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
+#include "ErrorCodes.h"
 #include "SetupLog.h"
 #include "SignInGuide.h"
 
@@ -287,7 +288,7 @@ void OfficePanel::HandleEvent(const std::string& type, const std::string& data) 
       ShowState();
     } else if (event.state == "finished" || event.state == "failed") {
       installing_ = false;
-      if (event.state == "failed" && event.error.code != "cancelled") {
+      if (event.state == "failed" && event.error.code != mira::codes::kCancelled) {
         ShowError(error_, "Installing failed", event.error);
         log_->ShowLast();
       }
@@ -302,7 +303,8 @@ void OfficePanel::HandleEvent(const std::string& type, const std::string& data) 
     } else if (event.state == "failed") {
       queue_.clear();
       ShowState();
-      if (event.error.code != "cancelled") ShowError(error_, "Adding the app failed", event.error);
+      if (event.error.code != mira::codes::kCancelled)
+        ShowError(error_, "Adding the app failed", event.error);
     }
   }
 }
