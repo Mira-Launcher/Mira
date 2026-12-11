@@ -1104,6 +1104,35 @@ static model::Game FollowName(const config::Config& config, store::GameStore& ga
   return game;
 }
 
+// An installer's folder named like its game, the name the installed game would take beside it,
+// becomes "<name> (setup)" first, so the game gets the plain one instead of "<name> (2)".
+static model::Game SetupAside(const config::Config& config, store::GameStore& games,
+                              model::Game game, const fs::path& into) {
+  const fs::path folder = fs::path(game.install_path).lexically_normal();
+  const std::string leaf = folder.filename().string();
+  if (leaf.empty() || leaf.ends_with(" (setup)") || RootOf(config, folder).empty() ||
+      RootOf(config, folder) == folder ||
+      folder.parent_path() != LibraryParent(config, game, into) || leaf != game.name)
+    return game;
+  const fs::path to = FreeName(folder.parent_path() / (leaf + " (setup)"));
+  const auto moved =
+      Relocate(config, game, {.install_path = to, .data_dir = std::nullopt, .only_given = true},
+               games.All());
+  if (!moved) {
+    log::Warn("couldn't rename {}'s installer folder: {}", game.id, moved.error().message);
+    return game;
+  }
+  auto saved = games.Update(game.id, [&](model::Game& stored) {
+    stored.install_path = moved->install_path;
+    stored.exe_path = moved->exe_path;
+  });
+  if (saved) return *saved;
+  std::error_code ec;
+  fs::rename(moved->install_path, folder, ec);  // not recorded: put it back
+  log::Warn("couldn't save {}'s renamed installer folder: {}", game.id, saved.error().message);
+  return game;
+}
+
 static Result<model::Game> InstallImpl(config::Config& config, store::GameStore& games,
                                        const std::string& id, InstallMode mode,
                                        const std::optional<fs::path>& installer,
@@ -1156,6 +1185,8 @@ static Result<model::Game> InstallImpl(config::Config& config, store::GameStore&
     }
     game = *saved;
   }
+
+  game = SetupAside(config, games, *game, target.value_or(fs::path()));
 
   // The game installs into its prefix, so a disc or mounted image (full or read-only) mustn't hold
   // it: it goes on the target root's disk. One already in Mira's prefix folders (an earlier try)

@@ -247,6 +247,24 @@ TEST_CASE(
     CHECK(leftover->payload["installer_dir"] == (root / "setup_celeste_1.4").string());
     REQUIRE(server.MutableConfig().Set("other_folders", nlohmann::json::array()));
   }
+  {  // An installer in a folder named like its game steps aside, so the game takes the name
+    const fs::path root = test::TempDir("auto-install-setup-aside") / "Games";
+    fs::create_directories(root);
+    REQUIRE(server.MutableConfig().Set("other_folders", nlohmann::json::array({root.string()})));
+    const fs::path installed = root / "prefix" / "drive_c" / "Program Files" / "Celeste Classic";
+    AddWaitingGame(server, "aside", root / "Celeste Classic",
+                   "mkdir -p '" + installed.string() + "'\nprintf game > '" + installed.string() +
+                       "/Celeste.exe'\n");
+    REQUIRE(server.Client().Post("/v1/games/aside/install"));
+    REQUIRE(WaitForEvent(server, "game.install.finished", "aside"));
+
+    const auto game = server.games().Find("aside");
+    REQUIRE(game);
+    CHECK(game->install_path == (root / "Celeste Classic").string());
+    CHECK(game->installer_dir == (root / "Celeste Classic (setup)").string());
+    CHECK(fs::exists(root / "Celeste Classic (setup)" / "setup_celeste.exe"));
+    REQUIRE(server.MutableConfig().Set("other_folders", nlohmann::json::array()));
+  }
   {  // A recognised installer runs quietly into its prefix, logging as it goes
     const fs::path state = test::TempDir("auto-install-quiet");
     const fs::path release = state / "release";
