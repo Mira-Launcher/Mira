@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QWidget>
+#include <optional>
 #include <vector>
 
 class QLabel;
@@ -40,6 +41,12 @@ class DownloadsPage : public QWidget {
   void Refresh();
   void UpdateHeader();
   void EditPasswords();
+  // One download's ⋮ menu, and what its items ask.
+  void ShowLinkMenu(const QString& id, const QPoint& at);
+  // A one-line answer from a small dialog; nullopt when cancelled.
+  std::optional<QString> AskText(const QString& title, const QString& message, const QString& value,
+                                 const QString& placeholder, const QString& button,
+                                 bool path = false);
 
   LinkDownloads* links_;
   DownloadTracker* tracker_;

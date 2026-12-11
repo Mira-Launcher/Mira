@@ -189,6 +189,7 @@ json ToJson(const Download& download) {
   json out = {{"id", download.id},
               {"name", download.name},
               {"folder", download.folder},
+              {"destination", download.destination},
               {"links", download.links},
               {"game_id", download.game_id},
               {"target", download.target},
@@ -249,6 +250,7 @@ void Queue::Start() {
         download.name = item.value("name", std::string());
         download.name_guessed = item.value("name_guessed", false);
         download.folder = item.value("folder", std::string());
+        download.destination = item.value("destination", std::string());
         download.game_id = item.value("game_id", std::string());
         download.target = item.value("target", std::string());
         download.page = item.value("page", std::string());
@@ -935,20 +937,27 @@ void Queue::NoteOrigin(const Download& download, const fs::path& placed) {
 // to be added. A ROM or anything else goes to the Mira folder, for the usual sorting.
 Result<void> Queue::Place(const Download& download, const fs::path& dir, const fs::path& content) {
   if (!download.target.empty()) return PlaceInTarget(download, content);
-  const fs::path home = HomeOf(download);
+  const bool picked = !download.destination.empty();
+  const fs::path home = picked ? fs::path(download.destination) : HomeOf(download);
   std::error_code ec;
   const bool program = library::IsProgram(config_, content);
   const bool is_file = fs::is_regular_file(content, ec);
   // Left for the usual sorting.
-  const auto move_to_home = [&](const fs::path& from, const fs::path& name) -> Result<void> {
+  // Where it went.
+  const auto move_to_home = [&](const fs::path& from, const fs::path& name) -> Result<fs::path> {
     const fs::path target = library::FreeName(home / name);
     library::safefs::Roots roots = config::LibraryRoots(config_);
     roots.push_back(home);
-    if (auto moved = MoveToLibrary(roots, from, target); !moved) return moved;
+    if (auto moved = MoveToLibrary(roots, from, target); !moved)
+      return std::unexpected(moved.error());
     NoteOrigin(download, target);
+    return target;
+  };
+  const auto placed = [](const Result<fs::path>& moved) -> Result<void> {
+    if (!moved) return std::unexpected(moved.error());
     return {};
   };
-  if (!program && is_file) return move_to_home(content, content.filename());
+  if (!program && is_file) return placed(move_to_home(content, content.filename()));
   const std::string name = strings::FolderName(download.name);
   const fs::path staged_dir = dir / "staged";
   fs::remove_all(staged_dir, ec);
@@ -961,7 +970,13 @@ Result<void> Queue::Place(const Download& download, const fs::path& dir, const f
     fs::rename(content, staged, ec);
   }
   if (ec) return Err("move_failed", ec.message(), kDiskHint);
-  if (!program) return move_to_home(staged, name);
+  if (!program) return placed(move_to_home(staged, name));
+  // Where the user put it, set up from there.
+  if (picked) {
+    const Result<fs::path> moved = move_to_home(staged, name);
+    if (moved && config_.GetBool("downloads.auto_install")) library::RequestAutoInstall(*moved);
+    return placed(moved);
+  }
   const library::ImportKind kind = library::ClassifyImport(staged).kind == library::ImportKind::kApp
                                        ? library::ImportKind::kApp
                                        : library::ImportKind::kGame;
@@ -1350,6 +1365,36 @@ Result<void> Queue::SubmitPassword(const std::string& id, const std::string& pas
   }
   SetState(*download, "extracting");
   work_.Post([this, id] { Finish(id); });
+  return {};
+}
+
+Result<void> Queue::Edit(const std::string& id, const std::optional<std::string>& name,
+                         const std::optional<std::string>& destination) {
+  if (name && strings::FolderName(*name).empty()) return Err("invalid_name", "enter a name");
+  std::optional<fs::path> picked;
+  if (destination && !destination->empty()) {
+    const fs::path path = paths::Expand(*destination);
+    std::vector<fs::path> roots = config::LibraryRoots(config_);
+    for (const fs::path& folder : config_.GetPathArray("mira_folders")) roots.push_back(folder);
+    roots.push_back(config::DefaultMiraFolder(config_));
+    if (!path.is_absolute() || !paths::IsWithin(path, roots, /*allow_equal=*/true))
+      return Err("invalid_destination", "pick one of your library folders, or a folder in one");
+    picked = path;
+  }
+  std::lock_guard lock(mutex_);
+  Download* download = FindLocked(id);
+  if (download == nullptr) return Err("unknown_download", "no such download");
+  if (download->state == "extracting" || download->state == "done")
+    return Err("download_busy", "it's already being put in place");
+  if (destination && !download->target.empty())
+    return Err("store_download", "a store's install goes where the store keeps it");
+  if (name) {
+    download->name = *name;
+    download->name_guessed = false;
+  }
+  if (destination) download->destination = picked ? picked->string() : std::string();
+  Announce(*download);
+  Save();
   return {};
 }
 

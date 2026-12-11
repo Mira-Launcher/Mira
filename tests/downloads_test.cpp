@@ -589,6 +589,28 @@ TEST_CASE("A queued download is listed as a shared progress record") {
   CHECK(running[0].cancellable);
 }
 
+TEST_CASE("A download can be renamed and sent to another library folder, but not anywhere") {
+  test::TestEnv env("downloads-edit");
+  Queue queue(env.config, env.games, env.events);
+  const auto added = queue.Add("", {"https://example.com/a.zip"}, "");
+  REQUIRE(added);
+  const std::string id = (*added)["id"];
+  const fs::path games = env.dir / "Games";
+  fs::create_directories(games / "Mine");
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({games.string()})));
+
+  REQUIRE(queue.Edit(id, "Celeste", (games / "Mine").string()));
+  const auto shown = queue.Get(id);
+  REQUIRE(shown);
+  CHECK((*shown)["name"] == "Celeste");
+  CHECK((*shown)["destination"] == (games / "Mine").string());
+  CHECK(queue.Edit(id, std::nullopt, "/etc").error().code == "invalid_destination");
+  CHECK(queue.Edit(id, "  ", std::nullopt).error().code == "invalid_name");
+  // Back to the usual.
+  REQUIRE(queue.Edit(id, std::nullopt, ""));
+  CHECK((*queue.Get(id))["destination"] == "");
+}
+
 TEST_CASE("Removing a game cancels its unfinished downloads") {
   test::TestEnv env("downloads-cancel");
   Queue queue(env.config, env.games, env.events);  // not started: downloads stay queued

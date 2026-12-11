@@ -40,7 +40,8 @@ struct Download {
   std::string id;
   std::string name;
   bool name_guessed = false;  // none was given: guessed from the link, then from the files
-  std::string folder;         // the Mira folder it goes into
+  std::string folder;         // the Mira folder it's downloaded in, and goes into
+  std::string destination;    // a library or Mira folder picked for it instead; empty for `folder`
   std::vector<std::string> links;
   std::string game_id;  // the removed game it brings back, or the store game it installs
   // A store's install: the links are mirrors of one game, the first that works is used, and the
@@ -105,6 +106,10 @@ class Queue {
   // Tries `password` on one waiting for it, or keeps it for when it's downloaded; download.changed
   // says how it went.
   Result<void> SubmitPassword(const std::string& id, const std::string& password);
+  // Renames one not yet extracted, or picks where it goes: a library or Mira folder ("" for the
+  // usual). Not for a store's install, whose folder is the store's.
+  Result<void> Edit(const std::string& id, const std::optional<std::string>& name,
+                    const std::optional<std::string>& destination);
   // Starts a failed one again.
   Result<void> Retry(const std::string& id);
   // Starts it again through the download service, dropping what it downloaded directly.

@@ -1,7 +1,10 @@
 #include "DownloadsPage.h"
 
+#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
 #include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
@@ -19,8 +22,10 @@
 #include "../components/IconButton.h"
 #include "../components/Labels.h"
 #include "../components/ListEdit.h"
+#include "../components/MenuPlacement.h"
 #include "../components/Metrics.h"
 #include "../components/PageHeader.h"
+#include "../components/PathField.h"
 #include "../components/PopupDialog.h"
 #include "../components/Scrolling.h"
 #include "../theme/Icons.h"
@@ -121,6 +126,7 @@ DownloadsPage::DownloadsPage(LinkDownloads* links, DownloadTracker* tracker, Art
               links_->Unskip(id.toStdString());
               links_->SubmitPassword(id.toStdString(), password.toStdString());
             });
+    connect(section.list, &DownloadList::LinkMenuRequested, this, &DownloadsPage::ShowLinkMenu);
     connect(section.list, &DownloadList::LinkRemoveRequested, this, [this](const QString& id) {
       const DownloadInfo* download = links_->Find(id.toStdString());
       if (download != nullptr && download->state != "done" &&
@@ -225,6 +231,66 @@ void DownloadsPage::EditPasswords() {
       if (!saved.ok) notify::FailedRequest(this, "Could not save the passwords", saved.error);
     });
   });
+}
+
+void DownloadsPage::ShowLinkMenu(const QString& id, const QPoint& at) {
+  const DownloadInfo* found = links_->Find(id.toStdString());
+  if (found == nullptr) return;
+  const DownloadInfo download = *found;
+  QMenu menu(this);
+  menu.addAction("Rename…", this, [this, download] {
+    const auto name = AskText("Rename download", "The name it gets in your library.",
+                              QString::fromStdString(download.name), "Name", "Rename");
+    if (name && !name->trimmed().isEmpty())
+      links_->Edit(download.id, {{"name", name->trimmed().toStdString()}});
+  });
+  menu.addAction(
+      download.password.empty() ? "Add password…" : "Change password…", this, [this, download] {
+        const auto password = AskText(
+            "Archive password", "Tried first once it's downloaded, then the saved passwords.",
+            QString::fromStdString(download.password), "Archive password", "Save");
+        if (password && !password->isEmpty())
+          links_->SubmitPassword(download.id, password->toStdString());
+      });
+  if (!download.store) {
+    menu.addAction("Change extraction location…", this, [this, download] {
+      const std::string& now =
+          download.destination.empty() ? download.folder : download.destination;
+      const auto folder =
+          AskText("Extraction location",
+                  "Where it goes once it's extracted: a library folder, or a folder in one.",
+                  QString::fromStdString(now), "Folder", "Save", /*path=*/true);
+      if (folder && !folder->isEmpty())
+        links_->Edit(download.id, {{"destination", folder->toStdString()}});
+    });
+  }
+  ExecInWindow(menu, at);
+}
+
+std::optional<QString> DownloadsPage::AskText(const QString& title, const QString& message,
+                                              const QString& value, const QString& placeholder,
+                                              const QString& button, bool path) {
+  // On the heap: closing the page during exec() deletes the dialog with it.
+  const QPointer<PopupDialog> dialog = new PopupDialog(this, Tone::Info, title);
+  dialog->SetMessage(message);
+  dialog->SetWidth(CardWidth::Narrow);
+  auto* edit = new QLineEdit(value, dialog);
+  edit->setPlaceholderText(placeholder);
+  if (path) {
+    dialog->AddWidget(PathRow(edit, [this, edit] {
+      return QFileDialog::getExistingDirectory(this, "Extraction location", edit->text());
+    }));
+  } else {
+    dialog->AddWidget(edit);
+  }
+  dialog->AddButton("Cancel", /*accept=*/false);
+  dialog->AddButton(button, /*accept=*/true, /*default_button=*/true);
+  const int answer = dialog->exec();
+  if (dialog == nullptr) return std::nullopt;
+  const QString text = edit->text();
+  delete dialog;
+  if (answer != QDialog::Accepted) return std::nullopt;
+  return text;
 }
 
 }  // namespace mira_gui

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <json.hpp>
 #include <set>
 #include <string>
 #include <vector>
@@ -36,6 +37,7 @@ class LinkDownloads : public QObject {
   void Act(const std::string& id, const std::string& action);
   void Remove(const std::string& id);
   void SubmitPassword(const std::string& id, const std::string& password);
+  void Edit(const std::string& id, const nlohmann::json& changes);
 
  signals:
   void Changed(const QString& id);  // empty when the whole list was read

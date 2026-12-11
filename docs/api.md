@@ -792,6 +792,9 @@ itch.io game pages (`https://author.itch.io/game`) are games, not files: each mu
 
 These answer `404` for an unknown id, `409` when it isn't in a state to do that.
 
+### `PATCH /v1/downloads/{id}`
+Body `{"name"?, "destination"?}`. Renames a download, or picks where it goes once extracted: a library or Mira folder, or a folder in one (`""` for its Mira folder). A program is set up from there. Errors: `400 invalid_name`, `400 invalid_destination`, `409 download_busy` once it's extracting or done, `409 store_download` for a store's install (its folder is the store's).
+
 ### `GET /v1/downloads/passwords`, `PUT /v1/downloads/passwords`
 The saved archive passwords as a list of strings, most recently working first. `PUT` takes `{"passwords": ["..."]}` and replaces them.
 

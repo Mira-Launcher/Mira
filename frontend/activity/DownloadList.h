@@ -45,6 +45,8 @@ class DownloadList : public QWidget {
   void LinkPasswordRequested(const QString& id);
   void LinkPasswordEntered(const QString& id, const QString& password);
   void LinkRemoveRequested(const QString& id);
+  // Its ⋮ button: the page offers renaming, a password and where it goes, under `at`.
+  void LinkMenuRequested(const QString& id, const QPoint& at);
   // A button that leaves the list for somewhere else (a game, a fix).
   void Leaving();
   // Rows were added or removed.
