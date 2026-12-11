@@ -3,7 +3,7 @@ project(mira LANGUAGES C CXX VERSION 0.21.3)
 # The oldest release this one upgrades from directly; older ones update through a release between.
 # Raise it in the PR that deletes a migration or other "Temporary:" code (CI checks), to the release
 # that first shipped what replaced it. Published in each release's notes for updates to read.
-set(MIRA_UPGRADES_FROM 0.17.0)
+set(MIRA_UPGRADES_FROM 0.18.0)
 
 # Dependencies are vendored in third_party/ (header-only, except SQLite's one
 # C file), so a build needs nothing fetched at configure time, and the only

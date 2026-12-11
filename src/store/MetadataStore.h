@@ -126,10 +126,6 @@ class MetadataStore {
   // empty when it found none or didn't search.
   std::string SteamMatch(const std::string& id) const;
 
-  // Ids whose art was saved before downloads were shrunk, and marking one fitted.
-  std::vector<std::string> PendingFits() const;
-  void FitDone(const std::string& id);
-
  private:
   Result<void> Open();
   Result<void> WriteLocked(const std::string& id, const nlohmann::json& info);
