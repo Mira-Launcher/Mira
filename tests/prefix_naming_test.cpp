@@ -63,13 +63,18 @@ TEST_CASE("PrefixDir names prefixes by game name, avoids collisions, and follows
   game.install_path = (home / "Games" / "Celeste").string();
   CHECK(library::PrefixDir(config, game) == prefix_root / "celeste");
 
-  // Another disk's Mira folder takes the game that is on it; a library folder there that isn't
-  // inside it still does; with no Mira folder each game keeps its prefix in its own folder.
+  // With prefixes_in_one_folder off, another disk's Mira folder takes the game that is on it; a
+  // library folder there that isn't inside it still does; with no Mira folder each game keeps its
+  // prefix in its own folder.
   if (const auto other_disk = test::OtherDiskDir("prefix-naming-disk");
       test::Has(other_disk.has_value(), "a second disk")) {
     const fs::path mira = *other_disk / "Mira";
     fs::create_directories(mira / "Games" / "Celeste");
     REQUIRE(config.Set("mira_folders", json::array({mira.string()})).has_value());
+    // By default every prefix stays in the prefix folder.
+    game.install_path = (mira / "Games" / "Celeste").string();
+    CHECK(library::PrefixDir(config, game) == prefix_root / "celeste");
+    REQUIRE(config.Set("prefixes_in_one_folder", false).has_value());
     game.install_path = (home / "Games" / "Celeste").string();
     CHECK(library::PrefixDir(config, game).parent_path() == prefix_root);
     game.install_path = (mira / "Games" / "Celeste").string();

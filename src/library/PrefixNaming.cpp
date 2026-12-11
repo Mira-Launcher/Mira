@@ -65,7 +65,7 @@ std::optional<std::filesystem::path> MiraPrefixesOn(const config::Config& config
 
 std::filesystem::path PrefixRoot(const config::Config& config, const model::Game& game) {
   const std::filesystem::path prefix_root = config.GetPath("prefix_root");
-  if (game.install_path.empty()) return prefix_root;
+  if (game.install_path.empty() || config.GetBool("prefixes_in_one_folder")) return prefix_root;
   const std::optional<dev_t> disk = DiskOf(game.install_path);
   if (!disk || disk == DiskOf(prefix_root)) return prefix_root;
   return MiraPrefixesOn(config, *disk).value_or(prefix_root);
@@ -87,8 +87,8 @@ std::optional<std::filesystem::path> PrefixInGameFolder(const config::Config& co
                                                         const model::Game& game) {
   std::error_code ec;
   // An installer's folder (Downloads, a disc) isn't the game's: the game goes into its prefix.
-  if (game.setup == model::SetupStep::Install || game.install_path.empty() ||
-      !std::filesystem::is_directory(game.install_path, ec))
+  if (config.GetBool("prefixes_in_one_folder") || game.setup == model::SetupStep::Install ||
+      game.install_path.empty() || !std::filesystem::is_directory(game.install_path, ec))
     return std::nullopt;
   const std::optional<dev_t> disk = DiskOf(game.install_path);
   if (!disk || disk == DiskOf(config.GetPath("prefix_root")) || MiraPrefixesOn(config, *disk))

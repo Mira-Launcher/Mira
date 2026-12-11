@@ -302,10 +302,10 @@ Schema::Schema() {
          .type = Type::String,
          .default_value = "",
          .doc = "The folder where each game's Wine or Proton prefix is created. Empty is prefixes "
-                "in the default Mira folder. A game on another "
-                "disk gets its prefix in the prefixes folder of that disk's Mira folder, or in a "
-                "prefix folder inside its own folder when that disk has none. Mira never scans "
-                "them for games.",
+                "in the default Mira folder. With \"Keep every prefix in the prefix folder\" off, "
+                "a game on another disk gets its prefix in the prefixes folder of that disk's Mira "
+                "folder, or in a prefix folder inside its own folder when that disk has none. Mira "
+                "never scans them for games.",
          .path = PathKind::Folder,
          .old_defaults = {"~/Mira/prefixes"},
          .config_only = true});
@@ -2109,6 +2109,16 @@ Schema::Schema() {
                 "example \"gog-1207660413\"). Only new games are affected. Existing games keep "
                 "their folder until you move them.",
          .constraint = Choices({{"name", "Game name"}, {"id", "Game ID"}})});
+
+  s.Add({.key = "prefixes_in_one_folder",
+         .label = "Keep every prefix in the prefix folder",
+         .type = Type::Bool,
+         .default_value = true,
+         .doc = "Every game's prefix goes in the prefix folder, wherever the game is, so prefixes "
+                "stay on your fast drive and Windows games start quicker. Off, a game on another "
+                "drive gets its prefix on that drive, so the drive holds whole games. Applies to "
+                "new prefixes and to moves.",
+         .keywords = "prefix drive disk ssd hdd"});
 
   s.Group("Daemon");
   s.ResetTogether();

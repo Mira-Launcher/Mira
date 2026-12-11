@@ -1210,8 +1210,8 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
     // Also one kept in the game's own folder (a disk with no Mira folder), when that folder is
     // the library's.
     std::vector<std::filesystem::path> roots = library::PrefixRoots(config);
-    if (const auto own = library::PrefixInGameFolder(config, game);
-        own && *own == std::filesystem::path(game.data_dir).lexically_normal() &&
+    if (std::filesystem::path(game.install_path) / "prefix" ==
+            std::filesystem::path(game.data_dir).lexically_normal() &&
         paths::IsWithin(game.install_path, config::LibraryRoots(config)))
       roots.push_back(game.install_path);
     if (auto deleted = library::safefs::Delete(game.data_dir, roots); !deleted) return deleted;
