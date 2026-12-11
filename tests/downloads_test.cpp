@@ -574,6 +574,21 @@ TEST_CASE("Pixeldrain's daily limit is said up front, and file host links can go
   CHECK(torbox_asked.back() == link);
 }
 
+TEST_CASE("A queued download is listed as a shared progress record") {
+  test::TestEnv env("downloads-operation");
+  Queue queue(env.config, env.games, env.events);
+  REQUIRE(queue.AddInto("Celeste", {"https://example.com/a.zip"}, "itch-1",
+                        env.dir / "Itch" / "Celeste"));
+  const std::vector<Operation> running = queue.Running();
+  REQUIRE(running.size() == 1);
+  CHECK(running[0].kind == "download");
+  CHECK(running[0].game_id == "itch-1");
+  // Its own stage (resolving the link) shows as the shared "running".
+  CHECK((running[0].state == "queued" || running[0].state == "running"));
+  CHECK(running[0].unit == "bytes");
+  CHECK(running[0].cancellable);
+}
+
 TEST_CASE("Removing a game cancels its unfinished downloads") {
   test::TestEnv env("downloads-cancel");
   Queue queue(env.config, env.games, env.events);  // not started: downloads stay queued

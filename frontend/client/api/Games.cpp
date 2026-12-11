@@ -278,9 +278,8 @@ InstallProgressResult GetInstallProgressSync(const std::string& id) {
       "GET /v1/games/" + id + "/install/progress", Shape::Object,
       [](InstallProgressResult& result, const json& body) {
         result.state = body.value("state", std::string("idle"));
-        result.bytes_written = body.value("bytes_written", std::int64_t{0});
-        result.estimated_bytes = body.value("estimated_bytes", std::int64_t{-1});
-        result.progress = body.value("progress", -1.0);
+        result.done = body.value("done", std::int64_t{0});
+        result.total = body.value("total", std::int64_t{0});
       });
 }
 

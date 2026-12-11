@@ -34,7 +34,7 @@ TEST_CASE("Cancelling a job kills what it runs and ends it as cancelled") {
   const auto started = std::chrono::steady_clock::now();
   REQUIRE(jobs.Cancel(id).has_value());
   CHECK(test::WaitUntil([&] { return jobs.Find(id)->value("state", "") != "running"; }));
-  CHECK(jobs.Find(id)->value("state", "") == "failed");
+  CHECK(jobs.Find(id)->value("state", "") == "cancelled");
   CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(15));
   CHECK(jobs.Find(id)->at("error").value("code", "") == "cancelled");
   CHECK(failure.value("code", "") == "cancelled");  // the work's own *.failed event says so too
@@ -74,10 +74,34 @@ TEST_CASE("A job cancelled while it waits its turn never runs, and one that can'
   CHECK_FALSE(jobs.Find(blocker)->value("cancellable", true));
   release = true;
   CHECK(test::WaitUntil([&] { return jobs.Find(queued)->value("state", "") != "running"; }));
-  CHECK(jobs.Find(queued)->at("error").value("code", "") == "cancelled");
+  CHECK(jobs.Find(queued)->value("state", "") == "cancelled");
   CHECK_FALSE(ran);
   CHECK(cleaned);
   CHECK(test::WaitUntil([&] { return jobs.Find(blocker)->value("state", "") == "finished"; }));
+}
+
+TEST_CASE("A job stopped part way ends cancelled even when its work returns normally") {
+  api::EventBus events;
+  api::JobRegistry jobs(events);
+  std::atomic<bool> running = false;
+  const std::string id =
+      jobs.Start("relocate", "", "Moving", [&](api::JobRegistry::Progress& progress) {
+        progress.Report(1, 3, "one done");
+        running = true;
+        while (!ThisTaskStop().stop_requested())
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return Result<nlohmann::json>(nlohmann::json{{"moved", 1}});  // the rest left as it is
+      });
+  REQUIRE(test::WaitUntil([&] { return running.load(); }));
+  const nlohmann::json shown = *jobs.Find(id);
+  CHECK(shown["done"] == 1);
+  CHECK(shown["total"] == 3);
+  CHECK(shown["unit"] == "items");
+  CHECK(shown["message"] == "one done");
+  REQUIRE(jobs.Cancel(id).has_value());
+  CHECK(test::WaitUntil([&] { return jobs.Find(id)->value("state", "") != "running"; }));
+  CHECK(jobs.Find(id)->value("state", "") == "cancelled");
+  CHECK(jobs.Find(id)->at("result")["moved"] == 1);
 }
 
 TEST_CASE("A job that throws still fails, and a running job outlives the cap on kept jobs") {

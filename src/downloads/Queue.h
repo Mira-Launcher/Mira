@@ -13,6 +13,7 @@
 #include "api/EventBus.h"
 #include "config/Config.h"
 #include "core/Lane.h"
+#include "core/Operation.h"
 #include "core/Result.h"
 #include "downloads/Aria2.h"
 #include "downloads/Links.h"
@@ -74,6 +75,8 @@ class Queue {
   void Start();
 
   nlohmann::json List() const;
+  // Every download not yet finished, as shared progress records.
+  std::vector<Operation> Running() const;
   // The files `links` stand for, for the confirm step: their names, sizes and sources.
   Result<nlohmann::json> Check(const std::vector<std::string>& links) const;
   // An empty name is guessed from what's downloaded, an empty folder is the default Mira folder.
@@ -163,7 +166,9 @@ class Queue {
   std::jthread thread_;
 };
 
-// For the API.
+// For the API; `state` is the download's own (queued, resolving, ..., password, done).
 nlohmann::json ToJson(const Download& download);
+// The same as the shared progress record, with state queued, running, paused, finished or failed.
+Operation ToOperation(const Download& download);
 
 }  // namespace mira::downloads

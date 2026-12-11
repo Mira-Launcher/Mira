@@ -1546,6 +1546,46 @@ std::string Services::SavesDoing(const std::string& id) {
   return found == saves_doing_.end() ? std::string() : found->second.back().second;
 }
 
+json Services::OperationsJson() {
+  json out = json::array();
+  for (const json& job : jobs.Running()) {
+    Operation operation = {.id = job.value("id", ""),
+                           .kind = job.value("kind", ""),
+                           .game_id = "",
+                           .state = job.value("state", ""),
+                           .done = job.value("done", std::int64_t{0}),
+                           .total = job.value("total", std::int64_t{0}),
+                           .unit = job.value("unit", ""),
+                           .message = job.value("message", ""),
+                           .cancellable = job.value("cancellable", true)};
+    if (const std::string target = job.value("target", ""); games.Contains(target))
+      operation.game_id = target;
+    out.push_back(OperationJson(operation));
+  }
+  for (const Operation& install : library::RunningInstalls()) out.push_back(OperationJson(install));
+  for (const Operation& download : downloads.Running()) out.push_back(OperationJson(download));
+  {
+    const std::lock_guard lock(saves_doing_mutex_);
+    for (const auto& [game_id, works] : saves_doing_) {
+      out.push_back(OperationJson({.id = game_id,
+                                   .kind = "saves",
+                                   .game_id = game_id,
+                                   .state = "running",
+                                   .done = 0,
+                                   .total = 0,
+                                   .unit = "",
+                                   .message = works.back().second,
+                                   .cancellable = false}));
+    }
+  }
+  // Hidden games stay hidden while locked.
+  json shown = json::array();
+  for (json& entry : out)
+    if (!entry.contains("game_id") || !Conceals(entry["game_id"].get<std::string>()))
+      shown.push_back(std::move(entry));
+  return shown;
+}
+
 Services::SavesWait Services::WaitForSavesWork(const std::string& id) {
   // At most a minute in all, so a stuck backup can't hold a launch for ever.
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);

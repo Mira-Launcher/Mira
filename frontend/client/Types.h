@@ -1295,10 +1295,9 @@ struct InstallerInfoResult {
 struct InstallProgressResult {
   bool ok = false;
   ApiError error;
-  std::string state;  // "idle" | "queued" | "running" | "finished" | "failed"
-  std::int64_t bytes_written = 0;
-  std::int64_t estimated_bytes = -1;  // a guess at the installed size, from Steam's requirements
-  double progress = -1;               // bytes_written against that guess, under 1 while running
+  std::string state;       // "idle" | "queued" | "running" | "finished" | "failed"
+  std::int64_t done = 0;   // bytes written
+  std::int64_t total = 0;  // a guess at the installed size, from Steam's requirements; 0 without
 };
 
 // A `game.install.started` / `.finished` / `.failed` payload.

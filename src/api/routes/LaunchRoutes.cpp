@@ -1143,22 +1143,7 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
   http.Get(R"(/v1/games/([^/]+)/install/progress)", [&s](const Request& req, Response& res) {
     const std::string id = req.matches[1];
     if (!s.games.Contains(id)) return SendError(res, 404, "game_not_found", "no such game");
-    const auto progress = library::Progress(id);
-    if (!progress) return SendJson(res, {{"state", "idle"}});
-    // How far along by the guessed size, kept under 1 while it runs since the guess can be low.
-    const std::int64_t estimate = progress->estimated_bytes;
-    const double fraction =
-        estimate > 0 && progress->state == "running"
-            ? std::min(0.99, static_cast<double>(progress->bytes_written) / estimate)
-            : -1;
-    SendJson(res, {{"state", progress->state},
-                   {"estimated_bytes", estimate},
-                   {"progress", fraction},
-                   {"mode", progress->mode},
-                   {"started_at", progress->started_at},
-                   {"finished_at", progress->finished_at},
-                   {"error", progress->error},
-                   {"bytes_written", progress->bytes_written}});
+    SendJson(res, OperationJson(library::InstallOperation(id)));
   });
 
   http.Post(R"(/v1/games/([^/]+)/install)", [&s](const Request& req, Response& res) {

@@ -808,6 +808,48 @@ std::optional<InstallProgress> Progress(const std::string& id) {
   return entry.progress;
 }
 
+namespace {
+Operation ToOperation(const std::string& id, const InstallProgress& progress) {
+  return {.id = id,
+          .kind = "install",
+          .game_id = id,
+          .state = progress.state,
+          .done = static_cast<std::int64_t>(progress.bytes_written),
+          .total = std::max<std::int64_t>(progress.estimated_bytes, 0),
+          .unit = "bytes",
+          .message = progress.error,
+          .cancellable = progress.state == "queued" || progress.state == "running"};
+}
+}  // namespace
+
+Operation InstallOperation(const std::string& id) {
+  const auto progress = Progress(id);
+  if (!progress)
+    return {.id = id,
+            .kind = "install",
+            .game_id = id,
+            .state = "idle",
+            .done = 0,
+            .total = 0,
+            .unit = "bytes",
+            .message = "",
+            .cancellable = false};
+  return ToOperation(id, *progress);
+}
+
+std::vector<Operation> RunningInstalls() {
+  std::vector<std::string> ids;
+  {
+    const std::lock_guard lock(tracked_mutex);
+    for (const auto& [id, entry] : tracked)
+      if (entry.progress.state == "queued" || entry.progress.state == "running") ids.push_back(id);
+  }
+  std::vector<Operation> out;
+  for (const std::string& id : ids)
+    if (const auto progress = Progress(id)) out.push_back(ToOperation(id, *progress));
+  return out;
+}
+
 bool Installing(const std::string& id) {
   return GameClaims::Shared().HeldFor(id) == "installed";
 }

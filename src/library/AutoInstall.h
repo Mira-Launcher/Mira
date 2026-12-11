@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "config/Config.h"
+#include "core/Operation.h"
 #include "core/Result.h"
 #include "model/Types.h"
 #include "store/GameStore.h"
@@ -86,6 +87,11 @@ std::string InstalledName(const std::filesystem::path& prefix, const InstalledAp
 
 // The latest install for `id` since mirad started, if any.
 std::optional<InstallProgress> Progress(const std::string& id);
+// The latest install for `id` as the shared progress record: done is bytes written, total the
+// estimated size (0 without one), message the error. State "idle" when there's none.
+Operation InstallOperation(const std::string& id);
+// The installs queued or running now.
+std::vector<Operation> RunningInstalls();
 // Whether `id`'s installer is running now, writing to the game's log.
 bool Installing(const std::string& id);
 

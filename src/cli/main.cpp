@@ -1458,8 +1458,7 @@ int CmdSavesRemote(int argc, char** argv) {
     auto started = client.Put("/v1/saves/remote/" + slot, body.dump(), "application/json");
     std::string shown;
     if (!AwaitJob(client, started, result, [&](const json& state) {
-          const std::string message =
-              state.value("progress", json::object()).value("message", std::string());
+          const std::string message = state.value("message", std::string());
           if (message.empty() || message == shown) return;
           shown = message;
           std::printf("%s\n", message.c_str());

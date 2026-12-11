@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -1604,12 +1605,12 @@ TEST_CASE("Moving games plans, moves and refuses while a game is claimed") {
     REQUIRE(started != nullptr);
     REQUIRE(test::WaitUntil([&] {
       const auto job = client.Get("/v1/jobs/cancel-move");
-      return job != nullptr && nlohmann::json::parse(job->body).contains("progress");
+      return job != nullptr && nlohmann::json::parse(job->body).value("total", 0) > 0;
     }));
     REQUIRE(client.Post("/v1/jobs/cancel-move/cancel") != nullptr);
     folders.unlock();
     const auto job = AwaitJob(client, started);
-    CHECK(job["state"] == "failed");
+    CHECK(job["state"] == "cancelled");
     CHECK(job["error"]["code"] == "cancelled");
     int moved = 0;
     for (const char* id : {"cancel-a", "cancel-b", "cancel-c"})
@@ -1641,6 +1642,44 @@ TEST_CASE("Moving games plans, moves and refuses while a game is claimed") {
       REQUIRE(launch != nullptr);
       CHECK(launch->status == 409);
       CHECK(nlohmann::json::parse(launch->body)["error"]["code"] == "game_busy");
+    }
+    {  // Saves work and a move of one game exclude each other, and a running job is an operation
+      const auto moving = server.services().Claim("game", "moved");
+      REQUIRE(moving.has_value());
+      CHECK(server.services().BackUpSaves("game", "manual").error().code == "game_busy");
+    }
+    {
+      const auto saving = server.services().Claim("game", "saves");
+      REQUIRE(saving.has_value());
+      CHECK(server.services().Claim("game", "moved").error().code == "saves_busy");
+      const auto release = std::make_shared<std::atomic<bool>>(false);
+      const std::string moving_job = server.services().jobs.Start(
+          "relocate", "game", "Moving",
+          [release](api::JobRegistry::Progress& progress) -> Result<nlohmann::json> {
+            progress.Report(2, 5, "two", "items");
+            while (!*release) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            return nlohmann::json::object();
+          });
+      REQUIRE(test::WaitUntil([&] {
+        const auto operations = client.Get("/v1/operations");
+        return operations != nullptr && operations->body.find("two") != std::string::npos;
+      }));
+      const auto listed = nlohmann::json::parse(client.Get("/v1/operations")->body)["operations"];
+      const auto found = std::ranges::find(listed, moving_job, [](const nlohmann::json& entry) {
+        return entry["id"].get<std::string>();
+      });
+      REQUIRE(found != listed.end());
+      CHECK((*found)["kind"] == "relocate");
+      CHECK((*found)["game_id"] == "game");
+      CHECK((*found)["state"] == "running");
+      CHECK((*found)["done"] == 2);
+      CHECK((*found)["total"] == 5);
+      CHECK((*found)["unit"] == "items");
+      CHECK((*found)["cancellable"] == true);
+      *release = true;
+      REQUIRE(test::WaitUntil([&] {
+        return server.services().jobs.Find(moving_job)->value("state", "") != "running";
+      }));
     }
     {
       const auto launching = server.services().Claim("game", "launched");

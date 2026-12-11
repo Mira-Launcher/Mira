@@ -318,7 +318,8 @@ TEST_CASE(
     REQUIRE(progress != nullptr);
     const auto shown = nlohmann::json::parse(progress->body);
     CHECK(shown["state"] == "finished");
-    CHECK(shown["mode"] == "silent");
+    CHECK(shown["kind"] == "install");
+    CHECK(shown["unit"] == "bytes");
 
     auto again = client.Post("/v1/games/quiet/install");
     REQUIRE(again != nullptr);
@@ -354,10 +355,10 @@ TEST_CASE(
     nlohmann::json progress;
     CHECK(test::WaitUntil([&] {
       progress = nlohmann::json::parse(client.Get("/v1/games/estimate/install/progress")->body);
-      return progress["progress"].get<double>() >= 0.475;
+      return progress["done"].get<double>() >= 0.475 * 2 * 1024 * 1024;
     }));
-    CHECK(progress["estimated_bytes"] == 2 * 1024 * 1024);
-    CHECK(progress["progress"].get<double>() == doctest::Approx(0.5).epsilon(0.05));
+    CHECK(progress["total"] == 2 * 1024 * 1024);
+    CHECK(progress["done"].get<double>() == doctest::Approx(1024 * 1024).epsilon(0.05));
     test::Touch(release);
     REQUIRE(WaitForEvent(server, "game.install.finished", "estimate"));
 

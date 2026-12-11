@@ -17,6 +17,10 @@ using nlohmann::json;
 }  // namespace
 
 void RegisterConfigRoutes(Router& http, Services& s) {
+  http.Get("/v1/operations", [&s](const Request&, Response& res) {
+    SendJson(res, {{"operations", s.OperationsJson()}});
+  });
+
   http.Get("/v1/jobs", [&s](const Request&, Response& res) {
     SendJson(res, {{"running", s.jobs.RunningCount()}, {"jobs", s.jobs.Running()}});
   });

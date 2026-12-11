@@ -113,8 +113,8 @@ void Check(QObject* context, const std::string& token, std::function<void(Outcom
         if (!reply.ok || !reply.body.is_object())
           return;  // still unreachable: the next reconnect asks again
         const std::string state = mapping::Str(reply.body, "state");
-        if (state == "finished" || state == "failed")
-          ended(FromRecord(reply.body, state == "failed"));
+        if (state == "finished" || state == "failed" || state == "cancelled")
+          ended(FromRecord(reply.body, state != "finished"));
       }));
 }
 

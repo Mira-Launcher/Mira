@@ -12,6 +12,8 @@
 #include <regex>
 #include <stop_token>
 
+#include "api/Http.h"
+#include "core/GameClaims.h"
 #include "core/Json.h"
 #include "core/Log.h"
 #include "core/Paths.h"
@@ -200,9 +202,31 @@ json ToJson(const Download& download) {
   if (download.state == "retrying") out["retry_at"] = download.retry_at;
   if (download.state == "service")
     out["service"] = {{"name", download.service}, {"progress", download.service_progress}};
+  out["unit"] = "bytes";
+  out["message"] = download.error.message;
+  out["cancellable"] = download.state != "extracting" && download.state != "done";
   if (!download.error.code.empty()) out["error"] = api::ErrorJson(download.error);
   if (!download.note.code.empty()) out["note"] = api::ErrorJson(download.note);
   return out;
+}
+
+Operation ToOperation(const Download& download) {
+  const json shown = ToJson(download);
+  const std::string& state = download.state;
+  return {.id = download.id,
+          .kind = "download",
+          .game_id = download.game_id,
+          .state = state == "queued"     ? "queued"
+                   : state == "paused"   ? "paused"
+                   : state == "password" ? "paused"
+                   : state == "done"     ? "finished"
+                   : state == "failed"   ? "failed"
+                                         : "running",
+          .done = shown["done"].get<std::int64_t>(),
+          .total = shown["total"].get<std::int64_t>(),
+          .unit = "bytes",
+          .message = download.error.message,
+          .cancellable = shown["cancellable"].get<bool>()};
 }
 
 Queue::Queue(config::Config& config, store::GameStore& games, api::EventBus& events)
@@ -675,6 +699,7 @@ void Queue::PollFiles(Download& download, const std::vector<Result<FileStatus>>&
   for (size_t i = 0; i < download.files.size(); ++i) {
     QueuedFile& file = download.files[i];
     const Result<FileStatus>& status = statuses[i];
+    const FileStatus previous = file.status;
     if (!status) {
       all_done = false;
       // A timeout or hiccup: ask again next tick. Only a gid aria2 forgot (it restarted) is added
@@ -686,6 +711,8 @@ void Queue::PollFiles(Download& download, const std::vector<Result<FileStatus>>&
       continue;
     }
     file.status = *status;
+    // After a resume aria2 counts again from its last whole piece: what was shown stays shown.
+    if (status->total == previous.total) file.status.done = std::max(status->done, previous.done);
     // Still paused while the download runs: the resume asking aria2 got lost.
     if (status->state == "paused") (void)aria2_.Resume(file.gid);
     if (status->speed > 0) download.retries = 0;
@@ -994,7 +1021,21 @@ void Queue::Finish(const std::string& id) {
     copy = *download;
   }
   const fs::path dir = WorkDir(copy);
-  const Result<void> extracted = Extract(copy, dir);
+  // No launch, move or delete of the game while its files are written. A store install's job
+  // already holds it for the whole install.
+  std::optional<GameClaims::Hold> hold;
+  if (!copy.game_id.empty()) {
+    if (auto taken = GameClaims::Shared().Take(copy.game_id, "extracted"))
+      hold.emplace(std::move(*taken));
+  }
+  const std::string held_for =
+      hold || copy.game_id.empty() ? std::string() : GameClaims::Shared().HeldFor(copy.game_id);
+  Result<void> extracted;
+  if (hold || copy.game_id.empty() || held_for == "installed" || held_for == "updated")
+    extracted = Extract(copy, dir);
+  else
+    extracted = std::unexpected(api::GameBusyError(copy.game_id, held_for));
+  hold.reset();
   std::error_code ec;
   std::lock_guard lock(mutex_);
   Download* download = FindLocked(id);
@@ -1373,6 +1414,15 @@ json Queue::List() const {
   std::lock_guard lock(mutex_);
   json out = json::array();
   for (const Download& download : downloads_) out.push_back(ToJson(download));
+  return out;
+}
+
+std::vector<Operation> Queue::Running() const {
+  std::lock_guard lock(mutex_);
+  std::vector<Operation> out;
+  for (const Download& download : downloads_)
+    if (download.state != "done" && download.state != "failed")
+      out.push_back(ToOperation(download));
   return out;
 }
 

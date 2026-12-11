@@ -23,18 +23,22 @@ namespace mira::api {
 // the outcome arrives as events, or from GET /v1/jobs/{id} for a client that
 // wasn't listening.
 //
-// Events: job.started {id, kind, target, label}, job.progress {id, done,
-// total, message}, then job.finished {id, kind, target, result} or
-// job.failed {id, kind, target, error: {code, message, hint?, fix?}}, whose
-// code is "cancelled" after Cancel(). job.progress carries "cancellable": false once the work says
-// it can't be stopped.
+// A job's record is the shared progress record (core/Operation.h: state, done, total, unit,
+// message, cancellable) with its target and label; state is running, finished, failed or
+// cancelled. Events: job.started {id, kind, target, label}, job.progress {id, done, total, unit,
+// message}, then job.finished {id, kind, target, result} or job.failed {id, kind, target, error:
+// {code, message, hint?, fix?}}, whose code is "cancelled" (and the job's state too) when a stop
+// was asked for, whatever the work returned. job.progress carries "cancellable": false once the
+// work says it can't be stopped.
 class JobRegistry {
  public:
   // What a job's work gets: a way to say how far along it is.
   class Progress {
    public:
     Progress(JobRegistry& registry, std::string id) : registry_(registry), id_(std::move(id)) {}
-    void Report(int done, int total, const std::string& message = std::string());
+    // `unit` says what done and total count.
+    void Report(int done, int total, const std::string& message = std::string(),
+                const std::string& unit = "items");
     // Work that can't stop part way (a delete, an import) says so as it starts: a cancel then
     // errs not_cancellable, and clients don't offer one. Queued, it can still be cancelled.
     void Uncancellable();
@@ -63,8 +67,8 @@ class JobRegistry {
   // The job as GET /v1/jobs/{id} shows it, while running and for a while after.
   std::optional<nlohmann::json> Find(const std::string& id) const;
 
-  // Stops a running job: the processes it runs are killed and it ends as
-  // job.failed with code "cancelled". Err job_not_found or not_running.
+  // Stops a running job: the processes it runs are killed and it ends cancelled, as job.failed
+  // with code "cancelled". Err job_not_found, not_running or not_cancellable.
   Result<void> Cancel(const std::string& id);
   // How many jobs are still running.
   int RunningCount() const;
