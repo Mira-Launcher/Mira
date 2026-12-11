@@ -233,7 +233,7 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
     if (ids == library_ids_) return;
     const bool first = library_ids_.empty();
     library_ids_ = std::move(ids);
-    if (!first) owned_titles_->Refresh();
+    if (!first) owned_titles_->SyncInstalled(library_->Games());
   });
   removed_games_ = new mira_gui::RemovedGames(this);
   downloads_->game_name = [this](const std::string& id) {

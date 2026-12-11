@@ -117,6 +117,27 @@ void OwnedTitles::Refresh(bool fresh) {
   });
 }
 
+bool ApplyInstalled(std::vector<StoreTitle>& titles, const std::vector<GameSummary>& games) {
+  std::map<std::string, const GameSummary*> by_id;
+  for (const GameSummary& game : games) by_id.emplace(game.id, &game);
+  bool changed = false;
+  for (StoreTitle& title : titles) {
+    const auto found = by_id.find(title.source + "-" + title.ref);
+    const bool installed = found != by_id.end();
+    if (installed == title.installed) continue;
+    title.installed = installed;
+    if (installed) title.hidden = IsHidden(*found->second);
+    changed = true;
+  }
+  return changed;
+}
+
+void OwnedTitles::SyncInstalled(const std::vector<GameSummary>& games) {
+  if (!Listed()) return;
+  if (loading_) again_ = true;  // what's in flight may predate the change
+  if (ApplyInstalled(titles_, games)) emit Changed();
+}
+
 void OwnedTitles::RefreshIfStale() {
   if (!fetched_.isValid() || fetched_.secsTo(QDateTime::currentDateTimeUtc()) > kStaleSeconds)
     Refresh();

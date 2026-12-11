@@ -28,6 +28,11 @@ std::vector<OwnedMatch> MatchOwned(const std::vector<StoreTitle>& titles, const 
 // The same, in the stores' own order, and every title for an empty query.
 std::vector<OwnedMatch> GroupOwned(const std::vector<StoreTitle>& titles, const QString& query);
 
+// Marks each title installed exactly when `games` has the id "source-ref" (as mirad does), taking
+// a newly installed title's hidden flag from its game. Titles with no such game are left alone
+// otherwise; ids of games with no title are ignored. True if any title changed.
+bool ApplyInstalled(std::vector<StoreTitle>& titles, const std::vector<GameSummary>& games);
+
 // Every store's owned titles, fetched in the background so a search and the
 // Not installed tab never wait on a store. Small (one entry per title),
 // replaced on each refresh, and fetched again when mirad finds a store's list changed.
@@ -42,6 +47,8 @@ class OwnedTitles : public QObject {
   void Refresh(bool fresh = false);
   // Refresh(), unless the last one is recent.
   void RefreshIfStale();
+  // ApplyInstalled to the list, emitting Changed if a title moved, instead of fetching it again.
+  void SyncInstalled(const std::vector<GameSummary>& games);
   const std::vector<StoreTitle>& Titles() const { return titles_; }
   // A list arrived at least once.
   bool Listed() const { return fetched_.isValid(); }
