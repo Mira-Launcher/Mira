@@ -521,8 +521,8 @@ The games set to that build: `[{"id", "name", "picked"}]`, `picked` being `auto`
 
 A copy on `PATH` wins over Mira's own in `~/.config/mira/tools`.
 
-### `POST /v1/runners/tools/{umu|winetricks|rclone}/setup`
-A job (kind `setup`) that installs the latest umu-launcher zipapp (needs python3) or winetricks script, or rclone (for [cloud saves](#saves)) into `~/.config/mira/tools`. Events: `umu.setup.*`, `winetricks.setup.*` or `rclone.setup.*`.
+### `POST /v1/runners/tools/{umu|winetricks|rclone|whisper}/setup`
+A job (kind `setup`) that installs the latest umu-launcher zipapp (needs python3) or winetricks script, rclone (for [cloud saves](#saves)), or whisper.cpp's server (for [voice typing](#voice-typing)) into `~/.config/mira/tools`. Only a client asking installs any of them. Events: `umu.setup.*`, `winetricks.setup.*`, `rclone.setup.*` or `whisper.setup.*`. For whisper the job also downloads the `voice.local_model` model when it isn't there, and reports its progress; asked again once it's installed, it updates whisper.cpp to its newest build.
 
 ### `DELETE /v1/runners/{kind}:{name}`
 Removes a build that lives inside a search path. `400` for system builds, `auto`/`latest`, or kinds without builds; `404` if the build isn't installed. Publishes `runners.removed`.
@@ -744,7 +744,7 @@ Mira's `latest` is the newest release that upgrades from the installed one direc
 
 With `updates.every_commit`, Mira is offered the build of main's latest commit only when it has changes this copy lacks: GitHub's compare says the build is ahead and some file differs. A copy built from changes GitHub doesn't have yet, ahead of or beside main, or from a branch main has since merged unchanged, isn't offered it. When GitHub won't compare them (a rate limit), Mira's entry carries the `error` instead of an offer.
 
-`kind` says how to install it: `emulator` through `POST /v1/emulators/{id}/install`, `tool` through `POST /v1/stores/{id}/setup` (or `POST /v1/runners/tools/{id}/setup` for `umu`, `winetricks` and `rclone`), `mod_manager` through `POST /v1/mod-managers/{id}/install`, `runner` through `POST /v1/runners/update` with `id` as the reference, `mira` through `POST /v1/updates/mira`. A `mira` entry's `install` says how this copy updates: `appimage`, `deb` or `rpm` by itself, `manual` for an install it can't replace (Arch, rpm-ostree, files it doesn't own), `none` for a build of your own. comet is a `tool` with `id` `gog`, since GOG's setup updates it; while GOG's gogdl is Mira's copy and comet isn't there yet (GOG set up before Mira fetched comet), it's listed with `installed` empty. Epic's EOS overlay isn't listed: it has no release to compare with, and Epic's setup updates it. A release that keeps its tag (DuckStation's `latest`) is newer when it was published later. `updates.check` says whether a client should ask.
+`kind` says how to install it: `emulator` through `POST /v1/emulators/{id}/install`, `tool` through `POST /v1/stores/{id}/setup` (or `POST /v1/runners/tools/{id}/setup` for `umu`, `winetricks`, `rclone` and `whisper`), `mod_manager` through `POST /v1/mod-managers/{id}/install`, `runner` through `POST /v1/runners/update` with `id` as the reference, `mira` through `POST /v1/updates/mira`. A `mira` entry's `install` says how this copy updates: `appimage`, `deb` or `rpm` by itself, `manual` for an install it can't replace (Arch, rpm-ostree, files it doesn't own), `none` for a build of your own. comet is a `tool` with `id` `gog`, since GOG's setup updates it; while GOG's gogdl is Mira's copy and comet isn't there yet (GOG set up before Mira fetched comet), it's listed with `installed` empty. Epic's EOS overlay isn't listed: it has no release to compare with, and Epic's setup updates it. A release that keeps its tag (DuckStation's `latest`) is newer when it was published later. `updates.check` says whether a client should ask.
 
 ### `POST /v1/updates/mira`
 A [job](#jobs) of kind `mira_update` that downloads Mira's next release (`latest` above) and checks it against the SHA-256 GitHub lists for it; one with no such digest or a different one fails (`checksum_missing`, `checksum_mismatch`) and changes nothing. An AppImage is then swapped in place for the next start to run, which needs write access to its folder (`update_not_writable`). The result is `{"install": [argv...]}`: the command a client runs as root to install a downloaded `.deb` or `.rpm`, empty for an AppImage. mirad removes a package left behind when it next starts. With `updates.every_commit` on, it downloads the `dev` prerelease instead: CI's build of main's latest commit, which `GET /v1/updates` lists when it has changes this copy lacks, as above.
@@ -946,6 +946,21 @@ Asks the game's store again. A job (kind `achievements`) whose result is `{id, t
 
 ### `GET /v1/games/{id}/achievements/icon?key=&state=locked|unlocked`
 One achievement's picture (`unlocked` by default; a store with one picture uses it for both), downloaded the first time it's asked for, a few at a time, fitted within 128x128 and kept under `artwork/<id>/achievements/`. Icons no longer listed are deleted on refresh, and all of them with the game's other art. `404 achievement_not_found`, `404 icon_not_found`, `502 icon_download_failed`.
+
+## Voice typing
+
+Speech to text for big screen's search, off until `voice.mode` picks where it runs:
+
+- **`managed`**: whisper.cpp's `whisper-server`, which Mira downloads only when asked (`POST /v1/runners/tools/whisper/setup`, from whisper.cpp's GitHub builds, checked against GitHub's sha256) with the `voice.local_model` model (`tiny`, `base` or `small`, the q5_1 builds from whisper.cpp's Hugging Face repository, checked against their published sha256) under `$XDG_CACHE_HOME/mira/whisper`. Updates lists it with the other tools.
+- **`server`**: the user's own server, here or elsewhere, at `voice.url`, with `voice.api_key` sent as a bearer token and `voice.model` as the model's name when set. A whisper.cpp server (its `/inference` path) and OpenAI's API (`/v1/audio/transcriptions`, and servers that copy it) both work. mirad sends the request, so the key never reaches a client.
+
+For `managed`, mirad starts the server for the first recording, on a unix socket in its runtime folder with the system language (`-l`) and half the cores up to 8, and stops it after 10 minutes unused, when mirad stops, or for a different model. A server a killed mirad left behind is stopped the next time one starts.
+
+### `GET /v1/voice`
+`{mode, ready, running, error}`: whether voice typing can run now (the server and model are there, or an address is set), and whether mirad's own server is running. While it can't, `error` is what `POST /v1/voice/transcribe` would answer (`voice_off` or `voice_not_set_up`, with its hint and fix).
+
+### `POST /v1/voice/transcribe`
+The body is the recording as a WAV file, up to 10 MB. mirad posts it to the server as multipart `file` with `response_format=json`, waits up to a minute, and answers `{"text"}` with the server's text, its spaces and line breaks trimmed off the ends. `400 invalid_audio` for an empty or larger body; `409 voice_off` while `voice.mode` is `off`, or `server` without an address (fix `voice.url`); `409 voice_not_set_up` before a `managed` setup; `502 transcribe_failed` when the server can't be started or reached (curl's reason goes to mirad's log) or answers an error, its message then carrying the server's own reason, with the fix `voice.api_key` when it answered 401 or 403, else `voice.url`.
 
 ## Saves
 

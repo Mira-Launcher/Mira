@@ -258,6 +258,7 @@ bool ParseStoreEvent(const std::string& event_type, const std::string& data, Sto
       {"umu.setup.", "umu"},
       {"winetricks.setup.", "winetricks"},
       {"rclone.setup.", "rclone"},
+      {"whisper.setup.", "whisper"},
   };
   std::string_view state;
   for (const auto& [prefix, source] : kSetupPrefixes) {

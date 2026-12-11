@@ -485,6 +485,11 @@ BigScreenWindow::~BigScreenWindow() {
 }
 
 void BigScreenWindow::LoadPrefs() {
+  api::GetConfigAsync(this, [this](ConfigResult result) {
+    if (!result.ok) return;
+    settings_ = std::move(result.values);
+    RefreshPages();
+  });
   const int request = ++prefs_request_;  // an older reply never replaces a newer one
   api::GetFrontendPrefsAsync(this, [this, request](FrontendPrefsResult result) {
     if (!result.ok || request < prefs_applied_) return;
@@ -496,6 +501,24 @@ void BigScreenWindow::LoadPrefs() {
     hero_->update();
     chrome_->update();
   });
+}
+
+QString BigScreenWindow::Setting(const std::string& key, const QString& fallback) const {
+  const auto it = settings_.find(key);
+  return it == settings_.end() ? fallback : QString::fromStdString(it->second);
+}
+
+void BigScreenWindow::SetSetting(const std::string& key, const std::string& value) {
+  settings_[key] = value;  // shown at once; config.changed brings the saved value
+  RefreshPages();
+  api::PatchConfigAsync(this, {ConfigEdit{key, "a string", value}}, [this](PatchConfigResult r) {
+    if (!r.ok) Toast("Couldn't save the setting: " + QString::fromStdString(r.error.message));
+  });
+}
+
+void BigScreenWindow::OpenSettings(const QString& page) {
+  SelectTab(kSettingsTab);
+  static_cast<SettingsPage*>(tabs_[kSettingsTab])->OpenTitled(page);
 }
 
 void BigScreenWindow::SetPrefs(const FrontendPrefs& prefs) {

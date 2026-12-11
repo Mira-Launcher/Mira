@@ -17,6 +17,11 @@ inline const std::vector<std::pair<std::string, QString>> kRepeat = {
     {"slow", "Slow"}, {"normal", "Normal"}, {"fast", "Fast"}};
 inline const std::vector<std::pair<std::string, QString>> kRumble = {
     {"off", "Off"}, {"light", "Light"}, {"strong", "Strong"}};
+// mirad's voice.mode and voice.local_model, as its schema labels them.
+inline const std::vector<std::pair<std::string, QString>> kVoiceModes = {
+    {"off", "Off"}, {"managed", "Managed by Mira"}, {"server", "Your server"}};
+inline const std::vector<std::pair<std::string, QString>> kVoiceModels = {
+    {"tiny", "Tiny (32 MB)"}, {"base", "Base (60 MB)"}, {"small", "Small (190 MB)"}};
 inline const std::vector<std::pair<int, QString>> kIdle = {
     {0, "Never"}, {15, "15 minutes"}, {30, "30 minutes"}, {60, "1 hour"}};
 

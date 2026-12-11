@@ -199,6 +199,12 @@ target_link_libraries(mira_tests PRIVATE mira_core mira_flags_test)
 add_executable(mira_test_sleeper tests/support/stand-in/sleeper.cpp)
 add_dependencies(mira_tests mira_test_sleeper)
 target_compile_definitions(mira_tests PRIVATE MIRA_TEST_SLEEPER="$<TARGET_FILE:mira_test_sleeper>")
+# whisper.cpp's server, on the unix socket mirad starts it with.
+add_executable(mira_test_whisper_server tests/support/stand-in/whisper_server.cpp)
+target_link_libraries(mira_test_whisper_server PRIVATE mira_third_party Threads::Threads)
+add_dependencies(mira_tests mira_test_whisper_server)
+target_compile_definitions(mira_tests
+                           PRIVATE MIRA_TEST_WHISPER_SERVER="$<TARGET_FILE:mira_test_whisper_server>")
 if(MIRA_PCH)
   target_precompile_headers(mira_tests PRIVATE ${MIRA_PCH_HEADERS} <doctest.h>)
   # It defines DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN before including doctest, which a precompiled doctest.h would

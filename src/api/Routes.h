@@ -66,6 +66,7 @@ void RegisterSaveRoutes(Router& http, Services& s);
 void RegisterRunnerRoutes(Router& http, Services& s);
 void RegisterEventRoutes(Router& http, Services& s);
 void RegisterLogRoutes(Router& http, Services& s);
+void RegisterVoiceRoutes(Router& http, Services& s);
 
 // Installs or updates a store's title as a job: the work behind POST /v1/library/install.
 void StartLibraryInstall(Services& s, const httplib::Request& req, httplib::Response& res,

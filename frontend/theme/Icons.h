@@ -68,6 +68,7 @@ enum class Glyph {
   PlayCircle,
   Save,
   Chip,
+  Mic,
   // A sidebar section's look, drawn small: cover rows, banners, a shelf of covers.
   CoverRows,
   Banners,

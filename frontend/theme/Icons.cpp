@@ -337,6 +337,12 @@ void PaintGlyph(QPainter& painter, Glyph glyph, const QColor& color) {
         painter.drawLine(QPointF(11.5, at), QPointF(14.0, at));
       }
       return;
+    case Glyph::Mic:
+      painter.drawRoundedRect(QRectF(6.0, 2.0, 4.0, 7.5), 2.0, 2.0);
+      painter.drawArc(QRectF(3.5, 4.5, 9.0, 7.5), 180 * 16, 180 * 16);
+      painter.drawLine(QPointF(8.0, 12.0), QPointF(8.0, 14.0));
+      painter.drawLine(QPointF(5.5, 14.0), QPointF(10.5, 14.0));
+      return;
     case Glyph::Layers:
       painter.drawPolygon(
           QPolygonF({QPointF(8.0, 2.5), QPointF(14.0, 5.8), QPointF(8.0, 9.1), QPointF(2.0, 5.8)}));

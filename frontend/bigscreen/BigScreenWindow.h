@@ -53,6 +53,12 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
   const FrontendPrefs& prefs() const { return prefs_; }
   // Saves just the big screen keys and applies them.
   void SetPrefs(const FrontendPrefs& prefs);
+  // A setting from mirad's settings.toml as GET /v1/config shows it, or `fallback` before they've
+  // loaded; and saving one, which comes back through config.changed.
+  QString Setting(const std::string& key, const QString& fallback = {}) const;
+  void SetSetting(const std::string& key, const std::string& value);
+  // Shows Settings' sub page with this title.
+  void OpenSettings(const QString& page);
   double unit() const;
   // "xbox", "ps" or "nin": the setting, or the connected controller's.
   // "keys", "xbox", "ps" or "nin": which labels the hints show.
@@ -208,6 +214,7 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
 
   LibraryServices services_;
   FrontendPrefs prefs_;
+  std::map<std::string, std::string> settings_;
   bool prefs_loaded_ = false;
   int prefs_request_ = 0;
   int prefs_applied_ = 0;

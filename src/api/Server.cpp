@@ -185,6 +185,7 @@ void Server::RegisterRoutes() {
   RegisterRunnerRoutes(router, s_);
   RegisterEventRoutes(router, s_);
   RegisterLogRoutes(router, s_);
+  RegisterVoiceRoutes(router, s_);
 }
 
 Router::Handler Router::Gated(const char* method, const std::string& pattern, Handler handler) {

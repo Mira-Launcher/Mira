@@ -4,10 +4,14 @@
 
 #include "Page.h"
 
+class QTimer;
+
 namespace mira_gui::bigscreen {
 
-// An on-screen keyboard, store filters and the games that match, installed
-// ones first.
+class VoiceInput;
+
+// An on-screen keyboard, voice typing, store filters and the
+// games that match, installed ones first.
 class SearchPage : public Page {
   Q_OBJECT
 
@@ -22,6 +26,7 @@ class SearchPage : public Page {
 
  protected:
   void paintEvent(QPaintEvent* event) override;
+  void hideEvent(QHideEvent* event) override;
 
  private:
   enum class Zone { Field, Keys, Filters, Results };
@@ -32,6 +37,12 @@ class SearchPage : public Page {
   // How many entries the results zone focuses: recent searches or results.
   int Entries() const;
   void SaveRecent();
+  // Reads whether voice typing is on and can run.
+  void LoadVoice();
+  // X on the search box: listens, or says what voice typing needs first.
+  void Speak();
+  // Asks before downloading voice typing managed by Mira, then sets it up.
+  void ConfirmSetUp();
 
   QString query_;
   QStringList filters_;  // "All", "Installed", "Not installed", then source names
@@ -40,6 +51,11 @@ class SearchPage : public Page {
   int key_ = 0;
   int filter_ = 0;
   int result_ = 0;
+  std::string voice_mode_ = "off";
+  bool voice_ready_ = false;
+  bool voice_setting_up_ = false;
+  VoiceInput* voice_input_ = nullptr;
+  QTimer* listening_pulse_ = nullptr;
 };
 
 }  // namespace mira_gui::bigscreen

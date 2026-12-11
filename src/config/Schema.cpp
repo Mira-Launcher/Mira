@@ -2087,6 +2087,59 @@ Schema::Schema() {
          .doc = "Mira looks for newer releases of itself and of the emulators, store tools and "
                 "runners it downloaded."});
 
+  s.Section("Big screen", "Voice typing");
+
+  s.Add({.key = "voice.mode",
+         .label = "Voice typing",
+         .type = Type::String,
+         .default_value = "off",
+         .doc = "Type big screen's search by saying it. Managed by Mira downloads whisper.cpp and "
+                "a speech model the first time you use it, keeps them updated, and runs them only "
+                "while you use them; what you say stays on this computer. Your server sends it to "
+                "a speech to text server you run, here or elsewhere, or sign up for.",
+         .constraint =
+             Choices({{"off", "Off"}, {"managed", "Managed by Mira"}, {"server", "Your server"}}),
+         .keywords = "voice speech dictation microphone mic whisper transcribe stt"});
+
+  s.Add({.key = "voice.local_model",
+         .label = "Speech model",
+         .type = Type::String,
+         .default_value = "base",
+         .doc = "The whisper model used on this computer. A larger one hears names better but "
+                "takes longer and uses more memory. Changing it downloads the new one next time.",
+         .constraint = Choices(
+             {{"tiny", "Tiny (32 MB)"}, {"base", "Base (60 MB)"}, {"small", "Small (190 MB)"}}),
+         .keywords = "voice speech whisper",
+         .depends_on = {.key = "voice.mode", .value = "managed", .fold = true}});
+
+  s.Add({.key = "voice.url",
+         .label = "Server address",
+         .type = Type::String,
+         .default_value = "",
+         .doc = "Where what you say is sent. A whisper.cpp server's address ends in /inference "
+                "(http://127.0.0.1:8080/inference); a server with OpenAI's API in "
+                "/v1/audio/transcriptions.",
+         .keywords = "voice speech whisper transcribe stt",
+         .depends_on = {.key = "voice.mode", .value = "server", .fold = true}});
+
+  s.Add({.key = "voice.api_key",
+         .label = "API key",
+         .type = Type::String,
+         .default_value = "",
+         .doc = "Optional. Sent as a bearer token, for a server that asks for one.",
+         .is_secret = true,
+         .keywords = "voice speech token",
+         .depends_on = {.key = "voice.mode", .value = "server", .fold = true}});
+
+  s.Add({.key = "voice.model",
+         .label = "Model",
+         .type = Type::String,
+         .default_value = "",
+         .doc = "Optional. The model name the server is asked for, such as whisper-1. A "
+                "whisper.cpp server uses the model it was started with.",
+         .keywords = "voice speech whisper",
+         .depends_on = {.key = "voice.mode", .value = "server", .fold = true}});
+
   s.Section("Advanced", "Updates");
 
   s.Add({.key = "updates.every_commit",

@@ -102,4 +102,13 @@ inline constexpr std::string_view kRcloneAssetPattern = "rclone-v*-linux-arm64.z
 inline constexpr std::string_view kRcloneAssetPattern = "rclone-v*-linux-amd64.zip";
 #endif
 
+// whisper.cpp's server types big screen's search by voice. Its builds are numbered prereleases
+// (b5907); its version releases carry no files.
+inline constexpr std::string_view kWhisperRepo = "ggml-org/whisper.cpp";
+#if defined(__aarch64__)
+inline constexpr std::string_view kWhisperAssetPattern = "whisper-bin-ubuntu-arm64.tar.gz";
+#else
+inline constexpr std::string_view kWhisperAssetPattern = "whisper-bin-ubuntu-x64.tar.gz";
+#endif
+
 }  // namespace mira::config::runner_sources
