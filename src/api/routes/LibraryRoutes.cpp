@@ -390,6 +390,9 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     const auto archive = s.found_archives.Find(core::JsonString(*body, "path"));
     if (!archive || s.Conceals(archive->path.string()))
       return SendError(res, 404, "archive_not_found", "no archive waits there");
+    if (library::StillDownloading(archive->path))
+      return SendError(res, 409, "archive_downloading",
+                       "This archive is still downloading. Mira offers it again once it's done.");
     std::vector<std::string> passwords = s.downloads.Passwords();
     const std::string given = core::JsonString(*body, "password");
     if (!given.empty()) passwords.push_back(given);
@@ -441,6 +444,9 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     const auto archive = s.found_archives.Find(core::JsonString(*body, "path"));
     if (!archive || s.Conceals(archive->path.string()))
       return SendError(res, 404, "archive_not_found", "no archive waits there");
+    if (library::StillDownloading(archive->path))
+      return SendError(res, 409, "archive_downloading",
+                       "This archive is still downloading. Mira offers it again once it's done.");
     auto choices = library::ParseSetupChoices(*body);
     if (!choices) return SendError(res, 400, choices.error());
     if (body->contains("delete_archive") && !(*body)["delete_archive"].is_boolean())

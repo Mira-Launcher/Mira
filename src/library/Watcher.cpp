@@ -743,8 +743,8 @@ void Watcher::HandleDebounceTick() {
     if (now - entry.stable_since_ms < debounce_ms) continue;
     std::error_code ec;
     const std::uintmax_t current_size = entry.is_archive ? ArchiveSize(path) : TotalSize(path);
-    if (current_size != entry.last_size || (entry.is_archive && !ArchiveIsFree(path, entry, now)) ||
-        StillDownloading(path)) {
+    if (current_size != entry.last_size || StillDownloading(path) ||
+        (entry.is_archive && !ArchiveIsFree(path, entry, now))) {
       entry.last_size = current_size;
       entry.stable_since_ms = now;
       continue;
