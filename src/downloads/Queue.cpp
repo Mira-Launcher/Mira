@@ -23,6 +23,7 @@
 #include "library/Drops.h"
 #include "library/Import.h"
 #include "library/Relocate.h"
+#include "library/SafeFs.h"
 #include "model/Types.h"
 #include "runner/Exec.h"
 
@@ -888,8 +889,9 @@ Result<void> Queue::Extract(const Download& download, const fs::path& dir) {
 }
 
 // The Mira folder can be on another disk than the work folder.
-static Result<void> MoveToLibrary(const fs::path& from, const fs::path& to) {
-  auto moved = library::MovePath(from, to, /*allow_copy=*/true);
+static Result<void> MoveToLibrary(const library::safefs::Roots& roots, const fs::path& from,
+                                  const fs::path& to) {
+  auto moved = library::MovePath(from, to, roots);
   if (!moved) return Err("move_failed", moved.error().message, kDiskHint);
   return {};
 }
@@ -913,7 +915,9 @@ Result<void> Queue::Place(const Download& download, const fs::path& dir, const f
   // Left for the usual sorting.
   const auto move_to_home = [&](const fs::path& from, const fs::path& name) -> Result<void> {
     const fs::path target = library::FreeName(home / name);
-    if (auto moved = MoveToLibrary(from, target); !moved) return moved;
+    library::safefs::Roots roots = config::LibraryRoots(config_);
+    roots.push_back(home);
+    if (auto moved = MoveToLibrary(roots, from, target); !moved) return moved;
     NoteOrigin(download, target);
     return {};
   };
@@ -948,18 +952,20 @@ Result<void> Queue::Place(const Download& download, const fs::path& dir, const f
 
 // Moves `from` over `to`: a file replaces the one there, a folder's files go into the one there,
 // and what only `to` had stays.
-static Result<void> MoveOver(const fs::path& from, const fs::path& to) {
+static Result<void> MoveOver(const library::safefs::Roots& roots, const fs::path& from,
+                             const fs::path& to) {
   std::error_code ec;
   if (!fs::is_directory(from, ec) || !fs::is_directory(to, ec)) {
     // symlink_status, as a dangling link counts too; a missing path is no error here.
     if (fs::symlink_status(to, ec).type() != fs::file_type::not_found) {
-      fs::remove_all(to, ec);
-      if (ec) return Err("move_failed", ec.message(), kDiskHint);
+      if (auto deleted = library::safefs::Delete(to, roots); !deleted)
+        return Err("move_failed", deleted.error().message, kDiskHint);
     }
-    return MoveToLibrary(from, to);
+    return MoveToLibrary(roots, from, to);
   }
   for (const auto& entry : fs::directory_iterator(from, ec)) {
-    if (auto moved = MoveOver(entry.path(), to / entry.path().filename()); !moved) return moved;
+    if (auto moved = MoveOver(roots, entry.path(), to / entry.path().filename()); !moved)
+      return moved;
   }
   if (ec) return Err("move_failed", ec.message(), kDiskHint);
   fs::remove(from, ec);
@@ -970,10 +976,13 @@ static Result<void> MoveOver(const fs::path& from, const fs::path& to) {
 // by hand would.
 Result<void> Queue::PlaceInTarget(const Download& download, const fs::path& content) {
   const fs::path target = download.target;
+  // Downloaded beside where it goes, in the folder the caller picked.
+  const library::safefs::Roots roots = {target.parent_path()};
   std::error_code ec;
-  if (fs::is_regular_file(content, ec)) return MoveOver(content, target / content.filename());
-  if (!fs::exists(target, ec)) return MoveToLibrary(content, target);
-  return MoveOver(content, target);
+  if (fs::is_regular_file(content, ec))
+    return MoveOver(roots, content, target / content.filename());
+  if (!fs::exists(target, ec)) return MoveToLibrary(roots, content, target);
+  return MoveOver(roots, content, target);
 }
 
 void Queue::Finish(const std::string& id) {

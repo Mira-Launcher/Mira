@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <set>
 
 #include "amazon/Nile.h"
@@ -18,6 +17,7 @@
 #include "launchers/Launchers.h"
 #include "library/PrefixNaming.h"
 #include "library/Relocate.h"
+#include "library/SafeFs.h"
 #include "library/Stores.h"
 #include "metadata/MetadataFetcher.h"
 #include "modmanagers/ModManagers.h"
@@ -54,23 +54,6 @@ std::vector<fs::path> DeleteRoots(const config::Config& config, const std::strin
   return roots;
 }
 
-// Home and its user folders: the usual names, and where ~/.config/user-dirs.dirs puts them.
-std::vector<fs::path> UserFolders(const fs::path& home) {
-  std::vector<fs::path> folders = {home};
-  for (const char* name : {"Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos",
-                           "Public", "Templates", "Games"})
-    folders.push_back(home / name);
-  std::ifstream file(home / ".config" / "user-dirs.dirs");
-  for (std::string line; std::getline(file, line);) {
-    const size_t open = line.find("=\"");
-    if (!line.starts_with("XDG_") || open == std::string::npos || line.back() != '"') continue;
-    std::string value = line.substr(open + 2, line.size() - open - 3);
-    if (value.starts_with("$HOME")) value.replace(0, 5, home.string());
-    if (fs::path(value).is_absolute()) folders.push_back(value);
-  }
-  return folders;
-}
-
 // A game's own files outside Mira's folders that it may delete when asked: under home or a
 // mounted drive, and neither one of Mira's folders nor holding one.
 bool DeletableOutside(const config::Config& config, const fs::path& path) {
@@ -88,11 +71,7 @@ bool DeletableOutside(const config::Config& config, const fs::path& path) {
   if (!in_home.empty() && *in_home.begin() != ".." && in_home.begin()->string().starts_with('.'))
     return false;
   // Home, its user folders and whatever holds them stay: only a game's folder inside is deleted.
-  const std::vector<fs::path> kept = UserFolders(home);
-  if (std::ranges::any_of(kept, [&](const fs::path& folder) {
-        return paths::IsWithin(folder, {target}, /*allow_equal=*/true);
-      }))
-    return false;
+  if (safefs::IsProtected(target)) return false;
   std::vector<fs::path> mira = DeleteRoots(config, {});
   std::ranges::move(PrefixRoots(config), std::back_inserter(mira));
   std::ranges::move(config::PathsOf(config, "emulators.roms_root"), std::back_inserter(mira));
@@ -148,11 +127,9 @@ Result<void> DeleteKeeping(const fs::path& dir, const std::vector<std::string>& 
   if (prefix.empty() || prefix.is_relative() || !fs::exists(dir, ec)) return {};
   for (const fs::directory_entry& entry : fs::directory_iterator(dir, ec)) {
     if (std::ranges::contains(keep, entry.path().filename().string())) continue;
-    if (auto deleted = DeleteInside(entry.path().string(), {prefix / "drive_c"}); !deleted)
-      return deleted;
+    if (auto deleted = safefs::Delete(entry.path(), {prefix / "drive_c"}); !deleted) return deleted;
   }
-  if (keep.empty() || fs::is_empty(dir, ec))
-    return DeleteInside(dir.string(), {prefix / "drive_c"});
+  if (keep.empty() || fs::is_empty(dir, ec)) return safefs::Delete(dir, {prefix / "drive_c"});
   return {};
 }
 
@@ -232,25 +209,6 @@ Result<OwnFiles> FilesToDelete(const config::Config& config, const model::Game& 
 
 }  // namespace
 
-Result<void> DeleteInside(const std::string& target, const std::vector<fs::path>& roots) {
-  if (target.empty()) return Err("nothing_to_delete", "no path recorded");
-  std::error_code ec;
-  const fs::path resolved = fs::weakly_canonical(target, ec);
-  if (ec) return Err("path_error", ec.message());
-  // A Wine prefix's whole C: drive is never one game's files (its prefix goes as a whole).
-  if (resolved.filename() == "drive_c" && fs::exists(resolved.parent_path() / "system.reg", ec))
-    return Err("path_outside_root",
-               std::format("\"{}\" is a whole Wine C: drive, so it was left alone", target));
-  if (!paths::IsWithin(resolved, roots))
-    return Err("path_outside_root",
-               std::format("\"{}\" isn't inside a Mira folder, so it was left alone", target));
-  fs::remove_all(resolved, ec);
-  if (ec) return Err("delete_failed", ec.message());
-  // A linked game folder: the link goes with its files.
-  if (fs::is_symlink(target, ec)) fs::remove(target, ec);
-  return {};
-}
-
 Result<void> DeleteGameFiles(const config::Config& config, const model::Game& game,
                              std::span<const model::Game> library, bool outside) {
   // Heroic's, Lutris's and Humble's games are their app's to delete; an emulator's ROM is the
@@ -295,6 +253,7 @@ Result<void> DeleteGameFiles(const config::Config& config, const model::Game& ga
   }
   const Result<OwnFiles> files = FilesToDelete(config, game, library);
   if (!files) return std::unexpected(files.error());
+  const safefs::Shared shared = InstallHolders(config, game, library);
   // Only what the plan calls the game's own, or its store's (a GOG game imported from elsewhere):
   // another app's files (Heroic's, Lutris's) stay.
   if (outside) {
@@ -305,7 +264,7 @@ Result<void> DeleteGameFiles(const config::Config& config, const model::Game& ga
     std::vector<fs::path> roots = files->roots;
     if (outside && !paths::IsWithin(path, roots) && DeletableOutside(config, path))
       roots.push_back(fs::weakly_canonical(path).parent_path());
-    if (auto deleted = DeleteInside(path.string(), roots); !deleted) return deleted;
+    if (auto deleted = safefs::Delete(path, roots, shared); !deleted) return deleted;
   }
   return {};
 }
@@ -567,7 +526,7 @@ Result<RemovalResult> RemoveSource(config::Config& config, store::GameStore& gam
       !plan->rom_folder.empty() && result.problems.empty()) {
     std::vector<fs::path> roots = config::PathsOf(config, "emulators.roms_root");
     roots.push_back(config.GetPath("emulators.roms_root"));
-    if (auto done = DeleteInside(plan->rom_folder, roots); !done)
+    if (auto done = safefs::Delete(plan->rom_folder, roots); !done)
       result.problems.push_back(
           std::format("deleting {}: {}", plan->rom_folder, done.error().message));
   }
@@ -582,7 +541,7 @@ Result<RemovalResult> RemoveSource(config::Config& config, store::GameStore& gam
         config::PathsOf(config, "prefix_root"), config::PathsOf(config, "emulators.roms_root")})
     allowed.insert(allowed.end(), more.begin(), more.end());
   for (const std::string& path : deleted) {
-    if (auto done = DeleteInside(path, allowed); !done)
+    if (auto done = safefs::Delete(path, allowed); !done)
       result.problems.push_back(std::format("deleting {}: {}", path, done.error().message));
   }
 
@@ -593,7 +552,7 @@ Result<RemovalResult> RemoveSource(config::Config& config, store::GameStore& gam
   }
   // Last: the games' uninstalls and the sign-out above may run them.
   for (const RemovalPlan::Tool& tool : plan->tools) {
-    if (auto done = DeleteInside(tool.path, {config.File().parent_path() / "tools"}); !done)
+    if (auto done = safefs::Delete(tool.path, {config.File().parent_path() / "tools"}); !done)
       result.problems.push_back(std::format("deleting {}: {}", tool.name, done.error().message));
   }
 

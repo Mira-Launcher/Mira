@@ -24,6 +24,7 @@
 #include "library/LaunchOptions.h"
 #include "library/PrefixNaming.h"
 #include "library/Relocate.h"
+#include "library/SafeFs.h"
 #include "library/SourceRemoval.h"
 #include "proc/Session.h"
 #include "runner/RunnerRegistry.h"
@@ -593,7 +594,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
                      continue;
                    }
                    if (const std::string prefix = s.games.KeptDataDir(id); !prefix.empty()) {
-                     if (auto deleted = library::DeleteInside(prefix, roots); !deleted) {
+                     if (auto deleted = library::safefs::Delete(prefix, roots); !deleted) {
                        failed.push_back(BatchFailure(id, deleted.error()));
                        continue;
                      }

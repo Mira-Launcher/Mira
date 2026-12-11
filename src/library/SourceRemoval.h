@@ -75,11 +75,6 @@ Result<RemovalResult> RemoveSource(config::Config& config, store::GameStore& gam
                                    bool delete_data = false, const RomChoice& roms = {},
                                    const std::optional<std::set<std::string>>& claimed = {});
 
-// Deletes `target` if it is strictly inside one of `roots` (never a root
-// itself).
-Result<void> DeleteInside(const std::string& target,
-                          const std::vector<std::filesystem::path>& roots);
-
 // Deletes one game's installed files the way its source does: through
 // legendary, nile or butler for Epic, Amazon and itch.io (an itch.io game butler has no copy of
 // is Mira's own), else the install

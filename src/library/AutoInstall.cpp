@@ -26,6 +26,7 @@
 #include "library/PeVersion.h"
 #include "library/PrefixNaming.h"
 #include "library/Relocate.h"
+#include "library/SafeFs.h"
 #include "library/SourceRemoval.h"
 #include "metadata/FetchQueue.h"
 #include "proc/ProcessSupervisor.h"
@@ -410,10 +411,10 @@ Result<model::Game> RunInstaller(config::Config& config, const model::Game& game
         !ready)
       return std::unexpected(ready.error());
     for (pid_t found : proc::FindPrefixProcesses(provisioned.data_dir)) ::kill(found, SIGKILL);
-    fs::remove_all(provisioned.data_dir, log_ec);
-    if (log_ec)
-      return Err("prefix_remove_failed",
-                 std::format("couldn't remove {}: {}", provisioned.data_dir, log_ec.message()));
+    std::vector<fs::path> roots = PrefixRoots(config);
+    std::ranges::move(config::LibraryRoots(config), std::back_inserter(roots));
+    if (auto removed = safefs::Delete(provisioned.data_dir, roots); !removed)
+      return Err("prefix_remove_failed", removed.error().message);
     model::Game again = game;
     again.data_dir = provisioned.data_dir;
     install_log.close();
@@ -921,7 +922,7 @@ Result<void> DeleteInstallerFolder(const config::Config& config, const model::Ga
   if (!HoldsOnlyInstallerFiles(folder)) {
     return Err("installer_dir_in_use", "the installer folder also holds other files");
   }
-  if (auto deleted = DeleteInside(game.installer_dir, config::LibraryRoots(config)); !deleted) {
+  if (auto deleted = safefs::Delete(game.installer_dir, config::LibraryRoots(config)); !deleted) {
     return std::unexpected(deleted.error());
   }
   return {};

@@ -33,6 +33,7 @@
 #include "library/FolderTags.h"
 #include "library/LaunchOptions.h"
 #include "library/PrefixNaming.h"
+#include "library/SafeFs.h"
 #include "library/Scanner.h"
 #include "library/ScriptPresets.h"
 #include "library/SourceRegistry.h"
@@ -1213,7 +1214,7 @@ Result<void> Services::DeleteGameData(const model::Game& game, std::span<const m
         own && *own == std::filesystem::path(game.data_dir).lexically_normal() &&
         paths::IsWithin(game.install_path, config::LibraryRoots(config)))
       roots.push_back(game.install_path);
-    if (auto deleted = library::DeleteInside(game.data_dir, roots); !deleted) return deleted;
+    if (auto deleted = library::safefs::Delete(game.data_dir, roots); !deleted) return deleted;
   }
   // Its shader cache goes with its files or prefix; it's rebuilt if the game comes back.
   if ((files || prefix) && !game.id.empty()) {

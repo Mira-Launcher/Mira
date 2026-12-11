@@ -172,13 +172,13 @@ Result<fs::path> ImportInto(const config::Config& config, const fs::path& droppe
   for (int n = 2; fs::exists(staging, ec); ++n)
     staging =
         root->parent_path() / ".mira-import" / std::format("{} ({})", fs::path(entry).string(), n);
-  if (auto moved = MovePath(path, wrap ? staging / path.filename() : staging, /*allow_copy=*/true,
-                            /*repoint=*/false);
+  if (auto moved = MovePath(path, wrap ? staging / path.filename() : staging,
+                            {root->parent_path() / ".mira-import"}, {}, /*repoint=*/false);
       !moved)
     return std::unexpected(moved.error());
   fs::create_directories(*root, ec);
   // Copied when the library folder is a drive of its own.
-  if (auto placed = MovePath(staging, target, /*allow_copy=*/true, /*repoint=*/false); !placed)
+  if (auto placed = MovePath(staging, target, {*root}, {}, /*repoint=*/false); !placed)
     return Err("move_failed", std::format("{} is in {}, but couldn't go into the library: {}",
                                           path.filename().string(), staging.parent_path().string(),
                                           placed.error().message));

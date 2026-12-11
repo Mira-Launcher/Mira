@@ -8,21 +8,9 @@ using namespace mira;
 namespace fs = std::filesystem;
 
 TEST_CASE(
-    "Removing sources deletes only inside a root, plans none for a launcher's apps and keeps "
+    "Removing sources plans none for a launcher's apps and keeps "
     "emulator data") {
   test::TestEnv env("remove-sources");
-
-  // DeleteInside never deletes the root, above it, or beside it.
-  const fs::path root = env.dir / "delete-inside";
-  const fs::path beside = env.dir / "delete-inside-outside";
-  test::Touch(root / "a" / "b" / "file");
-  test::Touch(beside / "keep");
-  CHECK_FALSE(library::DeleteInside(root.string(), {root}));
-  CHECK_FALSE(library::DeleteInside(root.string(), {root / "a" / "b"}));
-  CHECK_FALSE(library::DeleteInside(beside.string(), {root}));
-  CHECK(fs::exists(beside / "keep"));
-  CHECK(library::DeleteInside((root / "a").string(), {root}));
-  CHECK_FALSE(fs::exists(root / "a"));
 
   // Removing a launcher: its apps' folder goes with the launcher's.
   const fs::path prefix = env.dir / "prefix";

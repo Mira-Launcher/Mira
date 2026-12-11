@@ -332,14 +332,6 @@ Result<model::Game> Place(const config::Config& config, model::Game game,
   if (!target || *target == Normal(game.install_path)) return game;
 
   const bool loose = IsLooseAppImage(rules, game);
-  if (!loose) {
-    if (const std::string shared = SharedFolder(config, game, library); !shared.empty()) {
-      return Err("shared_folder",
-                 std::format("\"{}\" also holds {}, so it can't move with this game",
-                             game.install_path, shared),
-                 "Put the game in a folder of its own, then point the game at it.");
-    }
-  }
   const fs::path from =
       loose ? fs::path(game.install_path) / game.exe_path : fs::path(game.install_path);
   const fs::path to = loose ? *target / game.exe_path : *target;
@@ -352,19 +344,17 @@ Result<model::Game> Place(const config::Config& config, model::Game game,
         std::format("\"{}\" already exists, so {} stays where it is", to.string(), game.name),
         "Rename or move that folder, or change the game's tags.");
   }
-  fs::create_directories(to.parent_path(), ec);
-  fs::rename(from, to, ec);
-  if (ec) {
+  const auto moved = safefs::Move(from, to, config::LibraryRoots(config),
+                                  loose ? safefs::Shared{} : InstallHolders(config, game, library),
+                                  /*copy_across=*/false);
+  if (!moved) {
     PruneEmptyContainers(config, to.parent_path(), library);  // the folders made for it above
-    if (ec == std::errc::cross_device_link) {
-      return Err("cross_device",
-                 std::format("\"{}\" is on another drive than \"{}\", so {} stays where it is",
-                             to.parent_path().string(), from.string(), game.name),
-                 "Folders are only sorted within one drive. Move the game yourself, or unmount "
-                 "what's mounted there.");
-    }
-    return Err("move_failed",
-               std::format("couldn't move {} to {}: {}", from.string(), to.string(), ec.message()));
+    if (moved.error().code != "cross_device") return std::unexpected(moved.error());
+    return Err("cross_device",
+               std::format("\"{}\" is on another drive than \"{}\", so {} stays where it is",
+                           to.parent_path().string(), from.string(), game.name),
+               "Folders are only sorted within one drive. Move the game yourself, or unmount "
+               "what's mounted there.");
   }
 
   // A prefix inside the game's folder moved with it.
