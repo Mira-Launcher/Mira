@@ -368,9 +368,12 @@ std::optional<ChangedPrefs> ParseChangedPrefs(const std::string& payload) {
   FrontendPrefsResult result;
   FillFrontendPrefs(result, body);
   json table = body["frontend"];
-  for (const char* key : {"window_width", "window_height", "window_maximized", "tile_width",
-                          "sidebar_width", "library_filter", "sort_by", "sort_descending",
-                          "not_installed_sort", "source_tile_widths", "page_tile_widths"}) {
+  // What the window keeps as it's used, not settings: a change to one re-applies nothing (it
+  // would reset the library's filter, scrolling it to the top).
+  for (const char* key :
+       {"window_width", "window_height", "window_maximized", "tile_width", "sidebar_width",
+        "details_width", "library_filter", "sort_by", "sort_descending", "not_installed_sort",
+        "source_tile_widths", "page_tile_widths", "source_imported_at"}) {
     table.erase(key);
   }
   return ChangedPrefs{std::move(result.prefs), table.dump()};
