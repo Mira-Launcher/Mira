@@ -1,14 +1,23 @@
 #include "SearchPage.h"
 
 #include <QPainter>
+#include <QTime>
+#include <QTimer>
 #include <algorithm>
+#include <cmath>
 
+#include "../client/EventHub.h"
+#include "../client/api/Runners.h"
+#include "../client/api/Voice.h"
 #include "../components/Format.h"
 #include "../library/ArtworkStore.h"
 #include "../library/GameLibraryModel.h"
 #include "../library/OwnedTitles.h"
+#include "../theme/Icons.h"
 #include "../theme/Theme.h"
 #include "BigScreenWindow.h"
+#include "Choices.h"
+#include "VoiceInput.h"
 
 namespace mira_gui::bigscreen {
 namespace {
@@ -35,6 +44,89 @@ SearchPage::SearchPage(BigScreenWindow* window) : Page(window) {
   connect(services.owned_titles, &OwnedTitles::Changed, this, &SearchPage::Search);
   connect(services.artwork, &ArtworkStore::CoverChanged, this, qOverload<>(&QWidget::update));
   connect(services.artwork, &ArtworkStore::RequestsDropped, this, qOverload<>(&QWidget::update));
+
+  voice_input_ = new VoiceInput(this);
+  listening_pulse_ = new QTimer(this);
+  listening_pulse_->setInterval(50);
+  connect(listening_pulse_, &QTimer::timeout, this, qOverload<>(&QWidget::update));
+  connect(voice_input_, &VoiceInput::StateChanged, this, [this] {
+    voice_input_->state() == VoiceInput::State::Listening ? listening_pulse_->start()
+                                                          : listening_pulse_->stop();
+    update();
+    emit HintsChanged();
+  });
+  connect(voice_input_, &VoiceInput::Heard, this, [this](const QString& text) {
+    // Servers write a sentence: "Hollow Knight." searches as "hollow knight".
+    QString heard = text.simplified().toLower();
+    while (!heard.isEmpty() && QString(".,!?").contains(heard.back())) heard.chop(1);
+    if (heard.isEmpty()) return window_->Toast("Didn't hear anything");
+    query_ = heard;
+    result_ = 0;
+    Search();
+  });
+  connect(voice_input_, &VoiceInput::Failed, window_, &BigScreenWindow::Toast);
+  LoadVoice();
+  connect(EventHub::Instance(), &EventHub::Received, this,
+          [this](const std::string& type, const std::string&, bool live) {
+            if (!live) return;
+            if (type == "config.changed" || type == "stream.gap") LoadVoice();
+            if (type == "whisper.setup.finished" || type == "whisper.setup.failed") {
+              voice_setting_up_ = false;
+              window_->Toast(type == "whisper.setup.finished" ? "Voice typing is ready"
+                                                              : "Couldn't set up voice typing");
+              LoadVoice();
+            }
+          });
+}
+
+void SearchPage::LoadVoice() {
+  api::GetVoiceAsync(this, [this](api::VoiceStatus status) {
+    if (!status.ok) return;
+    voice_mode_ = status.mode;
+    voice_ready_ = status.ready;
+    if (!voice_ready_) voice_input_->Cancel();
+    update();
+  });
+}
+
+void SearchPage::Speak() {
+  if (voice_ready_) {
+    voice_input_->Start();
+  } else if (voice_setting_up_) {
+    window_->Toast("Voice typing is still downloading");
+  } else if (voice_mode_ != "managed") {
+    window_->OpenSettings("Voice typing");
+  } else {
+    ConfirmSetUp();
+  }
+}
+
+void SearchPage::ConfirmSetUp() {
+  const std::string model = window_->Setting("voice.local_model", "base").toStdString();
+  const auto chosen =
+      std::ranges::find(kVoiceModels, model, &std::pair<std::string, QString>::first);
+  // "Tiny (32 MB)" reads as "the Tiny speech model (32 MB)".
+  const QString label = chosen == kVoiceModels.end() ? QString() : chosen->second;
+  const QString name = label.section(" (", 0, 0), size = label.section(" (", 1);
+  window_->Confirm("Set up voice typing?",
+                   "Mira downloads whisper.cpp and the " + name + " speech model" +
+                       (size.isEmpty() ? "" : " (" + size) +
+                       ". What you say stays on this computer.",
+                   "Download", [this] {
+                     voice_setting_up_ = true;
+                     update();
+                     api::SetupRunnerToolAsync(this, "whisper", [this](RunnerDownloadResult r) {
+                       if (r.ok) return;
+                       voice_setting_up_ = false;
+                       update();
+                       window_->Toast(QString::fromStdString(r.error.message));
+                     });
+                   });
+}
+
+void SearchPage::hideEvent(QHideEvent* event) {
+  voice_input_->Cancel();
+  Page::hideEvent(event);
 }
 
 void SearchPage::Shown() {
@@ -143,6 +235,16 @@ bool SearchPage::Typed(const QString& text) {
 }
 
 bool SearchPage::Navigate(Nav nav) {
+  // While listening, X stops and sends what was said, and Back drops it.
+  if (voice_input_->state() == VoiceInput::State::Listening) {
+    if (nav == Nav::Action) voice_input_->Finish();
+    if (nav == Nav::Back) voice_input_->Cancel();
+    return true;
+  }
+  if (nav == Nav::Action && zone_ == Zone::Field) {
+    Speak();
+    return true;
+  }
   const int results = Entries();
   if (nav == Nav::Action && zone_ == Zone::Keys) {
     query_.chop(1);
@@ -233,7 +335,9 @@ bool SearchPage::Navigate(Nav nav) {
 QList<Hint> SearchPage::Hints() const {
   switch (zone_) {
     case Zone::Field:
-      return {{Nav::Accept, "Type"}, {Nav::Back, "Back"}};
+      if (voice_input_->state() == VoiceInput::State::Listening)
+        return {{Nav::Action, "Done"}, {Nav::Back, "Cancel"}};
+      return {{Nav::Accept, "Type"}, {Nav::Action, "Speak"}, {Nav::Back, "Back"}};
     case Zone::Keys:
       return {{Nav::Accept, "Type"},
               {Nav::Action, "Delete"},
@@ -262,15 +366,32 @@ void SearchPage::paintEvent(QPaintEvent*) {
   painter.setPen(zone_ == Zone::Field ? QPen(Accent(), u * 0.12) : QPen(tokens.border, 1));
   painter.setBrush(tokens.surface);
   painter.drawRoundedRect(field, u * 0.5, u * 0.5);
+  // The mic, lit and pulsing while listening.
+  const VoiceInput::State voice = voice_input_->state();
+  const double mic_size = u * 1.6;
+  {
+    QColor color = voice == VoiceInput::State::Listening ? Accent() : tokens.text_muted;
+    if (voice == VoiceInput::State::Listening)
+      color.setAlphaF(
+          0.55 + 0.45 * std::abs(std::sin(QTime::currentTime().msecsSinceStartOfDay() / 400.0)));
+    const QRectF mic(field.right() - u * 1.1 - mic_size, field.center().y() - mic_size / 2,
+                     mic_size, mic_size);
+    icons::For(icons::Glyph::Mic, color).paint(&painter, mic.toAlignedRect());
+  }
   painter.setFont(Font(u, 1.25));
-  painter.setPen(query_.isEmpty() ? tokens.text_muted : tokens.text);
-  const QRectF text_box = field.adjusted(u * 1.1, 0, -u * 1.1, 0);
+  const bool listening = voice == VoiceInput::State::Listening;
+  painter.setPen(query_.isEmpty() || listening ? tokens.text_muted : tokens.text);
+  const QRectF text_box = field.adjusted(u * 1.1, 0, -(u * 1.1 + mic_size + u * 0.6), 0);
   painter.drawText(text_box, Qt::AlignVCenter | Qt::AlignLeft,
-                   query_.isEmpty() ? "Search your games" : query_);
+                   listening                                  ? QString("Listening…")
+                   : voice == VoiceInput::State::Transcribing ? QString("…")
+                   : voice_setting_up_ && query_.isEmpty()    ? QString("Downloading voice typing…")
+                   : query_.isEmpty()                         ? QString("Search your games")
+                                                              : query_);
   const double caret_x =
       text_box.left() +
       (query_.isEmpty() ? 0 : painter.fontMetrics().horizontalAdvance(query_) + u * 0.1);
-  if (zone_ == Zone::Keys)
+  if (zone_ == Zone::Keys && voice == VoiceInput::State::Idle)
     painter.fillRect(QRectF(caret_x, field.center().y() - u * 0.7, u * 0.1, u * 1.4), Accent());
 
   const double gap = u * 0.45;

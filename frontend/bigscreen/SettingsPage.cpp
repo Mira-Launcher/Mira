@@ -228,6 +228,42 @@ void SettingsPage::Build() {
          [w] { return w->UpdateStatus(); },
          {},
          [w] { w->UpdateSystem(); }}}},
+      {"Voice typing",
+       {{"",
+         "Voice typing",
+         "Type search by saying it. Managed by Mira downloads whisper.cpp the first time you use "
+         "it, and what you say stays on this computer.",
+         [w] { return LabelOf(kVoiceModes, w->Setting("voice.mode", "off").toStdString()); },
+         [w](int step) {
+           w->SetSetting("voice.mode",
+                         Cycle(kVoiceModes, w->Setting("voice.mode", "off").toStdString(), step));
+         },
+         {}},
+        {"",
+         "Speech model",
+         "Managed by Mira's model. A larger one hears names better but is slower.",
+         [w] {
+           return LabelOf(kVoiceModels, w->Setting("voice.local_model", "base").toStdString());
+         },
+         [w](int step) {
+           w->SetSetting(
+               "voice.local_model",
+               Cycle(kVoiceModels, w->Setting("voice.local_model", "base").toStdString(), step));
+         },
+         {},
+         -1,
+         [w] { return w->Setting("voice.mode") == "managed"; }},
+        {"",
+         "Your server's address",
+         "Set in the desktop's Settings, under Big screen, where it's easier to type.",
+         [w] {
+           const QString url = w->Setting("voice.url");
+           return url.isEmpty() ? QString("Not set") : url;
+         },
+         {},
+         {},
+         -1,
+         [w] { return w->Setting("voice.mode") == "server"; }}}},
       {"Power",
        {{"", "Suspend", "Puts the computer to sleep", {}, {}, [w] { w->PowerAction("Suspend"); }},
         {"",
@@ -277,7 +313,14 @@ void SettingsPage::Build() {
        {},
        {},
        3},
-      {"", "Power", "Suspend, restart or shut down the computer", {}, {}, {}, 4},
+      {"",
+       "Voice typing",
+       "Typing search by voice, managed by Mira or through your own server",
+       [w] { return LabelOf(kVoiceModes, w->Setting("voice.mode", "off").toStdString()); },
+       {},
+       {},
+       4},
+      {"", "Power", "Suspend, restart or shut down the computer", {}, {}, {}, 5},
       {"", "Exit big screen", "Back to the desktop library", {}, {}, [w] { w->Exit(); }},
   };
 }
@@ -286,6 +329,24 @@ void SettingsPage::Open(int page) {
   main_focus_ = focus_;
   page_ = page;
   focus_ = 0;
+}
+
+std::vector<SettingsPage::Row> SettingsPage::rows() const {
+  std::vector<Row> shown;
+  for (const Row& row : page_ < 0 ? main_rows_ : pages_[size_t(page_)].rows) {
+    if (!row.shown || row.shown()) shown.push_back(row);
+  }
+  return shown;
+}
+
+void SettingsPage::OpenTitled(const QString& title) {
+  const auto page = std::ranges::find(pages_, title, &SubPage::title);
+  const auto row = std::ranges::find(main_rows_, title, &Row::label);
+  if (page == pages_.end() || row == main_rows_.end()) return;
+  focus_ = int(row - main_rows_.begin());
+  Open(int(page - pages_.begin()));
+  update();
+  emit HintsChanged();
 }
 
 void SettingsPage::Close() {
@@ -341,7 +402,7 @@ bool SettingsPage::Navigate(Nav nav) {
 
 QList<Hint> SettingsPage::Hints() const {
   if (testing_) return {};
-  const Row& row = rows()[size_t(focus_)];
+  const Row row = rows()[size_t(focus_)];
   const QString accept = row.page >= 0                    ? "Open"
                          : !row.act                       ? "Change"
                          : row.label == "Exit big screen" ? "Exit"

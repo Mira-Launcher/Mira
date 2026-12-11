@@ -163,6 +163,11 @@ Reply PostJson(const std::string& path, const json& body, const Options& options
   return Finish(MakeClient(options).Post(path, body.dump(), "application/json"));
 }
 
+Reply PostBody(const std::string& path, const std::string& body, const std::string& content_type,
+               const Options& options) {
+  return Finish(MakeClient(options).Post(path, body, content_type));
+}
+
 Reply Patch(const std::string& path, const json& body, const Options& options) {
   return Finish(MakeClient(options).Patch(path, body.dump(), "application/json"));
 }

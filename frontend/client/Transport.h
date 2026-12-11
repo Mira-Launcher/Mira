@@ -58,6 +58,8 @@ struct Blob {
 Blob GetBinary(const std::string& path, const Options& options = {});
 Reply Post(const std::string& path, const Options& options = {});
 Reply PostJson(const std::string& path, const nlohmann::json& body, const Options& options = {});
+Reply PostBody(const std::string& path, const std::string& body, const std::string& content_type,
+               const Options& options = {});
 Reply Patch(const std::string& path, const nlohmann::json& body, const Options& options = {});
 Reply Put(const std::string& path, const std::string& body, const std::string& content_type,
           const Options& options = {});

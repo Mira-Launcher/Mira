@@ -21,6 +21,8 @@ class SettingsPage : public Page {
   QList<Hint> Hints() const override;
   void Shown() override;
   void PrefsChanged() override { update(); }
+  // Opens the sub page with this title, as if picked from the main list.
+  void OpenTitled(const QString& title);
 
  protected:
   void paintEvent(QPaintEvent* event) override;
@@ -38,6 +40,8 @@ class SettingsPage : public Page {
     std::function<void()> act;
     // The sub page A opens, or -1.
     int page = -1;
+    // Whether the row applies now; empty for always.
+    std::function<bool()> shown;
   };
   struct SubPage {
     QString title;
@@ -49,9 +53,8 @@ class SettingsPage : public Page {
 
   void Open(int page);
   void Close();
-  const std::vector<Row>& rows() const {
-    return page_ < 0 ? main_rows_ : pages_[size_t(page_)].rows;
-  }
+  // The rows of the page shown that apply now.
+  std::vector<Row> rows() const;
 
   std::vector<Row> main_rows_;
   std::vector<SubPage> pages_;

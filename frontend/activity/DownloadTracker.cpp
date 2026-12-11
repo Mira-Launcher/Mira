@@ -170,14 +170,16 @@ bool DownloadTracker::HandleJobEvent(const std::string& type, const std::string&
   if (!event.is_object()) return true;
   // Jobs whose work already has its own row: installs and updates (library.,
   // launcher. and game.install.*), runner downloads (runners.download.*) and
-  // runner tool setups (umu./winetricks.setup.*). A store's own setup is only a job.
+  // runner tool setups (umu./winetricks./rclone./whisper.setup.*). A store's own setup is only a
+  // job.
   const std::string kind = mapping::Str(event, "kind");
   const std::string target = mapping::Str(event, "target");
   const QString id = QString::fromStdString(mapping::Str(event, "id"));
   // Achievements refresh quietly behind the game card, which shows the result.
   if (kind == "achievements") return true;
   if (kind == "install" || kind == "update" || kind == "runner" ||
-      (kind == "setup" && (target == "umu" || target == "winetricks" || target == "rclone"))) {
+      (kind == "setup" &&
+       (target == "umu" || target == "winetricks" || target == "rclone" || target == "whisper"))) {
     // Kept so that row can cancel it.
     if (type == "job.started") {
       job_by_target_[QString::fromStdString(target)] = id;
