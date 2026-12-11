@@ -60,7 +60,6 @@ TEST_CASE("Games launched under mira-run or tracked from Steam run, stop and end
   test::TestEnv env("proc-launches");
   const fs::path db = env.games.File();
   const fs::path marker = env.dir / "post-ran";
-  const fs::path steam_marker = env.dir / "steam-post-ran";
   proc::ProcessSupervisor supervisor(env.games, env.events, /*stop_timeout_s=*/30);
 
   const auto add = [&](const std::string& id) {
@@ -72,32 +71,7 @@ TEST_CASE("Games launched under mira-run or tracked from Steam run, stop and end
   const auto quick = add("quick-exit");
   const auto long_running = add("long-running");
   const auto cgroup = add("cgroup-stop");
-  const auto steam = add("steam-game");
-  const auto unconfirmed = add("never-shows-up");
   const auto orphaned = add("wrapper-killed");
-
-  // Simulate Steam's own wrapper: a process named reaper with "SteamLaunch AppId=<id>" in its
-  // command line. The test is its parent, so it reaps it (a zombie still passes kill(pid, 0)).
-  // "; true" keeps sh from exec'ing sleep, which would replace that command line.
-  const fs::path fake_reaper = env.dir / "reaper";
-  fs::create_symlink("/bin/sh", fake_reaper);
-  Command fake_steam_process;
-  fake_steam_process.argv = {fake_reaper.string(), "-c", "sleep 1.1; true", "SteamLaunch",
-                             "AppId=999999"};
-  auto reaper_pid = runner::SpawnDetached(fake_steam_process);
-  REQUIRE(reaper_pid.has_value());
-  std::thread reaper([pid = *reaper_pid] { ::waitpid(pid, nullptr, 0); });
-  reaper.detach();
-  REQUIRE(
-      supervisor.TrackSteamLaunch(steam, "999999", "touch " + steam_marker.string()).has_value());
-
-  // No process has this appid. TrackSteamLaunch reserves the slot (pid 0 sentinel) until detection
-  // succeeds, so a Stop in that window waits for it, never kill(-0, ...): every process in mirad's
-  // group.
-  REQUIRE(supervisor.TrackSteamLaunch(unconfirmed, "111111111").has_value());
-  CHECK(supervisor.IsRunning("never-shows-up"));
-  CHECK(supervisor.Stop("never-shows-up").has_value());
-  CHECK(supervisor.IsRunning("never-shows-up"));
 
   // Stopping the cgroup game takes a while (a TERM-ignoring child that left the session), so it
   // goes first and the rest runs meanwhile.
@@ -139,20 +113,6 @@ TEST_CASE("Games launched under mira-run or tracked from Steam run, stop and end
   CHECK(test::WaitUntil([&] { return !supervisor.IsRunning("long-running"); },
                         std::chrono::seconds(5)));
 
-  CHECK(
-      test::WaitUntil([&] { return supervisor.IsRunning("steam-game"); }, std::chrono::seconds(5)));
-  CHECK(test::WaitUntil(
-      [&] {
-        return std::ranges::any_of(env.events.Since(0), [](const model::Event& e) {
-          return e.type == "game.state" && e.payload.value("state", "") == "running";
-        });
-      },
-      std::chrono::seconds(5)));
-  CHECK(test::WaitUntil([&] { return fs::exists(steam_marker); }, std::chrono::seconds(10)));
-  CHECK(test::WaitUntil([&] { return !supervisor.IsRunning("steam-game"); },
-                        std::chrono::seconds(5)));
-  CHECK(env.games.Find("steam-game")->play_seconds >= 1);
-
   CHECK(test::WaitUntil([&] { return !supervisor.IsRunning("cgroup-stop"); },
                         std::chrono::seconds(6)));
   CHECK(test::WaitUntil([&] { return proc::cgroup::Pids(*cgroup_dir).empty(); },
@@ -184,6 +144,57 @@ TEST_CASE("Games launched under mira-run or tracked from Steam run, stop and end
   CHECK_FALSE(proc::cgroup::Pids(*game_group).empty());
   proc::cgroup::Kill(*game_group);
   ::waitpid(wrapper, nullptr, 0);
+}
+
+TEST_CASE("A Steam launch is tracked by its reaper process and ends with it, no systemd needed") {
+  test::TestEnv env("proc-steam");
+  const fs::path steam_marker = env.dir / "steam-post-ran";
+  proc::ProcessSupervisor supervisor(env.games, env.events, /*stop_timeout_s=*/30);
+  const auto add = [&](const std::string& id) {
+    model::Game game;
+    game.id = id;
+    REQUIRE(env.games.Upsert(game).has_value());
+    return game;
+  };
+  const auto steam = add("steam-game");
+  const auto unconfirmed = add("never-shows-up");
+
+  // Simulate Steam's own wrapper: a process named reaper with "SteamLaunch AppId=<id>" in its
+  // command line. The test is its parent, so it reaps it (a zombie still passes kill(pid, 0)).
+  // "; true" keeps sh from exec'ing sleep, which would replace that command line.
+  const fs::path fake_reaper = env.dir / "reaper";
+  fs::create_symlink("/bin/sh", fake_reaper);
+  Command fake_steam_process;
+  fake_steam_process.argv = {fake_reaper.string(), "-c", "sleep 1.1; true", "SteamLaunch",
+                             "AppId=999999"};
+  auto reaper_pid = runner::SpawnDetached(fake_steam_process);
+  REQUIRE(reaper_pid.has_value());
+  std::thread reaper([pid = *reaper_pid] { ::waitpid(pid, nullptr, 0); });
+  reaper.detach();
+  REQUIRE(
+      supervisor.TrackSteamLaunch(steam, "999999", "touch " + steam_marker.string()).has_value());
+
+  // No process has this appid. TrackSteamLaunch reserves the slot (pid 0 sentinel) until detection
+  // succeeds, so a Stop in that window waits for it, never kill(-0, ...): every process in mirad's
+  // group.
+  REQUIRE(supervisor.TrackSteamLaunch(unconfirmed, "111111111").has_value());
+  CHECK(supervisor.IsRunning("never-shows-up"));
+  CHECK(supervisor.Stop("never-shows-up").has_value());
+  CHECK(supervisor.IsRunning("never-shows-up"));
+
+  CHECK(
+      test::WaitUntil([&] { return supervisor.IsRunning("steam-game"); }, std::chrono::seconds(5)));
+  CHECK(test::WaitUntil(
+      [&] {
+        return std::ranges::any_of(env.events.Since(0), [](const model::Event& e) {
+          return e.type == "game.state" && e.payload.value("state", "") == "running";
+        });
+      },
+      std::chrono::seconds(5)));
+  CHECK(test::WaitUntil([&] { return fs::exists(steam_marker); }, std::chrono::seconds(10)));
+  CHECK(test::WaitUntil([&] { return !supervisor.IsRunning("steam-game"); },
+                        std::chrono::seconds(5)));
+  CHECK(env.games.Find("steam-game")->play_seconds >= 1);
 }
 
 TEST_CASE("SpawnDetached reports a program that can't start instead of a pid") {

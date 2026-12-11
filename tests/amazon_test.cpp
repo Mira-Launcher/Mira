@@ -44,6 +44,22 @@ TEST_CASE("amazon: installed games launch from their fuel.json") {
   CHECK(game->working_dir == "bin");
   CHECK(game->env.at("AMAZON_GAMES_FUEL_ENTITLEMENT_ID") == "ent-1");
   CHECK(game->env.at("AMAZON_GAMES_FUEL_PRODUCT_SKU") == "SKU1");
+
+  // What was set by hand survives the next import.
+  REQUIRE(env.games
+              .Update(game->id,
+                      [](model::Game& edited) {
+                        edited.name = "My Name";
+                        edited.args = "-mine";
+                        edited.platform = model::Platform::Native;
+                      })
+              .has_value());
+  REQUIRE(importer.Import());
+  const auto kept = env.games.Find(game->id);
+  REQUIRE(kept);
+  CHECK(kept->name == "My Name");
+  CHECK(kept->args == "-mine");
+  CHECK(kept->platform == model::Platform::Native);
 }
 
 TEST_CASE("amazon: an install moved by hand is listed so its row goes Missing, not uninstalled") {

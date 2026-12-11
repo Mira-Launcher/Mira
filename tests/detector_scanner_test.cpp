@@ -140,7 +140,7 @@ TEST_CASE("AutoSetup stores a native game as ready and a windows game as setting
   windows_result.candidates.push_back({"hollow_knight.exe", model::Platform::Windows, 4.5, true});
   model::Game windows_game = auto_setup.CreateGame("/games/Hollow Knight", windows_result);
   CHECK(model::WaitsFor(windows_game, model::SetupStep::Confirm));
-  CHECK_FALSE(windows_game.data_dir.empty());
+  CHECK(windows_game.data_dir == (env.dir / "prefixes" / "hollow-knight").string());
   // Found outside every library root (an install inside a prefix): no folder to name it after.
   CHECK(windows_game.tags.empty());
 

@@ -7,6 +7,7 @@
 #include <json.hpp>
 
 #include "core/Strings.h"
+#include "library/ImportSummary.h"
 #include "library/PeVersion.h"
 #include "support/TestEnv.h"
 
@@ -65,4 +66,29 @@ TEST_CASE("import moves a dropped path into the right library root") {
   const auto none = library::ImportUnderFreeName(env.config, crowded, library::ImportKind::kGame);
   REQUIRE_FALSE(none.has_value());
   CHECK(fs::exists(crowded));
+}
+
+TEST_CASE("a source's game whose install folder is gone goes Missing, and other sources' stay") {
+  TestEnv env("import-gone-missing");
+  const auto add = [&](const std::string& id, const std::string& source, const fs::path& dir) {
+    model::Game game;
+    game.id = id;
+    game.name = id;
+    game.source = source;
+    game.install_path = dir.string();
+    game.status = model::GameStatus::Ready;
+    REQUIRE(env.games.Upsert(game).has_value());
+  };
+  const fs::path present = env.dir / "present";
+  fs::create_directories(present);
+  add("heroic-gone", "heroic", env.dir / "gone-heroic");
+  add("heroic-present", "heroic", present);
+  add("amazon-gone", "amazon", env.dir / "gone-amazon");
+  const auto status = [&](const char* id) { return env.games.Find(id)->status; };
+
+  library::MarkGoneMissing(env.events, env.games, "heroic");
+  CHECK(status("heroic-gone") == model::GameStatus::Missing);
+  CHECK(status("heroic-present") == model::GameStatus::Ready);
+  // A source that doesn't list its installs never marks its own.
+  CHECK(status("amazon-gone") == model::GameStatus::Ready);
 }

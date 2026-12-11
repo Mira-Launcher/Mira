@@ -118,5 +118,7 @@ echo "(0,)"
   CHECK(Lines(clients).empty());
   const auto sessions = proc::UncountedSessions(state / "mira.db");
   REQUIRE(sessions.size() == 1);
+  // The game ran 1.1 s: counted from its own start, not rounded away or measured from mirad's.
   CHECK(sessions[0].duration_seconds >= 1);
+  CHECK(sessions[0].duration_seconds <= 5);
 }

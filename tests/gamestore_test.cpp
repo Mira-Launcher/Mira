@@ -418,6 +418,63 @@ TEST_CASE("a damaged database is set aside and the library comes back from its b
   for (const char* suffix : {".bad", ".bad.2", ".bak.bad"}) fs::remove(file.string() + suffix);
 }
 
+TEST_CASE("a damaged database that can't be set aside leaves the file and refuses writes") {
+  const auto slurp = [](const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  const auto damage = [](const fs::path& path) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << "not a database";
+  };
+
+  SUBCASE("every .bad name is taken") {
+    const fs::path file = TempFile("games-aside-full.db");
+    damage(file);
+    std::vector<std::string> taken = {file.string() + ".bad"};
+    for (int n = 2; n < 1000; ++n) taken.push_back(std::format("{}.bad.{}", file.string(), n));
+    for (const std::string& name : taken) std::ofstream(name) << "earlier";
+    store::GameStore store(file);
+    store.Load();
+    auto stored = store.Upsert(MakeGame("celeste", "Celeste"));
+    REQUIRE_FALSE(stored.has_value());
+    CHECK(stored.error().code == "games_read_only");
+    CHECK(slurp(file) == "not a database");
+    for (const std::string& name : taken) fs::remove(name);
+  }
+}
+
+TEST_CASE("a merge keeps what changed meanwhile and applies only the importer's edits") {
+  store::GameStore store(TempFile("games-merge.db"));
+  store.Load();
+  model::Game game = MakeGame("celeste", "Celeste");
+  game.tags = {"keep", "drop"};
+  REQUIRE(store.Upsert(game).has_value());
+  const model::Game base = *store.Find("celeste");
+
+  // Meanwhile: renamed, one tag added.
+  REQUIRE(store
+              .Update("celeste",
+                      [](model::Game& live) {
+                        live.name = "Renamed";
+                        live.tags.push_back("live-tag");
+                      })
+              .has_value());
+
+  // The importer: changes the exe, adds one tag, removes another.
+  model::Game edited = base;
+  edited.exe_path = "/games/celeste/new.exe";
+  edited.tags = {"keep", "import-tag"};
+  REQUIRE(store.Merge(base, edited).has_value());
+
+  const model::Game stored = *store.Find("celeste");
+  CHECK(stored.name == "Renamed");
+  CHECK(stored.exe_path == "/games/celeste/new.exe");
+  const std::set<std::string> tags(stored.tags.begin(), stored.tags.end());
+  CHECK(tags == std::set<std::string>{"keep", "live-tag", "import-tag"});
+  CHECK(edited.name == "Renamed");
+}
+
 TEST_CASE("concurrent updates all save, and the file ends with every change") {
   // The API serves requests on several threads, and batch actions send one per game.
   const fs::path file = TempFile("games-concurrent.db");

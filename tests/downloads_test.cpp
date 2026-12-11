@@ -255,6 +255,21 @@ TEST_CASE(
     };
     items.push_back(saved("bad", "Bad"));
     test::Touch(work("bad") / "bad.zip", "not an archive at all");
+    // A torrent's pieces were checked, so its failed extraction keeps the files.
+    items.push_back(saved("torrent", "Torrent"));
+    items.back()["links"] = nlohmann::json::array({"magnet:?xt=urn:btih:0123456789abcdef"});
+    test::Touch(work("torrent") / "bad.zip", "not an archive at all");
+    // A locked archive waits for its password.
+    items.push_back(saved("locked", "Locked"));
+    const fs::path secret = test::TempDir("downloads-locked-src");
+    test::Touch(secret / "secret.txt", "inside");
+    REQUIRE(fs::create_directories(work("locked")));
+    {
+      Command lock;
+      lock.argv = {"7z", "a", "-psesame", (work("locked") / "locked.7z").string(),
+                   (secret / "secret.txt").string()};
+      REQUIRE(runner::RunAndWait(lock)->exit_code == 0);
+    }
     // A loose file named like one in the archive is kept beside it.
     items.push_back(saved("same", "Same Name"));
     const fs::path src = test::TempDir("downloads-same-src");
@@ -326,6 +341,22 @@ TEST_CASE(
   if (!have_7z) return;
   CHECK(test::WaitUntil([&] { return state("bad") == "failed" && state("same") == "done"; }));
   CHECK_FALSE(fs::exists(work("bad")));
+  CHECK(test::WaitUntil([&] { return state("torrent") == "failed"; }));
+  CHECK(fs::exists(work("torrent") / "bad.zip"));
+  CHECK(test::WaitUntil([&] { return state("locked") == "password"; }));
+  // Extracting, a download can't be removed; a wrong password asks again, the right one opens it.
+  REQUIRE(queue.SubmitPassword("locked", "wrong").has_value());
+  const auto busy = queue.Remove("locked");
+  REQUIRE_FALSE(busy.has_value());
+  CHECK(busy.error().code == "download_busy");
+  CHECK(test::WaitUntil([&] {
+    const auto item = queue.Get("locked");
+    return item && (*item)["state"] == "password" && item->contains("error") &&
+           (*item)["error"]["code"] == "wrong_password";
+  }));
+  REQUIRE(queue.SubmitPassword("locked", "sesame").has_value());
+  CHECK(test::WaitUntil([&] { return state("locked") == "done"; }));
+  CHECK(fs::exists(home / "Locked" / "secret.txt"));
   size_t files = 0;
   for (const auto& entry : fs::recursive_directory_iterator(home / "Same Name"))
     files += entry.is_regular_file();

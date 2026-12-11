@@ -139,7 +139,7 @@ TEST_CASE(
     CHECK(imported->name == "A GOG Game");
     CHECK(imported->source == "gog");
     CHECK(imported->source_ref == "555");
-    CHECK_FALSE(imported->data_dir.empty());
+    CHECK(imported->data_dir == (fixture.dir / "prefixes" / "a-gog-game").string());
 
     const auto game = fixture.games.Find("gog-555");
     REQUIRE(game);
