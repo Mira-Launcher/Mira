@@ -277,7 +277,7 @@ TEST_CASE(
     // and waits for `release` so the test can read the log meanwhile.
     const model::Game waiting =
         AddWaitingGame(server, "quiet", state / "setup_celeste",
-                       "# Inno Setup\necho \"$@\" > \"$0.args\"\n"
+                       "# Inno Setup\nprintf '%s\\n' \"$*\" > \"$0.args\"\n"
                        "cat /proc/self/cgroup > \"$0.cgroup\"\n"
                        "for arg; do case \"$arg\" in\n"
                        "  /DIR=Z:*) dir=$(printf '%s' \"${arg#/DIR=Z:}\" | tr '\\\\' /) ;;\n"
