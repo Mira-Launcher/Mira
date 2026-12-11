@@ -4,6 +4,7 @@
 #include <fstream>
 
 #include "config/Config.h"
+#include "core/Files.h"
 #include "core/Paths.h"
 #include "library/PrefixNaming.h"
 #include "library/Relocate.h"
@@ -339,4 +340,19 @@ TEST_CASE("Relocate moves a Lutris game into the library, with its prefix and it
   CHECK(relocated->install_path == xenoblade.install_path);
   CHECK(relocated->exe_path == eden.string());
   CHECK(fs::exists(eden));
+}
+
+TEST_CASE("CopyTree keeps files, links and the exec bit") {
+  const fs::path dir = TempDir("copy-tree");
+  const fs::path from = dir / "from";
+  const fs::path to = dir / "to";
+  test::Touch(from / "bin" / "run.sh", "#!/bin/sh\n", /*executable=*/true);
+  test::Touch(from / "data.txt", "bytes");
+  fs::create_symlink("data.txt", from / "link");
+  REQUIRE_FALSE(files::CopyTree(from, to));
+  CHECK(files::ReadFile(to / "data.txt") == "bytes");
+  CHECK(fs::is_symlink(to / "link"));
+  CHECK(fs::read_symlink(to / "link") == "data.txt");
+  CHECK((fs::status(to / "bin" / "run.sh").permissions() & fs::perms::owner_exec) !=
+        fs::perms::none);
 }

@@ -91,8 +91,14 @@ Result<model::Game> Relocate(const config::Config& config, model::Game game,
 void UndoRelocate(const model::Game& before, const model::Game& after);
 
 // Renames `from` to `to`; across filesystems, with allow_copy, copies then removes the original.
-// Absolute links inside that pointed into `from` point at the same place in `to` afterwards.
+// With `repoint`, absolute links inside that pointed into `from` point at the same place in `to`
+// afterwards (a walk of the whole tree); a caller moving it twice passes false and calls
+// RepointLinks once at the end.
 Result<void> MovePath(const std::filesystem::path& from, const std::filesystem::path& to,
-                      bool allow_copy);
+                      bool allow_copy, bool repoint = true);
+
+// Links inside `to` that pointed into `from` by an absolute path (a prefix's users/<name> as Lutris
+// makes it) would dangle once it moved, so each is pointed at the same place in `to`.
+void RepointLinks(const std::filesystem::path& from, const std::filesystem::path& to);
 
 }  // namespace mira::library

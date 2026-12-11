@@ -4,6 +4,7 @@
 #include <format>
 #include <system_error>
 
+#include "core/Files.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Strings.h"
@@ -22,8 +23,8 @@ namespace {
 // Renames `from` to `to`, else copies it across and deletes it when `allow_copy`.
 Result<void> MoveTree(const fs::path& from, const fs::path& to, bool allow_copy);
 
-// Links inside `to` that pointed into `from` by an absolute path (a prefix's users/<name> as Lutris
-// makes it) would dangle once it moved, so each is pointed at the same place in `to`.
+}  // namespace
+
 void RepointLinks(const fs::path& from, const fs::path& to) {
   const fs::path old_root = from.lexically_normal();
   std::error_code ec;
@@ -49,12 +50,10 @@ void RepointLinks(const fs::path& from, const fs::path& to) {
   }
 }
 
-}  // namespace
-
-Result<void> MovePath(const fs::path& from, const fs::path& to, bool allow_copy) {
+Result<void> MovePath(const fs::path& from, const fs::path& to, bool allow_copy, bool repoint) {
   Result<void> moved = MoveTree(from, to, allow_copy);
   std::error_code ec;
-  if (moved && fs::is_directory(to, ec)) RepointLinks(from, to);
+  if (moved && repoint && fs::is_directory(to, ec)) RepointLinks(from, to);
   return moved;
 }
 
@@ -87,7 +86,7 @@ Result<void> MoveTree(const fs::path& from, const fs::path& to, bool allow_copy)
   // retry; one left by an earlier try is cleared.
   const fs::path partial = to.string() + ".mira-moving";
   fs::remove_all(partial, ec);
-  fs::copy(from, partial, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+  ec = files::CopyTree(from, partial);
   if (!ec) fs::rename(partial, to, ec);
   if (ec) {
     const std::string message = ec.message();
