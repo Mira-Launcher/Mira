@@ -267,6 +267,7 @@ TEST_CASE("Loading drops what no setting reads, keeping the file as it was") {
   for (const char* gone : {"old_knob", "prefix_provider", "tile_width", "[frontend]"})
     CHECK(saved.find(gone) == std::string::npos);
   CHECK(ReadText(Backup(file, ".with-removed-settings")) == text);
+  CHECK(std::ranges::contains(config.LoadProblems(), "downloads.old_knob: no such setting"));
 
   // A value of the wrong kind goes back to its default, backed up once and written back.
   Backup(file, ".with-invalid-settings", /*remove=*/true);
@@ -274,6 +275,8 @@ TEST_CASE("Loading drops what no setting reads, keeping the file as it was") {
   Config reset(file);
   reset.Load();
   CHECK(reset.GetInt("downloads.speed_limit_mb") == DefaultSpeedLimit());
+  REQUIRE(reset.LoadProblems().size() == 1);
+  CHECK(reset.LoadProblems()[0].starts_with("downloads.speed_limit_mb: "));
   CHECK(ReadText(file).find("soon") == std::string::npos);
   CHECK(ReadText(Backup(file, ".with-invalid-settings")).find("soon") != std::string::npos);
 }
@@ -387,6 +390,13 @@ TEST_CASE("a hand edit is picked up, survives an app change, and a broken one ch
   reread.Load();
   CHECK(reread.GetInt("downloads.speed_limit_mb") == 4321);
   CHECK(reread.GetString("log.level") == "debug");
+
+  // What it can't use is handed over once, the rest still applies.
+  write("[downloads]\nspeed_limit_mb = \"soon\"\nold_knob = 1\n\n[log]\nlevel = \"debug\"\n");
+  REQUIRE(config.Reload().has_value());
+  CHECK(config.GetInt("downloads.speed_limit_mb") == 4321);
+  CHECK(config.TakeEditProblems().size() == 2);
+  CHECK(config.TakeEditProblems().empty());
 
   write("[downloads\nspeed_limit_mb = 1\n");
   auto broken = config.Reload();

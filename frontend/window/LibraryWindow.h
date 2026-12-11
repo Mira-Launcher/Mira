@@ -306,6 +306,7 @@ class LibraryWindow : public QMainWindow,
 
   // `live` is false for mirad's replayed history: applied, never announced.
   void HandleGameEvent(const std::string& type, const std::string& data, bool live);
+  QString told_settings_problems_;  // the settings problems already shown
 
   mira_gui::TopBar* top_bar_ = nullptr;
   QAction* hidden_action_ = nullptr;  // toggles hidden mode

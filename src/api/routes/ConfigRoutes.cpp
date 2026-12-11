@@ -40,11 +40,12 @@ void RegisterConfigRoutes(Router& http, Services& s) {
     SendJson(res, {{"status", "cancelling"}});
   });
 
-  http.Get("/v1/health", [](const Request&, Response& res) {
+  http.Get("/v1/health", [&s](const Request&, Response& res) {
     SendJson(res, {{"status", "ok"},
                    {"api", kApiVersion},
                    {"version", updates::BuiltVersion()},
-                   {"commit", updates::BuiltCommit()}});
+                   {"commit", updates::BuiltCommit()},
+                   {"settings_problems", s.config.LoadProblems()}});
   });
 
   // ?for=wine|winetricks|archives|performance|controllers|vulkan; every tool without it.

@@ -323,6 +323,14 @@ void Services::ReloadSettings() {
         std::format("{}. {}", changed.error().message, changed.error().hint));
     return;
   }
+  if (const auto problems = config.TakeEditProblems(); !problems.empty()) {
+    std::string list;
+    for (const std::string& problem : problems) list += (list.empty() ? "" : "; ") + problem;
+    events.PublishNotification(
+        model::NotifyLevel::Warning,
+        std::format("Part of the edit to settings.toml isn't used: {}.", list),
+        {{"persistent", true}});
+  }
   if (changed->empty()) return;  // Mira's own save, or an edit that changed no setting
   log::Info("settings.toml was edited: {} setting(s) changed", changed->size());
   SettingsChanged(*changed);

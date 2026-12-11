@@ -2635,6 +2635,20 @@ void LibraryWindow::ShowLibrary() {
 }
 
 void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& data, bool live) {
+  if (type == "stream.live") {
+    // A mirad that started with settings it couldn't use says which; told once per list.
+    mira_gui::api::CheckHealthAsync(this, [this](mira_gui::HealthStatus status) {
+      QStringList problems;
+      for (const std::string& problem : status.settings_problems)
+        problems << QString::fromStdString(problem);
+      const QString text = problems.join("; ");
+      if (text.isEmpty() || text == told_settings_problems_) return;
+      told_settings_problems_ = text;
+      mira_gui::notify::Warn(this, QString("Part of settings.toml isn't used: %1. The file as it "
+                                           "was is kept beside it.")
+                                       .arg(text));
+    });
+  }
   if (type == "stream.gap") {
     // This stream fell behind mirad's buffer, so what changed meanwhile has to be asked for.
     RefreshGames();

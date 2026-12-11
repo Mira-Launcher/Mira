@@ -32,6 +32,7 @@ struct HealthStatus {
   std::string version{};  // the build: empty when mirad predates the fields
   std::string commit{};
   std::string detail{};
+  std::vector<std::string> settings_problems{};  // what settings.toml held at start that isn't used
 };
 
 // One of a game's launch options (docs/api.md, Launch options).

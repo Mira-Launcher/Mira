@@ -180,15 +180,17 @@ Config::Config(std::filesystem::path file)
   document_ = Schema::Instance().Defaults();
 }
 
-void Config::ResetInvalid(json& whole,
-                          const std::function<std::optional<json>(const Entry&)>& fallback,
-                          std::string_view note) {
+std::vector<std::string> Config::ResetInvalid(
+    json& whole, const std::function<std::optional<json>(const Entry&)>& fallback,
+    std::string_view note) {
   const Schema& schema = Schema::Instance();
+  std::vector<std::string> problems;
   for (const Entry& entry : schema.Entries()) {
     const auto pointer = Schema::Pointer(entry.key);
     if (!whole.contains(pointer)) continue;
     if (auto problem = schema.Validate(entry.key, whole[pointer])) {
       log::Warn("settings: {}: {} {}", entry.key, *problem, note);
+      problems.push_back(std::format("{}: {}", entry.key, *problem));
       if (auto value = fallback(entry)) {
         whole[pointer] = std::move(*value);
       } else {
@@ -196,6 +198,7 @@ void Config::ResetInvalid(json& whole,
       }
     }
   }
+  return problems;
 }
 
 void Config::SetLocked(json set) {
@@ -212,6 +215,7 @@ std::string Config::TextLocked() const {
 void Config::Load(const std::string& fallback) {
   std::lock_guard lock(mutex_);
   SetLocked(json::object());
+  load_problems_.clear();
   frontend_ = json::object();
   file_as_loaded_ = json::object();
   ++revision_;
@@ -238,12 +242,14 @@ void Config::Load(const std::string& fallback) {
     // rejecting the whole file, so one typo cannot leave the user with a
     // daemon that refuses to start.
     const json before_reset = whole;
-    ResetInvalid(whole, [](const Entry&) { return std::nullopt; }, "(using the default)");
+    load_problems_ =
+        ResetInvalid(whole, [](const Entry&) { return std::nullopt; }, "(using the default)");
     const bool reset = whole != before_reset;
     loaded_text_ = text;
     file_as_loaded_ = whole;
     std::vector<std::string> unknown;
     DropUnknown(whole, "", unknown);
+    for (const std::string& key : unknown) load_problems_.push_back(key + ": no such setting");
     const bool cleaned = !text.starts_with(kHeader) && DropWrittenDefaults(whole);
     if (cleaned || reset || moved || !unknown.empty()) {
       // Stamped, so a later release's cleaning never replaces an earlier copy.
@@ -426,7 +432,13 @@ Result<std::vector<std::string>> Config::SyncLocked() {
   }
   json whole = tomljson::ToJson(parsed.table());
   MoveRenamed(whole);  // a hand edit that still uses an old name
-  ResetInvalid(
+  {
+    json copy = whole;
+    std::vector<std::string> unknown;
+    DropUnknown(copy, "", unknown);
+    for (const std::string& key : unknown) edit_problems_.push_back(key + ": no such setting");
+  }
+  std::vector<std::string> invalid = ResetInvalid(
       whole,
       [this](const Entry& entry) -> std::optional<json> {
         const auto pointer = Schema::Pointer(entry.key);
@@ -434,6 +446,7 @@ Result<std::vector<std::string>> Config::SyncLocked() {
         return std::nullopt;
       },
       "(keeping the current value)");
+  std::ranges::move(invalid, std::back_inserter(edit_problems_));
   const json before = document_;
   SetLocked(std::move(whole));
 
@@ -542,6 +555,16 @@ Result<void> Config::SaveFrontendFile() {
   if (keep_frontend_file_) return KeptFileError(frontend_file_);
   return WriteFileAtomic(frontend_file_, tomljson::ToTomlText(frontend_), "config_write_failed",
                          true);
+}
+
+std::vector<std::string> Config::LoadProblems() const {
+  std::lock_guard lock(mutex_);
+  return load_problems_;
+}
+
+std::vector<std::string> Config::TakeEditProblems() {
+  std::lock_guard lock(mutex_);
+  return std::exchange(edit_problems_, {});
 }
 
 std::string Config::LoadedText() const {

@@ -36,6 +36,10 @@ HealthStatus GetHealthSync() {
   if (object) {
     status.version = reply.body.value("version", std::string());
     status.commit = reply.body.value("commit", std::string());
+    if (const auto it = reply.body.find("settings_problems");
+        it != reply.body.end() && it->is_array())
+      for (const json& problem : *it)
+        if (problem.is_string()) status.settings_problems.push_back(problem.get<std::string>());
   }
   return status;
 }

@@ -52,7 +52,7 @@ Everything under way reports progress in one record: `{id, kind, game_id?, state
 ## Health
 
 ### `GET /v1/health`
-`{"status": "ok", "api": 2, "version": "0.21.3", "commit": "<sha>"}`. `api` is an integer bumped on a breaking change; the CLI reports a daemon that doesn't match its own. `version` and `commit` name the build (`commit` is empty for a build outside a git checkout): the GUI replaces a running mirad built from anything other than itself, since an update or reinstall leaves the old one running.
+`{"status": "ok", "api": 2, "version": "0.21.3", "commit": "<sha>", "settings_problems": []}`. `api` is an integer bumped on a breaking change; the CLI reports a daemon that doesn't match its own. `version` and `commit` name the build (`commit` is empty for a build outside a git checkout): the GUI replaces a running mirad built from anything other than itself, since an update or reinstall leaves the old one running. `settings_problems` is what `settings.toml` held at start that isn't used, each as `"key: why"` (a value of the wrong kind, which went back to its default, or a key no setting reads, which was dropped; the file as it was is kept beside it). A hand edit made while mirad runs reports the same as a persistent `notification` event instead.
 
 ## Settings
 
