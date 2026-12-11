@@ -68,24 +68,47 @@ bool WaylandPluginAvailable() {
   return false;
 }
 
-// The platform a process started now would pick: "wayland", "xcb", or the user's own choice.
-QString Wanted(bool big_screen) {
-  if (const char* user = std::getenv("QT_QPA_PLATFORM");
-      user != nullptr && !IsSetByMira("QT_QPA_PLATFORM")) {
-    return QString::fromUtf8(user);
-  }
+// Holds the user's own QT_QPA_PLATFORM while Mira's pick from it is in place, so ForgetEnv can
+// give it back to what Mira starts.
+constexpr const char* kUserPlatform = "MIRA_USER_QT_QPA_PLATFORM";
+
+// The user's QT_QPA_PLATFORM: one platform, or a list Qt tries in order ("wayland;xcb").
+QString UserPlatforms() {
+  if (qEnvironmentVariableIsSet(kUserPlatform)) return qEnvironmentVariable(kUserPlatform);
+  if (IsSetByMira("QT_QPA_PLATFORM")) return {};
+  return qEnvironmentVariable("QT_QPA_PLATFORM");
+}
+
+// "wayland-egl" and "wayland" are one platform; anything after a ':' is the plugin's options.
+bool SamePlatform(const QString& a, const QString& b) {
+  const QString name_a = a.section(':', 0, 0);
+  const QString name_b = b.section(':', 0, 0);
+  return name_a == name_b || (name_a.startsWith("wayland") && name_b.startsWith("wayland"));
+}
+
+}  // namespace
+
+QString PlatformFor(bool big_screen) {
   const bool wayland = !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY");
   const bool x11 = !qEnvironmentVariableIsEmpty("DISPLAY");
   // Started by Steam (its shortcut, or Game Mode's gamescope, which shows only X11 windows): a
   // restart would end what Steam tracks, so it stays on X11 throughout.
   const bool steam = qEnvironmentVariableIsSet("SteamGameId") ||
                      qEnvironmentVariable("XDG_CURRENT_DESKTOP") == "gamescope";
-  if (!wayland ||
-      (x11 && (big_screen || steam || Server() == "x11" || !WaylandPluginAvailable()))) {
-    return "xcb";
+  const QString own =
+      !wayland || (x11 && (big_screen || steam || Server() == "x11" || !WaylandPluginAvailable()))
+          ? "xcb"
+          : "wayland";
+  const QStringList user = UserPlatforms().split(';', Qt::SkipEmptyParts);
+  if (user.isEmpty()) return own;
+  // Mira's pick when the user's list allows it, as their list is what may run, not its order.
+  for (const QString& entry : user) {
+    if (SamePlatform(entry, own)) return entry;
   }
-  return "wayland";
+  return user.first();
 }
+
+namespace {
 
 // KDE's scale and mode height per connector, which XWayland screens are named after.
 struct KdeOutput {
@@ -159,8 +182,12 @@ void SetScale(double scale) {
 }
 
 void Prepare(bool big_screen) {
-  if (std::getenv("QT_QPA_PLATFORM") == nullptr)
-    SetByMira("QT_QPA_PLATFORM", Wanted(big_screen).toUtf8());
+  const QString platform = PlatformFor(big_screen);
+  if (const QString user = UserPlatforms(); !user.isEmpty() && user != platform) {
+    ::setenv(kUserPlatform, user.toUtf8().constData(), 1);
+  }
+  if (qEnvironmentVariable("QT_QPA_PLATFORM") != platform)
+    SetByMira("QT_QPA_PLATFORM", platform.toUtf8());
   if (std::getenv("QT_SCALE_FACTOR") == nullptr && Scale() != 1.0) {
     SetByMira("QT_SCALE_FACTOR", QByteArray::number(Scale()));
   }
@@ -191,6 +218,10 @@ void ForgetEnv() {
     if (!name.isEmpty()) ::unsetenv(name.constData());
   }
   ::unsetenv(kSetByMira);
+  if (qEnvironmentVariableIsSet(kUserPlatform)) {
+    ::setenv("QT_QPA_PLATFORM", qgetenv(kUserPlatform).constData(), 1);
+    ::unsetenv(kUserPlatform);
+  }
 }
 
 void SetInstanceLock(QLockFile* lock) {
@@ -240,7 +271,7 @@ bool Restart(const QStringList& arguments) {
 }
 
 bool RestartFor(bool big_screen) {
-  if (QGuiApplication::platformName() == Wanted(big_screen)) return false;
+  if (SamePlatform(QGuiApplication::platformName(), PlatformFor(big_screen))) return false;
   // --desktop: back from big screen, not into it again for big screen at start.
   return Restart(QStringList{big_screen ? "--big-screen" : "--desktop"});
 }

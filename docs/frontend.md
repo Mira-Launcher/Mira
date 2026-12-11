@@ -198,7 +198,7 @@ Each kind of thing the GUI shows more than once is one component with one API an
 | Layout and input | `Metrics` (`kControlHeight`, `kRowPaddingX`, `kLabelInset`, the field width, `kCardColumn` and `ColumnsWidth`), `ColumnGrid` (cards in fixed-width columns, each at its own height, starting at the left of the widest grid that fits: flowed down one column and on into the next, or placed by the page per column count), `SectionNav` (buttons that glide a scroll to their section and follow it), `Scrolling` (`SetUpScrolling`, `SettleLayout`, `SeeThrough`), `OverlayScrollBar`, `FlowLayout`, `TileGridLayout`, `TileFit`, `TileView`, `FocusRing`, `SpatialNav`, `ProgressRail` |
 | Painting | `paint/Pill` and `paint/Rail`, shared with big screen |
 
-Big screen draws its own controls for a TV and a controller and shares only `components/paint/` with the desktop UI.
+Big screen draws its own controls for a TV and a controller and shares only `components/paint/` with the desktop UI. It runs on X11 (its toast and keyboard are windows that place themselves), so opening it from a Wayland desktop restarts Mira on X11, and leaving it restarts on Wayland (`display::RestartFor`). A `QT_QPA_PLATFORM` the user set is kept: from a list (`wayland;xcb`) Mira takes its own pick, else the list's first entry, and mirad and games get the list back unchanged (`display::PlatformFor`).
 
 | `client/` file | Role |
 |---|---|

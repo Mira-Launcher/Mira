@@ -21,7 +21,11 @@ void SetServer(const QString& server);
 double Scale();
 void SetScale(double scale);
 
-// Sets QT_QPA_PLATFORM and QT_SCALE_FACTOR before QApplication, unless the user set them.
+// The Qt platform for the desktop or big screen: "wayland" or "xcb", Mira's pick from the
+// user's QT_QPA_PLATFORM when it lists both, or their own choice when it doesn't.
+QString PlatformFor(bool big_screen);
+// Sets QT_QPA_PLATFORM to PlatformFor and QT_SCALE_FACTOR before QApplication, unless the user
+// set the scale.
 // Big screen runs on X11: its toast and keyboard are X11 windows that place themselves.
 void Prepare(bool big_screen);
 // On X11, starts this process over with QT_SCREEN_SCALE_FACTORS when a screen's scale is off,
