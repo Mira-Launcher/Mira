@@ -401,6 +401,7 @@ void HomePage::Animate() {
   ease(lift_, 1.0, 0.01);
   ease(drop_, window_->Showcasing() ? 1.0 : 0.0, 0.002, 0.1);
   for (Row& row : rows_) ease(row.scroll, TargetScroll(row), 0.5);
+  window_->SetRowsDrop(drop_);
   update();
   if (!moving) {
     animation_.stop();

@@ -39,6 +39,8 @@ class HeroBackground : public QWidget {
   // Focus has rested on the game for the start delay and its trailer has a frame to show: pages
   // step back while it plays.
   bool Showcasing() const { return reveal_; }
+  // How far Home's rows have sunk for a trailer, 0 to 1: the bottom shade sinks with them.
+  void SetRowsDrop(double drop);
 
  signals:
   // A logo arrived, or the accent color changed with the focused game.
@@ -107,6 +109,7 @@ class HeroBackground : public QWidget {
   // The game whose trailer is wanted; empty when none.
   QString trailer_key_;
   bool held_ = false;
+  double rows_drop_ = 0;
 };
 
 }  // namespace mira_gui::bigscreen

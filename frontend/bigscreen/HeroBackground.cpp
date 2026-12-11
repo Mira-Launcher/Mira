@@ -315,6 +315,12 @@ void HeroBackground::Release() {
   previous_ = QPixmap();
 }
 
+void HeroBackground::SetRowsDrop(double drop) {
+  if (drop == rows_drop_) return;
+  rows_drop_ = drop;
+  update();
+}
+
 QPixmap HeroBackground::Logo(const QString& key) const {
   return logos_.value(key);
 }
@@ -361,26 +367,29 @@ void HeroBackground::paintEvent(QPaintEvent*) {
     painter.setOpacity(1.0);
   }
 
+  // Lighter and narrower while a trailer shows, so it's seen rather than shaded: just enough
+  // behind the game's name at the top left.
+  const double k =
+      frame_.isNull() ? 0.0 : std::clamp(trailer_fade_.currentValue().toDouble(), 0.0, 1.0);
+  const auto ease = [](double t, double from, double to) { return from + (to - from) * t; };
   QColor solid = base, clear = base;
   clear.setAlpha(0);
   QLinearGradient left(0, 0, width(), 0);
   QColor heavy = base, mid = base;
-  heavy.setAlpha(242);
-  mid.setAlpha(190);
+  heavy.setAlpha(int(ease(k, 242, 160)));
+  mid.setAlpha(int(ease(k, 190, 70)));
   left.setColorAt(0, heavy);
-  left.setColorAt(0.38, mid);
-  left.setColorAt(0.75, clear);
+  left.setColorAt(ease(k, 0.38, 0.3), mid);
+  left.setColorAt(ease(k, 0.75, 0.55), clear);
   painter.fillRect(rect(), left);
-  // Lower while a trailer shows, so more of it is seen.
-  const double k =
-      frame_.isNull() ? 0.0 : std::clamp(trailer_fade_.currentValue().toDouble(), 0.0, 1.0);
-  const auto ease = [k](double from, double to) { return from + (to - from) * k; };
+  // Behind Home's rows, sinking as they do.
+  const double d = rows_drop_;
   QLinearGradient bottom(0, height(), 0, 0);
   QColor dense = base;
-  dense.setAlpha(230);
+  dense.setAlpha(int(ease(d, 230, 200)));
   bottom.setColorAt(0, solid);
-  bottom.setColorAt(ease(0.42, 0.18), dense);
-  bottom.setColorAt(ease(0.75, 0.42), clear);
+  bottom.setColorAt(ease(d, 0.42, 0.18), dense);
+  bottom.setColorAt(ease(d, 0.75, 0.36), clear);
   painter.fillRect(rect(), bottom);
 }
 

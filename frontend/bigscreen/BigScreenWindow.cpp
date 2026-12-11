@@ -639,6 +639,10 @@ bool BigScreenWindow::Showcasing() const {
   return hero_->Showcasing();
 }
 
+void BigScreenWindow::SetRowsDrop(double drop) {
+  hero_->SetRowsDrop(drop);
+}
+
 void BigScreenWindow::OpenGame(const Item& item) {
   game_page_->Open(item, qobject_cast<Page*>(stack_->currentWidget()));
   ShowPage(game_page_);
