@@ -765,6 +765,14 @@ json SteamStoreItem(const std::string& appid) {
       [](const json& item) { return !item.empty(); });
 }
 
+// `appid`'s item from a batch's answer, else asked for alone (a game the batch didn't answer for).
+json SteamStoreItemFrom(const SteamItems* items, const std::string& appid) {
+  if (items != nullptr) {
+    if (const auto found = items->find(appid); found != items->end()) return found->second;
+  }
+  return SteamStoreItem(appid);
+}
+
 std::string SteamCoverUrl(const std::string& appid) {
   return SteamCoverUrl(appid, SteamStoreItem(appid));
 }
@@ -1069,12 +1077,19 @@ bool FetchSteamDetails(const config::Config& config, store::MetadataStore& cache
       steam_info["achievements_total"] = Value(data["achievements"], "total", 0);
     }
     steam_info["controller_support"] = Value(data, "controller_support", std::string());
+    // Full images and their 600x338 thumbnails, in step: a tile loads the thumbnail, a click the
+    // full one.
     json screenshots = json::array();
+    json thumbs = json::array();
     for (const auto& shot : Value(data, "screenshots", json::array())) {
       const std::string url = Value(shot, "path_full", std::string());
-      if (!url.empty()) screenshots.push_back(url);
+      if (url.empty()) continue;
+      screenshots.push_back(url);
+      const std::string thumb = Value(shot, "path_thumbnail", std::string());
+      thumbs.push_back(thumb.empty() ? url : thumb);
     }
     steam_info["screenshots"] = screenshots;
+    steam_info["screenshot_thumbs"] = thumbs;
     json movies = json::array();
     for (const auto& movie : Value(data, "movies", json::array())) {
       if (!movie.is_object()) continue;
@@ -1098,10 +1113,10 @@ bool FetchSteamDetails(const config::Config& config, store::MetadataStore& cache
 
 void FetchSteamOwned(const config::Config& config, store::MetadataStore& cache,
                      const std::string& appid, const std::string& name, const std::string& game_id,
-                     std::int64_t griddb_id, json& info) {
+                     std::int64_t griddb_id, json& info, const SteamItems* items) {
   // One store request names the cover and carries the reviews and tags. The details don't touch
   // the art's keys, so they're fetched alongside it.
-  const json item = SteamStoreItem(appid);
+  const json item = SteamStoreItemFrom(items, appid);
   json details = json::object();
   bool answered = false;
   std::jthread details_thread =
@@ -1264,11 +1279,15 @@ bool AddSteamByName(const config::Config& config, store::MetadataStore& cache,
 // Steam's store didn't answer, so a rate-limited try is made again.
 void FetchDetails(const config::Config& config, store::MetadataStore& cache,
                   const model::Game& game, SteamMatcher& steam_match, json& info,
-                  bool store_details) {
+                  bool store_details, const SteamItems* items = nullptr) {
   bool answered = true;
   if (game.runner_ref.starts_with("steam:")) {
     const std::string appid = game.runner_ref.substr(std::string_view("steam:").size());
-    answered = FetchSteamDetails(config, cache, appid, std::nullopt, info);
+    std::optional<json> item;
+    if (items != nullptr) {
+      if (const auto found = items->find(appid); found != items->end()) item = found->second;
+    }
+    answered = FetchSteamDetails(config, cache, appid, item, info);
   } else {
     if (game.source == "epic") {
       if (const json meta = LegendaryMeta(game.source_ref); !meta.is_null())
@@ -1445,7 +1464,7 @@ void RestoreLostPicks(const config::Config& config, const std::string& game_id, 
 }
 
 Result<void> Fetch(const config::Config& config, store::MetadataStore& cache,
-                   const model::Game& game) {
+                   const model::Game& game, const SteamItems* items) {
   json info = {{"fetched_at", model::NowSeconds()},
                {"details_fetched", model::NowSeconds()},
                {"details_version", kDetailsVersion}};
@@ -1489,7 +1508,7 @@ Result<void> Fetch(const config::Config& config, store::MetadataStore& cache,
   } else if (game.runner_ref.starts_with("steam:")) {
     info["source"] = "steam";
     FetchSteamOwned(config, cache, game.runner_ref.substr(std::string_view("steam:").size()),
-                    game.name, game.id, griddb_id, info);
+                    game.name, game.id, griddb_id, info, items);
   } else if (const std::string cover = ListedCover(game);
              !cover.empty() && FetchArtworkInto(config, cover, game.id, "free", "cover", info)) {
     info["source"] = "free";  // else, if it went missing, found like any other game's
@@ -1655,10 +1674,10 @@ std::vector<Result<void>> FetchSteamTitles(const config::Config& config,
 }
 
 Result<void> RefreshDetails(const config::Config& config, store::MetadataStore& cache,
-                            const model::Game& game) {
+                            const model::Game& game, const SteamItems* items) {
   json info = json::object();
   SteamMatcher steam_match(config, game);
-  FetchDetails(config, cache, game, steam_match, info, /*store_details=*/true);
+  FetchDetails(config, cache, game, steam_match, info, /*store_details=*/true, items);
   if (!info.contains("details_fetched"))
     return Err("details_unavailable", "the store didn't answer");
   const std::lock_guard lock(MetadataFileMutex());
@@ -1673,16 +1692,37 @@ bool TitleNeedsFetch(const config::Config& config, const store::MetadataStore& c
   // None yet, or its file is gone; a cover removed on purpose stays removed.
   if (!cache.ArtFor(id, "cover") && !CoverPicked(cache.Read(id))) return true;
   return config.GetBool("metadata.title_details") &&
-         !DetailsFresh(config, cache.Read(id), /*title=*/true);
+         !DetailsFresh(config, cache.Read(id), /*title=*/true, id);
 }
 
-bool DetailsFresh(const config::Config& config, const json& info, bool title) {
+bool DetailsFresh(const config::Config& config, const json& info, bool title, std::string_view id) {
   const std::int64_t fetched = Value(info, "details_fetched", std::int64_t{0});
   if (fetched == 0 ||
       Value(info, "details_version", 1) < (title ? kTitleDetailsVersion : kDetailsVersion))
     return false;
   const std::int64_t days = config.GetInt("metadata.refresh_days");
-  return days == 0 || model::NowSeconds() - fetched < days * 86400;
+  if (days == 0) return true;
+  // Each game's limit is up to 20% shorter or longer, by a hash of its id, so a whole library
+  // fetched on one day doesn't go stale on one day.
+  std::uint32_t hash = 2166136261u;
+  for (const char c : id) hash = (hash ^ static_cast<unsigned char>(c)) * 16777619u;
+  const std::int64_t spread = static_cast<std::int64_t>(hash % 401) - 200;  // -20.0% .. +20.0%
+  const std::int64_t limit = days * 86400 * (1000 + spread) / 1000;
+  return model::NowSeconds() - fetched < limit;
+}
+
+SteamItems FetchSteamItems(std::span<const std::string> appids) {
+  SteamItems items;
+  constexpr std::size_t kBatch = 50;
+  for (std::size_t start = 0; start < appids.size(); start += kBatch) {
+    const std::vector<std::string> batch(appids.begin() + start,
+                                         appids.begin() + std::min(appids.size(), start + kBatch));
+    for (const json& item : SteamStoreItems(batch, true)) {
+      if (Value(item, "success", 0) != 1) continue;
+      items[std::to_string(Value(item, "appid", std::int64_t{0}))] = item;
+    }
+  }
+  return items;
 }
 
 void FitCachedArt(const config::Config& config, store::MetadataStore& cache,

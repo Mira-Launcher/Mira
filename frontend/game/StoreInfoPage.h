@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QHash>
+#include <QPixmap>
 #include <QPointer>
 #include <QWidget>
 #include <string>
@@ -30,15 +32,18 @@ class StoreInfoPage : public QWidget {
   // Reads the store info again, as when the game's identity changed.
   void Load();
   void SetColumnWidth(int width);
+  // One manager for the screenshots of every store page, thumbnails and full images alike.
+  static QNetworkAccessManager* ImageNetwork();
 
  protected:
   void resizeEvent(QResizeEvent* event) override;
 
  private:
   void Show(const GameMetadataResult& result);
-  void AddScreenshots(const std::vector<std::string>& urls);
-  // A screenshot large over the page, until clicked.
-  void ShowLarge(const QPixmap& pixmap);
+  void AddScreenshots(const GameMetadata& metadata);
+  // A screenshot large over the page, until clicked: `shown` now, the full image at `url` once
+  // it arrives.
+  void ShowLarge(const QPixmap& shown, const QString& url);
 
   std::string id_;
   int request_ = 0;
@@ -48,8 +53,8 @@ class StoreInfoPage : public QWidget {
   Card* about_ = nullptr;
   Card* screenshots_ = nullptr;
   Card* requirements_ = nullptr;
-  QNetworkAccessManager* network_ = nullptr;
   QPointer<QLabel> large_;
+  QHash<QString, QPixmap> full_;  // full images opened on this page, dropped when it reloads
 };
 
 }  // namespace mira_gui

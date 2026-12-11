@@ -83,6 +83,7 @@ void FillMetadata(GameMetadataResult& result, const json& body) {
     out.achievements_total = steam.value("achievements_total", 0);
     out.controller_support = steam.value("controller_support", std::string());
     out.screenshots = mapping::Strings(steam, "screenshots");
+    out.screenshot_thumbs = mapping::Strings(steam, "screenshot_thumbs");
     out.trailers = mapping::Strings(steam, "movies");
   }
   // From Legendary's catalog cache: only a description and a developer.

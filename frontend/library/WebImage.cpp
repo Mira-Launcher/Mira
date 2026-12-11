@@ -20,8 +20,10 @@ void FetchWebImage(QNetworkAccessManager* network, const QString& url, QObject* 
                    [reply](qint64 received, qint64) {
                      if (received > kMaxImageBytes) reply->abort();
                    });
+  // Freed even when `context` goes first: the manager may outlive it.
+  QObject::connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+  QObject::connect(context, &QObject::destroyed, reply, &QNetworkReply::abort);
   QObject::connect(reply, &QNetworkReply::finished, context, [reply, done = std::move(done)] {
-    reply->deleteLater();
     const QByteArray data = reply->readAll();
     QPixmap pixmap;
     if (reply->error() != QNetworkReply::NoError || data.size() > kMaxImageBytes ||

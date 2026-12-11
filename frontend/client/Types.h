@@ -368,8 +368,16 @@ struct GameMetadata {
   std::vector<std::string> content_descriptors;
   int achievements_total = 0;
   std::string controller_support;        // "full", "partial" or empty (Steam store)
-  std::vector<std::string> screenshots;  // URLs, opened externally
-  std::vector<std::string> trailers;     // Steam trailer streams (HLS)
+  std::vector<std::string> screenshots;  // full-size image URLs
+  // 600x338 thumbnails in step with `screenshots`; empty in metadata cached before they were kept.
+  std::vector<std::string> screenshot_thumbs;
+  std::vector<std::string> trailers;  // Steam trailer streams (HLS)
+
+  // Screenshot `i`'s thumbnail, or its full image when none was kept.
+  const std::string& ScreenshotThumb(std::size_t i) const {
+    return i < screenshot_thumbs.size() && !screenshot_thumbs[i].empty() ? screenshot_thumbs[i]
+                                                                         : screenshots[i];
+  }
 };
 
 struct GameMetadataResult {
