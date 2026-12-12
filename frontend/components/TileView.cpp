@@ -83,8 +83,14 @@ void TileView::mouseMoveEvent(QMouseEvent* event) {
   if (!hover_quiet_) {
     const QModelIndex index = indexAt(event->pos());
     hover_.Track(index);
-    if (moved && index.isValid() && index != currentIndex() && selectionModel() != nullptr)
+    if (moved && index.isValid() && index != currentIndex() && selectionModel() != nullptr) {
+      // Without autoScroll off, Qt scrolls to the new current tile: a pointer on a half-shown
+      // tile at the screen's edge would scroll the page.
+      const bool auto_scroll = hasAutoScroll();
+      setAutoScroll(false);
       selectionModel()->setCurrentIndex(index, QItemSelectionModel::NoUpdate);
+      setAutoScroll(auto_scroll);
+    }
   }
   QListView::mouseMoveEvent(event);
 }

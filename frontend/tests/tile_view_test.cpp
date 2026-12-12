@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QScrollBar>
 #include <QStandardItemModel>
 
 #include "NavWindow.h"
@@ -55,4 +56,39 @@ TEST_CASE(
   MoveTo(view, second + QPoint(3, 0));
   CHECK(view.currentIndex().row() == 1);
   CHECK(view.selectionModel()->selectedIndexes().empty());
+}
+
+TEST_CASE(
+    "Hovering a tile cut off at the edge leaves the scroll alone, and the keys still scroll") {
+  nav_test::App();
+  QStandardItemModel model;
+  for (int i = 0; i < 8; ++i) {
+    auto* item = new QStandardItem(QString::number(i));
+    item->setSizeHint(QSize(100, 150));  // tiles fill their cell, as covers do
+    model.appendRow(item);
+  }
+  TileView view;
+  view.setViewMode(QListView::IconMode);
+  view.setGridSize(QSize(100, 150));
+  view.setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+  view.setModel(&model);
+  view.resize(450, 200);  // four per row; the second row is cut off
+  view.show();
+  view.activateWindow();
+  QApplication::processEvents();
+  view.setFocus();
+  view.setCurrentIndex(model.index(0, 0));
+  REQUIRE(view.verticalScrollBar()->value() == 0);
+
+  const QRect cut = view.visualRect(model.index(5, 0));
+  REQUIRE(cut.bottom() > view.viewport()->height());
+  MoveTo(view, QPoint(cut.center().x(), cut.top() + 10));
+  CHECK(view.currentIndex().row() == 5);
+  CHECK(view.verticalScrollBar()->value() == 0);
+
+  view.setCurrentIndex(model.index(1, 0));
+  QKeyEvent down(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
+  QApplication::sendEvent(&view, &down);
+  REQUIRE(view.currentIndex().row() == 5);
+  CHECK(view.verticalScrollBar()->value() > 0);
 }
