@@ -31,6 +31,7 @@
 #include "../game/PrefixCards.h"
 #include "../game/RemoveModManagerCard.h"
 #include "../sources/Sources.h"
+#include "ErrorCodes.h"
 #include "PlayChoices.h"
 
 namespace mira_gui::actions {
@@ -112,7 +113,7 @@ void Launch(QWidget* parent, const std::string& id, const std::string& option,
       parent, id, option, saves,
       [parent, id, option, on_launched, on_failed, saves, done](LaunchResult result) {
         auto* chooser = dynamic_cast<SavesChooser*>(parent->window());
-        if (!result.ok && result.error.code == "saves_conflict" && saves.empty() &&
+        if (!result.ok && result.error.code == mira::codes::kSavesConflict && saves.empty() &&
             chooser != nullptr) {
           chooser->ChooseSaves(id, [parent = QPointer<QWidget>(parent), id, option, on_launched,
                                     on_failed, done](const std::string& choice) {
@@ -126,7 +127,7 @@ void Launch(QWidget* parent, const std::string& id, const std::string& option,
           return;
         }
         done();
-        if (!result.ok && result.error.code == "chromium_suggested") {
+        if (!result.ok && result.error.code == mira::codes::kChromiumSuggested) {
           const QPointer<QWidget> alive(parent);
           if (!AskForChromium(parent, result.error,
                               [alive, id, option, on_launched, on_failed] {
@@ -140,7 +141,7 @@ void Launch(QWidget* parent, const std::string& id, const std::string& option,
         if (!result.ok) {
           if (on_failed) on_failed();
           // A second click on a running game: it's already what was asked for.
-          if (result.error.code != "already_running")
+          if (result.error.code != mira::codes::kAlreadyRunning)
             notify::FailedRequest(parent, "Could not launch the game", result.error);
           return;
         }

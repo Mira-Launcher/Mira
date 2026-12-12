@@ -198,11 +198,14 @@ TEST_CASE("ParseTricksEvent extracts id, verb, state and error, and ignores othe
   CHECK(event.error.empty());
 }
 
-TEST_CASE("A config.changed that only moves the window's own layout reads the same as before") {
+TEST_CASE("A config.changed that only moves the window's own state reads the same as before") {
   const auto before = api::ParseChangedPrefs(
-      R"({"keys": [], "frontend": {"theme": "mira-dark", "tile_width": 180, "sidebar_width": 232}})");
+      R"({"keys": [], "frontend": {"theme": "mira-dark", "tile_width": 180, "sidebar_width": 232,
+          "details_width": 500, "source_imported_at": {"steam": 1}}})");
+  // Resized, and a store imported again.
   const auto resized = api::ParseChangedPrefs(
-      R"({"keys": [], "frontend": {"theme": "mira-dark", "tile_width": 240, "sidebar_width": 300}})");
+      R"({"keys": [], "frontend": {"theme": "mira-dark", "tile_width": 240, "sidebar_width": 300,
+          "details_width": 600, "source_imported_at": {"steam": 2}}})");
   const auto rethemed = api::ParseChangedPrefs(
       R"({"keys": [], "frontend": {"theme": "mira-light", "tile_width": 180, "sidebar_width": 232}})");
   REQUIRE(before);

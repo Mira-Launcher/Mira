@@ -12,6 +12,7 @@
 #include <optional>
 #include <utility>
 
+#include "api/ErrorCodes.h"
 #include "core/Strings.h"
 
 namespace mira::proc {
@@ -228,7 +229,7 @@ std::optional<ExitOutcome> ShellRefused(std::string_view log) {
   if (program.empty() || script.empty()) return std::nullopt;
   return ExitOutcome{
       .crashed = true,
-      .code = "start_failed",
+      .code = codes::kStartFailed,
       .error = std::format("Couldn't start: {} runs {}, which {}", script, program, found->why),
       .hint = std::vformat(found->hint, std::make_format_args(program))};
 }
@@ -239,7 +240,7 @@ ExitOutcome ClassifyByCode(const ExitInfo& info) {
 
   const auto start_failed = [](std::string why) {
     return ExitOutcome{
-        .crashed = true, .code = "start_failed", .error = "Couldn't start: " + std::move(why)};
+        .crashed = true, .code = codes::kStartFailed, .error = "Couldn't start: " + std::move(why)};
   };
   if (info.exit_code == 126 || info.exit_code == 127) {
     if (auto shell = ShellRefused(info.log_tail)) return *shell;
@@ -257,7 +258,7 @@ ExitOutcome ClassifyByCode(const ExitInfo& info) {
   if (signal_number == SIGKILL) {
     return {
         .crashed = true,
-        .code = "killed",
+        .code = codes::kKilled,
         .error = std::format("Killed after {}, often because the system ran out of memory", after)};
   }
   // Closed by the desktop, a terminal or another program: an ordinary end.
@@ -286,7 +287,7 @@ ExitOutcome ClassifyByCode(const ExitInfo& info) {
 
 ExitOutcome ClassifyExit(const ExitInfo& info) {
   ExitOutcome outcome = ClassifyByCode(info);
-  if (info.requested_stop || outcome.code == "killed") return outcome;
+  if (info.requested_stop || outcome.code == codes::kKilled) return outcome;
   // A quit that wasn't a crash only counts as a failure soon after starting: a log keeps lines a
   // game recovered from, and plenty of games quit with a non-zero code.
   constexpr std::int64_t kFailedStart = 60;

@@ -27,6 +27,7 @@
 #include <thread>
 
 #include "amazon/Nile.h"
+#include "api/ErrorCodes.h"
 #include "config/Resolver.h"
 #include "core/AtomicFile.h"
 #include "core/Command.h"
@@ -56,7 +57,7 @@ namespace fs = std::filesystem;
 using nlohmann::json;
 
 std::unexpected<Error> NoGriddbKey(std::string message) {
-  return Err("no_steamgriddb_key", std::move(message),
+  return Err(codes::kNoSteamgriddbKey, std::move(message),
              "Add a free SteamGridDB API key. Steam games don't need one.",
              Fix::Setting("steamgriddb.api_key"));
 }
@@ -1725,80 +1726,6 @@ SteamItems FetchSteamItems(std::span<const std::string> appids) {
   return items;
 }
 
-void FitCachedArt(const config::Config& config, store::MetadataStore& cache,
-                  const std::function<bool(const std::string&)>& is_title) {
-  const std::vector<std::string> ids = cache.PendingFits();
-  if (ids.empty()) return;
-  log::Info("shrinking the art of {} cached games", ids.size());
-  constexpr std::array<std::pair<const char*, const char*>, 4> kFitted = {
-      {{"cover", "artwork"}, {"hero", "hero"}, {"logo", "logo"}, {"icon", "icon"}}};
-  for (const std::string& id : ids) {
-    if (ThisTaskStop().stop_requested()) return;  // the rest resume next start
-    const fs::path dir = ArtworkDir(config, id);
-    const json before = cache.Read(id);
-    const bool title = is_title(id);
-
-    // Fitted beside the originals without the lock: decoding takes a while.
-    struct Fit {
-      const char* key;
-      std::string old_name;
-      fs::path temp, dest;
-    };
-    std::vector<Fit> fits;
-    for (const auto& [slot, key] : kFitted) {
-      const std::string name = Value(Value(before, key, json::object()), "file", std::string());
-      if (!PlainFileName(name)) continue;
-      const auto fitted = FitImage(dir / name, ArtBox(config, slot, title));
-      if (!fitted) continue;
-      fs::path dest = dir / name;
-      dest.replace_extension(fitted->ext);
-      const fs::path temp = dest.string() + ".fitting";
-      if (WriteFileAtomic(temp, fitted->bytes, "artwork_write_failed"))
-        fits.push_back({key, name, temp, dest});
-    }
-
-    std::vector<fs::path> stale;  // removed once the record no longer names them
-    bool saved = true;
-    {
-      const std::lock_guard lock(MetadataFileMutex());
-      json info = cache.Read(id);
-      std::error_code ec;
-      for (const Fit& fit : fits) {
-        // A fetch that replaced the slot meanwhile wins.
-        if (Value(Value(info, fit.key, json::object()), "file", std::string()) != fit.old_name) {
-          fs::remove(fit.temp, ec);
-          continue;
-        }
-        fs::rename(fit.temp, fit.dest, ec);
-        if (ec) {
-          fs::remove(fit.temp, ec);
-          continue;
-        }
-        info[fit.key]["file"] = fit.dest.filename().string();
-        info[fit.key]["content_type"] = FileContentType(fit.dest);
-        if (fit.dest != dir / fit.old_name) stale.push_back(dir / fit.old_name);
-      }
-      for (const char* key : {"capsule", "header"}) {
-        if (const std::string name = Value(Value(info, key, json::object()), "file", std::string());
-            PlainFileName(name)) {
-          stale.push_back(dir / name);
-        }
-        info.erase(key);
-      }
-      if (!info.empty()) {
-        if (auto written = cache.Write(id, info); !written) {
-          log::Warn("couldn't save {}'s fitted art: {}", id, written.error().message);
-          saved = false;
-        }
-      }
-    }
-    if (!saved) continue;  // tried again next start; the originals are still there
-    std::error_code ec;
-    for (const fs::path& file : stale) fs::remove(file, ec);
-    cache.FitDone(id);
-  }
-}
-
 void PruneOrphanArt(const config::Config& config, const store::MetadataStore& cache) {
   const fs::path root = config.File().parent_path() / "artwork";
   const auto cutoff = fs::file_time_type::clock::now() - std::chrono::days(1);
@@ -1989,11 +1916,11 @@ Result<json> FetchCandidatePage(const config::Config& config, store::MetadataSto
     bool refused = false;
     const std::optional<std::int64_t> found = FindGriddbId(auth_header, name, &refused);
     if (!found && refused) {
-      return Err("steamgriddb_key_rejected", "SteamGridDB refused the API key",
+      return Err(codes::kSteamgriddbKeyRejected, "SteamGridDB refused the API key",
                  "Check the SteamGridDB API key in settings.", Fix::Setting("steamgriddb.api_key"));
     }
     if (!found) {
-      return Err("steamgriddb_unreachable", "couldn't reach SteamGridDB",
+      return Err(codes::kSteamgriddbUnreachable, "couldn't reach SteamGridDB",
                  "Check the internet connection. SteamGridDB also limits requests, so waiting a "
                  "minute can help.");
     }
@@ -2029,7 +1956,7 @@ Result<json> FetchCandidatePage(const config::Config& config, store::MetadataSto
     response = FetchGriddbPage(config, auth_header, endpoint, griddb_id, page, filter);
   }  // the counts' threads joined
   if (response.is_discarded() || !Value(response, "success", false)) {
-    return Err("steamgriddb_unreachable", "couldn't reach SteamGridDB",
+    return Err(codes::kSteamgriddbUnreachable, "couldn't reach SteamGridDB",
                "Check the internet connection. SteamGridDB also limits requests, so waiting a "
                "minute can help.");
   }

@@ -27,6 +27,7 @@
 #include <toml.hpp>
 #include <vector>
 
+#include "api/ErrorCodes.h"
 #include "config/Config.h"
 #include "config/Schema.h"
 #include "core/Paths.h"
@@ -533,7 +534,7 @@ int CmdLaunch(int argc, char** argv) {
                          body.empty() ? std::string() : body.dump(), "application/json");
   if (!Ok(res)) {
     PrintError(res);
-    if (ErrorCode(res) == "saves_conflict")
+    if (ErrorCode(res) == mira::codes::kSavesConflict)
       std::fprintf(stderr,
                    "Start it with the saves on this computer (uploading them), with the cloud's, "
                    "or without syncing:\n  mira launch %s --saves keep_local\n  mira launch %s "
@@ -1458,8 +1459,7 @@ int CmdSavesRemote(int argc, char** argv) {
     auto started = client.Put("/v1/saves/remote/" + slot, body.dump(), "application/json");
     std::string shown;
     if (!AwaitJob(client, started, result, [&](const json& state) {
-          const std::string message =
-              state.value("progress", json::object()).value("message", std::string());
+          const std::string message = state.value("message", std::string());
           if (message.empty() || message == shown) return;
           shown = message;
           std::printf("%s\n", message.c_str());

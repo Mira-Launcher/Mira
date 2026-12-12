@@ -12,6 +12,7 @@
 #include <set>
 #include <thread>
 
+#include "api/ErrorCodes.h"
 #include "api/EventBus.h"
 #include "core/GameClaims.h"
 #include "core/Log.h"
@@ -20,12 +21,15 @@
 #include "core/Timing.h"
 #include "desktop/DesktopEntries.h"
 #include "gog/GameInfo.h"
+#include "library/ArchiveExtractor.h"
 #include "library/Detector.h"
+#include "library/FolderTags.h"
 #include "library/GameSetup.h"
 #include "library/InstallSize.h"
 #include "library/PeVersion.h"
 #include "library/PrefixNaming.h"
 #include "library/Relocate.h"
+#include "library/SafeFs.h"
 #include "library/SourceRemoval.h"
 #include "metadata/FetchQueue.h"
 #include "proc/ProcessSupervisor.h"
@@ -219,15 +223,71 @@ std::optional<model::Candidate> FirstGameExe(const Detector::Result& detected, c
   return std::nullopt;
 }
 
-// Where a quiet install puts the game: C:\Games\<name> in its prefix, where an installer left to
-// itself would put it, so the installer's own folder keeps only the installer. Without spaces for
-// msiexec, which splits its TARGETDIR= at them.
-fs::path SilentTarget(const model::Game& game, const fs::path& prefix, InstallerFormat format) {
+// A folder in the library for a game installed from `game`'s folder: beside it when it's in a
+// library folder, else `into` when the user picked one, else where Relocate moves games by
+// default. Empty when there is no library folder.
+fs::path LibraryParent(const config::Config& config, const model::Game& game,
+                       const fs::path& into) {
+  fs::path root = RootOf(config, game.install_path);
+  if (root.empty()) root = into;
+  if (root.empty()) root = MoveRoot(config);
+  return root.empty() ? fs::path() : PlacedParent(config, root, game);
+}
+
+// Where a quiet install puts the game: a free folder in the library, so it isn't counted as its
+// prefix's, else C:\Games\<name> in the prefix, where an installer left to itself would put it.
+// That's also for an MSI whose library path has spaces, which msiexec splits TARGETDIR= at.
+fs::path SilentTarget(const config::Config& config, const model::Game& game, const fs::path& prefix,
+                      InstallerFormat format, const fs::path& into) {
   std::string name = game.name;
   const std::string_view bad = format == InstallerFormat::kMsi ? "<>:\"/\\|?* " : "<>:\"/\\|?*";
   std::erase_if(name, [&](char c) { return bad.contains(c); });
   if (name.empty()) name = game.id;
+  if (const fs::path parent = LibraryParent(config, game, into); !parent.empty()) {
+    const std::string text = parent.string();
+    const bool unsafe =
+        text.contains('"') || (format == InstallerFormat::kMsi && text.contains(' '));
+    if (!unsafe) return FreeName(parent / name);
+  }
   return prefix / "drive_c" / "Games" / name;
+}
+
+// `dir` as the installer is told it: C:\... inside the prefix, else through drive Z:.
+std::string WindowsPath(const fs::path& dir, const fs::path& prefix) {
+  const fs::path drive_c = prefix / "drive_c";
+  if (!paths::IsWithin(dir, {drive_c})) return paths::ZDrivePath(dir);
+  std::string out = "C:\\" + dir.lexically_relative(drive_c).string();
+  std::ranges::replace(out, '/', '\\');
+  return out;
+}
+
+// A game an installer put inside its prefix's drive_c moves to the library, with a link left at
+// the old place for the paths the installer registered. Stays where it is when that fails.
+void MoveOutOfPrefix(const config::Config& config, const model::Game& installer_game,
+                     const fs::path& into, model::Game& done) {
+  const fs::path from = done.install_path;
+  const fs::path drive_c = fs::path(done.data_dir) / "drive_c";
+  const fs::path parent = LibraryParent(config, installer_game, into);
+  if (parent.empty() || !paths::IsWithin(from, {drive_c})) return;
+  // Only a game's own folder: never Program Files, users or windows as a whole.
+  static const std::set<std::string> kShared = {
+      "program files", "program files (x86)", "programdata", "users", "windows", "games"};
+  const fs::path inside = from.lexically_normal().lexically_relative(drive_c);
+  if (std::distance(inside.begin(), inside.end()) == 1 &&
+      kShared.contains(strings::ToLower(inside.string())))
+    return;
+  const fs::path to = FreeName(parent / from.filename());
+  if (auto moved = safefs::Move(from, to, config::LibraryRoots(config)); !moved) {
+    log::Warn("couldn't move {} to the library: {}", from.string(), moved.error().message);
+    return;
+  }
+  std::error_code ec;
+  fs::create_directory_symlink(to, from, ec);
+  if (ec) log::Warn("couldn't leave a link at {}: {}", from.string(), ec.message());
+  done.install_path = to.string();
+  if (fs::path(done.exe_path).is_absolute()) {
+    done.exe_path = (to / fs::path(done.exe_path).lexically_relative(from)).string();
+  }
 }
 
 constexpr std::string_view kInstallLogMark = "[mira] install ";
@@ -274,8 +334,10 @@ bool NeedsDotnet(std::string_view msi_log) {
 }
 
 // `with_dotnet` installs .NET Framework 4.8 first, on the runner it installs on.
+// `into`: the library folder the user picked for an installer outside the library, if any.
 Result<model::Game> RunInstaller(config::Config& config, const model::Game& game, InstallMode mode,
-                                 const fs::path& log_file, bool with_dotnet = false) {
+                                 const fs::path& log_file, const fs::path& into,
+                                 bool with_dotnet = false) {
   const fs::path installer = fs::path(game.install_path) / game.exe_path;
   const InstallerFormat format = DetectInstallerFormat(installer);
   const bool silent = format != InstallerFormat::kUnknown && mode != InstallMode::kInteractive;
@@ -318,15 +380,12 @@ Result<model::Game> RunInstaller(config::Config& config, const model::Game& game
     run.argv.insert(run.argv.begin(), {*systemd_run, "--user", "--scope", "--quiet", "--collect",
                                        "--description", "Mira: installing " + game.name, "--"});
   }
-  const fs::path target = SilentTarget(provisioned, provisioned.data_dir, format);
+  const fs::path target = SilentTarget(config, provisioned, provisioned.data_dir, format, into);
   if (silent) {
-    std::string windows_target =
-        "C:\\" + target.lexically_relative(fs::path(provisioned.data_dir) / "drive_c").string();
-    std::ranges::replace(windows_target, '/', '\\');
     const char* flag = format == InstallerFormat::kInnoSetup ? "/DIR="
                        : format == InstallerFormat::kMsi     ? "TARGETDIR="
                                                              : "/D=";
-    run.argv.push_back(flag + windows_target);
+    run.argv.push_back(flag + WindowsPath(target, provisioned.data_dir));
   }
   // Inno Setup and msiexec print nothing; their own log says what a failed run was doing. Copied
   // into the game's log after the run.
@@ -410,14 +469,14 @@ Result<model::Game> RunInstaller(config::Config& config, const model::Game& game
         !ready)
       return std::unexpected(ready.error());
     for (pid_t found : proc::FindPrefixProcesses(provisioned.data_dir)) ::kill(found, SIGKILL);
-    fs::remove_all(provisioned.data_dir, log_ec);
-    if (log_ec)
-      return Err("prefix_remove_failed",
-                 std::format("couldn't remove {}: {}", provisioned.data_dir, log_ec.message()));
+    std::vector<fs::path> roots = PrefixRoots(config);
+    std::ranges::move(config::LibraryRoots(config), std::back_inserter(roots));
+    if (auto removed = safefs::Delete(provisioned.data_dir, roots); !removed)
+      return Err("prefix_remove_failed", removed.error().message);
     model::Game again = game;
     again.data_dir = provisioned.data_dir;
     install_log.close();
-    return RunInstaller(config, again, mode, log_file, /*with_dotnet=*/true);
+    return RunInstaller(config, again, mode, log_file, into, /*with_dotnet=*/true);
   }
   if (!result) {
     // Wine's own processes leave the installer's group, so they're ended through the prefix.
@@ -472,6 +531,7 @@ Result<model::Game> RunInstaller(config::Config& config, const model::Game& game
 
   done.exe_path = exe->rel_path;
   done.candidates = detected.candidates;
+  MoveOutOfPrefix(config, game, into, done);
   // The user confirms what was found; a store's game was never a guess.
   const bool confirm = game.source == "scan" || game.source == "manual";
   done.setup = confirm ? model::SetupStep::Confirm : model::SetupStep::None;
@@ -807,6 +867,48 @@ std::optional<InstallProgress> Progress(const std::string& id) {
   return entry.progress;
 }
 
+namespace {
+Operation ToOperation(const std::string& id, const InstallProgress& progress) {
+  return {.id = id,
+          .kind = "install",
+          .game_id = id,
+          .state = progress.state,
+          .done = static_cast<std::int64_t>(progress.bytes_written),
+          .total = std::max<std::int64_t>(progress.estimated_bytes, 0),
+          .unit = "bytes",
+          .message = progress.error,
+          .cancellable = progress.state == "queued" || progress.state == "running"};
+}
+}  // namespace
+
+Operation InstallOperation(const std::string& id) {
+  const auto progress = Progress(id);
+  if (!progress)
+    return {.id = id,
+            .kind = "install",
+            .game_id = id,
+            .state = "idle",
+            .done = 0,
+            .total = 0,
+            .unit = "bytes",
+            .message = "",
+            .cancellable = false};
+  return ToOperation(id, *progress);
+}
+
+std::vector<Operation> RunningInstalls() {
+  std::vector<std::string> ids;
+  {
+    const std::lock_guard lock(tracked_mutex);
+    for (const auto& [id, entry] : tracked)
+      if (entry.progress.state == "queued" || entry.progress.state == "running") ids.push_back(id);
+  }
+  std::vector<Operation> out;
+  for (const std::string& id : ids)
+    if (const auto progress = Progress(id)) out.push_back(ToOperation(id, *progress));
+  return out;
+}
+
 bool Installing(const std::string& id) {
   return GameClaims::Shared().HeldFor(id) == "installed";
 }
@@ -894,7 +996,8 @@ bool HoldsOnlyInstallerFiles(const fs::path& folder) {
 Result<void> DeleteInstallerFolder(const config::Config& config, const model::Game& game,
                                    const std::vector<model::Game>& library) {
   if (game.installer_dir.empty()) {
-    return Err("no_installer_dir", "this game has no installer folder left over from its install");
+    return Err(codes::kNoInstallerDir,
+               "this game has no installer folder left over from its install");
   }
   std::error_code canon_ec;
   const fs::path folder = fs::weakly_canonical(game.installer_dir, canon_ec);
@@ -921,7 +1024,7 @@ Result<void> DeleteInstallerFolder(const config::Config& config, const model::Ga
   if (!HoldsOnlyInstallerFiles(folder)) {
     return Err("installer_dir_in_use", "the installer folder also holds other files");
   }
-  if (auto deleted = DeleteInside(game.installer_dir, config::LibraryRoots(config)); !deleted) {
+  if (auto deleted = safefs::Delete(game.installer_dir, config::LibraryRoots(config)); !deleted) {
     return std::unexpected(deleted.error());
   }
   return {};
@@ -1003,6 +1106,35 @@ static model::Game FollowName(const config::Config& config, store::GameStore& ga
   return game;
 }
 
+// An installer's folder named like its game, the name the installed game would take beside it,
+// becomes "<name> (setup)" first, so the game gets the plain one instead of "<name> (2)".
+static model::Game SetupAside(const config::Config& config, store::GameStore& games,
+                              model::Game game, const fs::path& into) {
+  const fs::path folder = fs::path(game.install_path).lexically_normal();
+  const std::string leaf = folder.filename().string();
+  if (leaf.empty() || leaf.ends_with(" (setup)") || RootOf(config, folder).empty() ||
+      RootOf(config, folder) == folder ||
+      folder.parent_path() != LibraryParent(config, game, into) || leaf != game.name)
+    return game;
+  const fs::path to = FreeName(folder.parent_path() / (leaf + " (setup)"));
+  const auto moved =
+      Relocate(config, game, {.install_path = to, .data_dir = std::nullopt, .only_given = true},
+               games.All());
+  if (!moved) {
+    log::Warn("couldn't rename {}'s installer folder: {}", game.id, moved.error().message);
+    return game;
+  }
+  auto saved = games.Update(game.id, [&](model::Game& stored) {
+    stored.install_path = moved->install_path;
+    stored.exe_path = moved->exe_path;
+  });
+  if (saved) return *saved;
+  std::error_code ec;
+  fs::rename(moved->install_path, folder, ec);  // not recorded: put it back
+  log::Warn("couldn't save {}'s renamed installer folder: {}", game.id, saved.error().message);
+  return game;
+}
+
 static Result<model::Game> InstallImpl(config::Config& config, store::GameStore& games,
                                        const std::string& id, InstallMode mode,
                                        const std::optional<fs::path>& installer,
@@ -1011,7 +1143,7 @@ static Result<model::Game> InstallImpl(config::Config& config, store::GameStore&
   std::optional<model::Game> game = games.Find(id);
   if (!game) {
     Finish(id, "no such game");
-    return Err("game_not_found", "no such game");
+    return Err(codes::kGameNotFound, "no such game");
   }
   // Held until its folder and prefix are renamed: no launch, move or delete meanwhile, and none
   // under way when it starts.
@@ -1019,7 +1151,7 @@ static Result<model::Game> InstallImpl(config::Config& config, store::GameStore&
   if (!hold) {
     const std::string held_for = GameClaims::Shared().HeldFor(id);
     Finish(id, std::format("it's being {}", held_for));
-    return Err("game_busy", std::format("\"{}\" is being {}", id, held_for),
+    return Err(codes::kGameBusy, std::format("\"{}\" is being {}", id, held_for),
                "Wait for it to finish, then try again.");
   }
   const bool installable = model::WaitsFor(*game, model::SetupStep::Install) ||
@@ -1056,6 +1188,8 @@ static Result<model::Game> InstallImpl(config::Config& config, store::GameStore&
     game = *saved;
   }
 
+  game = SetupAside(config, games, *game, target.value_or(fs::path()));
+
   // The game installs into its prefix, so a disc or mounted image (full or read-only) mustn't hold
   // it: it goes on the target root's disk. One already in Mira's prefix folders (an earlier try)
   // is kept.
@@ -1066,8 +1200,8 @@ static Result<model::Game> InstallImpl(config::Config& config, store::GameStore&
     placed.install_path = target->string();  // the root itself, so never a game folder's own
     game->data_dir = PrefixDir(config, games, placed).string();
   }
-  const Result<model::Game> done =
-      RunInstaller(config, *game, mode, proc::GameLogPath(games.Dir(), id));
+  const Result<model::Game> done = RunInstaller(
+      config, *game, mode, proc::GameLogPath(games.Dir(), id), target.value_or(fs::path()));
   // Still installing until its folder and prefix are renamed, so a launch waits for the move.
   if (!done) Finish(id, done.error().message);
   if (done) {
@@ -1091,7 +1225,7 @@ static Result<model::Game> InstallImpl(config::Config& config, store::GameStore&
     } else {
       stored.data_dir = game->data_dir;  // a prefix moved to the target's disk was made there
       // Stopped on purpose: nothing went wrong with it.
-      if (done.error().code == "cancelled" || done.error().code == "shutting_down") return;
+      if (done.error().code == codes::kCancelled || done.error().code == "shutting_down") return;
       // The installer ran: running it again won't help, picking what it installed will.
       stored.last_error =
           done.error().code == "no_executable"

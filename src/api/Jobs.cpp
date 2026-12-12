@@ -6,6 +6,7 @@
 #include <exception>
 #include <format>
 
+#include "api/ErrorCodes.h"
 #include "core/Log.h"
 
 namespace mira::api {
@@ -24,19 +25,24 @@ bool JobRegistry::IsValidId(const std::string& id) {
   });
 }
 
-void JobRegistry::Progress::Report(int done, int total, const std::string& message) {
+void JobRegistry::Progress::Report(int done, int total, const std::string& message,
+                                   const std::string& unit) {
   registry_.Update(id_, [&](json& job) {
-    job["progress"] = {{"done", done}, {"total", total}, {"message", message}};
+    job["done"] = done;
+    job["total"] = total;
+    job["unit"] = unit;
+    job["message"] = message;
   });
-  registry_.events_.Publish("job.progress",
-                            {{"id", id_}, {"done", done}, {"total", total}, {"message", message}});
+  registry_.events_.Publish(
+      "job.progress",
+      {{"id", id_}, {"done", done}, {"total", total}, {"unit", unit}, {"message", message}});
 }
 
 void JobRegistry::Progress::Uncancellable() {
   json progress = json::object();
   registry_.Update(id_, [&](json& job) {
     job["cancellable"] = false;
-    progress = job.value("progress", json{{"done", 0}, {"total", 0}, {"message", ""}});
+    for (const char* key : {"done", "total", "unit", "message"}) progress[key] = job[key];
   });
   progress["id"] = id_;
   progress["cancellable"] = false;
@@ -63,6 +69,10 @@ std::string JobRegistry::Start(const std::string& kind, const std::string& targe
                      {"target", target},
                      {"label", label},
                      {"state", "running"},
+                     {"done", 0},
+                     {"total", 0},
+                     {"unit", ""},
+                     {"message", ""},
                      {"cancellable", true}});
     cancels_[id] = std::stop_source();
     // Oldest ended job first: a running one must stay findable.
@@ -104,9 +114,14 @@ std::string JobRegistry::Start(const std::string& kind, const std::string& targe
           std::lock_guard lock(mutex_);
           cancels_.erase(id);
         }
-        // However the work reported it, a cancelled job ends as one.
-        if (cancel.stop_requested() && !result)
+        // A stop asked for while it ran ends it cancelled, however the work ended: one that
+        // returned early with what it had done is not a finished job. Its result stays on the job.
+        const bool cancelled_job = cancel.stop_requested();
+        json partial;
+        if (cancelled_job) {
+          if (result) partial = *result;
           result = std::unexpected(Error{"cancelled", "Cancelled", "", {}});
+        }
         json event = identity;
         if (result) {
           event["result"] = *result;
@@ -120,8 +135,9 @@ std::string JobRegistry::Start(const std::string& kind, const std::string& targe
                     result.error().message);
           event["error"] = ErrorJson(result.error());
           Update(id, [&](json& job) {
-            job["state"] = "failed";
+            job["state"] = cancelled_job ? "cancelled" : "failed";
             job["error"] = ErrorJson(result.error());
+            if (!partial.is_null()) job["result"] = partial;
           });
           events_.Publish("job.failed", std::move(event));
         }
@@ -141,8 +157,8 @@ Result<void> JobRegistry::Cancel(const std::string& id) {
   }
   const bool known =
       std::ranges::any_of(jobs_, [&](const json& job) { return job.value("id", "") == id; });
-  return known ? Err("not_running", "the job has already ended")
-               : Err("job_not_found", "no such job");
+  return known ? Err(codes::kNotRunning, "the job has already ended")
+               : Err(codes::kJobNotFound, "no such job");
 }
 
 int JobRegistry::RunningCount() const {

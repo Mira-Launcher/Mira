@@ -29,6 +29,7 @@ enum class Glyph {
   ChevronUp,
   Play,
   Stop,
+  Pause,
   CheckCircle,
   Download,
   Update,

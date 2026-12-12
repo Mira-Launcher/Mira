@@ -1,5 +1,6 @@
 #include <httplib.h>
 
+#include "api/ErrorCodes.h"
 #include "api/Http.h"
 #include "api/Routes.h"
 #include "api/Services.h"
@@ -134,7 +135,7 @@ void RegisterSaveRoutes(Router& http, Services& s) {
   // Answers from the index and the disk, never the network; fetches the list when it's due.
   http.Get(R"(/v1/games/([^/]+)/saves)", [&s](const Request& req, Response& res) {
     const auto game = s.games.Find(req.matches[1]);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     s.CheckSaveManifest();
     json answer = saves::Overview(s.config, s.games.Metadata(), s.games, *game);
     if (s.RemoteEligible(*game))
@@ -147,7 +148,7 @@ void RegisterSaveRoutes(Router& http, Services& s) {
   http.Post(R"(/v1/games/([^/]+)/saves/backup)", [&s](const Request& req, Response& res) {
     const std::string id = req.matches[1];
     const auto game = s.games.Find(id);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     s.StartJob(
         req, res, "saves", id, std::format("Backing up {}'s saves", game->name),
         [&s, id](JobRegistry::Progress&) { return s.BackUpSaves(id, saves::kManual); }, &s.saves);
@@ -157,12 +158,12 @@ void RegisterSaveRoutes(Router& http, Services& s) {
     constexpr std::string_view kShape = R"({"snapshot": "<id>"})";
     const std::string id = req.matches[1];
     const auto game = s.games.Find(id);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     const auto body = BodyObject(req, res, kShape);
     if (!body) return;
     const std::string snapshot = body->value("snapshot", std::string());
     if (!saves::FindGameSnapshot(s.config, id, snapshot))
-      return SendError(res, 404, "snapshot_not_found", "no such backup");
+      return SendError(res, 404, codes::kSnapshotNotFound, "no such backup");
     s.StartJob(
         req, res, "saves", id, std::format("Restoring {}'s saves", game->name),
         [&s, id, snapshot](JobRegistry::Progress& progress) {
@@ -177,7 +178,7 @@ void RegisterSaveRoutes(Router& http, Services& s) {
         R"({"action": "check" | "sync" | "download" | "upload", "leaf"?: "<revision id>"})";
     const std::string id = req.matches[1];
     const auto game = s.games.Find(id);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     const auto body = BodyObject(req, res, kShape);
     if (!body) return;
     static const std::map<std::string, saves::CloudAction> kActions = {
@@ -247,7 +248,7 @@ void RegisterSaveRoutes(Router& http, Services& s) {
   http.Patch(R"(/v1/games/([^/]+)/saves/([^/]+))", [&s](const Request& req, Response& res) {
     constexpr std::string_view kShape = R"({"pinned": true | false})";
     const std::string id = req.matches[1];
-    if (!s.games.Find(id)) return SendError(res, 404, "game_not_found", "no such game");
+    if (!s.games.Find(id)) return SendError(res, 404, codes::kGameNotFound, "no such game");
     const auto body = BodyObject(req, res, kShape);
     if (!body) return;
     const auto pinned = body->find("pinned");
@@ -255,7 +256,7 @@ void RegisterSaveRoutes(Router& http, Services& s) {
       return SendError(res, 400, "invalid_body", std::format("expected {}", kShape));
     if (auto done = saves::PinSnapshot(s.config, id, req.matches[2].str(), pinned->get<bool>());
         !done)
-      return SendError(res, done.error().code == "snapshot_not_found" ? 404 : 500, done.error());
+      return SendError(res, codes::StatusOf(done.error().code, 500), done.error());
     s.events.Publish("game.saves_changed", {{"id", id}});
     SendJson(res, json::object());
   });
@@ -263,10 +264,9 @@ void RegisterSaveRoutes(Router& http, Services& s) {
   // Not a claim: a backup can go while the game runs.
   http.Delete(R"(/v1/games/([^/]+)/saves/([^/]+))", [&s](const Request& req, Response& res) {
     const std::string id = req.matches[1];
-    if (!s.games.Find(id)) return SendError(res, 404, "game_not_found", "no such game");
+    if (!s.games.Find(id)) return SendError(res, 404, codes::kGameNotFound, "no such game");
     if (auto deleted = saves::DeleteSnapshot(s.config, id, req.matches[2].str()); !deleted)
-      return SendError(res, deleted.error().code == "snapshot_not_found" ? 404 : 500,
-                       deleted.error());
+      return SendError(res, codes::StatusOf(deleted.error().code, 500), deleted.error());
     s.events.Publish("game.saves_changed", {{"id", id}});
     SendJson(res, json::object());
   });

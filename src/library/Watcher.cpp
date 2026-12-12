@@ -43,24 +43,6 @@ std::int64_t NowMs() {
       .count();
 }
 
-// Sum of file sizes under `dir`, used only to tell whether a directory is
-// still being written to. Errors on individual entries (permission, a file
-// vanishing mid-walk) are skipped rather than failing the whole check. This
-// only has to be approximately right, not exact.
-std::uintmax_t TotalSize(const fs::path& dir) {
-  std::uintmax_t total = 0;
-  std::error_code ec;
-  if (fs::is_regular_file(dir, ec))
-    return fs::file_size(dir, ec);  // a game in one file, an AppImage
-  // increment(ec): a folder removed mid-walk would make ++ throw.
-  fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec);
-  for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-    std::error_code size_ec;
-    if (it->is_regular_file(size_ec)) total += it->file_size(size_ec);
-  }
-  return total;
-}
-
 // An archive's size across all its volumes.
 std::uintmax_t ArchiveSize(const fs::path& archive) {
   std::uintmax_t total = 0;
@@ -320,7 +302,7 @@ void Watcher::ScheduleCheck(const fs::path& root, const fs::path& path, bool is_
   entry.is_archive = is_archive;
   entry.emulator = emulator;
   entry.drop = drop;
-  entry.last_size = is_archive ? ArchiveSize(path) : TotalSize(path);
+  entry.last_size = is_archive ? ArchiveSize(path) : paths::TreeBytes(path);
   entry.stable_since_ms = NowMs();
   if (is_archive) {
     entry.moved_ms = entry.stable_since_ms;
@@ -627,7 +609,8 @@ bool Watcher::ArchiveIsFree(const fs::path& archive, Pending& entry, std::int64_
   std::uintmax_t unpacked = 0;
   for (const fs::path& output : entry.outputs) {
     std::error_code ec;
-    if (!entry.beside.contains(output) && fs::exists(output, ec)) unpacked += TotalSize(output);
+    if (!entry.beside.contains(output) && fs::exists(output, ec))
+      unpacked += paths::TreeBytes(output);
   }
   const auto holder = HolderOf(archive, entry.outputs);
   const std::uint64_t position = unpacked + (holder ? holder->position : 0);
@@ -742,9 +725,10 @@ void Watcher::HandleDebounceTick() {
     // Walked once per debounce window, not every tick: a big tree's walk is slow.
     if (now - entry.stable_since_ms < debounce_ms) continue;
     std::error_code ec;
-    const std::uintmax_t current_size = entry.is_archive ? ArchiveSize(path) : TotalSize(path);
-    if (current_size != entry.last_size || (entry.is_archive && !ArchiveIsFree(path, entry, now)) ||
-        StillDownloading(path)) {
+    const std::uintmax_t current_size =
+        entry.is_archive ? ArchiveSize(path) : paths::TreeBytes(path);
+    if (current_size != entry.last_size || StillDownloading(path) ||
+        (entry.is_archive && !ArchiveIsFree(path, entry, now))) {
       entry.last_size = current_size;
       entry.stable_since_ms = now;
       continue;

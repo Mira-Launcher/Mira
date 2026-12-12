@@ -33,6 +33,7 @@
 #include "../theme/Theme.h"
 #include "AchievementsPage.h"
 #include "ArtPickerPanel.h"
+#include "ErrorCodes.h"
 #include "GameEditForm.h"
 #include "GamePanel.h"
 #include "SavesPage.h"
@@ -533,7 +534,7 @@ void GameCard::LoadAchievements(bool refresh) {
     if (!result.ok && !result.missing) {
       achievements_.reset();
       CloseAchievements();
-      const bool applies = result.error.code != "no_achievements_source";
+      const bool applies = result.error.code != mira::codes::kNoAchievementsSource;
       achievements_button_->setVisible(applies);
       achievements_button_->setText("Could not read the achievements");
       achievements_button_->setToolTip(error_help::Describe(result.error));

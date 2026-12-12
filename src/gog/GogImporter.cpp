@@ -4,6 +4,7 @@
 #include <json.hpp>
 #include <optional>
 
+#include "api/ErrorCodes.h"
 #include "core/Json.h"
 #include "core/Log.h"
 #include "core/Paths.h"
@@ -64,7 +65,8 @@ Result<model::Game> GogImporter::ImportPath(const std::string& id,
   const std::string game_id = "gog-" + id;
   const fs::path game_dir = ResolveGameDir(path);
   if (!library::AdoptGameAt(config_, games_, events_, game_id, game_dir.string()))
-    return Err("game_running", "the game in that folder is running; it's imported once it stops");
+    return Err(codes::kGameRunning,
+               "the game in that folder is running; it's imported once it stops");
   const auto existing = games_.Find(game_id);
   if (existed != nullptr) *existed = existing.has_value();
 

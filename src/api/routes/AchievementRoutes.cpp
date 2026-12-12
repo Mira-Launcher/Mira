@@ -6,6 +6,7 @@
 #include <memory>
 
 #include "achievements/Achievements.h"
+#include "api/ErrorCodes.h"
 #include "api/Http.h"
 #include "api/Routes.h"
 #include "api/Services.h"
@@ -23,11 +24,11 @@ using nlohmann::json;
 std::optional<model::Game> AchievementsGame(Services& s, const Request& req, Response& res) {
   auto game = s.games.Find(req.matches[1]);
   if (!game) {
-    SendError(res, 404, "game_not_found", "no such game");
+    SendError(res, 404, codes::kGameNotFound, "no such game");
     return std::nullopt;
   }
   if (!achievements::HasSource(*game)) {
-    SendError(res, 400, "no_achievements_source",
+    SendError(res, 400, codes::kNoAchievementsSource,
               "achievements are shown for Steam, GOG and Epic games only");
     return std::nullopt;
   }
@@ -51,7 +52,8 @@ void RegisterAchievementRoutes(Router& http, Services& s) {
     const json cached = s.games.Metadata().ReadAchievements(game->id);
     if (cached.is_null() || (game->source == "steam" && core::JsonString(cached, "account") !=
                                                             steam::AchievementsAccount(s.config)))
-      return SendError(res, 404, "no_achievements", "no achievements cached for this game yet");
+      return SendError(res, 404, codes::kNoAchievements,
+                       "no achievements cached for this game yet");
     SendJson(res, achievements::ApiJson(achievements::FromJson(cached)));
   });
 

@@ -6,6 +6,7 @@
 #include <json.hpp>
 #include <thread>
 
+#include "api/ErrorCodes.h"
 #include "core/Json.h"
 #include "core/Lane.h"
 #include "core/Log.h"
@@ -90,7 +91,7 @@ Result<void> InstallHosted(config::Config& config, api::EventBus& events, const 
   const Result<json> performed =
       CallLong(config, "Install.Perform", {{"id", install_id}, {"stagingFolder", staging_folder}},
                on_notification);
-  if (!performed && performed.error().code == "cancelled")
+  if (!performed && performed.error().code == codes::kCancelled)
     (void)Call(config, "Install.Cancel", {{"id", install_id}});
   return performed.transform([](const json&) {});
 }
@@ -102,7 +103,7 @@ Result<json> WaitForDownload(downloads::Queue& downloads, api::EventBus& events,
   int busy_waits = 0;
   while (true) {
     const std::optional<json> download = downloads.Get(id);
-    if (!download) return Err("cancelled", "The download was removed.");
+    if (!download) return Err(codes::kCancelled, "The download was removed.");
     const std::string state = core::JsonString(*download, "state");
     if (state == "done") return *download;
     if (state == "failed") {
@@ -124,7 +125,7 @@ Result<json> WaitForDownload(downloads::Queue& downloads, api::EventBus& events,
       if (!removed)
         log::Warn("couldn't remove the download of itch.io game {}: {}", ref,
                   removed.error().message);
-      return Err("cancelled", "The install was cancelled.");
+      return Err(codes::kCancelled, "The install was cancelled.");
     }
     const std::int64_t total = core::JsonInt(*download, "total");
     const std::int64_t done = core::JsonInt(*download, "done");

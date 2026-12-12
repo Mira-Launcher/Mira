@@ -22,6 +22,7 @@
 #include <thread>
 #include <vector>
 
+#include "api/ErrorCodes.h"
 #include "core/Json.h"
 #include "core/Lane.h"
 #include "core/Log.h"
@@ -482,7 +483,7 @@ Result<json> Send(const config::Config& config, const std::string& method, const
                                            [&call] { return call.reply.has_value(); });
     if (!answered && ThisTaskStop().stop_requested()) {
       connection.pending.erase(id);
-      return Err("cancelled", "The install was cancelled.");
+      return Err(codes::kCancelled, "The install was cancelled.");
     }
   }
   connection.pending.erase(id);

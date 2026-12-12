@@ -63,13 +63,18 @@ TEST_CASE("PrefixDir names prefixes by game name, avoids collisions, and follows
   game.install_path = (home / "Games" / "Celeste").string();
   CHECK(library::PrefixDir(config, game) == prefix_root / "celeste");
 
-  // Another disk's Mira folder takes the game that is on it; a library folder there that isn't
-  // inside it still does; with no Mira folder each game keeps its prefix in its own folder.
+  // With prefixes_in_one_folder off, another disk's Mira folder takes the game that is on it; a
+  // library folder there that isn't inside it still does; with no Mira folder each game keeps its
+  // prefix in its own folder.
   if (const auto other_disk = test::OtherDiskDir("prefix-naming-disk");
       test::Has(other_disk.has_value(), "a second disk")) {
     const fs::path mira = *other_disk / "Mira";
     fs::create_directories(mira / "Games" / "Celeste");
     REQUIRE(config.Set("mira_folders", json::array({mira.string()})).has_value());
+    // By default every prefix stays in the prefix folder.
+    game.install_path = (mira / "Games" / "Celeste").string();
+    CHECK(library::PrefixDir(config, game) == prefix_root / "celeste");
+    REQUIRE(config.Set("prefixes_in_one_folder", false).has_value());
     game.install_path = (home / "Games" / "Celeste").string();
     CHECK(library::PrefixDir(config, game).parent_path() == prefix_root);
     game.install_path = (mira / "Games" / "Celeste").string();
@@ -188,6 +193,32 @@ TEST_CASE("Relocate leaves a prefix where it belongs, and only moves what was as
   library::RelocateRequest to_steam;
   to_steam.data_dir = prefixes / "neon-white";
   CHECK_FALSE(library::Relocate(config, steam, to_steam).has_value());
+
+  // A prefix that can't move puts the install back, and a finished move can be undone.
+  fs::create_directories(library / "blocked-src" / "Game");
+  test::Touch(library / "blocked-src" / "Game" / "game.bin", "x");
+  fs::create_directories(prefixes / "blocked" / "drive_c");
+  fs::create_directories(prefixes / "taken" / "occupied");
+  model::Game blocked;
+  blocked.id = "blocked";
+  blocked.name = "Blocked";
+  blocked.install_path = (library / "blocked-src" / "Game").string();
+  blocked.data_dir = (prefixes / "blocked").string();
+  library::RelocateRequest both;
+  both.install_path = library / "blocked-dst" / "Game";
+  both.data_dir = prefixes / "taken";
+  CHECK_FALSE(library::Relocate(config, blocked, both).has_value());
+  CHECK(fs::exists(library / "blocked-src" / "Game" / "game.bin"));
+  CHECK_FALSE(fs::exists(library / "blocked-dst" / "Game"));
+  CHECK(fs::is_directory(prefixes / "blocked" / "drive_c"));
+  both.data_dir = prefixes / "moved";
+  relocated = library::Relocate(config, blocked, both);
+  REQUIRE(relocated.has_value());
+  CHECK(fs::exists(library / "blocked-dst" / "Game" / "game.bin"));
+  CHECK(fs::is_directory(prefixes / "moved" / "drive_c"));
+  library::UndoRelocate(blocked, *relocated);
+  CHECK(fs::exists(library / "blocked-src" / "Game" / "game.bin"));
+  CHECK(fs::is_directory(prefixes / "blocked" / "drive_c"));
 
   // A failed store game is provisioned again.
   model::Game store_game;

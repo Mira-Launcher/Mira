@@ -215,7 +215,10 @@ Result<std::string> DevCommit(bool refresh) {
 // Whether `dev` has changes `built` lacks, so an update to it is a step forward. A build GitHub
 // doesn't know (made from changes not pushed yet), one ahead of or beside `dev`, and one whose only
 // difference is `dev` merging the branch it was built from (no file differs) aren't behind it.
-Result<bool> DevIsAhead(const std::string& built, const std::string& dev, bool refresh) {
+// A pull request's build is of GitHub's merge commit for it, which main never gets: beside `dev`
+// only by that commit, so it's the branch's own commit (its second parent) that's compared.
+Result<bool> DevIsAhead(const std::string& built, const std::string& dev, bool refresh,
+                        bool merged = false) {
   const std::string url =
       std::format("https://api.github.com/repos/{}/compare/{}...{}", kMiraRepo, built, dev);
   const auto status = CachedTag(url, refresh, [&]() -> Result<std::string> {
@@ -230,9 +233,17 @@ Result<bool> DevIsAhead(const std::string& built, const std::string& dev, bool r
     const auto files = compared->find("files");
     if (status == "ahead" && (files == compared->end() || !files->is_array() || files->empty()))
       return std::string("same files");
+    if (status == "diverged" && compared->value("behind_by", 0) == 1) {
+      const nlohmann::json parents = compared->value("base_commit", nlohmann::json::object())
+                                         .value("parents", nlohmann::json());
+      if (parents.is_array() && parents.size() == 2 && parents[1].is_object())
+        return "merge " + core::JsonString(parents[1], "sha");
+    }
     return status;
   });
   if (!status) return std::unexpected(status.error());
+  if (status->starts_with("merge ") && !merged)
+    return DevIsAhead(status->substr(6), dev, refresh, /*merged=*/true);
   return *status == "ahead";
 }
 

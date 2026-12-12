@@ -7,6 +7,7 @@
 
 #include "config/Config.h"
 #include "core/Result.h"
+#include "library/SafeFs.h"
 #include "model/Types.h"
 
 namespace mira::library {
@@ -23,9 +24,8 @@ struct RelocateRequest {
 // prefix_root). Either half no-ops if the game has no such path, or it's
 // already at the target -- safe to run across a whole library without
 // redundant moves. Every destination, explicit or canonical, must resolve
-// inside a configured root (a library folder / prefix_root) the same way
-// DeleteInside validates a deletion target, or the move is
-// refused. A plain rename() where possible, falling back to copy-then-
+// inside a configured root (a library folder / prefix_root), or the move is
+// refused by safefs::Move. A plain rename() where possible, falling back to copy-then-
 // remove across filesystems (EXDEV). Never called automatically -- only
 // from an explicit relocate request; changing prefix_root/prefix_naming
 // itself moves nothing until this runs.
@@ -33,6 +33,15 @@ struct RelocateRequest {
 // A Lutris game moved out of Lutris's folders becomes a "manual" game whose
 // source_ref is this plus its Lutris slug, so LutrisImporter skips that row.
 inline constexpr std::string_view kClaimedLutrisPrefix = "lutris:";
+
+// The library folder games move into by default: relocate.install_root when it is a library
+// folder, else the first one. Empty when there are none.
+std::filesystem::path MoveRoot(const config::Config& config);
+
+// What `game`'s install folder can't be moved or deleted over: the library folders and where the
+// other games in `library` are.
+safefs::Shared InstallHolders(const config::Config& config, const model::Game& game,
+                              std::span<const model::Game> library);
 
 // Why `game`'s install folder isn't the game's alone: it is or holds a
 // library root, or holds another game in `library` (e.g. an AppImage sitting
@@ -90,12 +99,12 @@ Result<model::Game> Relocate(const config::Config& config, model::Game game,
 // Moves a relocated game's folders back where `before` has them, when its record couldn't be saved.
 void UndoRelocate(const model::Game& before, const model::Game& after);
 
-// Renames `from` to `to`; across filesystems, with allow_copy, copies then removes the original.
-// With `repoint`, absolute links inside that pointed into `from` point at the same place in `to`
-// afterwards (a walk of the whole tree); a caller moving it twice passes false and calls
+// safefs::Move, then with `repoint`, absolute links inside that pointed into `from` point at the
+// same place in `to` (a walk of the whole tree); a caller moving it twice passes false and calls
 // RepointLinks once at the end.
 Result<void> MovePath(const std::filesystem::path& from, const std::filesystem::path& to,
-                      bool allow_copy, bool repoint = true);
+                      const safefs::Roots& roots, const safefs::Shared& shared = {},
+                      bool repoint = true);
 
 // Links inside `to` that pointed into `from` by an absolute path (a prefix's users/<name> as Lutris
 // makes it) would dangle once it moved, so each is pointed at the same place in `to`.

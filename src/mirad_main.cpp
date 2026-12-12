@@ -30,7 +30,6 @@
 #include "library/Scanner.h"
 #include "library/Watcher.h"
 #include "metadata/MetadataFetcher.h"
-#include "migrate/GameEnv.h"
 #include "migrate/Metadata.h"
 #include "runner/AntiCheat.h"
 #include "runner/UmuDatabase.h"
@@ -125,8 +124,7 @@ int main(int argc, char** argv) {
                          [&games](const nlohmann::json& state) { (void)games.KeepUiState(state); });
   config.Load(games.SettingsSnapshot());
   if (const std::string text = config.LoadedText(); !text.empty()) games.KeepSettingsSnapshot(text);
-  mira::migrate::MoveGameEnv(config, games);  // temporary; see migrate/GameEnv.h
-  mira::migrate::TurnMetadataOff(config);     // temporary; see migrate/Metadata.h
+  mira::migrate::TurnMetadataOff(config);  // temporary; see migrate/Metadata.h
   config.OnValidText([&games](const std::string& text) { games.KeepSettingsSnapshot(text); });
   mira::log::SetLevel(config.GetString("log.level"));
 
@@ -153,8 +151,6 @@ int main(int argc, char** argv) {
   // Left over if the last GUI never got to clear them (killed, or crashed).
   mira::metadata::ClearCandidateThumbs(config);
   services.artwork_selects.Post([&config, &games, &services, &events] {
-    mira::metadata::FitCachedArt(config, games.Metadata(),
-                                 [&games](const std::string& id) { return !games.Find(id); });
     mira::metadata::PruneOrphanArt(config, games.Metadata());
     if (!config.GetBool("metadata.fetch")) return;
     std::vector<mira::model::Game> stale;

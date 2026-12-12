@@ -153,7 +153,7 @@ TEST_CASE("Legendary is found, read for its saved session, and imported from and
   // Legendary makes no prefix of its own, so the importer has to name one
   // before provisioning -- the empty data_dir here is what broke a real
   // install with "game has no data_dir set".
-  CHECK_FALSE(game->data_dir.empty());
+  CHECK(game->data_dir == (fixture.dir / "prefixes" / "a-game").string());
 
   // Again, nothing is added twice.
   const Result<library::ImportSummary> second = importer.Import();

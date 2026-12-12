@@ -4,7 +4,7 @@
 #include <format>
 #include <system_error>
 
-#include "core/Files.h"
+#include "api/ErrorCodes.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Strings.h"
@@ -18,12 +18,14 @@
 namespace mira::library {
 namespace fs = std::filesystem;
 
-namespace {
-
-// Renames `from` to `to`, else copies it across and deletes it when `allow_copy`.
-Result<void> MoveTree(const fs::path& from, const fs::path& to, bool allow_copy);
-
-}  // namespace
+fs::path MoveRoot(const config::Config& config) {
+  const std::vector<fs::path> roots = config::LibraryRoots(config);
+  if (const fs::path into = config.GetPath("relocate.install_root");
+      paths::IsWithin(into, roots, /*allow_equal=*/true)) {
+    return into;
+  }
+  return roots.empty() ? fs::path() : roots.front();
+}
 
 void RepointLinks(const fs::path& from, const fs::path& to) {
   const fs::path old_root = from.lexically_normal();
@@ -50,56 +52,15 @@ void RepointLinks(const fs::path& from, const fs::path& to) {
   }
 }
 
-Result<void> MovePath(const fs::path& from, const fs::path& to, bool allow_copy, bool repoint) {
-  Result<void> moved = MoveTree(from, to, allow_copy);
+Result<void> MovePath(const fs::path& from, const fs::path& to, const safefs::Roots& roots,
+                      const safefs::Shared& shared, bool repoint) {
+  Result<void> moved = safefs::Move(from, to, roots, shared);
   std::error_code ec;
   if (moved && repoint && fs::is_directory(to, ec)) RepointLinks(from, to);
   return moved;
 }
 
 namespace {
-
-Result<void> MoveTree(const fs::path& from, const fs::path& to, bool allow_copy) {
-  std::error_code ec;
-  if (!fs::exists(from, ec)) {
-    if (ec)
-      return Err("io_error", std::format("couldn't check {}: {}", from.string(), ec.message()));
-    return Err("source_missing", std::format("{} doesn't exist", from.string()));
-  }
-
-  // rename() would replace a file already there.
-  if (fs::is_regular_file(from, ec) && fs::exists(to, ec))
-    return Err("move_failed", std::format("{} already exists", to.string()));
-  fs::create_directories(to.parent_path(), ec);
-  fs::rename(from, to, ec);
-  if (!ec) return {};
-  if (ec != std::errc::cross_device_link) return Err("move_failed", ec.message());
-  if (!allow_copy)
-    return Err("cross_device", "target is on another filesystem and relocate.allow_copy is off");
-  if (fs::exists(to, ec)) return Err("move_failed", std::format("{} already exists", to.string()));
-
-  // rename() can't cross filesystems -- prefix_root and a game's own
-  // install_path may be on different drives. Copy the whole tree, then
-  // remove the source, same fallback any "move a directory" tool needs
-  // once that's possible.
-  // Copied beside it first, so a copy cut short (mirad killed) never sits at `to` and blocks a
-  // retry; one left by an earlier try is cleared.
-  const fs::path partial = to.string() + ".mira-moving";
-  fs::remove_all(partial, ec);
-  ec = files::CopyTree(from, partial);
-  if (!ec) fs::rename(partial, to, ec);
-  if (ec) {
-    const std::string message = ec.message();
-    fs::remove_all(partial, ec);
-    return Err("move_failed", message);
-  }
-  // The copy is whole, so the move succeeded; what's left of the source is only clutter.
-  fs::remove_all(from, ec);
-  if (ec)
-    log::Warn("moved {} to {}, but couldn't remove all of the old copy: {}", from.string(),
-              to.string(), ec.message());
-  return {};
-}
 
 // `inner`'s place under `outer`, carried over to `moved_outer`.
 std::string Rebase(const fs::path& inner, const fs::path& outer, const fs::path& moved_outer) {
@@ -147,20 +108,22 @@ RelocatePart Move(const fs::path& from, const fs::path& to) {
 
 }  // namespace
 
-std::string SharedFolder(const config::Config& config, const model::Game& game,
-                         std::span<const model::Game> library) {
-  const std::vector<fs::path> install = {game.install_path};
-  for (const fs::path& root : config::LibraryRoots(config)) {
-    if (paths::IsWithin(root, install, /*allow_equal=*/true)) return "a library folder";
-  }
+safefs::Shared InstallHolders(const config::Config& config, const model::Game& game,
+                              std::span<const model::Game> library) {
+  safefs::Shared holders;
+  for (const fs::path& root : config::LibraryRoots(config))
+    holders.push_back({root, "a library folder"});
   for (const model::Game& other : library) {
     if (other.id == game.id) continue;
-    for (const std::string& path : {other.install_path, other.data_dir}) {
-      if (!path.empty() && paths::IsWithin(path, install, /*allow_equal=*/true))
-        return "\"" + other.name + "\"";
-    }
+    for (const std::string& path : {other.install_path, other.data_dir})
+      if (!path.empty()) holders.push_back({path, "\"" + other.name + "\""});
   }
-  return {};
+  return holders;
+}
+
+std::string SharedFolder(const config::Config& config, const model::Game& game,
+                         std::span<const model::Game> library) {
+  return safefs::HeldBy(game.install_path, InstallHolders(config, game, library));
 }
 
 bool RunsExternalProgram(const model::Game& game) {
@@ -208,14 +171,14 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
                            game.name));
   }
   if (shared_prefix && request.data_dir) {
-    return Err("shared_prefix",
+    return Err(codes::kSharedPrefix,
                std::format("{}'s prefix is shared with its launcher and the launcher's other games",
                            game.name),
                "Move the launcher's prefix folder yourself, then point each of its games at the "
                "new folder.");
   }
   if (prefix_shared && request.data_dir) {
-    return Err("shared_prefix",
+    return Err(codes::kSharedPrefix,
                std::format("{}'s prefix is also used by {}", game.name, sharer->name));
   }
 
@@ -232,7 +195,7 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
                            !prefix_shared && !steam_prefix &&
                            (request.data_dir || !request.only_given);
   if (move_prefix && request.data_dir && !paths::IsWithin(*request.data_dir, PrefixRoots(config))) {
-    return Err("path_outside_root",
+    return Err(codes::kPathOutsideRoot,
                std::format("\"{}\" is not inside a prefix folder", request.data_dir->string()),
                "Pick a folder inside the prefix folder, or change that setting.",
                Fix::Setting("prefix_root"));
@@ -253,19 +216,15 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
     fs::path target;
     if (request.install_path) {
       target = *request.install_path;
-    } else if (const fs::path into = config.GetPath("relocate.install_root");
-               paths::IsWithin(into, library_roots, /*allow_equal=*/true)) {
-      target = NamedDir(config, game, PlacedParent(config, into, game), game.install_path);
-    } else if (!library_roots.empty()) {
-      target = NamedDir(config, game, PlacedParent(config, library_roots.front(), game),
-                        game.install_path);
+    } else if (const fs::path root = MoveRoot(config); !root.empty()) {
+      target = NamedDir(config, game, PlacedParent(config, root, game), game.install_path);
     }
     if (target.empty()) {
       return Err("no_library_root", "there's no library folder to move it into",
                  "Add a library folder.", Fix::Setting("other_folders"));
     }
     if (!paths::IsWithin(target, library_roots)) {
-      return Err("path_outside_root",
+      return Err(codes::kPathOutsideRoot,
                  std::format("\"{}\" is not inside a configured library root", target.string()),
                  "Pick a folder inside one of the library folders, or add it as one.",
                  Fix::Setting("other_folders"));
@@ -279,7 +238,7 @@ Result<RelocatePlan> PlanRelocate(const config::Config& config, const model::Gam
       const std::string shared =
           plan.single_file ? std::string() : SharedFolder(config, game, library);
       if (!shared.empty()) {
-        return Err("shared_folder",
+        return Err(codes::kSharedFolder,
                    std::format("\"{}\" also holds {}, so it can't move with this game",
                                game.install_path, shared),
                    "Put the game in a folder of its own, then point the game at it.");
@@ -330,11 +289,16 @@ Result<model::Game> Relocate(const config::Config& config, model::Game game,
                              const RelocateRequest& request, std::span<const model::Game> library) {
   const auto plan = PlanRelocate(config, game, request, library);
   if (!plan) return std::unexpected(plan.error());
+  // Where a move may land: the library folders, and the prefix folders for a prefix.
+  safefs::Roots roots = config::LibraryRoots(config);
+  std::ranges::move(PrefixRoots(config), std::back_inserter(roots));
   const std::string original_install = game.install_path;
   const std::string original_data = game.data_dir;
   game.exe_path = StoredExePath(game.install_path, game.exe_path);
   if (plan->files.action == "move") {
-    if (auto moved = MovePath(plan->files.from, plan->files.to, /*allow_copy=*/true); !moved)
+    if (auto moved = MovePath(plan->files.from, plan->files.to, roots,
+                              InstallHolders(config, game, library));
+        !moved)
       return std::unexpected(moved.error());
     game.install_path = plan->install_target;
     if (plan->prefix_in_install && !plan->single_file)
@@ -342,10 +306,11 @@ Result<model::Game> Relocate(const config::Config& config, model::Game game,
   }
 
   if (plan->prefix.action == "move") {
-    if (auto moved = MovePath(plan->prefix.from, plan->prefix.to, /*allow_copy=*/true); !moved) {
+    if (auto moved = MovePath(plan->prefix.from, plan->prefix.to, roots); !moved) {
       if (game.install_path == original_install) return std::unexpected(moved.error());
       // Put the install back, so the stored paths stay true.
-      const Result<void> undone = MovePath(plan->files.to, plan->files.from, true);
+      const Result<void> undone =
+          MovePath(plan->files.to, plan->files.from, {fs::path(plan->files.from).parent_path()});
       if (undone) return std::unexpected(moved.error());
       // It stays moved, so the game is returned with the install where it now is.
       log::Warn(
@@ -380,7 +345,7 @@ void UndoRelocate(const model::Game& before, const model::Game& after) {
   for (const auto& [from, to] : {std::pair<fs::path, fs::path>{installed, original},
                                  std::pair<fs::path, fs::path>{after.data_dir, before.data_dir}}) {
     if (from == to || from.empty() || !fs::exists(from, ec)) continue;
-    if (auto back = MovePath(from, to, /*allow_copy=*/true); !back)
+    if (auto back = MovePath(from, to, {to.parent_path()}); !back)
       log::Warn("couldn't move {} back to {}: {}", from.string(), to.string(),
                 back.error().message);
   }

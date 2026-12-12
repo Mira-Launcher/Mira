@@ -8,6 +8,7 @@
 #include "library/ArchiveExtractor.h"
 #include "library/Detector.h"
 #include "library/FoundArchives.h"
+#include "runner/Exec.h"
 #include "support/TestEnv.h"
 
 using namespace mira;
@@ -150,4 +151,9 @@ TEST_CASE("A folder or archive still downloading isn't taken as finished") {
   const fs::path last = library::VolumesOf(dir / "Split" / "Game.7z.001").back();
   fs::rename(last, dir / "held");
   CHECK(library::StillDownloading(dir / "Split"));
+
+  // What 7-Zip prints stays in the log; the error says why in a few words.
+  const Error error = runner::ArchiveError("/x/gta-6.zip", "7-Zip 26.06\nERRORS:\nHeaders Error\n");
+  CHECK(error.message == "Couldn't open gta-6.zip: it's incomplete or damaged.");
+  CHECK(error.message.find("7-Zip") == std::string::npos);
 }

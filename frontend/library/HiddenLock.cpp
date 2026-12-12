@@ -13,6 +13,7 @@
 #include "../components/Button.h"
 #include "../components/SettingRow.h"
 #include "../components/Text.h"
+#include "ErrorCodes.h"
 
 namespace mira_gui {
 namespace {
@@ -32,7 +33,7 @@ QLabel* ErrorLabel(QWidget* parent) {
 }
 
 QString Problem(const ApiError& error, const QString& wrong) {
-  return error.code == "wrong_password" ? wrong : error_help::Describe(error);
+  return error.code == mira::codes::kWrongPassword ? wrong : error_help::Describe(error);
 }
 
 }  // namespace

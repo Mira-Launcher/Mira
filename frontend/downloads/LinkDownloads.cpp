@@ -127,6 +127,12 @@ void LinkDownloads::Remove(const std::string& id) {
   });
 }
 
+void LinkDownloads::Edit(const std::string& id, const nlohmann::json& changes) {
+  api::EditDownloadAsync(this, id, changes, [this](StoreActionResult result) {
+    if (!result.ok) Failed("Could not change the download", result.error);
+  });
+}
+
 void LinkDownloads::SubmitPassword(const std::string& id, const std::string& password) {
   api::SubmitDownloadPasswordAsync(this, id, password, [this](StoreActionResult result) {
     if (!result.ok) Failed("Could not try that password", result.error);

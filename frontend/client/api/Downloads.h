@@ -24,6 +24,9 @@ void AddDownloadAsync(QObject* context, const std::string& name,
 // `action` is pause, resume, retry or front.
 void DownloadActionAsync(QObject* context, const std::string& id, const std::string& action,
                          std::function<void(StoreActionResult)> callback);
+// Renames a download or picks where it goes: {"name"?, "destination"?}.
+void EditDownloadAsync(QObject* context, const std::string& id, const nlohmann::json& changes,
+                       std::function<void(StoreActionResult)> callback);
 void SubmitDownloadPasswordAsync(QObject* context, const std::string& id,
                                  const std::string& password,
                                  std::function<void(StoreActionResult)> callback);

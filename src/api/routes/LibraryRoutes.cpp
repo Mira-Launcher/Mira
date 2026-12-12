@@ -9,6 +9,7 @@
 #include <set>
 #include <thread>
 
+#include "api/ErrorCodes.h"
 #include "api/Http.h"
 #include "api/Routes.h"
 #include "api/Services.h"
@@ -135,7 +136,7 @@ void StartLibraryInstall(Services& s, const Request& req, Response& res,
         const auto claim = [&] {
           for (int waited = 0;; ++waited) {
             auto held = s.Claim(source + "-" + ref, is_update ? "updated" : "installed");
-            if (held || held.error().code != "game_busy" || waited >= 30 ||
+            if (held || held.error().code != codes::kGameBusy || waited >= 30 ||
                 ThisTaskStop().stop_requested())
               return held;
             std::this_thread::sleep_for(std::chrono::seconds(1));
@@ -156,7 +157,7 @@ void StartLibraryInstall(Services& s, const Request& req, Response& res,
         // An update writes over the game's folder, where some games keep their saves.
         if (is_update && s.games.Contains(source + "-" + ref)) {
           if (const auto backed = s.BackUpSavesHeld(source + "-" + ref, saves::kBeforeUpdate);
-              !backed && backed.error().code != "saves_not_found")
+              !backed && backed.error().code != codes::kSavesNotFound)
             log::Warn("couldn't back up the saves of {} before its update: {}", source + "-" + ref,
                       backed.error().message);
         }
@@ -335,7 +336,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                  // A game sorted by a link needs its link pointed at its new folder.
                  s.SortByTags(std::move(moved_ids));
                  if (stopped)
-                   return Err("cancelled", std::format("Stopped after moving {}.", moved));
+                   return Err(codes::kCancelled, std::format("Stopped after moving {}.", moved));
                  const int failed = static_cast<int>(errors.size());
                  return json{{"moved", moved},
                              {"failed", failed},
@@ -389,7 +390,10 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     if (!body) return;
     const auto archive = s.found_archives.Find(core::JsonString(*body, "path"));
     if (!archive || s.Conceals(archive->path.string()))
-      return SendError(res, 404, "archive_not_found", "no archive waits there");
+      return SendError(res, 404, codes::kArchiveNotFound, "no archive waits there");
+    if (library::StillDownloading(archive->path))
+      return SendError(res, 409, "archive_downloading",
+                       "This archive is still downloading. Mira offers it again once it's done.");
     std::vector<std::string> passwords = s.downloads.Passwords();
     const std::string given = core::JsonString(*body, "password");
     if (!given.empty()) passwords.push_back(given);
@@ -440,7 +444,10 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     if (!body) return;
     const auto archive = s.found_archives.Find(core::JsonString(*body, "path"));
     if (!archive || s.Conceals(archive->path.string()))
-      return SendError(res, 404, "archive_not_found", "no archive waits there");
+      return SendError(res, 404, codes::kArchiveNotFound, "no archive waits there");
+    if (library::StillDownloading(archive->path))
+      return SendError(res, 409, "archive_downloading",
+                       "This archive is still downloading. Mira offers it again once it's done.");
     auto choices = library::ParseSetupChoices(*body);
     if (!choices) return SendError(res, 400, choices.error());
     if (body->contains("delete_archive") && !(*body)["delete_archive"].is_boolean())
@@ -456,7 +463,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                                     .delete_archive = body->value("delete_archive", true)};
     // Taken now, so a second request or a new folder of its name doesn't touch it.
     if (!s.found_archives.Take(archive->path))
-      return SendError(res, 404, "archive_not_found", "no archive waits there");
+      return SendError(res, 404, codes::kArchiveNotFound, "no archive waits there");
     // A job cancelled before its turn never runs: the archive is offered again once it's dropped.
     const std::shared_ptr<bool> started(new bool(false), [&s, archive = *archive](bool* ran) {
       std::error_code ec;
@@ -498,7 +505,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     if (!body) return;
     const std::string path = core::JsonString(*body, "path");
     if (s.Conceals(path) || !s.found_archives.Take(path))
-      return SendError(res, 404, "archive_not_found", "no archive waits there");
+      return SendError(res, 404, codes::kArchiveNotFound, "no archive waits there");
     res.status = 204;
   });
 
@@ -630,7 +637,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     const auto set =
         steam::SetFriendsStatus(body.value("status", std::string()), steam::SteamPidFile(s.config),
                                 steam::SteamCommand(s.config));
-    if (!set) return SendError(res, set.error().code == "invalid_status" ? 400 : 409, set.error());
+    if (!set) return SendError(res, codes::StatusOf(set.error().code, 409), set.error());
     SendJson(res, {{"status", body.value("status", std::string())}});
   });
 
@@ -641,7 +648,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
       return SendError(res, 400, "invalid_body", "expected {\"exe\", \"launch_options\"}");
     if (!s.config.GetBool("steam.mira_shortcut")) return SendJson(res, {{"status", "disabled"}});
     if (!steam::FindSteamRoot(s.config))
-      return SendError(res, 404, "steam_not_found", "Steam isn't installed");
+      return SendError(res, 404, codes::kSteamNotFound, "Steam isn't installed");
     const auto change = s.SetMiraShortcut(
         std::pair{body["exe"].get<std::string>(), body.value("launch_options", std::string())});
     if (!change) return SendError(res, 500, change.error());
@@ -908,7 +915,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
 
   const auto send_source_runner = [](Response& res, const Result<library::SourceRunner>& runner) {
     if (!runner) {
-      const int status = runner.error().code == "launcher_not_installed" ? 409 : 400;
+      const int status = codes::StatusOf(runner.error().code, 400);
       return SendError(res, status, runner.error());
     }
     SendJson(res, {{"runner_ref", runner->runner_ref},
@@ -951,11 +958,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     const auto size = library::FetchInstallSize(s.config, source, ref);
     if (!size) {
       const std::string& code = size.error().code;
-      return SendError(res,
-                       code == "size_unsupported" ? 400
-                       : code == "size_unknown"   ? 404
-                                                  : 502,
-                       size.error());
+      return SendError(res, codes::StatusOf(code, 502), size.error());
     }
     SendJson(res,
              {{"download_bytes", size->download_bytes}, {"install_bytes", size->install_bytes}});
@@ -1169,7 +1172,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     }
     const std::string target = source + "-" + ref;
     const auto job = s.jobs.RunningFor(target, {"install", "update"});
-    if (!job) return SendError(res, 409, "not_running", "no install of that title is running");
+    if (!job) return SendError(res, 409, codes::kNotRunning, "no install of that title is running");
     const bool update = s.jobs.Find(*job).value_or(json::object()).value("kind", "") == "update";
     s.paused_installs.Add(target, {{"source", source}, {"ref", ref}, {"update", update}});
     if (const auto cancelled = s.jobs.Cancel(*job); !cancelled) {

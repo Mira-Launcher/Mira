@@ -25,7 +25,9 @@
 #include <utility>
 #include <vector>
 
+#include "api/ErrorCodes.h"
 #include "core/Lane.h"
+#include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Strings.h"
 #include "system/Packages.h"
@@ -307,11 +309,11 @@ Result<pid_t> SpawnDetached(const Command& command, int output_fd) {
 
   ::waitpid(pid, nullptr, 0);
   if (failure[0] == 1) {
-    return Err("exec_failed", std::format("couldn't open the folder \"{}\": {}", prepared.cwd,
-                                          std::strerror(failure[1])));
+    return Err(codes::kExecFailed, std::format("couldn't open the folder \"{}\": {}", prepared.cwd,
+                                               std::strerror(failure[1])));
   }
-  return Err("exec_failed", std::format("couldn't start \"{}\": {}", command.argv.front(),
-                                        std::strerror(failure[1])));
+  return Err(codes::kExecFailed, std::format("couldn't start \"{}\": {}", command.argv.front(),
+                                             std::strerror(failure[1])));
 }
 
 Result<void> SpawnReaped(const Command& command, int output_fd) {
@@ -490,7 +492,7 @@ Result<ExecResult> RunAndWait(const Command& command, const OutputFn& on_output)
 
   if (!reaped && waitpid(pid, &status, 0) < 0) return Err("exec_wait_failed", std::strerror(errno));
   if (stopped && ThisTaskCancelled())
-    return Err("cancelled", std::format("{} was cancelled", command.argv[0]));
+    return Err(codes::kCancelled, std::format("{} was cancelled", command.argv[0]));
   if (stopped)
     return Err("shutting_down",
                std::format("{} was stopped because mirad is shutting down", command.argv[0]));
@@ -577,6 +579,32 @@ std::optional<std::filesystem::path> WrappedInno(const std::filesystem::path& ou
   return exe;
 }
 
+Error ArchiveError(const std::filesystem::path& archive, std::string_view output) {
+  log::Warn("couldn't open {}:\n{}", archive.string(), output);
+  const auto has = [&](std::string_view text) {
+    return output.find(text) != std::string_view::npos;
+  };
+  std::string code = "extract_failed";
+  std::string reason = "it isn't an archive Mira can open";
+  std::string hint = "Download it again, or open it with another program.";
+  if (has("rong password")) {
+    reason = "the password is wrong";
+    hint = "Enter the archive's password.";
+  } else if (has("No space left") || has("not enough space")) {
+    code = "disk_full";
+    reason = "the drive is full";
+    hint = "Free up space on the drive and try again.";
+  } else if (has("Missing volume") || has("Unexpected end") || has("Headers Error") ||
+             has("Unconfirmed start") || has("data after the end") || has("CRC Failed") ||
+             has("Data Error") || has("Unexpected end of file")) {
+    reason = "it's incomplete or damaged";
+    hint = "If it's still downloading, wait until it's done; otherwise download it again.";
+  }
+  return Error{.code = std::move(code),
+               .message = std::format("Couldn't open {}: {}.", archive.filename().string(), reason),
+               .hint = std::move(hint)};
+}
+
 Result<void> Extract(const std::filesystem::path& archive, const std::filesystem::path& out_dir,
                      const std::string& password,
                      const std::function<void(int percent)>& on_progress) {
@@ -626,8 +654,7 @@ Result<void> Extract(const std::filesystem::path& archive, const std::filesystem
   const Result<ExecResult> result = RunAndWait(command, on_progress ? OutputFn(watch) : OutputFn());
   if (!result) return std::unexpected(result.error());
   if (result->exit_code != 0) {
-    return Err("extract_failed",
-               std::format("{} exited {}: {}", command.argv[0], result->exit_code, result->output));
+    return std::unexpected(ArchiveError(archive, result->output));
   }
   if (strings::ToLower(archive.extension().string()) != ".exe") return {};
   const std::optional<std::filesystem::path> inner = WrappedInno(out_dir, before);

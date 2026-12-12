@@ -33,6 +33,9 @@ DownloadInfo ParseDownload(const json& entry) {
   info.game_id = entry.value("game_id", std::string());
   info.state = entry.value("state", std::string());
   info.password = entry.value("password", std::string());
+  info.destination = entry.value("destination", std::string());
+  info.folder = entry.value("folder", std::string());
+  info.store = !entry.value("target", std::string()).empty();
   info.total = entry.value("total", std::int64_t{0});
   info.done = entry.value("done", std::int64_t{0});
   info.speed = entry.value("speed", std::int64_t{0});
@@ -120,6 +123,13 @@ void SubmitDownloadPasswordAsync(QObject* context, const std::string& id,
         return transport::PostJson(path, body);
       },
       std::move(callback));
+}
+
+void EditDownloadAsync(QObject* context, const std::string& id, const nlohmann::json& changes,
+                       std::function<void(StoreActionResult)> callback) {
+  RunAction(
+      context, "PATCH /v1/downloads",
+      [path = Path(id), changes] { return transport::Patch(path, changes); }, std::move(callback));
 }
 
 void GetDownloadPasswordsAsync(QObject* context,

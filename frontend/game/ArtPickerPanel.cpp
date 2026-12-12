@@ -48,6 +48,7 @@
 #include "../components/TabGrid.h"
 #include "../components/Text.h"
 #include "../theme/Theme.h"
+#include "ErrorCodes.h"
 #include "HeroBackdrop.h"
 
 namespace mira_gui {
@@ -794,7 +795,8 @@ void ArtPickerPanel::ShowPage(const ArtCandidatesEvent& event) {
     SetPlaceholders(0);
     RebuildChips();
     if (!candidates_.empty()) return;
-    if (event.code == "steamgriddb_unreachable" || event.code == "steamgriddb_key_rejected") {
+    if (event.code == mira::codes::kSteamgriddbUnreachable ||
+        event.code == mira::codes::kSteamgriddbKeyRejected) {
       return ShowMessage("Could not look on SteamGridDB: " + QString::fromStdString(event.error),
                          true);
     }

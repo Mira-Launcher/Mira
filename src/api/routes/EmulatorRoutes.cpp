@@ -2,6 +2,7 @@
 
 #include <format>
 
+#include "api/ErrorCodes.h"
 #include "api/Http.h"
 #include "api/Routes.h"
 #include "api/Services.h"
@@ -158,9 +159,7 @@ void RegisterEmulatorRoutes(Router& http, Services& s) {
     if (auto added = emulators::AddFirmware(s.config, *emulator, *firmware, files, replace);
         !added) {
       const std::string& code = added.error().code;
-      const int status = code == "already_there" || code == "emulator_missing" ? 409
-                         : code == "copy_failed"                               ? 500
-                                                                               : 422;
+      const int status = code == "copy_failed" ? 500 : codes::StatusOf(code, 422);
       return SendError(res, status, added.error());
     }
     SendJson(res, ToJson(s.config, *emulator));
@@ -171,7 +170,7 @@ void RegisterEmulatorRoutes(Router& http, Services& s) {
     if (!emulator) return;
     const fs::path binary = emulators::Binary(s.config, *emulator);
     if (binary.empty())
-      return SendError(res, 409, "emulator_missing", emulator->name + " isn't installed");
+      return SendError(res, 409, codes::kEmulatorMissing, emulator->name + " isn't installed");
     Command command = runner::EmulatorCommand(
         emulator->open_binary.empty() ? binary : binary.parent_path() / emulator->open_binary,
         *emulator);
@@ -215,7 +214,7 @@ void RegisterEmulatorRoutes(Router& http, Services& s) {
 
   http.Get(R"(/v1/games/([^/]+)/emulators)", [&s](const Request& req, Response& res) {
     const auto game = s.games.Find(req.matches[1].str());
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     json list = json::array();
     for (const emulators::Emulator* emulator : emulators::Alternatives(s.config, *game))
       list.push_back({{"id", emulator->id}, {"name", emulator->name}});
@@ -224,7 +223,7 @@ void RegisterEmulatorRoutes(Router& http, Services& s) {
 
   http.Post(R"(/v1/games/([^/]+)/emulator)", [&s](const Request& req, Response& res) {
     const auto game = s.games.Find(req.matches[1].str());
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     const auto body = BodyObject(req, res, "{emulator}");
     if (!body) return;
     const emulators::Emulator* to = emulators::Find(body->value("emulator", std::string()));
@@ -234,7 +233,7 @@ void RegisterEmulatorRoutes(Router& http, Services& s) {
     const auto claim = s.Claim(game->id, "moved");
     if (!claim) return SendError(res, 409, claim.error());
     const auto current = s.games.Find(game->id);  // as it is now that it's claimed
-    if (!current) return SendError(res, 404, "game_not_found", "no such game");
+    if (!current) return SendError(res, 404, codes::kGameNotFound, "no such game");
     const auto moved = emulators::MoveGame(s.config, s.games, *current, *to);
     if (!moved) return SendError(res, 409, moved.error());
     const json record = s.Record(*moved);

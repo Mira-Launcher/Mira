@@ -62,12 +62,6 @@ bool DetailsFresh(const config::Config& config, const nlohmann::json& info, bool
 bool ArtFilesMissing(const config::Config& config, const std::string& game_id,
                      const nlohmann::json& info);
 
-// Shrinks art saved before downloads were fitted, and drops the unused capsule and header
-// images, once per game. Stops between games when its Lane task is stopped. Temporary: drop
-// it with cache.db's fit_pending table a release or two later.
-void FitCachedArt(const config::Config& config, store::MetadataStore& cache,
-                  const std::function<bool(const std::string&)>& is_title);
-
 // Removes art folders with no cached record (a removed game's, a failed first fetch's), once
 // they're a day old so a fetch still writing its first record is left alone.
 void PruneOrphanArt(const config::Config& config, const store::MetadataStore& cache);

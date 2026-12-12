@@ -47,6 +47,10 @@ class Config {
   // whose value changed. A file that doesn't parse changes nothing and is an error
   // naming the line; a bad value keeps the current one.
   Result<std::vector<std::string>> Reload();
+  // What settings.toml held that wasn't used, as "key: why": a value of the wrong kind or a key no
+  // setting reads. LoadProblems is Load's; TakeEditProblems hands over hand edits' once.
+  std::vector<std::string> LoadProblems() const;
+  std::vector<std::string> TakeEditProblems();
   // Called with the text of each settings.toml that loads or is written cleanly.
   void OnValidText(std::function<void(const std::string&)> callback);
   // The text of settings.toml as Load parsed it, empty when it didn't.
@@ -91,8 +95,8 @@ class Config {
  private:
   nlohmann::json GetLocked(std::string_view key) const;
   // Resets each invalid value in `whole` to fallback(entry), or removes it when that's empty, and
-  // logs it with `note`.
-  static void ResetInvalid(
+  // logs it with `note`. Returns each as "key: why".
+  static std::vector<std::string> ResetInvalid(
       nlohmann::json& whole,
       const std::function<std::optional<nlohmann::json>(const Entry&)>& fallback,
       std::string_view note);
@@ -121,6 +125,8 @@ class Config {
   std::function<nlohmann::json()> read_ui_state_;
   std::function<void(const nlohmann::json&)> write_ui_state_;
   // An unparseable file couldn't be set aside: saving would overwrite the only copy.
+  std::vector<std::string> load_problems_;
+  std::vector<std::string> edit_problems_;
   std::vector<std::string> swept_keys_;  // hand edits a save adopted, for the next Reload to report
   std::string loaded_text_;              // as last read or written, to tell a hand edit apart
   nlohmann::json file_as_loaded_ = nlohmann::json::object();

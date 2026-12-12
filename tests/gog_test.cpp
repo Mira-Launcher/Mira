@@ -10,6 +10,7 @@
 #include "config/Config.h"
 #include "core/Paths.h"
 #include "gog/GogImporter.h"
+#include "gog/GogSource.h"
 #include "store/GameStore.h"
 #include "support/LiveServer.h"
 #include "support/TestEnv.h"
@@ -139,7 +140,7 @@ TEST_CASE(
     CHECK(imported->name == "A GOG Game");
     CHECK(imported->source == "gog");
     CHECK(imported->source_ref == "555");
-    CHECK_FALSE(imported->data_dir.empty());
+    CHECK(imported->data_dir == (fixture.dir / "prefixes" / "a-gog-game").string());
 
     const auto game = fixture.games.Find("gog-555");
     REQUIRE(game);
@@ -230,4 +231,15 @@ TEST_CASE("GOG sign-in through mirad refuses a bad code and keeps a good one unt
   auto unknown = client.Get("/v1/stores/nope/status");
   REQUIRE(unknown != nullptr);
   CHECK(unknown->status == 404);
+}
+
+TEST_CASE("A GOG game is offered the main branch's newest build, never a beta's") {
+  const nlohmann::json builds = nlohmann::json::parse(R"({"items": [
+    {"build_id": "3", "version_name": "1.6 beta", "branch": "Public Beta"},
+    {"build_id": "2", "version_name": "1.5", "branch": null},
+    {"build_id": "1", "version_name": "1.4", "branch": null}]})");
+  CHECK(gog::NewerBuild(builds, "1", "Celeste") == "Celeste 1.5");
+  CHECK(gog::NewerBuild(builds, "2", "Celeste").empty());
+  CHECK(gog::NewerBuild(builds, "3", "Celeste").empty());  // a beta: gogdl updates to main
+  CHECK(gog::NewerBuild(builds, "9", "Celeste").empty());  // not listed: can't tell
 }

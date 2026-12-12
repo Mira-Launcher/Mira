@@ -30,6 +30,7 @@
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
 #include "BrowserSketch.h"
+#include "ErrorCodes.h"
 #include "SetupLog.h"
 
 namespace mira_gui {
@@ -571,7 +572,7 @@ void SignInPanel::HandleEvent(const std::string& type, const std::string& data) 
     installing_ = false;
     ShowSteps();
     log_->Watch(false);
-    if (event.error.code != "cancelled") ShowFailure("Installing failed", event.error);
+    if (event.error.code != mira::codes::kCancelled) ShowFailure("Installing failed", event.error);
   }
 }
 

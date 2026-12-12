@@ -23,6 +23,7 @@
 #include <set>
 #include <sstream>
 
+#include "api/ErrorCodes.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Strings.h"
@@ -65,9 +66,9 @@ void AddExit(json& event, const ExitOutcome& outcome, const ExitInfo& info,
   event["error"] = outcome.error;
   if (!outcome.crashed) return;
   event["code"] = outcome.code;
-  if (outcome.code == "killed") {
+  if (outcome.code == codes::kKilled) {
     event["hint"] = "Closing other programs before playing leaves the game more memory.";
-  } else if (outcome.code == "start_failed") {
+  } else if (outcome.code == codes::kStartFailed) {
     event["hint"] = "The game's log says what couldn't be found.";
   } else {
     event["hint"] =
@@ -420,7 +421,7 @@ Result<void> ProcessSupervisor::LaunchWrapped(const model::Game& game, pid_t wra
   {
     std::lock_guard lock(mutex_);
     if (running_.contains(game.id)) {
-      return Err("already_running", std::format("\"{}\" is already running", game.id));
+      return Err(codes::kAlreadyRunning, std::format("\"{}\" is already running", game.id));
     }
     running_[game.id] = wrapper_pid;
     launch_tag_[game.id] = session_started_at;
@@ -451,7 +452,7 @@ Result<void> ProcessSupervisor::Stop(const std::string& game_id, std::int64_t ti
     std::lock_guard lock(mutex_);
     const auto it = running_.find(game_id);
     if (it == running_.end()) {
-      return Err("not_running", std::format("\"{}\" is not running", game_id));
+      return Err(codes::kNotRunning, std::format("\"{}\" is not running", game_id));
     }
     pid = it->second;
     // Reserved, process not found yet (TrackSteamLaunch's 0): stopped once it is, never kill(0).
@@ -478,13 +479,13 @@ Result<void> ProcessSupervisor::Stop(const std::string& game_id, std::int64_t ti
     if (!signalled) {
       // Gone already, before its watcher noticed.
       if (errno == ESRCH)
-        return Err("not_running", std::format("\"{}\" has already stopped", game_id));
+        return Err(codes::kNotRunning, std::format("\"{}\" has already stopped", game_id));
       return Err("stop_failed", std::format("could not signal pid {}", pid));
     }
   } else {
     // A mira-run game: everything it started is in its cgroup. No cgroup means mira-run is gone.
     const auto group = WrappedGroup(pid);
-    if (!group) return Err("not_running", std::format("\"{}\" is not running", game_id));
+    if (!group) return Err(codes::kNotRunning, std::format("\"{}\" is not running", game_id));
     // Before the game's group: once its processes go, a Flatpak they started can't be found.
     for (const std::filesystem::path& scope : FlatpakScopesUnder(pid))
       cgroup::Signal(scope, SIGTERM);
@@ -949,7 +950,7 @@ Result<void> ProcessSupervisor::TrackExternal(const model::Game& game, ExternalM
   {
     std::lock_guard lock(mutex_);
     if (running_.contains(game.id)) {
-      return Err("already_running", std::format("\"{}\" is already running", game.id));
+      return Err(codes::kAlreadyRunning, std::format("\"{}\" is already running", game.id));
     }
     // Reserved immediately, before detection even starts, for the same
     // reason LaunchWrapped() reserves it before its process even exists yet:

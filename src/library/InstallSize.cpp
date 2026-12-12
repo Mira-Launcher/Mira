@@ -10,6 +10,7 @@
 #include <regex>
 
 #include "amazon/Nile.h"
+#include "api/ErrorCodes.h"
 #include "epic/Legendary.h"
 #include "gog/Gog.h"
 #include "steam/AppCache.h"
@@ -73,7 +74,7 @@ Result<InstallSize> FetchInstallSize(const config::Config& config, const std::st
   if (source == "steam") {
     const auto root = steam::FindSteamRoot(config);
     const auto size = root ? steam::AppSizeFromAppCache(*root, ref) : std::nullopt;
-    if (!size) return Err("size_unknown", "Steam didn't say how big " + ref + " is");
+    if (!size) return Err(codes::kSizeUnknown, "Steam didn't say how big " + ref + " is");
     remember({size->download_bytes, size->install_bytes});
     return InstallSize{size->download_bytes, size->install_bytes};
   }
@@ -81,12 +82,13 @@ Result<InstallSize> FetchInstallSize(const config::Config& config, const std::st
     if (source == "epic") return epic::RunLegendary(config, {"info", ref, "--json"});
     if (source == "gog") return gog::RunGogdl(config, {"info", ref, "--platform", "windows"});
     if (source == "amazon") return amazon::RunNile(config, {"install", "--info", "--json", ref});
-    return Err("size_unsupported", source + " doesn't say how big a title is before installing");
+    return Err(codes::kSizeUnsupported,
+               source + " doesn't say how big a title is before installing");
   };
   const Result<std::string> output = ask();
   if (!output) return std::unexpected(output.error());
   const auto size = ParseInstallSize(*output);
-  if (!size) return Err("size_unknown", "The store didn't say how big " + ref + " is");
+  if (!size) return Err(codes::kSizeUnknown, "The store didn't say how big " + ref + " is");
   remember(*size);
   return *size;
 }

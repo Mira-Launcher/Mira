@@ -1,5 +1,7 @@
 #pragma once
 
+#include <json.hpp>
+
 #include "library/ILibrarySource.h"
 
 namespace mira::gog {
@@ -25,6 +27,16 @@ class GogSource : public library::ILibrarySource {
   Result<library::LaunchExtras> BeforeLaunch(const config::Config& config, const model::Game& game,
                                              bool sign_in) const override;
   std::string SharedProgram() const override { return "comet"; }
+
+  // Each installed game's goggame-<id>.info names the build it is; GOG's build list, the newest.
+  void CheckUpdates(const config::Config& config, store::GameStore& games,
+                    api::EventBus& events) override;
 };
+
+// The newer build GOG lists (content-system's builds, newest first) than `installed`, as
+// "<name> <version>", or "" when there's none or `installed` isn't on the main branch, which
+// gogdl updates to; a beta's updates aren't told.
+std::string NewerBuild(const nlohmann::json& builds, const std::string& installed,
+                       const std::string& name);
 
 }  // namespace mira::gog

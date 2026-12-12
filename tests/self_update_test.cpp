@@ -54,9 +54,11 @@ TEST_CASE("Updating to every commit offers main's build only when it has changes
   REQUIRE(env.config.Set("updates.every_commit", true));
   // GitHub's answers: the dev build's notes name its commit, and compare says where it stands.
   std::string compared;
-  const test::FakeNet net([&compared](const std::string& url) -> std::optional<std::string> {
+  std::string branch_compared;
+  const test::FakeNet net([&](const std::string& url) -> std::optional<std::string> {
     if (url.contains("releases/tags/dev"))
       return R"({"body": "Built from 0123456789abcdef0123456789abcdef01234567"})";
+    if (url.contains("compare/feedbeef")) return branch_compared;
     if (url.contains("compare/")) return compared;
     return R"({"message": "Not Found"})";
   });
@@ -78,6 +80,14 @@ TEST_CASE("Updating to every commit offers main's build only when it has changes
       mira_when(R"({"status": "diverged", "files": [{"filename": "src/a.cpp"}]})").has_value());
   CHECK_FALSE(
       mira_when(R"({"status": "behind", "files": [{"filename": "src/a.cpp"}]})").has_value());
+  // A pull request's build, of GitHub's merge commit for it: its branch's commit is what counts.
+  branch_compared = R"({"status": "ahead", "files": [{"filename": "src/a.cpp"}]})";
+  const std::string merge_build =
+      R"({"status": "diverged", "behind_by": 1, "files": [{"filename": "src/a.cpp"}],
+          "base_commit": {"parents": [{"sha": "aaaa"}, {"sha": "feedbeef"}]}})";
+  CHECK(mira_when(merge_build).has_value());
+  branch_compared = R"({"status": "diverged", "files": [{"filename": "src/a.cpp"}]})";
+  CHECK_FALSE(mira_when(merge_build).has_value());
   // Built from changes GitHub doesn't have.
   CHECK_FALSE(mira_when(R"({"message": "Not Found", "status": "404"})").has_value());
   // GitHub won't say: reported as a failed check, not an offer.

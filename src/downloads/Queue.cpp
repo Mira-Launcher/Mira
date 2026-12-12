@@ -12,6 +12,9 @@
 #include <regex>
 #include <stop_token>
 
+#include "api/ErrorCodes.h"
+#include "api/Http.h"
+#include "core/GameClaims.h"
 #include "core/Json.h"
 #include "core/Log.h"
 #include "core/Paths.h"
@@ -23,6 +26,7 @@
 #include "library/Drops.h"
 #include "library/Import.h"
 #include "library/Relocate.h"
+#include "library/SafeFs.h"
 #include "model/Types.h"
 #include "runner/Exec.h"
 
@@ -186,6 +190,7 @@ json ToJson(const Download& download) {
   json out = {{"id", download.id},
               {"name", download.name},
               {"folder", download.folder},
+              {"destination", download.destination},
               {"links", download.links},
               {"game_id", download.game_id},
               {"target", download.target},
@@ -199,9 +204,31 @@ json ToJson(const Download& download) {
   if (download.state == "retrying") out["retry_at"] = download.retry_at;
   if (download.state == "service")
     out["service"] = {{"name", download.service}, {"progress", download.service_progress}};
+  out["unit"] = "bytes";
+  out["message"] = download.error.message;
+  out["cancellable"] = download.state != "extracting" && download.state != "done";
   if (!download.error.code.empty()) out["error"] = api::ErrorJson(download.error);
   if (!download.note.code.empty()) out["note"] = api::ErrorJson(download.note);
   return out;
+}
+
+Operation ToOperation(const Download& download) {
+  const json shown = ToJson(download);
+  const std::string& state = download.state;
+  return {.id = download.id,
+          .kind = "download",
+          .game_id = download.game_id,
+          .state = state == "queued"     ? "queued"
+                   : state == "paused"   ? "paused"
+                   : state == "password" ? "paused"
+                   : state == "done"     ? "finished"
+                   : state == "failed"   ? "failed"
+                                         : "running",
+          .done = shown["done"].get<std::int64_t>(),
+          .total = shown["total"].get<std::int64_t>(),
+          .unit = "bytes",
+          .message = download.error.message,
+          .cancellable = shown["cancellable"].get<bool>()};
 }
 
 Queue::Queue(config::Config& config, store::GameStore& games, api::EventBus& events)
@@ -224,6 +251,7 @@ void Queue::Start() {
         download.name = item.value("name", std::string());
         download.name_guessed = item.value("name_guessed", false);
         download.folder = item.value("folder", std::string());
+        download.destination = item.value("destination", std::string());
         download.game_id = item.value("game_id", std::string());
         download.target = item.value("target", std::string());
         download.page = item.value("page", std::string());
@@ -674,6 +702,7 @@ void Queue::PollFiles(Download& download, const std::vector<Result<FileStatus>>&
   for (size_t i = 0; i < download.files.size(); ++i) {
     QueuedFile& file = download.files[i];
     const Result<FileStatus>& status = statuses[i];
+    const FileStatus previous = file.status;
     if (!status) {
       all_done = false;
       // A timeout or hiccup: ask again next tick. Only a gid aria2 forgot (it restarted) is added
@@ -685,6 +714,8 @@ void Queue::PollFiles(Download& download, const std::vector<Result<FileStatus>>&
       continue;
     }
     file.status = *status;
+    // After a resume aria2 counts again from its last whole piece: what was shown stays shown.
+    if (status->total == previous.total) file.status.done = std::max(status->done, previous.done);
     // Still paused while the download runs: the resume asking aria2 got lost.
     if (status->state == "paused") (void)aria2_.Resume(file.gid);
     if (status->speed > 0) download.retries = 0;
@@ -888,8 +919,9 @@ Result<void> Queue::Extract(const Download& download, const fs::path& dir) {
 }
 
 // The Mira folder can be on another disk than the work folder.
-static Result<void> MoveToLibrary(const fs::path& from, const fs::path& to) {
-  auto moved = library::MovePath(from, to, /*allow_copy=*/true);
+static Result<void> MoveToLibrary(const library::safefs::Roots& roots, const fs::path& from,
+                                  const fs::path& to) {
+  auto moved = library::MovePath(from, to, roots);
   if (!moved) return Err("move_failed", moved.error().message, kDiskHint);
   return {};
 }
@@ -906,18 +938,27 @@ void Queue::NoteOrigin(const Download& download, const fs::path& placed) {
 // to be added. A ROM or anything else goes to the Mira folder, for the usual sorting.
 Result<void> Queue::Place(const Download& download, const fs::path& dir, const fs::path& content) {
   if (!download.target.empty()) return PlaceInTarget(download, content);
-  const fs::path home = HomeOf(download);
+  const bool picked = !download.destination.empty();
+  const fs::path home = picked ? fs::path(download.destination) : HomeOf(download);
   std::error_code ec;
   const bool program = library::IsProgram(config_, content);
   const bool is_file = fs::is_regular_file(content, ec);
   // Left for the usual sorting.
-  const auto move_to_home = [&](const fs::path& from, const fs::path& name) -> Result<void> {
+  // Where it went.
+  const auto move_to_home = [&](const fs::path& from, const fs::path& name) -> Result<fs::path> {
     const fs::path target = library::FreeName(home / name);
-    if (auto moved = MoveToLibrary(from, target); !moved) return moved;
+    library::safefs::Roots roots = config::LibraryRoots(config_);
+    roots.push_back(home);
+    if (auto moved = MoveToLibrary(roots, from, target); !moved)
+      return std::unexpected(moved.error());
     NoteOrigin(download, target);
+    return target;
+  };
+  const auto placed = [](const Result<fs::path>& moved) -> Result<void> {
+    if (!moved) return std::unexpected(moved.error());
     return {};
   };
-  if (!program && is_file) return move_to_home(content, content.filename());
+  if (!program && is_file) return placed(move_to_home(content, content.filename()));
   const std::string name = strings::FolderName(download.name);
   const fs::path staged_dir = dir / "staged";
   fs::remove_all(staged_dir, ec);
@@ -930,7 +971,13 @@ Result<void> Queue::Place(const Download& download, const fs::path& dir, const f
     fs::rename(content, staged, ec);
   }
   if (ec) return Err("move_failed", ec.message(), kDiskHint);
-  if (!program) return move_to_home(staged, name);
+  if (!program) return placed(move_to_home(staged, name));
+  // Where the user put it, set up from there.
+  if (picked) {
+    const Result<fs::path> moved = move_to_home(staged, name);
+    if (moved && config_.GetBool("downloads.auto_install")) library::RequestAutoInstall(*moved);
+    return placed(moved);
+  }
   const library::ImportKind kind = library::ClassifyImport(staged).kind == library::ImportKind::kApp
                                        ? library::ImportKind::kApp
                                        : library::ImportKind::kGame;
@@ -948,18 +995,20 @@ Result<void> Queue::Place(const Download& download, const fs::path& dir, const f
 
 // Moves `from` over `to`: a file replaces the one there, a folder's files go into the one there,
 // and what only `to` had stays.
-static Result<void> MoveOver(const fs::path& from, const fs::path& to) {
+static Result<void> MoveOver(const library::safefs::Roots& roots, const fs::path& from,
+                             const fs::path& to) {
   std::error_code ec;
   if (!fs::is_directory(from, ec) || !fs::is_directory(to, ec)) {
     // symlink_status, as a dangling link counts too; a missing path is no error here.
     if (fs::symlink_status(to, ec).type() != fs::file_type::not_found) {
-      fs::remove_all(to, ec);
-      if (ec) return Err("move_failed", ec.message(), kDiskHint);
+      if (auto deleted = library::safefs::Delete(to, roots); !deleted)
+        return Err("move_failed", deleted.error().message, kDiskHint);
     }
-    return MoveToLibrary(from, to);
+    return MoveToLibrary(roots, from, to);
   }
   for (const auto& entry : fs::directory_iterator(from, ec)) {
-    if (auto moved = MoveOver(entry.path(), to / entry.path().filename()); !moved) return moved;
+    if (auto moved = MoveOver(roots, entry.path(), to / entry.path().filename()); !moved)
+      return moved;
   }
   if (ec) return Err("move_failed", ec.message(), kDiskHint);
   fs::remove(from, ec);
@@ -970,10 +1019,13 @@ static Result<void> MoveOver(const fs::path& from, const fs::path& to) {
 // by hand would.
 Result<void> Queue::PlaceInTarget(const Download& download, const fs::path& content) {
   const fs::path target = download.target;
+  // Downloaded beside where it goes, in the folder the caller picked.
+  const library::safefs::Roots roots = {target.parent_path()};
   std::error_code ec;
-  if (fs::is_regular_file(content, ec)) return MoveOver(content, target / content.filename());
-  if (!fs::exists(target, ec)) return MoveToLibrary(content, target);
-  return MoveOver(content, target);
+  if (fs::is_regular_file(content, ec))
+    return MoveOver(roots, content, target / content.filename());
+  if (!fs::exists(target, ec)) return MoveToLibrary(roots, content, target);
+  return MoveOver(roots, content, target);
 }
 
 void Queue::Finish(const std::string& id) {
@@ -985,7 +1037,21 @@ void Queue::Finish(const std::string& id) {
     copy = *download;
   }
   const fs::path dir = WorkDir(copy);
-  const Result<void> extracted = Extract(copy, dir);
+  // No launch, move or delete of the game while its files are written. A store install's job
+  // already holds it for the whole install.
+  std::optional<GameClaims::Hold> hold;
+  if (!copy.game_id.empty()) {
+    if (auto taken = GameClaims::Shared().Take(copy.game_id, "extracted"))
+      hold.emplace(std::move(*taken));
+  }
+  const std::string held_for =
+      hold || copy.game_id.empty() ? std::string() : GameClaims::Shared().HeldFor(copy.game_id);
+  Result<void> extracted;
+  if (hold || copy.game_id.empty() || held_for == "installed" || held_for == "updated")
+    extracted = Extract(copy, dir);
+  else
+    extracted = std::unexpected(api::GameBusyError(copy.game_id, held_for));
+  hold.reset();
   std::error_code ec;
   std::lock_guard lock(mutex_);
   Download* download = FindLocked(id);
@@ -1005,14 +1071,10 @@ void Queue::Finish(const std::string& id) {
     if (needs_password) return SetState(*download, "password");
     // A corrupt archive from a direct link would only be resumed as it is: Retry downloads it
     // whole. A torrent's pieces were checked, and a full disk says nothing about the archives.
-    const std::string& why = extracted.error().message;
     const bool verified = std::ranges::any_of(download->links, [](const std::string& link) {
       return Classify(link) == LinkKind::Torrent;
     });
-    if (extracted.error().code == "extract_failed" && !verified &&
-        why.find("No space left") == std::string::npos &&
-        why.find("not enough space") == std::string::npos)
-      fs::remove_all(dir, ec);
+    if (extracted.error().code == "extract_failed" && !verified) fs::remove_all(dir, ec);
     return SetState(*download, "failed", extracted.error());
   }
   fs::remove_all(dir, ec);
@@ -1175,7 +1237,7 @@ Result<void> Queue::Pause(const std::string& id) {
       return {};
     }
     if (download->state != "downloading")
-      return Err("not_running", "that download can't be paused now");
+      return Err(codes::kNotRunning, "that download can't be paused now");
     for (const QueuedFile& file : download->files) {
       if (file.status.state != "complete") gids.push_back(file.gid);
     }
@@ -1307,6 +1369,36 @@ Result<void> Queue::SubmitPassword(const std::string& id, const std::string& pas
   return {};
 }
 
+Result<void> Queue::Edit(const std::string& id, const std::optional<std::string>& name,
+                         const std::optional<std::string>& destination) {
+  if (name && strings::FolderName(*name).empty()) return Err("invalid_name", "enter a name");
+  std::optional<fs::path> picked;
+  if (destination && !destination->empty()) {
+    const fs::path path = paths::Expand(*destination);
+    std::vector<fs::path> roots = config::LibraryRoots(config_);
+    for (const fs::path& folder : config_.GetPathArray("mira_folders")) roots.push_back(folder);
+    roots.push_back(config::DefaultMiraFolder(config_));
+    if (!path.is_absolute() || !paths::IsWithin(path, roots, /*allow_equal=*/true))
+      return Err("invalid_destination", "pick one of your library folders, or a folder in one");
+    picked = path;
+  }
+  std::lock_guard lock(mutex_);
+  Download* download = FindLocked(id);
+  if (download == nullptr) return Err("unknown_download", "no such download");
+  if (download->state == "extracting" || download->state == "done")
+    return Err("download_busy", "it's already being put in place");
+  if (destination && !download->target.empty())
+    return Err("store_download", "a store's install goes where the store keeps it");
+  if (name) {
+    download->name = *name;
+    download->name_guessed = false;
+  }
+  if (destination) download->destination = picked ? picked->string() : std::string();
+  Announce(*download);
+  Save();
+  return {};
+}
+
 Result<void> Queue::Retry(const std::string& id) {
   std::lock_guard lock(mutex_);
   Download* download = FindLocked(id);
@@ -1368,6 +1460,15 @@ json Queue::List() const {
   std::lock_guard lock(mutex_);
   json out = json::array();
   for (const Download& download : downloads_) out.push_back(ToJson(download));
+  return out;
+}
+
+std::vector<Operation> Queue::Running() const {
+  std::lock_guard lock(mutex_);
+  std::vector<Operation> out;
+  for (const Download& download : downloads_)
+    if (download.state != "done" && download.state != "failed")
+      out.push_back(ToOperation(download));
   return out;
 }
 

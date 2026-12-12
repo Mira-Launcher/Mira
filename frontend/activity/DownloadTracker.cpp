@@ -13,6 +13,7 @@
 #include "../client/api/Games.h"
 #include "../client/api/Stores.h"
 #include "../components/Format.h"
+#include "ErrorCodes.h"
 
 namespace mira_gui {
 namespace {
@@ -364,11 +365,7 @@ void DownloadTracker::RecheckJobs() {
               Find(KeyFor(Kind::Job, QString(), QString::fromStdString(mapping::Str(job, "id")))))
             continue;
           HandleJobEvent("job.started", job.dump());
-          if (job.contains("progress") && job["progress"].is_object()) {
-            nlohmann::json progress = job["progress"];
-            progress["id"] = job["id"];
-            HandleJobEvent("job.progress", progress.dump());
-          }
+          HandleJobEvent("job.progress", job.dump());
         }
       }));
   // A store, launcher, tool or runner install has nothing to ask about: its row goes, and comes
@@ -486,7 +483,7 @@ bool DownloadTracker::HandleEvent(const std::string& type, const std::string& da
 }
 
 bool DownloadTracker::DropIfCancelled(const Entry& entry) {
-  if (entry.state != State::Failed || entry.error.code != "cancelled") return false;
+  if (entry.state != State::Failed || entry.error.code != mira::codes::kCancelled) return false;
   cancelled_since_load_.insert(entry.key);
   const QString key = entry.key;
   std::erase_if(entries_, [&key](const Entry& e) { return e.key == key; });
@@ -633,9 +630,13 @@ void DownloadTracker::Poll() {
           auto found = std::find_if(entries_.begin(), entries_.end(),
                                     [&key](const Entry& e) { return e.key == key; });
           if (!progress.ok || found == entries_.end() || found->state != State::Running) return;
-          found->bytes = progress.bytes_written;
-          found->progress = progress.progress;
-          found->total_bytes = progress.estimated_bytes;
+          found->bytes = progress.done;
+          // Kept under 1 while it runs, since the guess can be low.
+          found->progress =
+              progress.total > 0 && progress.state == "running"
+                  ? std::min(0.99, static_cast<double>(progress.done) / progress.total)
+                  : -1;
+          found->total_bytes = progress.total > 0 ? progress.total : -1;
           // In case the event was missed.
           if (progress.state == "finished") found->state = State::Finished;
           if (progress.state == "failed") found->state = State::Failed;

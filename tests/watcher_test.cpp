@@ -156,19 +156,21 @@ TEST_CASE("Watcher follows its roots, skips its prefixes and runner folders, and
   // A copy still settling when the roots reload is scanned once it settles.
   REQUIRE(env.config.Set("scan.delay_s", 1.0).has_value());
   Touch(new_root / "Gris" / "gris", "", /*executable=*/true);
-  // NOLINT(mira-test-sleep): inside the 1 s settle window
-  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  const auto copied = fs::file_time_type::clock::now();
+  // Part-way through the 1 s settle window.
+  REQUIRE(test::WaitUntil(
+      [&] { return fs::file_time_type::clock::now() - copied >= std::chrono::milliseconds(300); }));
   watcher.ReloadRoots();
   CHECK(test::WaitUntil([&] { return games.Find("gris").has_value(); }));
   REQUIRE(env.config.Set("scan.delay_s", 0.1).has_value());
 
   // A root that is deleted and comes back is watched again.
   fs::remove_all(new_root);
-  // NOLINT(mira-test-sleep): nothing observable marks the root as gone
-  std::this_thread::sleep_for(std::chrono::milliseconds(300));
-  fs::create_directories(new_root);
-  Touch(new_root / "Tboi" / "tboi", "", /*executable=*/true);
-  REQUIRE(test::WaitUntil([&] { return games.Find("tboi").has_value(); }));
+  // Written again until it's seen, as nothing marks the deleted root as noticed.
+  REQUIRE(test::WaitUntil([&] {
+    Touch(new_root / "Tboi" / "tboi", "", /*executable=*/true);
+    return games.Find("tboi").has_value();
+  }));
 
   watcher.Stop();
   watcher_thread.join();

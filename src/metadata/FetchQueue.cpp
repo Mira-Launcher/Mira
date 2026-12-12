@@ -4,6 +4,7 @@
 #include <format>
 #include <memory>
 
+#include "api/ErrorCodes.h"
 #include "core/Log.h"
 #include "metadata/MetadataFetcher.h"
 
@@ -261,12 +262,12 @@ bool FetchQueue::Run(const config::Config& config, api::EventBus& events, const 
   if (auto fetched = Fetch(config, cache_, game, job.items.get()); !fetched) {
     const Error& error = fetched.error();
     // Expected on every start without a SteamGridDB key, so not a warning then.
-    if (error.code == "no_steamgriddb_key")
+    if (error.code == codes::kNoSteamgriddbKey)
       log::Debug("metadata fetch failed for {}: {}", game.id, error.message);
     else
       log::Warn("metadata fetch failed for {}: {}", game.id, error.message);
     events.Publish("game.metadata_failed", api::FailedEvent({{"id", game.id}}, error));
-    if (job.announce && fetched.error().code != "no_steamgriddb_key") {
+    if (job.announce && fetched.error().code != codes::kNoSteamgriddbKey) {
       events.PublishNotification(
           model::NotifyLevel::Warning,
           std::format("No metadata found for \"{}\": {}", game.name,

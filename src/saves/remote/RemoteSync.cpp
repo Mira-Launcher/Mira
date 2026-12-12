@@ -7,6 +7,7 @@
 #include <format>
 #include <utility>
 
+#include "api/ErrorCodes.h"
 #include "config/Resolver.h"
 #include "core/Log.h"
 #include "core/Strings.h"
@@ -180,7 +181,7 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
             << 20) {
       // Stays so until the saves or the limit change, so no upload is owed to retry.
       row.pending = false;
-      return Err("saves_too_large",
+      return Err(codes::kSavesTooLarge,
                  std::format("{}'s saves are bigger than a backup may be.", game.name),
                  "Raise the size limit for this game's backups if all of it is saves.",
                  Fix::Game(game.id, "saves"));
@@ -266,7 +267,7 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
     const auto picked = std::ranges::find(leaves, leaf, &Revision::id);
     if (picked == leaves.end())
       return failed(
-          Error{.code = "saves_not_found",
+          Error{.code = codes::kSavesNotFound,
                 .message = std::format("That device's saves are no longer on {}.", info->name),
                 .hint = "Check again, then choose one."});
     chosen = &*picked;
@@ -284,7 +285,7 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
       }
       devices = " Saves from " + devices + ".";
     }
-    return Err("saves_conflict",
+    return Err(codes::kSavesConflict,
                std::format("{}'s saves changed both here and on {} since they were last in sync.{}",
                            game.name, info->name, devices),
                "Choose which to keep. The other is backed up first, so either choice can be "
@@ -295,7 +296,7 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
   // Already the same: choosing a side changes nothing.
   const bool settled = state == kSynced && single;
   if (action == CloudAction::Upload && local.empty() && !settled)
-    return Err("saves_not_found",
+    return Err(codes::kSavesNotFound,
                std::format("{} has no saves on this computer to keep.", game.name),
                "Download the ones on " + info->name + " instead.");
   const bool download =
@@ -310,7 +311,7 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
         static_cast<std::uintmax_t>(config::Resolver(config, game.overrides).GetInt("saves.max_mb"))
             << 20)
       return failed(
-          Error{.code = "saves_too_large",
+          Error{.code = codes::kSavesTooLarge,
                 .message = std::format("{}'s saves on {} are bigger than a backup may be.",
                                        game.name, info->name),
                 .hint = {}});

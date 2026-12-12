@@ -10,6 +10,7 @@
 #include <set>
 #include <unordered_set>
 
+#include "api/ErrorCodes.h"
 #include "core/AtomicFile.h"
 #include "core/Json.h"
 #include "core/Strings.h"
@@ -238,7 +239,7 @@ Result<GameAchievements> Fetch(const config::Config& config, const model::Game& 
   } else if (game.source == "epic" && !game.source_ref.empty()) {
     fetched = epic::FetchAchievements(config, game.source_ref);
   } else {
-    return Err("no_achievements_source",
+    return Err(codes::kNoAchievementsSource,
                std::format("Mira can't read achievements for \"{}\"", game.name),
                "Achievements are shown for Steam, GOG and Epic games.");
   }

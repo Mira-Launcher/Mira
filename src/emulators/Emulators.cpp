@@ -11,11 +11,13 @@
 #include <regex>
 #include <set>
 
+#include "api/ErrorCodes.h"
 #include "core/AtomicFile.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Strings.h"
 #include "library/Relocate.h"
+#include "library/SafeFs.h"
 #include "net/Http.h"
 #include "runner/Curl.h"
 #include "runner/Downloader.h"
@@ -729,18 +731,18 @@ std::string Slug(const Emulator& emulator, const fs::path& rom_dir, const Found&
 Result<void> CheckFree(const fs::path& from, const fs::path& to) {
   std::error_code ec;
   if (fs::exists(to, ec) && !fs::equivalent(from, to, ec)) {
-    return Err("already_there", std::format("{} already exists", to.string()));
+    return Err(codes::kAlreadyThere, std::format("{} already exists", to.string()));
   }
   return {};
 }
 
-// Copies or moves `from` to `to`; `to` already being `from` is done.
-Result<void> Transfer(const fs::path& from, const fs::path& to, bool move) {
+// Copies or moves `from` into the ROM folder `into`, at `to`; `to` already being `from` is done.
+Result<void> Transfer(const fs::path& from, const fs::path& to, bool move, const fs::path& into) {
   std::error_code ec;
   if (auto free = CheckFree(from, to); !free) return free;
   if (fs::exists(to, ec)) return {};
   fs::create_directories(to.parent_path(), ec);
-  if (move) return library::MovePath(from, to, true);
+  if (move) return library::MovePath(from, to, {into});
   // Beside it first: a copy cut short by a crash would otherwise hold the name.
   fs::path part = to;
   part += ".mira-part";
@@ -758,19 +760,22 @@ Result<void> Transfer(const fs::path& from, const fs::path& to, bool move) {
 
 // Each pair in turn. One failing puts back what already moved, or removes what was copied, so a
 // retry starts from where the user's files were.
-Result<void> TransferAll(const std::vector<std::pair<fs::path, fs::path>>& pairs, bool move) {
+Result<void> TransferAll(const std::vector<std::pair<fs::path, fs::path>>& pairs, bool move,
+                         const fs::path& into) {
   std::vector<std::pair<fs::path, fs::path>> done;
   for (const auto& [from, to] : pairs) {
     std::error_code ec;
     const bool there = fs::exists(to, ec);  // left alone, so not undone either
-    if (auto transferred = Transfer(from, to, move); !transferred) {
+    if (auto transferred = Transfer(from, to, move, into); !transferred) {
       for (auto it = done.rbegin(); it != done.rend(); ++it) {
         if (move) {
-          if (auto back = library::MovePath(it->second, it->first, true); !back)
+          if (auto back = library::MovePath(it->second, it->first, {it->first.parent_path()});
+              !back)
             log::Warn("couldn't move {} back to {}: {}", it->second.string(), it->first.string(),
                       back.error().message);
-        } else {
-          fs::remove_all(it->second, ec);
+        } else if (auto removed = library::safefs::Delete(it->second, {into}); !removed) {
+          log::Warn("couldn't remove the copy {}: {}", it->second.string(),
+                    removed.error().message);
         }
       }
       return transferred;
@@ -783,7 +788,7 @@ Result<void> TransferAll(const std::vector<std::pair<fs::path, fs::path>>& pairs
 // Files TransferAll moved, put back when the row that would point at them couldn't be saved.
 void MoveBack(const std::vector<std::pair<fs::path, fs::path>>& moved) {
   for (auto it = moved.rbegin(); it != moved.rend(); ++it)
-    if (auto back = library::MovePath(it->second, it->first, true); !back)
+    if (auto back = library::MovePath(it->second, it->first, {it->first.parent_path()}); !back)
       log::Warn("couldn't move {} back to {}: {}", it->second.string(), it->first.string(),
                 back.error().message);
 }
@@ -1053,7 +1058,7 @@ Result<void> AddFirmware(const config::Config& config, const Emulator& emulator,
     if (!firmware.install_flag.empty()) {
       const fs::path binary = Binary(config, emulator);
       if (binary.empty())
-        return Err("emulator_missing",
+        return Err(codes::kEmulatorMissing,
                    std::format("Install {} first, then add its firmware.", emulator.name));
       Command command;
       command.argv = LaunchArgv(binary, emulator);
@@ -1230,7 +1235,7 @@ Result<library::ImportSummary> AddFiles(config::Config& config, store::GameStore
     // Two different files with one name would collide in the ROM folder.
     if (std::ranges::find(transfers.begin(), it, it->second,
                           &std::pair<fs::path, fs::path>::second) != it)
-      return Err("already_there",
+      return Err(codes::kAlreadyThere,
                  std::format("two files are named {}", it->second.filename().string()));
   }
   // A track another cue beside it also names (one not added now) is copied, not moved, so that cue
@@ -1244,8 +1249,8 @@ Result<library::ImportSummary> AddFiles(config::Config& config, store::GameStore
       return true;
     });
   }
-  if (auto done = TransferAll(copies, false); !done) return std::unexpected(done.error());
-  if (auto done = TransferAll(transfers, move); !done) {
+  if (auto done = TransferAll(copies, false, dir); !done) return std::unexpected(done.error());
+  if (auto done = TransferAll(transfers, move, dir); !done) {
     // The shared tracks copied above would make a retry refuse them as already there.
     std::error_code ec;
     for (const auto& copy : copies) fs::remove(copy.second, ec);
@@ -1344,15 +1349,16 @@ Result<model::Game> MoveGame(config::Config& config, store::GameStore& games,
     const fs::path target = to_dir / file.lexically_relative(from_dir);
     std::error_code ec;
     if (fs::exists(target, ec))
-      return Err("already_there", std::format("{} already has {}", to.name, game.name));
+      return Err(codes::kAlreadyThere, std::format("{} already has {}", to.name, game.name));
     (shared.contains(file.lexically_normal()) ? copies : moves).emplace_back(file, target);
   }
-  if (auto copied = TransferAll(copies, false); !copied) return std::unexpected(copied.error());
+  if (auto copied = TransferAll(copies, false, to_dir); !copied)
+    return std::unexpected(copied.error());
   const auto drop_copies = [&] {
     std::error_code ec;
     for (const auto& [from_file, copy] : copies) fs::remove(copy, ec);
   };
-  if (auto moved = TransferAll(moves, true); !moved) {
+  if (auto moved = TransferAll(moves, true, to_dir); !moved) {
     drop_copies();
     return std::unexpected(moved.error());
   }
@@ -1593,7 +1599,8 @@ Result<library::ImportSummary> AdoptExisting(config::Config& config, store::Game
     const bool moving = move && std::ranges::none_of(
                                     moves, [&](const auto& m) { return fs::exists(m.second, ec); });
     if (moving) {
-      if (auto moved = TransferAll(moves, true); !moved) return std::unexpected(moved.error());
+      if (auto moved = TransferAll(moves, true, rom_dir); !moved)
+        return std::unexpected(moved.error());
       file = rom_dir / file.filename();
     }
     const bool folder = fs::is_directory(file, ec);

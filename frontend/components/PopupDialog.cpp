@@ -6,6 +6,7 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
@@ -183,8 +184,18 @@ void PopupDialog::showEvent(QShowEvent* event) {
   QDialog::showEvent(event);
   if (overlay_) {
     raise();
-    // The keyboard is the dialog's, or Esc and Enter would go to what's under it.
-    if (default_ != nullptr && default_->isEnabled()) {
+    // The keyboard is the dialog's, or Esc and Enter would go to what's under it. A text field
+    // takes it, to type into straight away; Enter still presses the default button.
+    QLineEdit* field = nullptr;
+    for (QLineEdit* edit : card_->findChildren<QLineEdit*>())
+      if (edit->isVisibleTo(card_) && edit->isEnabled() && !edit->isReadOnly()) {
+        field = edit;
+        break;
+      }
+    if (field != nullptr) {
+      field->setFocus(Qt::TabFocusReason);
+      field->selectAll();
+    } else if (default_ != nullptr && default_->isEnabled()) {
       default_->setFocus();
     } else {
       // A form whose button waits for it: its first field, past the header's icon buttons.

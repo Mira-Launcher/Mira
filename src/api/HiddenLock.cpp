@@ -2,6 +2,7 @@
 
 #include <thread>
 
+#include "api/ErrorCodes.h"
 #include "core/Password.h"
 #include "core/Timing.h"
 
@@ -12,7 +13,7 @@ constexpr const char* kSecret = "hidden_password";
 constexpr auto kWrongPasswordPause = std::chrono::seconds(1);
 
 auto WrongPassword() {
-  return Err("wrong_password", "that isn't the password for hidden games");
+  return Err(codes::kWrongPassword, "that isn't the password for hidden games");
 }
 
 }  // namespace

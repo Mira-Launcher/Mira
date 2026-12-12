@@ -10,6 +10,7 @@
 #include <mutex>
 #include <optional>
 
+#include "api/ErrorCodes.h"
 #include "api/Http.h"
 #include "api/Routes.h"
 #include "api/Services.h"
@@ -24,6 +25,7 @@
 #include "library/LaunchOptions.h"
 #include "library/PrefixNaming.h"
 #include "library/Relocate.h"
+#include "library/SafeFs.h"
 #include "library/SourceRemoval.h"
 #include "proc/Session.h"
 #include "runner/RunnerRegistry.h"
@@ -112,7 +114,7 @@ void PatchGame(Services& s, const std::string& id, const json& b, Response& res,
   std::optional<proc::ProcessSupervisor::Reservation> claim;
   if (before && (b.contains("install_path") || b.contains("data_dir"))) {
     auto held = s.Claim(id, "changed");
-    if (!held && held.error().code != "game_running") return SendError(res, 409, held.error());
+    if (!held && held.error().code != codes::kGameRunning) return SendError(res, 409, held.error());
     if (held) claim.emplace(std::move(*held));
   }
   auto result = s.games.Update(id, [&](model::Game& game) {
@@ -185,7 +187,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
 
   http.Get(R"(/v1/games/([^/]+))", [&s](const Request& req, Response& res) {
     auto game = s.games.Find(req.matches[1]);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     json body = s.Record(*game);
     // What an empty runner_ref runs with, so an editor can show that runner's options.
     model::Game unpinned = *game;
@@ -203,7 +205,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
   // The game's finished sessions, newest first.
   http.Get(R"(/v1/games/([^/]+)/sessions)", [&s](const Request& req, Response& res) {
     auto game = s.games.Find(req.matches[1]);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     int limit = 50;
     if (auto it = req.params.find("limit"); it != req.params.end()) {
       const std::string& raw = it->second;
@@ -234,7 +236,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
     // A new install_path points the game at where its files were moved outside Mira; nothing moves.
     if (body->contains("install_path")) {
       const auto current = s.games.Find(id);
-      if (!current) return SendError(res, 404, "game_not_found", "no such game");
+      if (!current) return SendError(res, 404, codes::kGameNotFound, "no such game");
       const std::filesystem::path wanted =
           paths::Expand((*body)["install_path"].get<std::string>());
       if (wanted.lexically_normal() !=
@@ -260,7 +262,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
     option.erase("id");  // made from the name
     if (const auto problem = library::LaunchProblem({{"options", json::array({option})}}))
       return SendError(res, 400, "invalid_body", *problem);
-    if (!s.games.Find(id)) return SendError(res, 404, "game_not_found", "no such game");
+    if (!s.games.Find(id)) return SendError(res, 404, codes::kGameNotFound, "no such game");
     PatchGame(s, id, json::object(), res, [&](model::Game& game) {
       json launch = game.launch.is_object() ? game.launch : json::object();
       if (!launch.contains("options") || !launch["options"].is_array())
@@ -279,7 +281,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
   http.Post(R"(/v1/games/([^/]+)/detect)", [&s](const Request& req, Response& res) {
     const std::string id = req.matches[1];
     const auto before = s.games.Find(id);
-    if (!before) return SendError(res, 404, "game_not_found", "no such game");
+    if (!before) return SendError(res, 404, codes::kGameNotFound, "no such game");
     std::error_code ec;
     if (before->install_path.empty() || !std::filesystem::is_directory(before->install_path, ec))
       return SendError(res, 409, "not_installed", "the game has no install folder to look in");
@@ -391,7 +393,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
 
   http.Get(R"(/v1/games/([^/]+)/config)", [&s](const Request& req, Response& res) {
     auto game = s.games.Find(req.matches[1]);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     config::Resolver resolver(s.config, game->overrides);
     json body = resolver.EffectiveDocument();
     const std::string_view platform = model::ToString(game->platform);
@@ -437,7 +439,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
 
   http.Delete(R"(/v1/games/([^/]+))", [&s](const Request& req, Response& res) {
     auto game = s.games.Find(req.matches[1]);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
 
     const bool purge = BoolParam(req, "purge");
     const auto flag = [&](const char* name) { return purge || BoolParam(req, name); };
@@ -465,7 +467,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
                           progress.Uncancellable();
                           auto folders_lock = s.games.LockFolders();
                           const auto current = s.games.Find(id);
-                          if (!current) return Err("game_not_found", "the game was removed");
+                          if (!current) return Err(codes::kGameNotFound, "the game was removed");
                           const auto claim =
                               s.Claim(id, "deleted");  // no launch from files being deleted
                           if (!claim) return std::unexpected(claim.error());
@@ -490,8 +492,8 @@ void RegisterGameRoutes(Router& http, Services& s) {
                                         flag("delete_prefix"), flag("delete_metadata"), backups);
         !deleted) {
       const std::string& code = deleted.error().code;
-      const bool refused =
-          code == "shared_prefix" || code == "shared_folder" || code == "path_outside_root";
+      const bool refused = code == codes::kSharedPrefix || code == codes::kSharedFolder ||
+                           code == codes::kPathOutsideRoot;
       return SendError(res, refused ? 409 : 500, deleted.error());
     }
 
@@ -593,7 +595,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
                      continue;
                    }
                    if (const std::string prefix = s.games.KeptDataDir(id); !prefix.empty()) {
-                     if (auto deleted = library::DeleteInside(prefix, roots); !deleted) {
+                     if (auto deleted = library::safefs::Delete(prefix, roots); !deleted) {
                        failed.push_back(BatchFailure(id, deleted.error()));
                        continue;
                      }

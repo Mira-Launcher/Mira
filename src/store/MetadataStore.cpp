@@ -15,7 +15,7 @@ namespace {
 using nlohmann::json;
 namespace fs = std::filesystem;
 
-constexpr std::array<std::string_view, 9> kMigrations = {
+constexpr std::array<std::string_view, 10> kMigrations = {
     R"sql(
 CREATE TABLE metadata(
   id TEXT PRIMARY KEY,
@@ -105,6 +105,8 @@ ALTER TABLE catalog ADD COLUMN host TEXT NOT NULL DEFAULT '';
 ALTER TABLE catalog ADD COLUMN category TEXT NOT NULL DEFAULT '';
 ALTER TABLE catalog ADD COLUMN version TEXT NOT NULL DEFAULT '';
 )sql",
+    // Art saved before downloads were shrunk has all been fitted.
+    "DROP TABLE fit_pending;",
 };
 
 constexpr std::string_view kSaveIndexList = "save_entries";
@@ -770,25 +772,6 @@ std::string MetadataStore::ProtonDbTier(const std::string& id) const {
   std::lock_guard lock(mutex_);
   const auto found = tiers_.find(id);
   return found == tiers_.end() ? std::string() : found->second;
-}
-
-std::vector<std::string> MetadataStore::PendingFits() const {
-  std::lock_guard lock(mutex_);
-  std::vector<std::string> ids;
-  if (!db_.IsOpen()) return ids;
-  auto select = db_.Prepare("SELECT id FROM fit_pending");
-  if (!select) return ids;
-  for (auto row = select->Step(); row && *row; row = select->Step()) ids.push_back(select->Text(0));
-  return ids;
-}
-
-void MetadataStore::FitDone(const std::string& id) {
-  std::lock_guard lock(mutex_);
-  if (!db_.IsOpen()) return;
-  if (auto remove = db_.Prepare("DELETE FROM fit_pending WHERE id = ?");
-      remove && !remove->Bind(1, id).Run()) {
-    log::Warn("could not mark {}'s art fitted", id);
-  }
 }
 
 }  // namespace mira::store

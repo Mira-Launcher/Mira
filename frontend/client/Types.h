@@ -32,6 +32,7 @@ struct HealthStatus {
   std::string version{};  // the build: empty when mirad predates the fields
   std::string commit{};
   std::string detail{};
+  std::vector<std::string> settings_problems{};  // what settings.toml held at start that isn't used
 };
 
 // One of a game's launch options (docs/api.md, Launch options).
@@ -1295,10 +1296,9 @@ struct InstallerInfoResult {
 struct InstallProgressResult {
   bool ok = false;
   ApiError error;
-  std::string state;  // "idle" | "queued" | "running" | "finished" | "failed"
-  std::int64_t bytes_written = 0;
-  std::int64_t estimated_bytes = -1;  // a guess at the installed size, from Steam's requirements
-  double progress = -1;               // bytes_written against that guess, under 1 while running
+  std::string state;       // "idle" | "queued" | "running" | "finished" | "failed"
+  std::int64_t done = 0;   // bytes written
+  std::int64_t total = 0;  // a guess at the installed size, from Steam's requirements; 0 without
 };
 
 // A `game.install.started` / `.finished` / `.failed` payload.
@@ -1642,6 +1642,9 @@ struct DownloadInfo {
   std::int64_t done = 0;
   std::int64_t speed = 0;
   std::string password;         // to try first, if one was given
+  std::string destination;      // the folder picked for it; empty for its Mira folder
+  std::string folder;           // its Mira folder
+  bool store = false;           // a store's install, which goes where the store keeps it
   std::string service;          // while a download service is fetching it
   double service_progress = 0;  // 0 to 1
   std::int64_t retry_at = 0;    // retrying: when mirad tries again, seconds since the epoch

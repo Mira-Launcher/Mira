@@ -1,5 +1,6 @@
 #include <httplib.h>
 
+#include "api/ErrorCodes.h"
 #include "api/Http.h"
 #include "api/Routes.h"
 #include "api/Services.h"
@@ -17,6 +18,10 @@ using nlohmann::json;
 }  // namespace
 
 void RegisterConfigRoutes(Router& http, Services& s) {
+  http.Get("/v1/operations", [&s](const Request&, Response& res) {
+    SendJson(res, {{"operations", s.OperationsJson()}});
+  });
+
   http.Get("/v1/jobs", [&s](const Request&, Response& res) {
     SendJson(res, {{"running", s.jobs.RunningCount()}, {"jobs", s.jobs.Running()}});
   });
@@ -24,23 +29,23 @@ void RegisterConfigRoutes(Router& http, Services& s) {
   http.Get("/v1/jobs/([A-Za-z0-9_-]+)", [&s](const Request& req, Response& res) {
     const auto job = s.jobs.Find(req.matches[1].str());
     if (!job)
-      return SendError(res, 404, "job_not_found", "no such job, or it finished too long ago");
+      return SendError(res, 404, codes::kJobNotFound, "no such job, or it finished too long ago");
     SendJson(res, *job);
   });
 
   http.Post("/v1/jobs/([A-Za-z0-9_-]+)/cancel", [&s](const Request& req, Response& res) {
     if (auto cancelled = s.jobs.Cancel(req.matches[1].str()); !cancelled) {
-      return SendError(res, cancelled.error().code == "job_not_found" ? 404 : 409,
-                       cancelled.error());
+      return SendError(res, codes::StatusOf(cancelled.error().code, 409), cancelled.error());
     }
     SendJson(res, {{"status", "cancelling"}});
   });
 
-  http.Get("/v1/health", [](const Request&, Response& res) {
+  http.Get("/v1/health", [&s](const Request&, Response& res) {
     SendJson(res, {{"status", "ok"},
                    {"api", kApiVersion},
                    {"version", updates::BuiltVersion()},
-                   {"commit", updates::BuiltCommit()}});
+                   {"commit", updates::BuiltCommit()},
+                   {"settings_problems", s.config.LoadProblems()}});
   });
 
   // ?for=wine|winetricks|archives|performance|controllers|vulkan; every tool without it.

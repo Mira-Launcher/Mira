@@ -1,5 +1,6 @@
 #include <httplib.h>
 
+#include "api/ErrorCodes.h"
 #include "api/Http.h"
 #include "api/Routes.h"
 #include "api/Services.h"
@@ -69,7 +70,7 @@ void RegisterModManagerRoutes(Router& http, Services& s) {
     const modmanagers::ModManager* manager = FindManager(req.matches[2], res);
     if (!manager) return;
     const auto game = s.games.Find(id);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     if (!modmanagers::CanAdd(*game)) {
       return SendError(res, 409, "not_windows_game",
                        manager->name + " runs in a Windows game's prefix, and this game has none");
@@ -97,7 +98,8 @@ void RegisterModManagerRoutes(Router& http, Services& s) {
     const modmanagers::ModManager* manager = FindManager(req.matches[2], res);
     if (!manager) return;
     const auto game = s.games.Find(req.matches[1]);
-    if (!game || s.Conceals(*game)) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game || s.Conceals(*game))
+      return SendError(res, 404, codes::kGameNotFound, "no such game");
     json summary =
         modmanagers::PurgeSummary(modmanagers::PlanPurge(*manager, *game, s.games.All()));
     summary["open"] = IsOpen(s, game->id, *manager);
@@ -110,7 +112,7 @@ void RegisterModManagerRoutes(Router& http, Services& s) {
     const modmanagers::ModManager* manager = FindManager(req.matches[2], res);
     if (!manager) return;
     const auto game = s.games.Find(id);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     if (IsOpen(s, id, *manager))
       return SendError(res, 409, modmanagers::OpenError(*manager, game->name));
     // Nor a launch, or the manager opening, while its files go.

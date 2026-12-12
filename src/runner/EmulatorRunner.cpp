@@ -4,6 +4,7 @@
 #include <format>
 #include <iterator>
 
+#include "api/ErrorCodes.h"
 #include "core/Strings.h"
 #include "emulators/Emulators.h"
 #include "runner/NativeRunner.h"
@@ -29,7 +30,7 @@ Result<Command> EmulatorRunner::BuildCommand(const model::Game& game,
   }
   const std::filesystem::path binary = emulators::Binary(config_, *emulator);
   if (binary.empty()) {
-    return Err("emulator_missing", std::format("{} isn't installed", emulator->name),
+    return Err(codes::kEmulatorMissing, std::format("{} isn't installed", emulator->name),
                std::format("Install {} from its source page.", emulator->name));
   }
   // Libraries a downloaded emulator needs from the system; a packaged one is its own package, found

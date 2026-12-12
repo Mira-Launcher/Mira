@@ -323,6 +323,9 @@ class Services {
   nlohmann::json RemoteState();
   // Syncs every game RemoteSyncs, reporting each: {synced, failed}. A game in use is left out.
   Result<nlohmann::json> SyncAllRemote(JobRegistry::Progress& progress);
+  // Everything under way, as shared progress records (core/Operation.h): running jobs, installs,
+  // unfinished downloads and saves work.
+  nlohmann::json OperationsJson();
   // What's being done with a game's saves now: "backing_up", "restoring", "syncing", "uploading"
   // or "".
   std::string SavesDoing(const std::string& id);

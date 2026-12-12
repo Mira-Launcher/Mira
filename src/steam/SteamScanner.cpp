@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <map>
 
+#include "api/ErrorCodes.h"
 #include "core/Log.h"
 #include "steam/SteamDetector.h"
 #include "steam/SteamWebApi.h"
@@ -38,7 +39,7 @@ Result<library::ImportSummary> SteamScanner::Scan() {
 
   const auto root = FindSteamRoot(config_);
   if (!root) {
-    return Err("steam_not_found", "Mira couldn't find a Steam installation",
+    return Err(codes::kSteamNotFound, "Mira couldn't find a Steam installation",
                "If Steam is installed somewhere unusual, set where it is.",
                Fix::Setting("steam.root"));
   }

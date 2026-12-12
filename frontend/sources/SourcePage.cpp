@@ -70,6 +70,7 @@
 #include "../library/ZoomSettle.h"
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
+#include "ErrorCodes.h"
 #include "ItchCollectionsCard.h"
 #include "ModManagerPicker.h"
 #include "SourceRemoval.h"
@@ -969,7 +970,7 @@ QWidget* SourcePage::BuildOwnedSection() {
       if (r.ok) {
         owned_state_.remove(ref);
         humble_paths_.insert(ref, QString::fromStdString(r.path));
-      } else if (r.error.code == "nothing_to_download") {
+      } else if (r.error.code == mira::codes::kNothingToDownload) {
         owned_state_.insert(ref, "Nothing to download");  // e.g. only a Steam key
       } else {
         owned_state_.remove(ref);
@@ -1934,7 +1935,8 @@ QString SourcePage::TitleSize(TileGrid* grid, const QModelIndex& index) {
         // A store that couldn't be reached is asked again on the next hover; one that answered
         // without a size, or can't say one, isn't.
         if (!r.ok) {
-          if (r.error.code != "size_unknown" && r.error.code != "size_unsupported")
+          if (r.error.code != mira::codes::kSizeUnknown &&
+              r.error.code != mira::codes::kSizeUnsupported)
             title_sizes_.remove(ref);
           return;
         }
@@ -2118,8 +2120,9 @@ void SourcePage::HandleEvent(const std::string& type, const std::string& data) {
   if (IsModManager() && type == "job.failed") return RefreshStatus();
   if (StoreEvent art; events::ParseTitleArtworkEvent(type, data, &art)) {
     // "ready" is LibraryWindow's: it has to land while this page is closed too.
-    if (art.source == id_ && art.state == "failed" && art.error.code == "no_steamgriddb_key" &&
-        art.error.fix.kind == "setting" && art_key_ != nullptr) {
+    if (art.source == id_ && art.state == "failed" &&
+        art.error.code == mira::codes::kNoSteamgriddbKey && art.error.fix.kind == "setting" &&
+        art_key_ != nullptr) {
       art_key_setting_ = QString::fromStdString(art.error.fix.target);
       art_key_->setToolTip(error_help::HintFor(art.error));
       art_key_->setVisible(true);
@@ -2167,7 +2170,7 @@ void SourcePage::HandleEvent(const std::string& type, const std::string& data) {
     } else if (event.state == "failed") {
       launcher_installing_ = false;
       tool_updating_ = false;
-      if (event.error.code == "cancelled") {
+      if (event.error.code == mira::codes::kCancelled) {
         RefreshStatus();
       } else {
         setup_card_->ShowSetupFailed(event.error, IsStore() && tool_installed_);
@@ -2190,7 +2193,7 @@ void SourcePage::HandleEvent(const std::string& type, const std::string& data) {
   if (event.state == "failed") {
     steam_followed_.remove(ref);
     owned_state_.remove(ref);
-    if (event.error.code != "cancelled") {
+    if (event.error.code != mira::codes::kCancelled) {
       ShowError(owned_note_ != nullptr ? owned_note_ : import_result_, "It failed", event.error);
     }
   } else if (event.state == "finished") {

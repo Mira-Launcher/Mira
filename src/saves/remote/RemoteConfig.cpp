@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "api/ErrorCodes.h"
 #include "core/AtomicFile.h"
 #include "core/Files.h"
 #include "core/Json.h"
@@ -107,7 +108,7 @@ bool HttpsUrl(const std::string& url) {
 // rclone's obscured form of `password`; the password goes on stdin, never in argv.
 Result<std::string> Obscure(const config::Config& config, const std::string& password) {
   const runner::ToolStatus tool = DetectRclone(config);
-  if (!tool.installed) return Err("rclone_missing", "rclone isn't installed.");
+  if (!tool.installed) return Err(codes::kRcloneMissing, "rclone isn't installed.");
   Command command;
   command.argv = {tool.path, "--config", RcloneConfigFile(config).string(), "--log-level", "ERROR",
                   "obscure", "-"};

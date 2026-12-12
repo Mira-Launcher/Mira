@@ -799,9 +799,11 @@ TEST_CASE("A game on a disk with no Mira folder keeps its prefix in its own fold
   LiveServer server(TempDir("own-prefix-state"));
   const fs::path& drive = *other_disk;
   httplib::Client client = server.Client();
-  const auto set =
-      client.Patch("/v1/config", json{{"other_folders", {(drive / "Games").string()}}}.dump(),
-                   "application/json");
+  const auto set = client.Patch(
+      "/v1/config",
+      json{{"other_folders", {(drive / "Games").string()}}, {"prefixes_in_one_folder", false}}
+          .dump(),
+      "application/json");
   REQUIRE(set != nullptr);
   REQUIRE(set->status == 200);
   model::Game quest = AddGame(server.games(), "quest", drive / "Games" / "Quest", {}, "scan");

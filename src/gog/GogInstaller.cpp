@@ -11,6 +11,7 @@
 #include "gog/GogImporter.h"
 #include "library/InstallSize.h"
 #include "library/StoreProgress.h"
+#include "model/Types.h"
 
 namespace mira::gog {
 namespace {
@@ -84,6 +85,10 @@ Result<void> InstallTitle(config::Config& config, store::GameStore& games, api::
   GogImporter importer(config, games, events);
   if (auto imported = importer.ImportPath(id, install_dir); !imported)
     return std::unexpected(imported.error());
+  // Now the newest build: an update it offered is done.
+  if (const auto updated =
+          games.Update("gog-" + id, [](model::Game& g) { g.store_update.clear(); }))
+    events.Publish("game.updated", model::ToJson(*updated));
   return {};
 }
 

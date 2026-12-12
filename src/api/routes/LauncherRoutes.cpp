@@ -2,6 +2,7 @@
 
 #include <format>
 
+#include "api/ErrorCodes.h"
 #include "api/Http.h"
 #include "api/Routes.h"
 #include "api/Services.h"
@@ -150,7 +151,7 @@ void RegisterLauncherRoutes(Router& http, Services& s) {
     if (launchers::QueueOfficeApps(apps)) return SendJson(res, {{"status", "queued"}});
     const launchers::Launcher& office = *launchers::Find("office");
     if (!launchers::Installed(s.games, office)) {
-      return SendError(res, 409, "launcher_not_installed", "Microsoft 365 isn't installed yet");
+      return SendError(res, 409, codes::kLauncherNotInstalled, "Microsoft 365 isn't installed yet");
     }
     s.StartJob(
         req, res, "install", "office", "Adding Microsoft 365 apps",

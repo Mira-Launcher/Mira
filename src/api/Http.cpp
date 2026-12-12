@@ -4,6 +4,7 @@
 
 #include <format>
 
+#include "api/ErrorCodes.h"
 #include "api/EventBus.h"
 
 namespace mira::api {
@@ -38,6 +39,7 @@ void SendJson(httplib::Response& res, json body, int status) {
 }
 
 int StatusFor(const Error& error, int fallback) {
+  if (const int own = codes::StatusOf(error.code, 0)) return own;
   return error.code.ends_with("_failed") ? 500 : fallback;
 }
 
@@ -50,7 +52,7 @@ void SendResult(httplib::Response& res, const Result<void>& result) {
 }
 
 void SendStoreError(httplib::Response& res, const Error& error) {
-  SendError(res, error.code == "game_not_found" ? 404 : 500, error);
+  SendError(res, StatusFor(error, 500), error);
 }
 
 std::optional<json> BodyObject(const httplib::Request& req, httplib::Response& res,

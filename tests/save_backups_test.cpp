@@ -266,6 +266,16 @@ TEST_CASE("A pinned backup outlives saves.keep until it's unpinned") {
   back_up("seven");
   CHECK(ids() == std::vector<std::string>{"30000101T000000Z-2", full});
 
+  // The oldest pinned with two kept: it stays beside the newest two, uncounted.
+  REQUIRE(server.MutableConfig().Set("saves.keep", 2).has_value());
+  CHECK(pin(full, R"({"pinned": true})") == 200);
+  back_up("eight");
+  const std::string ninth = back_up("nine");
+  const std::vector<std::string> kept = ids();
+  REQUIRE(kept.size() == 3);
+  CHECK(kept.front() == ninth);
+  CHECK(kept.back() == full);
+
   CHECK(pin("20200101T000000Z", R"({"pinned": true})") == 404);
   CHECK(pin(fourth, R"({"pinned": "yes"})") == 400);
 }

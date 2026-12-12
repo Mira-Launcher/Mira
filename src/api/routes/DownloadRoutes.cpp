@@ -171,6 +171,15 @@ void RegisterDownloadRoutes(Router& http, Services& s) {
     if (password.empty()) return SendError(res, 400, "invalid_password", "enter a password");
     SendDone(res, s.downloads.SubmitPassword(req.matches[1], password));
   });
+  http.Patch(R"(/v1/downloads/([^/]+))", [&s](const Request& req, Response& res) {
+    const auto body = BodyObject(req, res, R"({"name"?: "...", "destination"?: "..."})");
+    if (!body) return;
+    const auto text = [&](const char* key) -> std::optional<std::string> {
+      if (!body->contains(key) || !(*body)[key].is_string()) return std::nullopt;
+      return (*body)[key].get<std::string>();
+    };
+    SendDone(res, s.downloads.Edit(req.matches[1], text("name"), text("destination")));
+  });
   http.Delete(R"(/v1/downloads/([^/]+))", [&s](const Request& req, Response& res) {
     SendDone(res, s.downloads.Remove(req.matches[1]));
   });

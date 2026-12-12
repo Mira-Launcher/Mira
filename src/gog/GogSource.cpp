@@ -8,7 +8,9 @@
 #include <unordered_set>
 
 #include "config/Resolver.h"
+#include "core/Files.h"
 #include "core/Json.h"
+#include "core/Log.h"
 #include "gog/Comet.h"
 #include "gog/Gog.h"
 #include "gog/GogInstaller.h"
@@ -130,6 +132,50 @@ Result<library::LaunchExtras> GogSource::BeforeLaunch(const config::Config& conf
   if (!comet) return std::unexpected(comet.error());
   extras.shared = std::move(*comet);
   return extras;
+}
+
+std::string NewerBuild(const json& builds, const std::string& installed, const std::string& name) {
+  const json items = core::JsonArray(builds, "items");
+  const auto main_branch = [](const json& item) {
+    return !item.contains("branch") || item["branch"].is_null();
+  };
+  const auto at = std::ranges::find_if(
+      items, [&](const json& item) { return core::JsonString(item, "build_id") == installed; });
+  if (at == items.end() || !main_branch(*at)) return "";
+  const auto newest = std::ranges::find_if(items, main_branch);
+  if (newest == at) return "";
+  const std::string version = core::JsonString(*newest, "version_name");
+  return version.empty() ? "New version" : std::format("{} {}", name, version);
+}
+
+void GogSource::CheckUpdates(const config::Config&, store::GameStore& games,
+                             api::EventBus& events) {
+  if (!games.SourceEnabled("gog")) return;
+  for (const model::Game& game : games.All()) {
+    if (game.source != "gog" || game.source_ref.empty() || game.install_path.empty()) continue;
+    const auto text = files::ReadFile(std::filesystem::path(game.install_path) /
+                                      std::format("goggame-{}.info", game.source_ref));
+    const json info = text ? json::parse(*text, nullptr, /*allow_exceptions=*/false) : json();
+    const std::string build = core::JsonString(info, "buildId");
+    if (build.empty()) continue;
+    const char* os = game.platform == model::Platform::Native ? "linux" : "windows";
+    const auto listed =
+        net::Fetch({.url = std::format("https://content-system.gog.com/products/{}/os/{}/"
+                                       "builds?generation=2",
+                                       game.source_ref, os)});
+    const json builds = listed && listed->status == 200
+                            ? json::parse(listed->body, nullptr, /*allow_exceptions=*/false)
+                            : json();
+    if (!builds.is_object()) {
+      log::Warn("couldn't check GOG for an update of {}", game.name);
+      continue;
+    }
+    const std::string update = NewerBuild(builds, build, game.name);
+    if (game.store_update == update) continue;
+    if (const auto changed =
+            games.Update(game.id, [&](model::Game& g) { g.store_update = update; }))
+      events.Publish("game.updated", model::ToJson(*changed));
+  }
 }
 
 }  // namespace mira::gog

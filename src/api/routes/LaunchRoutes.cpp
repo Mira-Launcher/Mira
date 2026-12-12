@@ -14,6 +14,7 @@
 #include <map>
 #include <thread>
 
+#include "api/ErrorCodes.h"
 #include "api/Http.h"
 #include "api/Routes.h"
 #include "api/Services.h"
@@ -282,8 +283,8 @@ WrapperStatus ReadWrapperStatus(int fd, int timeout_s) {
 // A missing folder or program is the game's state (409); anything else PrepareCommand refuses is
 // the request's (400).
 int PrepareStatus(const Error& error) {
-  return error.code == "working_dir_missing" || error.code == "program_missing" ||
-                 error.code == "not_executable" || error.code == "exec_failed" ||
+  return error.code == codes::kWorkingDirMissing || error.code == codes::kProgramMissing ||
+                 error.code == codes::kNotExecutable || error.code == codes::kExecFailed ||
                  error.code == "web_port_busy"
              ? 409
              : 400;
@@ -327,7 +328,7 @@ Result<Command> PrepareCommand(Services& s, model::Game& game,
     const std::filesystem::path full = std::filesystem::path(game.install_path) / program->exe_path;
     if (std::error_code ec; !windows_path && !std::filesystem::is_regular_file(full, ec)) {
       const bool exists = std::filesystem::exists(full, ec);
-      return Err("program_missing",
+      return Err(codes::kProgramMissing,
                  std::format("\"{}\" {}", full.string(), exists ? "isn't a file" : "doesn't exist"),
                  "Check the file is still there, or pick it again.");
     }
@@ -366,7 +367,7 @@ Result<Command> PrepareCommand(Services& s, model::Game& game,
   if (std::error_code ec;
       !command->cwd.empty() && !std::filesystem::is_directory(command->cwd, ec)) {
     return Err(
-        "working_dir_missing",
+        codes::kWorkingDirMissing,
         std::format("the folder the game starts in, \"{}\", doesn't exist", command->cwd.string()),
         "Check the game's folder is still there, or choose its executable again.",
         Fix::Game(game.id, "exe"));
@@ -616,7 +617,7 @@ void LaunchUnderWrapper(Services& s, httplib::Response& res, const model::Game& 
                      Error{"pre_launch_failed", "the pre-launch script failed: " + status.detail,
                            "Its output is in the game's log.", Fix::Game(game.id, "log")});
   }
-  if (status.code == "exec_failed") {
+  if (status.code == codes::kExecFailed) {
     return SendError(res, 409,
                      Error{"exec_failed", status.detail,
                            "Check the executable and its permissions.", Fix::Game(game.id, "exe")});
@@ -674,11 +675,11 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
 
   http.Post(R"(/v1/games/([^/]+)/launch)", [&s](const Request& req, Response& res) {
     auto game = s.games.Find(req.matches[1]);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     if (model::WaitsFor(*game, model::SetupStep::Failed) &&
         library::RetryBrokenProvisioning(s.config, s.games, s.events, game->id)) {
       game = s.games.Find(game->id);
-      if (!game) return SendError(res, 404, "game_not_found", "no such game");
+      if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     }
     // Still broken for want of a runner: that error, with its fix (installing a browser, say).
     if (model::WaitsFor(*game, model::SetupStep::Failed) &&
@@ -772,7 +773,7 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
         return SendError(res, 409, GameBusyError(game->id, busy));
     }
     if (!reservation && files->empty()) {
-      return SendError(res, 409, "already_running",
+      return SendError(res, 409, codes::kAlreadyRunning,
                        std::format("\"{}\" is already running", game->id));
     }
     // Its installer, or apps being added, run in the prefix that starting it would end.
@@ -978,10 +979,10 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
     }
     if (auto stopped = s.supervisor.Stop(req.matches[1], timeout_s); !stopped) {
       // With the game itself closed, stopping it closes the tools it opened.
-      if (stopped.error().code == "not_running" && s.supervisor.StopTools(req.matches[1]))
+      if (stopped.error().code == codes::kNotRunning && s.supervisor.StopTools(req.matches[1]))
         return SendJson(res, {{"status", "stopping"}});
       // A client that missed the exit gets told it's stopped instead of an error.
-      if (stopped.error().code == "not_running") {
+      if (stopped.error().code == codes::kNotRunning) {
         if (const auto game = s.games.Find(req.matches[1])) {
           json event = s.Record(*game);
           event["state"] = "idle";
@@ -1051,7 +1052,7 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
 
   http.Post(R"(/v1/games/([^/]+)/run)", [&s](const Request& req, Response& res) {
     auto game = s.games.Find(req.matches[1]);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
 
     const auto body = BodyObject(req, res, R"({"exe_path": "...", "args": "..."})");
     if (!body) return;
@@ -1123,7 +1124,7 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
   // Describes a game's installer, or the file at ?path=.
   http.Get(R"(/v1/games/([^/]+)/installer)", [&s](const Request& req, Response& res) {
     auto game = s.games.Find(req.matches[1]);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     if (req.has_param("path")) game->exe_path = req.get_param_value("path");
     const auto info = library::DescribeInstaller(s.config, *game);
     if (!info) return SendError(res, 404, info.error());
@@ -1142,28 +1143,13 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
 
   http.Get(R"(/v1/games/([^/]+)/install/progress)", [&s](const Request& req, Response& res) {
     const std::string id = req.matches[1];
-    if (!s.games.Contains(id)) return SendError(res, 404, "game_not_found", "no such game");
-    const auto progress = library::Progress(id);
-    if (!progress) return SendJson(res, {{"state", "idle"}});
-    // How far along by the guessed size, kept under 1 while it runs since the guess can be low.
-    const std::int64_t estimate = progress->estimated_bytes;
-    const double fraction =
-        estimate > 0 && progress->state == "running"
-            ? std::min(0.99, static_cast<double>(progress->bytes_written) / estimate)
-            : -1;
-    SendJson(res, {{"state", progress->state},
-                   {"estimated_bytes", estimate},
-                   {"progress", fraction},
-                   {"mode", progress->mode},
-                   {"started_at", progress->started_at},
-                   {"finished_at", progress->finished_at},
-                   {"error", progress->error},
-                   {"bytes_written", progress->bytes_written}});
+    if (!s.games.Contains(id)) return SendError(res, 404, codes::kGameNotFound, "no such game");
+    SendJson(res, OperationJson(library::InstallOperation(id)));
   });
 
   http.Post(R"(/v1/games/([^/]+)/install)", [&s](const Request& req, Response& res) {
     const auto game = s.games.Find(req.matches[1]);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     const json body = json::parse(req.body.empty() ? "{}" : req.body, nullptr, false);
     if (body.is_discarded() || !body.is_object())
       return SendError(res, 400, "invalid_body", "expected a JSON object");
@@ -1215,7 +1201,7 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
   // The user's answers for a game that isn't set up: what starts it, its name, which title it is.
   http.Post(R"(/v1/games/([^/]+)/confirm)", [&s](const Request& req, Response& res) {
     const auto game = s.games.Find(req.matches[1]);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     const json body = json::parse(req.body.empty() ? "{}" : req.body, nullptr, false);
     if (body.is_discarded() || !body.is_object())
       return SendError(res, 400, "invalid_body", "expected a JSON object");
@@ -1276,11 +1262,10 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
 
   http.Delete(R"(/v1/games/([^/]+)/installer)", [&s](const Request& req, Response& res) {
     const auto game = s.games.Find(req.matches[1]);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     if (s.supervisor.IsRunning(game->id)) return SendError(res, 409, GameRunningError(game->id));
     if (auto deleted = library::DeleteInstallerFolder(s.config, *game, s.games.All()); !deleted) {
-      return SendError(res, deleted.error().code == "no_installer_dir" ? 404 : 409,
-                       deleted.error());
+      return SendError(res, codes::StatusOf(deleted.error().code, 409), deleted.error());
     }
     auto result = s.games.Update(game->id, [](model::Game& g) { g.installer_dir.clear(); });
     if (!result) return SendStoreError(res, result.error());
@@ -1289,7 +1274,7 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
 
   http.Post(R"(/v1/games/([^/]+)/relocate)", [&s](const Request& req, Response& res) {
     auto game = s.games.Find(req.matches[1]);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
 
     library::RelocateRequest request;
     if (!req.body.empty()) {
@@ -1312,7 +1297,7 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
                  // Read again now: the job may have waited behind others while the game was edited
                  // or launched.
                  const auto game = s.games.Find(id);
-                 if (!game) return Err("game_not_found", "the game was removed");
+                 if (!game) return Err(codes::kGameNotFound, "the game was removed");
                  // Held for the whole move, so the game can't launch from half-moved files.
                  const auto claim = s.Claim(id, "moved");
                  if (!claim) return std::unexpected(claim.error());
@@ -1346,13 +1331,13 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
 
   http.Get(R"(/v1/games/([^/]+)/tricks)", [&s](const Request& req, Response& res) {
     const auto game = s.games.Find(req.matches[1]);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     SendJson(res, json{{"installed", runner::InstalledVerbs(*game)}});
   });
 
   http.Post(R"(/v1/games/([^/]+)/tricks)", [&s](const Request& req, Response& res) {
     auto game = s.games.Find(req.matches[1]);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
 
     const auto body = BodyObject(req, res, R"({"verb": "..."})");
     if (!body) return;

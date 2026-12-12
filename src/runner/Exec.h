@@ -69,6 +69,11 @@ Result<pid_t> SpawnDetachedWithStatus(const Command& command, int& status_read_f
 // Whether tar rather than 7-Zip opens `archive`, by its name.
 bool IsTarball(const std::filesystem::path& archive);
 
+// An "extract_failed" ("disk_full" when the drive filled) error for `archive` that an extractor
+// failed on: a short reason read from its `output` (incomplete, wrong password, drive full, ...),
+// the full output only in the log.
+Error ArchiveError(const std::filesystem::path& archive, std::string_view output);
+
 // Extracts `archive` into `out_dir`: tarballs with tar, which keeps symlinks
 // and permissions, and everything else (zip, rar, 7z, split volumes) with
 // 7-Zip.

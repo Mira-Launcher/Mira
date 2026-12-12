@@ -14,6 +14,7 @@
 #include "../client/api/Stores.h"
 #include "../components/Button.h"
 #include "../components/Format.h"
+#include "../components/IconButton.h"
 #include "../components/Labels.h"
 #include "../components/ListRow.h"
 #include "../components/Metrics.h"
@@ -382,7 +383,7 @@ QWidget* DownloadList::BuildRow(const DownloadTracker::Entry& entry, bool first)
     }
   } else if (const QString job = tracker_->JobFor(entry); !job.isEmpty()) {
     if (DownloadTracker::CanPause(entry)) {
-      auto* pause = new QPushButton("Pause", row);
+      auto* pause = new IconButton(icons::Glyph::Pause, "Pause", row);
       pause->setObjectName("download_pause");
       connect(pause, &QPushButton::clicked, this,
               [this, pause, source = entry.source.toStdString(), ref = entry.ref.toStdString()] {
@@ -396,7 +397,7 @@ QWidget* DownloadList::BuildRow(const DownloadTracker::Entry& entry, bool first)
               });
       actions->addWidget(pause);
     }
-    auto* cancel = new QPushButton("Cancel", row);
+    auto* cancel = new IconButton(icons::Glyph::Close, "Cancel", row);
     cancel->setObjectName("download_cancel");
     connect(cancel, &QPushButton::clicked, this, [this, cancel, job] {
       cancel->setEnabled(false);  // the row goes once mirad says it's cancelled
@@ -410,7 +411,7 @@ QWidget* DownloadList::BuildRow(const DownloadTracker::Entry& entry, bool first)
   } else if (entry.state == State::Paused) {
     const std::string source = entry.source.toStdString();
     const std::string ref = entry.ref.toStdString();
-    auto* resume = new QPushButton("Resume", row);
+    auto* resume = new IconButton(icons::Glyph::Play, "Resume", row);
     resume->setObjectName("download_resume");
     connect(resume, &QPushButton::clicked, this,
             [this, resume, source, ref, update = entry.update] {
@@ -424,7 +425,7 @@ QWidget* DownloadList::BuildRow(const DownloadTracker::Entry& entry, bool first)
                   });
             });
     actions->addWidget(resume);
-    auto* discard = new QPushButton("Cancel", row);
+    auto* discard = new IconButton(icons::Glyph::Close, "Cancel", row);
     discard->setObjectName("download_cancel");
     connect(discard, &QPushButton::clicked, this, [this, discard, source, ref] {
       discard->setEnabled(false);
@@ -479,15 +480,21 @@ void DownloadList::AddLinkActions(const DownloadTracker::Entry& entry, QWidget* 
     connect(button, &QPushButton::clicked, this, [this, id, name] { emit LinkAction(id, name); });
     actions->addWidget(button);
   };
+  const auto icon_action = [this, row, actions, id](icons::Glyph glyph, const QString& tip,
+                                                    const QString& name) {
+    auto* button = new IconButton(glyph, tip, row);
+    connect(button, &QToolButton::clicked, this, [this, id, name] { emit LinkAction(id, name); });
+    actions->addWidget(button);
+  };
   // The way forward first, Pause after it, Cancel last.
   if (state == "failed") AddFixButton(entry.error, row, actions);
   AddFixButton(entry.note, row, actions);
-  if (state == "paused") action("Resume", "resume");
+  if (state == "paused") icon_action(icons::Glyph::Play, "Resume", "resume");
   if (state == "failed") action("Retry", "retry");
   if (state == "retrying") action("Try now", "retry");
   if (full && state == "queued") action("Move ahead", "front");
   if (state == "downloading" || state == "queued" || state == "service" || state == "retrying")
-    action("Pause", "pause");
+    icon_action(icons::Glyph::Pause, "Pause", "pause");
   if (state == "password" && !full) {
     auto* enter = new QPushButton("Enter password", row);
     connect(enter, &QPushButton::clicked, this, [this, id] {
@@ -496,8 +503,7 @@ void DownloadList::AddLinkActions(const DownloadTracker::Entry& entry, QWidget* 
     });
     actions->addWidget(enter);
   }
-  if (full && state != "extracting" && state != "done") {
-    const bool waiting = state == "password";
+  if (full && state == "password") {
     const auto typed = typed_.find(id);
     auto* box = new QWidget(row);
     auto* line = new QHBoxLayout(box);
@@ -509,7 +515,7 @@ void DownloadList::AddLinkActions(const DownloadTracker::Entry& entry, QWidget* 
     connect(password, &QLineEdit::textChanged, this,
             [this, id](const QString& typed) { typed_[id] = typed; });
     line->addWidget(password, 1);
-    auto* extract = new QPushButton(waiting ? "Extract" : "Save", row);
+    auto* extract = new QPushButton("Extract", row);
     const auto submit = [this, id, box, password] {
       if (password->text().isEmpty()) return;
       const QString typed = password->text();
@@ -521,25 +527,18 @@ void DownloadList::AddLinkActions(const DownloadTracker::Entry& entry, QWidget* 
     connect(password, &QLineEdit::returnPressed, this, submit);
     line->addWidget(extract);
     text->insertWidget(text->count() - 1, box);
-    if (!waiting) {
-      box->setVisible(typed != typed_.end());
-      auto* add = new QPushButton(entry.link_password.isEmpty() ? "Add password" : "Password", row);
-      add->setToolTip("Tried first once it's downloaded, then the saved passwords");
-      connect(add, &QPushButton::clicked, this, [this, id, box, password] {
-        box->setVisible(box->isHidden());
-        if (box->isHidden()) {
-          typed_.erase(id);
-        } else {
-          typed_[id] = password->text();
-          password->setFocus();
-        }
-      });
-      actions->addWidget(add);
-    }
+  }
+  if (full && state != "extracting" && state != "done") {
+    auto* more = new IconButton(icons::Glyph::More, "More", row);
+    connect(more, &QToolButton::clicked, this, [this, id, more] {
+      emit LinkMenuRequested(id, more->mapToGlobal(QPoint(0, more->height())));
+    });
+    actions->addWidget(more);
   }
   if (full && state != "extracting") {
-    auto* remove = new QPushButton(state == "done" ? "Clear" : "Cancel", row);
-    connect(remove, &QPushButton::clicked, this, [this, id] {
+    auto* remove =
+        new IconButton(icons::Glyph::Close, state == "done" ? "Clear" : "Cancel download", row);
+    connect(remove, &QToolButton::clicked, this, [this, id] {
       typed_.erase(id);  // a password typed for it isn't kept
       emit LinkRemoveRequested(id);
     });

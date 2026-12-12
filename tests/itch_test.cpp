@@ -245,7 +245,7 @@ TEST_CASE(
   REQUIRE(windows);
   CHECK(windows->platform == model::Platform::Windows);
   CHECK(windows->exe_path == "Ripples.exe");
-  CHECK_FALSE(windows->data_dir.empty());
+  CHECK(windows->data_dir == (fixture.dir / "prefixes" / "ripples").string());
 
   test::Touch(ripples / "bin" / "Launcher.exe");
   REQUIRE(fixture.games.Update("itch-202",

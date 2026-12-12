@@ -6,6 +6,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "api/ErrorCodes.h"
 #include "api/Http.h"
 #include "api/Routes.h"
 #include "api/Services.h"
@@ -74,7 +75,7 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
 
   http.Get(R"(/v1/games/([^/]+)/metadata)", [&s](const Request& req, Response& res) {
     if (!HasArtSubject(s, req.matches[1]))
-      return SendError(res, 404, "game_not_found", "no such game");
+      return SendError(res, 404, codes::kGameNotFound, "no such game");
     if (!s.games.Metadata().Has(req.matches[1])) {
       return SendError(res, 404, "metadata_not_found", "no metadata cached for this game yet");
     }
@@ -91,7 +92,7 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
 
   http.Get(R"(/v1/games/([^/]+)/artwork)", [&s](const Request& req, Response& res) {
     if (!HasArtSubject(s, req.matches[1]))
-      return SendError(res, 404, "game_not_found", "no such game");
+      return SendError(res, 404, codes::kGameNotFound, "no such game");
     SendCachedArtwork(s.games.Metadata(), req.matches[1], Param(req, "type", "cover"), res);
   });
 
@@ -99,7 +100,7 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
   // arbitrary address.
   http.Post(R"(/v1/games/([^/]+)/artwork)", [&s](const Request& req, Response& res) {
     const std::string id = req.matches[1];
-    if (!HasArtSubject(s, id)) return SendError(res, 404, "game_not_found", "no such game");
+    if (!HasArtSubject(s, id)) return SendError(res, 404, codes::kGameNotFound, "no such game");
     if (!req.has_param("type")) return SendError(res, 400, "missing_type", "?type= is required");
     const std::string slot = req.get_param_value("type");
     const auto body = BodyObject(req, res, R"({"candidate_id": <id>})");
@@ -130,7 +131,7 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
   // The body is the image itself, PNG or JPEG.
   http.Put(R"(/v1/games/([^/]+)/artwork)", [&s](const Request& req, Response& res) {
     const std::string id = req.matches[1];
-    if (!HasArtSubject(s, id)) return SendError(res, 404, "game_not_found", "no such game");
+    if (!HasArtSubject(s, id)) return SendError(res, 404, codes::kGameNotFound, "no such game");
     if (!req.has_param("type")) return SendError(res, 400, "missing_type", "?type= is required");
     if (req.body.size() > kMaxUpload)
       return SendError(res, 413, "image_too_large", "the image is over 32 MB");
@@ -155,7 +156,7 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
 
   http.Delete(R"(/v1/games/([^/]+)/artwork)", [&s](const Request& req, Response& res) {
     const std::string id = req.matches[1];
-    if (!HasArtSubject(s, id)) return SendError(res, 404, "game_not_found", "no such game");
+    if (!HasArtSubject(s, id)) return SendError(res, 404, codes::kGameNotFound, "no such game");
     if (!req.has_param("type")) return SendError(res, 400, "missing_type", "?type= is required");
     const std::string slot = req.get_param_value("type");
     s.StartJob(
@@ -179,7 +180,7 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
   http.Post(R"(/v1/games/([^/]+)/artwork/candidates)", [&s](const Request& req, Response& res) {
     const std::string id = req.matches[1];
     const auto subject = ArtSubject(s, id);
-    if (!subject) return SendError(res, 404, "game_not_found", "no such game");
+    if (!subject) return SendError(res, 404, codes::kGameNotFound, "no such game");
     if (!req.has_param("type")) return SendError(res, 400, "missing_type", "?type= is required");
     const std::string slot = req.get_param_value("type");
     int page = 0;
@@ -208,7 +209,7 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
   // Cached previews are ready at once; the rest are fetched in the background.
   http.Post(R"(/v1/games/([^/]+)/artwork/thumbs)", [&s](const Request& req, Response& res) {
     const std::string id = req.matches[1];
-    if (!HasArtSubject(s, id)) return SendError(res, 404, "game_not_found", "no such game");
+    if (!HasArtSubject(s, id)) return SendError(res, 404, codes::kGameNotFound, "no such game");
     if (!req.has_param("type")) return SendError(res, 400, "missing_type", "?type= is required");
     const std::string slot = req.get_param_value("type");
     const auto body = BodyObject(req, res, R"({"candidate_ids": [<id>, ...]})");
@@ -239,7 +240,7 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
 
   http.Get(R"(/v1/games/([^/]+)/artwork/thumb)", [&s](const Request& req, Response& res) {
     const std::string id = req.matches[1];
-    if (!HasArtSubject(s, id)) return SendError(res, 404, "game_not_found", "no such game");
+    if (!HasArtSubject(s, id)) return SendError(res, 404, codes::kGameNotFound, "no such game");
     const std::string slot = Param(req, "type", "cover");
     std::int64_t candidate_id = 0;
     const std::string raw = Param(req, "candidate_id");
@@ -265,7 +266,7 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
   // As a game's settings close: the previews fetched while they were open.
   http.Delete(R"(/v1/games/([^/]+)/artwork/thumbs)", [&s](const Request& req, Response& res) {
     if (!HasArtSubject(s, req.matches[1]))
-      return SendError(res, 404, "game_not_found", "no such game");
+      return SendError(res, 404, codes::kGameNotFound, "no such game");
     metadata::ClearCandidateThumbs(s.config, req.matches[1]);
     res.status = 204;
   });
@@ -273,7 +274,7 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
   // force=true: an explicit refresh works even with metadata.fetch off.
   http.Post(R"(/v1/games/([^/]+)/metadata/refresh)", [&s](const Request& req, Response& res) {
     auto game = s.games.Find(req.matches[1]);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     // Only user-initiated refreshes report failure as a notification.
     const bool announce = BoolParam(req, "announce");
     s.fetches.Enqueue(s.config, s.events, *game, /*force=*/true, announce);
@@ -290,7 +291,7 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
 
   http.Get(R"(/v1/games/([^/]+)/metadata/matches)", [&s](const Request& req, Response& res) {
     auto game = ArtSubject(s, req.matches[1]);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     const std::string query = Param(req, "q", game->name);
     auto matches = metadata::SearchSteamGridDb(s.config, query);
     if (!matches) return SendError(res, 502, matches.error());
@@ -304,7 +305,7 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
 
   http.Post(R"(/v1/games/([^/]+)/metadata/wrong-match)", [&s](const Request& req, Response& res) {
     auto game = s.games.Find(req.matches[1]);
-    if (!game) return SendError(res, 404, "game_not_found", "no such game");
+    if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
     auto matches = metadata::SearchSteamGridDb(s.config, game->name);
     if (!matches) return SendError(res, 502, matches.error());
     const std::int64_t current =
@@ -340,7 +341,7 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
     // A store title keeps its art: its picker lists the new match's, to pick from.
     if (!s.games.Contains(req.matches[1])) {
       if (!ArtSubject(s, req.matches[1]))
-        return SendError(res, 404, "game_not_found", "no such game");
+        return SendError(res, 404, codes::kGameNotFound, "no such game");
       if (auto matched = metadata::MatchTitle(s.games.Metadata(), req.matches[1], id); !matched)
         return SendError(res, 500, matched.error());
       s.events.Publish("game.metadata_ready", {{"id", req.matches[1]}});
@@ -368,7 +369,7 @@ void RegisterMetadataRoutes(Router& http, Services& s) {
       else
         unknown.push_back(id);
     }
-    if (games.empty()) return SendError(res, 404, "game_not_found", "no such game");
+    if (games.empty()) return SendError(res, 404, codes::kGameNotFound, "no such game");
     s.StartJob(req, res, "metadata", "", "Refreshing metadata",
                [&s, games = std::move(games),
                 unknown = std::move(unknown)](JobRegistry::Progress& progress) {

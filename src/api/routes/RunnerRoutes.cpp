@@ -10,6 +10,7 @@
 #include "api/Services.h"
 #include "core/Log.h"
 #include "core/Paths.h"
+#include "library/SafeFs.h"
 #include "library/SourceRemoval.h"
 #include "runner/Downloader.h"
 #include "runner/ProtonRunner.h"
@@ -257,8 +258,7 @@ void RegisterRunnerRoutes(Router& http, Services& s) {
                        std::format("{} is in use by {}, which is running", name, users));
     }
 
-    if (auto deleted =
-            library::DeleteInside(build_dir.string(), runner::RunnerRoots(s.config, kind));
+    if (auto deleted = library::safefs::Delete(build_dir, runner::RunnerRoots(s.config, kind));
         !deleted) {
       // A partly deleted build is still listed, so lists re-read what is left.
       s.events.Publish("runners.removed", {{"kind", kind}, {"name", name}});

@@ -10,6 +10,7 @@
 #include <mutex>
 #include <set>
 
+#include "api/ErrorCodes.h"
 #include "config/Resolver.h"
 #include "core/AtomicFile.h"
 #include "core/Files.h"
@@ -254,13 +255,14 @@ Result<json> TakeSnapshot(const config::Config& config, const model::Game& game,
     if (bytes > biggest_bytes) biggest = &location, biggest_bytes = bytes;
   }
   if (found.empty())
-    return Err("saves_not_found", std::format("No saves of {} were found to back up.", game.name),
+    return Err(codes::kSavesNotFound,
+               std::format("No saves of {} were found to back up.", game.name),
                "Mira finds saves through the save locations list. Add the game's own save "
                "folder under More save locations if it keeps them somewhere else.",
                Fix::Game(game.id, "saves"));
   const auto max_mb = config::Resolver(config, game.overrides).GetInt("saves.max_mb");
   if (total > static_cast<std::uintmax_t>(max_mb) << 20)
-    return Err("saves_too_large",
+    return Err(codes::kSavesTooLarge,
                std::format("{}'s saves are {}, more than the {} MB a backup may take. Most of it "
                            "is in {}.",
                            game.name, Megabytes(total), max_mb, biggest->path),
@@ -331,7 +333,7 @@ Result<json> TakeSnapshot(const config::Config& config, const model::Game& game,
                     .reason = std::string(reason),
                     .entry = survey.match ? survey.match->entry.name : std::string()};
   for (const auto& [key, file] : found) {
-    if (ThisTaskStop().stop_requested()) return fail(Err("cancelled", "Cancelled"));
+    if (ThisTaskStop().stop_requested()) return fail(Err(codes::kCancelled, "Cancelled"));
     const fs::path target = partial / "files" / file->root / file->path;
     fs::create_directories(target.parent_path(), ec);
     if (ec)
@@ -402,10 +404,10 @@ std::optional<Snapshot> FindSnapshot(const fs::path& dir, std::string_view id) {
 Result<void> RestoreSnapshot(const config::Config& config, const model::Game& game,
                              const Snapshot& snapshot) {
   const fs::path dir = DirHolding(config, game.id, snapshot.id);
-  if (dir.empty()) return Err("snapshot_not_found", "no such backup");
+  if (dir.empty()) return Err(codes::kSnapshotNotFound, "no such backup");
   const fs::path source = dir / snapshot.id / "files";
   const auto lock = LockBackups(dir);
-  if (!FindSnapshot(dir, snapshot.id)) return Err("snapshot_not_found", "no such backup");
+  if (!FindSnapshot(dir, snapshot.id)) return Err(codes::kSnapshotNotFound, "no such backup");
   const Roots roots = RootsFor(config, game);
   for (const SnapshotFile& file : snapshot.files) {
     if (RootPath(roots, file.root).empty())
@@ -494,9 +496,9 @@ Result<void> RestoreSnapshot(const config::Config& config, const model::Game& ga
 Result<void> PinSnapshot(const config::Config& config, std::string_view game_id,
                          std::string_view id, bool pinned) {
   const fs::path dir = DirHolding(config, game_id, id);
-  if (dir.empty()) return Err("snapshot_not_found", "no such backup");
+  if (dir.empty()) return Err(codes::kSnapshotNotFound, "no such backup");
   const auto lock = LockBackups(dir);
-  if (!FindSnapshot(dir, id)) return Err("snapshot_not_found", "no such backup");
+  if (!FindSnapshot(dir, id)) return Err(codes::kSnapshotNotFound, "no such backup");
   const fs::path marker = dir / id / kPinnedFile;
   std::error_code ec;
   if (!pinned) {
@@ -512,9 +514,9 @@ Result<void> PinSnapshot(const config::Config& config, std::string_view game_id,
 Result<void> DeleteSnapshot(const config::Config& config, std::string_view game_id,
                             std::string_view id) {
   const fs::path dir = DirHolding(config, game_id, id);
-  if (dir.empty()) return Err("snapshot_not_found", "no such backup");
+  if (dir.empty()) return Err(codes::kSnapshotNotFound, "no such backup");
   const auto lock = LockBackups(dir);
-  if (!FindSnapshot(dir, id)) return Err("snapshot_not_found", "no such backup");
+  if (!FindSnapshot(dir, id)) return Err(codes::kSnapshotNotFound, "no such backup");
   std::error_code ec;
   fs::remove_all(dir / id, ec);
   if (ec)
@@ -544,7 +546,7 @@ Result<void> DeleteBackups(const config::Config& config, std::string_view game_i
     if (!paths::IsWithin(dir, BackupRoots(config)) || fs::is_symlink(dir, ec)) {
       if (result)
         result = Err(
-            "path_outside_root",
+            codes::kPathOutsideRoot,
             std::format("{} isn't inside a backup folder, so it wasn't deleted.", dir.string()));
       continue;
     }
