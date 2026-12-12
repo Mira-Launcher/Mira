@@ -1,10 +1,12 @@
 #include "library/LaunchOptions.h"
 
 #include <algorithm>
+#include <charconv>
 #include <filesystem>
 #include <format>
 #include <set>
 
+#include "core/Files.h"
 #include "core/Paths.h"
 #include "core/Strings.h"
 
@@ -20,6 +22,30 @@ std::optional<LaunchMode> ModeFromString(std::string_view text) {
     if (name == text) return mode;
   }
   return std::nullopt;
+}
+
+// The text of the first <tag> in `xml`.
+std::string XmlText(std::string_view xml, std::string_view tag) {
+  const std::string open = std::format("<{}>", tag);
+  const size_t start = xml.find(open);
+  if (start == std::string_view::npos) return "";
+  const size_t end = xml.find('<', start + open.size());
+  if (end == std::string_view::npos) return "";
+  return std::string(xml.substr(start + open.size(), end - start - open.size()));
+}
+
+// Dotted version numbers compared part by part; a pre-release suffix is ignored.
+bool VersionLess(std::string_view a, std::string_view b) {
+  while (!a.empty() || !b.empty()) {
+    int x = 0;
+    int y = 0;
+    const auto ax = std::from_chars(a.data(), a.data() + a.size(), x);
+    const auto by = std::from_chars(b.data(), b.data() + b.size(), y);
+    if (x != y) return x < y;
+    a = ax.ptr < a.data() + a.size() && *ax.ptr == '.' ? a.substr(ax.ptr - a.data() + 1) : "";
+    b = by.ptr < b.data() + b.size() && *by.ptr == '.' ? b.substr(by.ptr - b.data() + 1) : "";
+  }
+  return false;
 }
 
 }  // namespace
@@ -141,6 +167,32 @@ std::string FillLaunchPlaceholders(std::string_view text, const model::Game& gam
     }
   }
   return out;
+}
+
+std::optional<std::filesystem::path> PendingSelfUpdate(const std::filesystem::path& exe) {
+  namespace fs = std::filesystem;
+  const fs::path current = exe.parent_path();
+  const fs::path root = current.parent_path();
+  std::error_code ec;
+  if (current.filename() != "current" || !fs::is_regular_file(root / "Update.exe", ec))
+    return std::nullopt;
+  const std::string nuspec = files::ReadFile(current / "sq.version").value_or("");
+  const std::string id = XmlText(nuspec, "id");
+  std::string newest = XmlText(nuspec, "version");
+  if (id.empty() || newest.empty()) return std::nullopt;
+  const std::string head = id + "-";
+  constexpr std::string_view kTail = "-full.nupkg";
+  std::optional<fs::path> package;
+  for (const fs::directory_entry& entry : fs::directory_iterator(root / "packages", ec)) {
+    const std::string name = entry.path().filename().string();
+    if (!name.starts_with(head) || !name.ends_with(kTail)) continue;
+    const std::string version = name.substr(head.size(), name.size() - head.size() - kTail.size());
+    if (VersionLess(newest, version)) {
+      newest = version;
+      package = entry.path();
+    }
+  }
+  return package;
 }
 
 }  // namespace mira::library

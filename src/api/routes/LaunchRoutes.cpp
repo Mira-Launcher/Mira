@@ -425,10 +425,41 @@ RunProgram OptionProgram(const model::Game& game, const library::LaunchOption& o
           .as_game = option.mode == library::LaunchMode::Play};
 }
 
+// Where an option's program is on disk, or nullopt for one given as a Windows path.
+std::optional<std::filesystem::path> OptionFile(const model::Game& game,
+                                                const library::LaunchOption& option) {
+  const std::string exe = library::FillLaunchPlaceholders(option.exe, game, false);
+  if (exe.size() > 1 && exe[1] == ':') return std::nullopt;
+  return std::filesystem::path(game.install_path) / exe;
+}
+
+// Installs the update an option's program downloaded but couldn't install itself, waiting for it.
+void ApplySelfUpdate(Services& s, model::Game& game, const std::filesystem::path& package) {
+  const std::filesystem::path root = package.parent_path().parent_path();
+  std::string windows = "Z:" + package.string();
+  std::ranges::replace(windows, '/', '\\');
+  auto command = PrepareCommand(
+      s, game,
+      RunProgram{.exe_path = (root / "Update.exe").string(),
+                 .args = strings::JoinArgs({"--silent", "apply", "--package", windows}),
+                 .as_game = false});
+  auto ran = command ? runner::RunAndWait(*command)
+                     : Result<runner::ExecResult>(std::unexpected(command.error()));
+  if (!ran || ran->exit_code != 0) {
+    log::Warn("couldn't install the update {} downloaded: {}", root.filename().string(),
+              ran ? ran->output : ran.error().message);
+  } else {
+    log::Info("installed {}", package.filename().string());
+  }
+}
+
 // Starts a launch option detached, with its output in the game's log: an alongside one in the
 // systemd scope `unit`, a tool (no `unit`) as one of the game's open tools.
 Result<void> SpawnOption(Services& s, model::Game& game, const library::LaunchOption& option,
                          const std::string& unit, proc::ProcessSupervisor::ToolExit exited = {}) {
+  if (const auto file = OptionFile(game, option); file && !option.native) {
+    if (const auto package = library::PendingSelfUpdate(*file)) ApplySelfUpdate(s, game, *package);
+  }
   auto command = PrepareCommand(s, game, OptionProgram(game, option));
   if (!command) return std::unexpected(command.error());
   if (!unit.empty()) {
@@ -456,8 +487,17 @@ void StartAlongside(Services& s, model::Game game) {
     if (option.mode != library::LaunchMode::Alongside) continue;
     const std::string unit = s.supervisor.CompanionUnit(game.id, option.id);
     if (unit.empty()) return;
-    if (auto started = SpawnOption(s, game, option, unit); !started) {
-      log::Warn("couldn't start {} with {}: {}", option.name, game.id, started.error().message);
+    auto start = [&s, game, option, unit]() mutable {
+      if (auto started = SpawnOption(s, game, option, unit); !started) {
+        log::Warn("couldn't start {} with {}: {}", option.name, game.id, started.error().message);
+      }
+    };
+    // Installing an update takes a while, and the launch's reply waits for this.
+    const auto file = OptionFile(game, option);
+    if (file && !option.native && library::PendingSelfUpdate(*file)) {
+      std::thread(start).detach();
+    } else {
+      start();
     }
   }
 }
