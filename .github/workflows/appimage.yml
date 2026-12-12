@@ -1,6 +1,7 @@
 # Builds each PR's packages and links its AppImage from one comment on the PR, updated on every push. A push
 # to main keeps the next version's draft release and the dev build up to date (.github/scripts/draft-release.sh,
-# dev-release.sh), with a PR build of the same files when there is one, so a merge doesn't build them again.
+# dev-release.sh), with a PR build of the same files when there is one (waiting for it while it still runs), so a
+# merge doesn't build them again, and keeps that build's ccache as main's own.
 name: AppImage
 
 on:
@@ -35,16 +36,49 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tree=$(git rev-parse "HEAD^{tree}")
-          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=packages-$tree" \
-            -q '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty')
+          find_build() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=packages-$tree" \
+              -q '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty' || true
+          }
+          run=$(find_build)
+          # Merged while its PR's build still runs: waiting for it beats building the same files again.
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" -q '.[0].head.sha // empty' || true)
+          if [ -z "$run" ] && [ -n "$head" ]; then
+            building=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/appimage.yml/runs?event=pull_request&head_sha=$head" \
+              -q '[.workflow_runs[] | select(.status != "completed")][0].id // empty' || true)
+            if [ -n "$building" ]; then
+              echo "Waiting for run $building, the PR's build"
+              timeout 40m gh run watch "$building" --interval 30 >/dev/null || true
+              run=$(find_build)
+            fi
+          fi
           if [ -n "$run" ] && gh run download "$run" -n "packages-$tree" -D out &&
             gh run download "$run" -n Mira-x86_64.AppImage -D out; then
             echo "Reusing run $run's packages"
             echo "commit=$(cat out/commit)" >> "$GITHUB_OUTPUT"
+            echo "run=$run" >> "$GITHUB_OUTPUT"
             rm out/commit
           else
             rm -rf out
           fi
+
+      # A cache saved by a PR's run is only its own: without this, main's build cache would stay at the
+      # last merge that built, and every PR would start from it.
+      - id: pr_ccache
+        name: The PR build's ccache
+        if: steps.built.outputs.run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh run download "${{ steps.built.outputs.run }}" -n ccache-packages -D ccache; then
+            echo "Keeping run ${{ steps.built.outputs.run }}'s ccache for main"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.pr_ccache.outputs.found == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ccache
+          key: ccache-packages-${{ github.sha }}
 
       - name: Claim draft release
         if: github.event_name == 'push'
@@ -76,6 +110,14 @@ jobs:
             out/*.deb
             out/*.rpm
             out/commit
+          retention-days: 14
+      # Already compressed by ccache; kept as long as the packages it built.
+      - if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ccache-packages
+          path: ccache
+          compression-level: 0
           retention-days: 14
 
       - name: Draft release
