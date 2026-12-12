@@ -139,18 +139,7 @@ Result<json> WebApi(const std::string& key, const std::string& method,
     params.emplace_back(pair.substr(0, equals),
                         equals == std::string::npos ? std::string() : pair.substr(equals + 1));
   }
-  params.emplace_back("key", key);
-  net::Request request;
-  request.url = net::WithQuery(std::format("{}/ISteamUserStats/{}", ApiBase(), method), params);
-  request.timeout = std::chrono::seconds(15);
-  request.fail_on_error = true;
-  const auto result = net::Fetch(request);
-  const json parsed = result ? json::parse(result->body, nullptr, false) : json();
-  if (!result || parsed.is_discarded()) {
-    return Err("steam_web_api_error", "Steam's Web API didn't return achievements",
-               kConnectionHint);
-  }
-  return parsed;
+  return CallWebApi("ISteamUserStats/" + method, std::move(params), key);
 }
 
 Result<GameAchievements> FromWebApi(const config::Config& config, const std::string& appid,

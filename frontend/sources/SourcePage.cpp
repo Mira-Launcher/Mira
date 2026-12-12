@@ -902,7 +902,7 @@ QWidget* SourcePage::BuildOwnedSection() {
     steam_settings_ = new QPushButton("Open Steam settings", owned_section_);
     steam_settings_->setVisible(false);
     connect(steam_settings_, &QPushButton::clicked, this,
-            [this] { emit OpenSettingsRequested("steam.web_api_key"); });
+            [this] { emit OpenSettingsRequested(steam_setting_); });
     layout->addWidget(steam_settings_, 0, Qt::AlignLeft);
   }
   if (id_ != "humble" && id_ != "local") {
@@ -1316,7 +1316,9 @@ void SourcePage::ApplyStoreStatus(const StoreStatusResult& status) {
   const bool listed_at_open = id_ != "humble" && !status_known_;
   if (owned_section_ != nullptr && authenticated_ && (!was_authenticated && !listed_at_open))
     RefreshOwned();
+  const bool held = !status_known_ && owned_loaded_ && !owned_result_.ok;
   status_known_ = true;
+  if (held && owned_available_) ShowOwned(owned_result_);
   UpdateStatusLine();
 }
 
@@ -1572,10 +1574,19 @@ void SourcePage::UpdateOwnedCount() {
   clear_filters_->setVisible(chips_ != nullptr && !chips_->Empty());
 }
 
+void SourcePage::OfferSteamFix(const ApiError& error) {
+  if (steam_settings_ == nullptr || error.fix.kind != "setting") return;
+  steam_setting_ = QString::fromStdString(error.fix.target);
+  steam_settings_->setVisible(true);
+}
+
 void SourcePage::ShowOwned(const StoreLibraryResult& result) {
   // Signed out since it was asked: the sign-in line stays.
   if (status_known_ && !owned_available_) return;
   if (&result != &owned_result_) owned_result_ = result;
+  check_failed_ = false;
+  // Signed out fails the list too: the status, still on its way, says that better.
+  if (!result.ok && IsStore() && !status_known_) return;
   owned_.clear();
   not_owned_.clear();
   tiers_.clear();
@@ -1587,6 +1598,7 @@ void SourcePage::ShowOwned(const StoreLibraryResult& result) {
   if (steam_settings_ != nullptr) steam_settings_->setVisible(false);
   if (!result.ok) {
     ShowError(owned_note_, "Could not list your games", result.error);
+    OfferSteamFix(result.error);
     RebuildOwnedTiles();
     return;
   }
@@ -1651,11 +1663,17 @@ void SourcePage::ShowOwned(const StoreLibraryResult& result) {
     api::QueueTitleArtworkAsync(this, id_, std::move(uninstalled), [](StoreActionResult) {});
   }
   if (result.titles.empty() && id_ == "steam") {
+    // With a key the list is Steam's own answer for the account, so there's nothing to set.
+    const bool key = steam_ && steam_->key;
     ShowLine(owned_note_,
-             "Steam on this computer hasn't listed any games yet. Open Steam and sign in, or set "
-             "a Steam Web API key and your SteamID64 in Settings.",
+             key ? QString("This Steam account doesn't own any games yet.")
+                 : "Steam on this computer hasn't listed any games yet. Open Steam and sign in, "
+                   "or set a Steam Web API key and your SteamID64 in Settings.",
              text::kDetail);
-    if (steam_settings_ != nullptr) steam_settings_->setVisible(true);
+    if (steam_settings_ != nullptr && !key) {
+      steam_setting_ = "steam.web_api_key";
+      steam_settings_->setVisible(true);
+    }
   } else if (owned_.size() == off_category_.size()) {
     ShowLine(owned_note_,
              library_->ShowingHidden() ? "Nothing hidden here" : "Everything you own is installed",
@@ -2155,7 +2173,18 @@ void SourcePage::HandleEvent(const std::string& type, const std::string& data) {
     if (check.source != id_ || owned_section_ == nullptr) return;
     checking_ = check.checking;
     UpdateOwnedLoading();
-    if (check.changed) RefreshOwned();  // a list asked for before it changed is dropped
+    if (check.changed) {
+      RefreshOwned();  // a list asked for before it changed is dropped
+    } else if (!check.checking && owned_available_ && owned_result_.ok) {
+      // A key revoked since, say: the list shown may be out of date.
+      if (!check.error.code.empty()) {
+        ShowError(owned_note_, "Could not check for new games", check.error);
+        OfferSteamFix(check.error);
+        check_failed_ = true;
+      } else if (std::exchange(check_failed_, false)) {
+        ShowOwned(owned_result_);  // back to the list's own note
+      }
+    }
     return;
   }
 

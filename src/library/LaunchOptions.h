@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <json.hpp>
 #include <optional>
 #include <string>
@@ -44,6 +45,11 @@ bool SignsIn(const model::Game& game, const LaunchOption& option);
 std::optional<std::string> LaunchProblem(const nlohmann::json& launch);
 // `launch` with an id on every option, made from its name.
 nlohmann::json WithLaunchIds(nlohmann::json launch);
+
+// The update to install before starting `exe`, for an app that updates itself through Velopack
+// (Hearthstone Deck Tracker): it installs a downloaded update as it exits by waiting for itself to
+// close, which it can't see under Wine, so the update never lands. nullopt when there's none.
+std::optional<std::filesystem::path> PendingSelfUpdate(const std::filesystem::path& exe);
 
 // `text` with {game_dir}, {game_exe} and {prefix} filled in, as Wine paths when `wine_paths`.
 std::string FillLaunchPlaceholders(std::string_view text, const model::Game& game, bool wine_paths);

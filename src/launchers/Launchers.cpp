@@ -19,6 +19,7 @@
 
 #include "api/ErrorCodes.h"
 #include "core/AtomicFile.h"
+#include "core/Files.h"
 #include "core/Lane.h"
 #include "core/Log.h"
 #include "core/LogHub.h"
@@ -118,6 +119,22 @@ void WriteDefaults(const config::Config& config, const Launcher& launcher, const
                    R"({"Client":{"HardwareAcceleration":"false","Sound":{"Enabled":"false"},)"
                    R"("Streaming":{"StreamingEnabled":"false"}}})");
   }
+}
+
+// Battle.net stays open behind a game it starts unless told to exit, which only the game then
+// shows. A choice made in its settings is kept.
+void ExitBattlenetOnLaunch(const fs::path& prefix) {
+  const fs::path file =
+      library::WindowsUserDir(prefix) / "AppData/Roaming/Battle.net/Battle.net.config";
+  nlohmann::json config =
+      nlohmann::json::parse(files::ReadFile(file).value_or("{}"), nullptr, false);
+  if (!config.is_object()) return;
+  nlohmann::json& client = config["Client"];
+  if (client.is_null()) client = nlohmann::json::object();
+  if (!client.is_object() || client.contains("GameLaunchWindowBehavior")) return;
+  client["GameLaunchWindowBehavior"] = "2";  // "Exit completely"
+  if (auto written = WriteFileAtomic(file, config.dump(4), "write_failed"); !written)
+    log::Warn("{}", written.error().message);
 }
 
 // `rel` (relative to drive_c), or the same file name anywhere under its own folder
@@ -1150,6 +1167,7 @@ Result<Command> BuildCommand(config::Config& config, const store::GameStore& gam
     const std::string& ref = game.source_ref;
     const bool install = action == "install";
     if (launcher->id == "battlenet") {
+      if (!install) ExitBattlenetOnLaunch(host->data_dir);
       command->argv.push_back(std::format("--exec={} {}", install ? "install" : "launch", ref));
     } else if (launcher->id == "ubisoft") {
       command->argv.push_back(install ? std::format("uplay://install/{}", ref)

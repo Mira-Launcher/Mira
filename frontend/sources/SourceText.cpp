@@ -113,7 +113,9 @@ void ShowLine(QLabel* label, const QString& text, TextStyle style) {
 void ShowError(QLabel* label, const QString& what, const ApiError& error) {
   QString text = error_help::Describe(error);
   if (!text.isEmpty()) text[0] = text[0].toUpper();
-  ShowLine(label, (what + " " + text).trimmed(), text::kError);
+  // "Could not list your games" is a sentence of its own before mirad's.
+  const bool ended = what.isEmpty() || what.endsWith('.') || what.endsWith(':');
+  ShowLine(label, (what + (ended || text.isEmpty() ? " " : ". ") + text).trimmed(), text::kError);
 }
 
 QString ImportOutcome(int added, int updated, const QString& item) {

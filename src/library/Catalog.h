@@ -61,24 +61,33 @@ std::string StorePage(store::GameStore& games, const model::Game& game);
 // library.catalog_checked {source, changed}: always when one source is asked for, and when
 // listing every source only for a list over 12 hours old. `fresh` asks every source now instead.
 // After each check that reached the source, its installed games are checked for updates on `lane`
-// (ILibrarySource::CheckUpdates).
+// (ILibrarySource::CheckUpdates). Asked for alone, a source with no stored list that couldn't be
+// asked answers with its error rather than an empty list; listing every source skips it.
 class CatalogCache {
  public:
   Result<std::vector<CatalogEntry>> List(const config::Config& config, store::GameStore& games,
                                          api::EventBus& events, Lane& lane,
                                          const std::string& source, bool fresh);
-  // A sign-out: a check still fetching that account's list won't store it.
+  // A sign-out or sign-in: a check still fetching the old account's list won't store it, and the
+  // next listing asks the source again.
   void SignedOut(const std::string& source);
+  // A setting changed, maybe the one a source that failed was missing: the next listing asks again.
+  void SettingsChanged();
 
  private:
-  // Asks `source` and stores its answer; null when it couldn't be asked.
+  // Asks `source` and stores its answer; null when it couldn't be asked, with `error` set when it
+  // failed.
   std::optional<bool> Check(const config::Config& config, store::GameStore& games,
-                            ILibrarySource& source);
+                            ILibrarySource& source, Error* error = nullptr);
 
   std::mutex mutex_;
   std::set<std::string> checking_;                    // guarded by mutex_
   std::map<std::string, std::uint64_t> generations_;  // guarded by mutex_, bumped by SignedOut
-  std::map<std::string, std::int64_t> failed_at_;     // guarded by mutex_, when a check failed
+  struct Failure {
+    std::int64_t at = 0;
+    Error error;
+  };
+  std::map<std::string, Failure> failed_;  // guarded by mutex_, the last check that failed
 };
 
 }  // namespace mira::library

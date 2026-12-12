@@ -70,8 +70,8 @@ void SourceSetupCard::ShowLauncher(const LauncherInfo& launcher, bool /*installi
 }
 
 void SourceSetupCard::ShowSteam(const SteamAccountsResult& steam) {
-  // Installed, signed in, then the key that lists the games owned but not installed here.
-  const int step = !steam.installed ? 1 : steam.accounts.empty() ? 2 : !steam.key ? 3 : 0;
+  // Installed, then signed in: Steam's files list the games owned, so the Web API key is optional.
+  const int step = !steam.installed ? 1 : steam.accounts.empty() ? 2 : 0;
   if (step == steam_step_) return;  // asked again and again while it waits; its button stays
   steam_step_ = step;
   if (panel_ != nullptr) RemoveRow(panel_);
@@ -79,8 +79,7 @@ void SourceSetupCard::ShowSteam(const SteamAccountsResult& steam) {
   setVisible(step != 0);
   if (step == 0) return;
   error_->setVisible(false);
-  SetTitle(step == 3 ? QString("Add the Steam games you own") : "Set up " + source_.name);
-  if (step == 3) return AddSignInPanel("steam");
+  SetTitle("Set up " + source_.name);
   auto* panel = new QWidget(this);
   auto* column = new QVBoxLayout(panel);
   column->setContentsMargins(0, 0, 0, 0);

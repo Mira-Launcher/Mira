@@ -133,6 +133,16 @@ TEST_CASE("ParseCatalogCheck tells a store's re-check starting from one that cha
                                     R"({"source": "gog", "changed": true})", &check));
   CHECK_FALSE(check.checking);
   CHECK(check.changed);
+  CHECK(check.error.code.empty());
+  // A failed re-check carries its error, with the fix the page offers.
+  REQUIRE(events::ParseCatalogCheck(
+      "library.catalog_checked",
+      R"({"source": "steam", "changed": false, "code": "steam_web_api_key_rejected",
+          "error": "Steam refused the Web API key",
+          "fix": {"kind": "setting", "target": "steam.web_api_key"}})",
+      &check));
+  CHECK(check.error.code == "steam_web_api_key_rejected");
+  CHECK(check.error.fix.target == "steam.web_api_key");
   CHECK_FALSE(events::ParseCatalogCheck("library.install.started", R"({"source": "gog"})", &check));
   CHECK_FALSE(events::ParseCatalogCheck("library.catalog_checked", R"({"changed": true})", &check));
 }

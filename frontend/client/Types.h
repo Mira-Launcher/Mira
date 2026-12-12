@@ -1998,6 +1998,7 @@ struct CatalogCheckEvent {
   std::string source;
   bool checking = false;  // started, else finished
   bool changed = false;   // finished: list again
+  ApiError error;         // finished: why the store couldn't be asked; the stored list stays
 };
 
 }  // namespace mira_gui

@@ -1,12 +1,14 @@
 #pragma once
 
 #include <cstdint>
+#include <json.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "config/Config.h"
 #include "core/Result.h"
+#include "net/Http.h"
 
 namespace mira::steam {
 
@@ -29,6 +31,12 @@ SteamIdText ParseSteamIdText(std::string_view text);
 
 // The Web API key in text copied from Steam's key page (32 hex digits, standing alone), or "".
 std::string FindWebApiKey(std::string_view text);
+
+// The Web API's JSON answer to `method` ("IPlayerService/GetOwnedGames/v1") with `key`. Errors
+// never carry the request's URL, which holds the key: "steam_web_api_unreachable", or
+// "steam_web_api_key_rejected" (fixed in steam.web_api_key) when Steam refuses the key.
+Result<nlohmann::json> CallWebApi(std::string_view method, net::Params params,
+                                  const std::string& key);
 
 // steam.steamid64 as a 64-bit ID without going online: a profile name matches an account signed in
 // here; "" when unset or unknown, which on-disk readers take as the last signed-in account.

@@ -50,7 +50,7 @@ class SourceSetupCard : public SheetCard {
   SourceInfo source_;
   QPointer<QWidget> panel_;  // a SignInPanel, Microsoft 365's OfficePanel, or an EmulatorPanel
   QLabel* error_ = nullptr;  // for errors once the panel is gone
-  int steam_step_ = -1;      // what Steam's panel shows: 0 nothing, 1 install, 2 sign in, 3 key
+  int steam_step_ = -1;      // what Steam's panel shows: 0 nothing, 1 install, 2 sign in
 };
 
 }  // namespace mira_gui
