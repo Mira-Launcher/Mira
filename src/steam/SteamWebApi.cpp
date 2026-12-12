@@ -6,6 +6,7 @@
 #include <format>
 #include <json.hpp>
 
+#include "achievements/Achievements.h"
 #include "core/Json.h"
 #include "net/Http.h"
 #include "steam/SteamDetector.h"
@@ -31,6 +32,30 @@ std::string_view After(std::string_view text, std::string_view marker) {
 }
 
 }  // namespace
+
+Result<json> CallWebApi(std::string_view method, net::Params params, const std::string& key) {
+  params.emplace_back("key", key);
+  net::Request request;
+  request.url = net::WithQuery(
+      std::format("{}/{}", achievements::Endpoint("STEAM_API", "https://api.steampowered.com"),
+                  method),
+      params);
+  request.timeout = kMaxTime;
+  const auto result = net::Fetch(request);
+  if (!result)
+    return Err("steam_web_api_unreachable", "Mira couldn't reach Steam's Web API", kConnectionHint);
+  // A revoked or mistyped key: Steam answers with an HTML error page.
+  if (result->status == 401 || result->status == 403) {
+    return Err("steam_web_api_key_rejected", "Steam refused the Web API key",
+               "It may have been revoked. Get a new one from steamcommunity.com/dev/apikey.",
+               Fix::Setting("steam.web_api_key"));
+  }
+  json parsed = json::parse(result->body, nullptr, false);
+  if (result->status >= 400 || parsed.is_discarded())
+    return Err("steam_web_api_error", "Steam's Web API didn't return a usable response",
+               kConnectionHint);
+  return parsed;
+}
 
 std::string FindWebApiKey(std::string_view text) {
   constexpr std::size_t kLength = 32;
@@ -106,15 +131,11 @@ Result<std::string> ResolveSteamId(const config::Config& config) {
                "Add a free key from steamcommunity.com/dev/apikey, or use the 17-digit ID.",
                Fix::Setting("steam.web_api_key"));
   }
-  net::Request request;
-  request.url = net::WithQuery("https://api.steampowered.com/ISteamUser/ResolveVanityURL/v1/",
-                               {{"vanityurl", parsed.vanity}, {"key", key}});
-  request.timeout = kMaxTime;
-  const auto result = net::Fetch(request);
-  if (!result) return std::unexpected(result.error());
-  const json response = json::parse(result->body, nullptr, false);
+  const auto response =
+      CallWebApi("ISteamUser/ResolveVanityURL/v1/", {{"vanityurl", parsed.vanity}}, key);
+  if (!response) return std::unexpected(response.error());
   const json& body =
-      response.is_object() && response.contains("response") ? response["response"] : response;
+      response->is_object() && response->contains("response") ? (*response)["response"] : *response;
   if (!body.is_object() || core::JsonInt(body, "success") != 1 ||
       core::JsonString(body, "steamid").empty()) {
     return Err("steam_vanity_not_found",
@@ -135,19 +156,15 @@ Result<std::vector<OwnedGame>> ListOwnedGames(const config::Config& config) {
   if (!resolved) return std::unexpected(resolved.error());
   const std::string& steamid = *resolved;
 
-  net::Request request;
-  request.url = net::WithQuery("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/",
-                               {{"steamid", steamid},
-                                {"include_appinfo", "1"},
-                                {"include_played_free_games", "1"},
-                                {"format", "json"},
-                                {"key", key}});
-  request.timeout = kMaxTime;
-  const auto result = net::Fetch(request);
-  if (!result) return std::unexpected(result.error());
-
-  const json parsed = json::parse(result->body, nullptr, false);
-  if (parsed.is_discarded() || !parsed.contains("response") || !parsed["response"].is_object()) {
+  const auto answer = CallWebApi("IPlayerService/GetOwnedGames/v1/",
+                                 {{"steamid", steamid},
+                                  {"include_appinfo", "1"},
+                                  {"include_played_free_games", "1"},
+                                  {"format", "json"}},
+                                 key);
+  if (!answer) return std::unexpected(answer.error());
+  const json& parsed = *answer;
+  if (!parsed.is_object() || !parsed.contains("response") || !parsed["response"].is_object()) {
     return Err("steam_web_api_error", "Steam's Web API didn't return a usable response");
   }
   // A wrong Steam ID or a profile whose game details are private answers {"response":{}}; an

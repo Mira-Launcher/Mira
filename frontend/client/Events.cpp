@@ -310,6 +310,7 @@ bool ParseCatalogCheck(const std::string& event_type, const std::string& data,
   out->source = entry.value("source", std::string());
   out->checking = event_type == "library.catalog_checking";
   out->changed = entry.value("changed", false);
+  out->error = entry.contains("code") ? mapping::ToApiError(entry) : ApiError();
   return !out->source.empty();
 }
 

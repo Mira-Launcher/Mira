@@ -4,10 +4,13 @@
 #include <filesystem>
 #include <json.hpp>
 #include <map>
+#include <optional>
 #include <string>
 #include <tuple>
+#include <utility>
 
 #include "gog/Gog.h"
+#include "net/Http.h"
 #include "support/LiveServer.h"
 #include "support/TestEnv.h"
 
@@ -435,4 +438,86 @@ TEST_CASE(
     REQUIRE(unknown != nullptr);
     CHECK(unknown->status == 404);
   }
+}
+
+TEST_CASE("With a Web API key, Steam's owned list says why Steam couldn't be asked") {
+  const fs::path state = TempDir("sources-steam-web-api");
+  LiveServer server(state);
+  httplib::Client client = server.Client();
+  const std::string key = "0123456789ABCDEF0123456789ABCDEF";
+  REQUIRE(server.MutableConfig().Set("steam.web_api_key", key));
+  REQUIRE(server.MutableConfig().Set("steam.steamid64", "76561198000000001"));
+
+  // What Steam's Web API answers: nullopt is no answer at all.
+  std::optional<std::pair<long, std::string>> answer;
+  net::SetFake([&answer](const net::Request& request) -> std::optional<Result<net::Response>> {
+    if (!request.url.contains("GetOwnedGames")) return std::nullopt;
+    if (!answer) return Err("fetch_failed", "couldn't fetch " + request.url);
+    return net::Response{.status = answer->first, .body = answer->second, .url = request.url};
+  });
+  struct Unfake {
+    ~Unfake() { net::SetFake({}); }
+  } unfake;
+  const auto owned = [&] {
+    auto res = client.Get("/v1/library?source=steam");
+    REQUIRE(res != nullptr);
+    return std::pair{res->status, json::parse(res->body)};
+  };
+  // A setting changed: the next listing asks Steam again.
+  const auto touch_setting = [&] {
+    REQUIRE(
+        client.Patch("/v1/config", R"({"steam": {"import_playtime": false}})", "application/json"));
+  };
+
+  // Offline: an error, never an empty list that reads as owning nothing, and never the key.
+  auto [status, body] = owned();
+  CHECK(status == 502);
+  CHECK(body["error"]["code"] == "steam_web_api_unreachable");
+  CHECK_FALSE(body.dump().contains(key));
+  // Listing every store still answers with the ones that could be asked.
+  auto every = client.Get("/v1/library");
+  REQUIRE(every != nullptr);
+  CHECK(every->status == 200);
+
+  // A revoked key points at the key's setting.
+  answer = {403, "<html><body>Forbidden</body></html>"};
+  touch_setting();
+  std::tie(status, body) = owned();
+  CHECK(status == 502);
+  CHECK(body["error"]["code"] == "steam_web_api_key_rejected");
+  CHECK(body["error"]["fix"]["target"] == "steam.web_api_key");
+
+  // A working key lists the account's games.
+  answer = {200, R"({"response": {"game_count": 1, "games": [
+                 {"appid": 504230, "name": "Celeste", "playtime_forever": 60}]}})"};
+  touch_setting();
+  std::tie(status, body) = owned();
+  CHECK(status == 200);
+  REQUIRE(body.size() == 1);
+  CHECK(body[0]["title"] == "Celeste");
+
+  // The key revoked later: the stored list stays, and its re-check says why it failed.
+  answer = {403, "<html><body>Forbidden</body></html>"};
+  const auto events = server.events().Since(0);
+  const std::int64_t after = events.empty() ? 0 : events.back().id;
+  std::tie(status, body) = owned();
+  CHECK(status == 200);
+  CHECK(body.size() == 1);
+  std::optional<model::Event> checked;
+  test::WaitUntil([&] {
+    for (const model::Event& event : server.events().Since(after))
+      if (event.type == "library.catalog_checked") checked = event;
+    return checked.has_value();
+  });
+  REQUIRE(checked);
+  CHECK(checked->payload["code"] == "steam_web_api_key_rejected");
+  CHECK(checked->payload["fix"]["target"] == "steam.web_api_key");
+
+  // Another account whose games are private: not the last account's list.
+  answer = {200, R"({"response": {}})"};
+  REQUIRE(client.Patch("/v1/config", R"({"steam": {"steamid64": "76561198000000002"}})",
+                       "application/json"));
+  std::tie(status, body) = owned();
+  CHECK(status == 502);
+  CHECK(body["error"]["code"] == "steam_owned_hidden");
 }

@@ -338,6 +338,15 @@ void Services::ReloadSettings() {
 }
 
 void Services::SettingsChanged(const std::vector<std::string>& keys) {
+  catalogs.SettingsChanged();
+  // Another key or account: Steam's stored owned list was someone else's answer, as after a
+  // sign-in.
+  if (std::ranges::any_of(keys, [](const std::string& key) {
+        return key == "steam.web_api_key" || key == "steam.steamid64";
+      })) {
+    catalogs.SignedOut("steam");
+    games.Metadata().DropCatalog("steam");
+  }
   if (std::ranges::any_of(keys, [](const std::string& key) {
         return key == "other_folders" || key == "mira_folders";
       }))

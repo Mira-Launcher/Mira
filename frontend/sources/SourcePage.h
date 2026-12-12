@@ -176,6 +176,8 @@ class SourcePage : public QWidget {
   void UpdateOwnedLoading();
   void UpdateOwnedCount();
   void ShowOwned(const StoreLibraryResult& result);
+  // Steam's settings button, opening the setting `error` is fixed in, when it names one.
+  void OfferSteamFix(const ApiError& error);
   void ShowBundles(const HumbleLibraryResult& result);
   // Local's second section: the games removed from it, under the hidden mode.
   void ShowRemoved(const RemovedGamesResult& result);
@@ -233,6 +235,7 @@ class SourcePage : public QWidget {
   bool owned_loading_ = false;
   bool owned_waiting_ = false;  // still loading after a moment: worth showing
   bool checking_ = false;       // mirad is re-checking the store behind the list shown
+  bool check_failed_ = false;   // owned_note_ says the last re-check failed
   int owned_generation_ = 0;
 
   StatusLine* status_line_ = nullptr;
@@ -273,6 +276,7 @@ class SourcePage : public QWidget {
   RatingChips* chips_ = nullptr;
   QLabel* owned_note_ = nullptr;
   QPushButton* steam_settings_ = nullptr;
+  QString steam_setting_;           // the setting steam_settings_ opens
   QPushButton* art_key_ = nullptr;  // covers need a SteamGridDB key
   QString art_key_setting_;         // that failure's fix target
   TileGrid* owned_grid_ = nullptr;

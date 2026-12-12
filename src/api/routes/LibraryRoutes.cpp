@@ -968,7 +968,10 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     const std::string source = Param(req, "source");
     auto entries = s.catalogs.List(s.config, s.games, s.events, s.catalog_checks, source,
                                    BoolParam(req, "fresh"));
-    if (!entries) return SendError(res, 400, entries.error());
+    if (!entries) {
+      const bool unknown = entries.error().code == "unknown_source";
+      return SendError(res, unknown ? 400 : StatusFor(entries.error(), 502), entries.error());
+    }
     const auto steam_tags = metadata::StoredSteamTags(s.games.Metadata());
     const auto reviews_field = s.games.Metadata().Field("steam_reviews");
     const auto& reviews = *reviews_field;

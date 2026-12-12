@@ -15,6 +15,8 @@
 namespace mira::library {
 namespace {
 
+using nlohmann::json;
+
 // How old a stored list gets before listing every store asks them again; one store's own list is
 // asked each time.
 constexpr std::int64_t kRecheckSeconds = 12 * 60 * 60;
@@ -58,7 +60,7 @@ std::string InstalledVersion(const std::string& install_path) {
 }
 
 std::optional<bool> CatalogCache::Check(const config::Config& config, store::GameStore& games,
-                                        ILibrarySource& source) {
+                                        ILibrarySource& source, Error* error) {
   std::uint64_t generation = 0;
   {
     std::lock_guard lock(mutex_);
@@ -69,7 +71,8 @@ std::optional<bool> CatalogCache::Check(const config::Config& config, store::Gam
     // Unconfigured or signed out is the normal case for most sources, and leaves the others listed.
     log::Debug("{} catalog unavailable: {}", source.Name(), listed.error().message);
     std::lock_guard lock(mutex_);
-    failed_at_[source.Name()] = model::NowSeconds();
+    failed_[source.Name()] = {model::NowSeconds(), listed.error()};
+    if (error != nullptr) *error = listed.error();
     // Signed out elsewhere: the stored owned list no longer applies.
     if (listed.error().code == "not_authenticated" && generations_[source.Name()] == generation) {
       games.Metadata().DropCatalog(source.Name());
@@ -85,7 +88,7 @@ std::optional<bool> CatalogCache::Check(const config::Config& config, store::Gam
   // Held through the write so a sign-out can't land between the check and it.
   std::lock_guard lock(mutex_);
   if (generations_[source.Name()] != generation) return std::nullopt;
-  failed_at_.erase(source.Name());
+  failed_.erase(source.Name());
   const Result<bool> changed = games.Metadata().WriteCatalog(source.Name(), rows);
   if (!changed) {
     log::Warn("could not store the {} catalog: {}", source.Name(), changed.error().message);
@@ -97,6 +100,12 @@ std::optional<bool> CatalogCache::Check(const config::Config& config, store::Gam
 void CatalogCache::SignedOut(const std::string& source) {
   std::lock_guard lock(mutex_);
   ++generations_[source];
+  failed_.erase(source);
+}
+
+void CatalogCache::SettingsChanged() {
+  std::lock_guard lock(mutex_);
+  failed_.clear();
 }
 
 Result<std::vector<CatalogEntry>> CatalogCache::List(const config::Config& config,
@@ -121,9 +130,9 @@ Result<std::vector<CatalogEntry>> CatalogCache::List(const config::Config& confi
   // A source that just failed isn't asked again at once, unless the caller wants it fresh.
   const auto may_ask = [this, fresh](const std::string& name) {
     std::lock_guard lock(mutex_);
-    const auto failed = failed_at_.find(name);
-    return fresh || failed == failed_at_.end() ||
-           model::NowSeconds() - failed->second >= kRetrySeconds;
+    const auto failed = failed_.find(name);
+    return fresh || failed == failed_.end() ||
+           model::NowSeconds() - failed->second.at >= kRetrySeconds;
   };
 
   std::vector<CatalogEntry> entries;
@@ -161,21 +170,31 @@ Result<std::vector<CatalogEntry>> CatalogCache::List(const config::Config& confi
         }
       }
       rows = games.Metadata().ReadCatalog(name);
-      if (!rows) continue;
+      if (!rows) {
+        // An empty list would read as owning nothing; one source asked for says why instead.
+        std::lock_guard lock(mutex_);
+        const auto failed = failed_.find(name);
+        if (!source.empty() && failed != failed_.end())
+          return std::unexpected(failed->second.error);
+        continue;
+      }
     } else if ((!source.empty() ||
                 model::NowSeconds() - games.Metadata().CatalogCheckedAt(name) >= kRecheckSeconds) &&
                may_ask(name)) {
       if (claim(name)) {
         events.Publish("library.catalog_checking", {{"source", name}});
         lane.Post([this, &config, &games, &events, src = src.get(), name] {
-          const auto changed = Check(config, games, *src);
+          Error error;
+          const auto changed = Check(config, games, *src, &error);
           if (changed) src->CheckUpdates(config, games, events);
           {
             std::lock_guard lock(mutex_);
             checking_.erase(name);
           }
+          // The stored list stays; the error says it may be out of date (a revoked key, say).
+          json done = {{"source", name}, {"changed", changed.value_or(false)}};
           events.Publish("library.catalog_checked",
-                         {{"source", name}, {"changed", changed.value_or(false)}});
+                         error.code.empty() ? done : api::FailedEvent(std::move(done), error));
         });
       }
     }
