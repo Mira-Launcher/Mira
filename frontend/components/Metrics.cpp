@@ -13,6 +13,10 @@ int CardColumnWidth() {
   return std::max(kCardColumn, theme::TextPx(kCardColumn));
 }
 
+int CardColumnMinWidth() {
+  return std::max(kCardColumnMin, theme::TextPx(kCardColumnMin));
+}
+
 int CardWidthPx(CardWidth width) {
   const int tuned = width == CardWidth::Narrow ? 440 : width == CardWidth::Medium ? 560 : 620;
   return std::max(tuned, theme::TextPx(tuned));

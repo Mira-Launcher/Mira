@@ -13,13 +13,14 @@ namespace mira_gui {
 std::vector<int> FlowColumns(const std::vector<int>& heights, int columns, int gap);
 
 // Cards in fixed-width columns side by side, top-aligned and each at its own height (never
-// stretched), under headers (a page's title) that start at the grid's left edge. As many columns
-// fit as the width allows, up to a maximum, and never more than there are cards showing. Those
-// columns start at the left of a frame as wide as the width allows, centered, so a grid with fewer
-// cards lines up with the first columns of a fuller one beside or above it. Cards flow down the
-// first column and on into the next (FlowColumns), unless the page placed them (Place) for that
-// many columns. The flowed split is kept while the same cards show in as many columns, so a card
-// folding or growing stays put until Reflow.
+// stretched; narrowed down to a minimum when that keeps one more column), under headers (a page's
+// title) that start at the grid's left edge. As many columns fit as the width allows, up to a
+// maximum, and never more than there are cards showing. Those columns start at the left of a frame
+// as wide as the width allows, centered, so a grid with fewer cards lines up with the first columns
+// of a fuller one beside or above it. Cards flow down the first column and on into the next
+// (FlowColumns), unless the page placed them (Place) for that many columns. The flowed split is
+// kept while the same cards show in as many columns, so a card folding or growing stays put until
+// Reflow.
 class ColumnGrid : public QLayout {
  public:
   explicit ColumnGrid(QWidget* parent, int max_columns = 3);
@@ -39,6 +40,9 @@ class ColumnGrid : public QLayout {
   void Reflow();
   // A column's width; 0 (the default) follows the text size (CardColumnWidth).
   void SetColumnWidth(int width);
+  // How narrow columns may get to keep one more column side by side; 0 (the default) follows the
+  // text size (CardColumnMinWidth) while the width does, else columns keep their width.
+  void SetMinColumnWidth(int width);
 
   // How many columns cards take in a layout `width` px wide, and the grid's width and left edge.
   int Columns(int width) const;
@@ -71,6 +75,7 @@ class ColumnGrid : public QLayout {
   };
 
   int ColumnWidth() const;
+  int MinColumnWidth() const;
   Layout Fit(int width) const;
   int Arrange(const QRect& rect, bool apply) const;
 
@@ -84,6 +89,7 @@ class ColumnGrid : public QLayout {
   mutable Flow flow_;
   int max_columns_ = 3;
   int column_width_ = 0;
+  int min_column_width_ = 0;
 };
 
 }  // namespace mira_gui

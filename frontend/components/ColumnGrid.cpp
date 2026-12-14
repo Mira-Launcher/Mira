@@ -105,6 +105,16 @@ int ColumnGrid::ColumnWidth() const {
   return column_width_ > 0 ? column_width_ : CardColumnWidth();
 }
 
+int ColumnGrid::MinColumnWidth() const {
+  if (min_column_width_ > 0) return std::min(min_column_width_, ColumnWidth());
+  return column_width_ > 0 ? column_width_ : CardColumnMinWidth();
+}
+
+void ColumnGrid::SetMinColumnWidth(int width) {
+  min_column_width_ = width;
+  invalidate();
+}
+
 int ColumnGrid::count() const {
   return static_cast<int>(entries_.size());
 }
@@ -135,11 +145,17 @@ ColumnGrid::Layout ColumnGrid::Fit(int width) const {
     if (!entries_[i].header && !entries_[i].item->isEmpty()) cards.push_back(i);
 
   const int column = ColumnWidth();
-  const int by_width =
-      width <= 0 ? max_columns_
-                 : std::clamp((width + kColumnGap) / (column + kColumnGap), 1, max_columns_);
+  const auto fitting = [&](int each) {
+    return std::clamp((width + kColumnGap) / (each + kColumnGap), 1, max_columns_);
+  };
+  // Columns narrow toward the minimum before one is given up, never past it and never wider.
+  const int by_width = width <= 0 ? max_columns_ : fitting(MinColumnWidth());
   const int columns = std::max(1, std::min(by_width, static_cast<int>(cards.size())));
-  fit.column_width = by_width == 1 && width > 0 ? std::min(column, width) : column;
+  fit.column_width = column;
+  if (width > 0 && by_width > fitting(column))
+    fit.column_width = (width - (by_width - 1) * kColumnGap) / by_width;
+  else if (by_width == 1 && width > 0)
+    fit.column_width = std::min(column, width);
   fit.frame_columns = by_width;
 
   const bool placed =
