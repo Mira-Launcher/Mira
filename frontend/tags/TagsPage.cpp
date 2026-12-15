@@ -387,6 +387,9 @@ TagsPage::TagsPage(ArtworkStore* artwork, QWidget* parent) : QWidget(parent), ar
   more_space->setFixedWidth(more_width);
   mine_headings->AddControl(more_space);
   mine_->SetPinnedRow(mine_headings);
+  // Over no tags they head nothing; their room stays, so the first tag doesn't move the card.
+  KeepSpaceWhenHidden(mine_headings);
+  mine_headings_ = mine_headings;
   mine_note_ = NoteRow("No tags yet. Add one from Steam's, or a new one.", mine_);
   mine_->AddRow(mine_note_);
   connect(mine_, &Card::RowsReordered, this, &TagsPage::FoldersReordered);
@@ -680,6 +683,7 @@ void TagsPage::SyncMine() {
     }
   }
   mine_note_->setVisible(order.empty());
+  mine_headings_->setVisible(!order.empty());
   mine_->MoveRow(mine_note_, 0);
   // With no folder tag, no row leaves room for a grip and folder icon.
   const bool any_folder = std::ranges::any_of(order, [&](const TagSummary* tag) {

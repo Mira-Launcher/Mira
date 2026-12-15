@@ -224,6 +224,9 @@ void UpdatesPanel::Rebuild() {
   const int height = rows_->hasHeightForWidth() ? rows_->totalHeightForWidth(width())
                                                 : rows_->totalSizeHint().height();
   scroll->setFixedHeight(std::min(height, kMaxListHeight));
+  // Measured at the popover's own width: its size hint's is narrower, and the wrapping state line
+  // would take two lines there and keep that height.
+  state_->setFixedHeight(state_->layout()->totalHeightForWidth(width()));
   adjustSize();
 }
 

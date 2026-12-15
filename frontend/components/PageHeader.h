@@ -22,7 +22,7 @@ class PageHeader : public QWidget {
   void SetTitle(const QString& title);
   // A back arrow before the title, with `tip`, which runs `back`.
   QToolButton* SetBack(const QString& tip, const std::function<void()>& back);
-  // The line under the title ("2 waiting"); hidden while empty.
+  // The line under the title ("2 waiting"); once set, it keeps its room while empty.
   void SetSubtitle(const QString& text);
   // A field or label right after the title, on its line (a new tag's name).
   void AddBesideTitle(QWidget* widget);

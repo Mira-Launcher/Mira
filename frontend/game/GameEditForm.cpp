@@ -226,7 +226,7 @@ GameEditForm::GameEditForm(std::string id, QWidget* parent) : QWidget(parent), i
   SetTextStyle(identity_text_, text::kSubtle);
   identity_text_->setWordWrap(true);
   identity_text_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);  // ends where controls do
-  identity_row_->AddControl(identity_text_, 1);
+  identity_row_->AddEndControl(identity_text_);  // all the width the label leaves, then wraps
   identity_row_->hide();
   fix_row_ = new SettingRow("Game fix",
                             "Proton's protonfixes for this game, found by its umu game ID", this);

@@ -197,7 +197,7 @@ void DownloadsPage::UpdateHeader() {
   if (running > 0) parts << QString("%1 running").arg(running);
   if (waiting > 0) parts << QString("%1 waiting").arg(waiting);
   if (speed > 0) parts << "↓ " + SizeText(static_cast<qint64>(speed)) + "/s";
-  header_->SetSubtitle(parts.isEmpty() ? QString("Nothing running") : parts.join("  ·  "));
+  header_->SetSubtitle(parts.join("  ·  "));  // when empty, the page's own line says so
   const auto& list = links_->Downloads();
   const bool links_running = std::ranges::any_of(list, IsRunningLink);
   const bool links_paused = std::ranges::any_of(

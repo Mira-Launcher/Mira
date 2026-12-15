@@ -489,6 +489,12 @@ QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {
   selection-color: @on_accent;
 }
 
+/* A line edit's text sits 2 px further in than its padding says, so a dropdown's is moved to
+ * match: every field's text starts at the same inset. */
+QComboBox {
+  padding-left: 10px;
+}
+
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus,
 QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {
   border-color: @accent;

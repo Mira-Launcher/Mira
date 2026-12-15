@@ -160,6 +160,7 @@ class TagsPage : public QWidget {
   Card* settings_card_ = nullptr;
   std::map<std::string, MineRow> mine_rows_;
   SettingRow* mine_note_ = nullptr;
+  QWidget* mine_headings_ = nullptr;  // GAMES and FOLDER over the rows
   // Only the rows shown now; see FilterSteam.
   std::map<std::string, SteamRow> steam_rows_;
   std::size_t steam_most_ = 1;  // the most games any Steam tag is on, for the pills' strength

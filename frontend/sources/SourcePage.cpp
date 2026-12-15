@@ -117,7 +117,7 @@ SourcePage::SourcePage(const SourceInfo& source, GameLibraryModel* library, Artw
   // The toolbar stays put while the page scrolls.
   auto* top = new QWidget(this);
   auto* top_layout = new QVBoxLayout(top);
-  top_layout->setContentsMargins(22, 14, 22, 0);
+  top_layout->setContentsMargins(kPageStart, kPageTop, kTopBarEnd, 0);  // Filter ends under Close
   top_layout->addWidget(BuildTopRow());
   outer->addWidget(top);
 

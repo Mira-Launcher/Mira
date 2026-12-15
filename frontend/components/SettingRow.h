@@ -30,6 +30,9 @@ class SettingRow : public QWidget {
   // A control that takes all the width the label leaves, e.g. a line of its own text, placed
   // right after the label.
   void AddWideControl(QWidget* control);
+  // A control that takes all the width the label leaves and ends where other rows' controls do,
+  // e.g. a right-aligned value.
+  void AddEndControl(QWidget* control);
   // Beside the label when the row has room for it (a FieldWithButtons' field as wide as a plain
   // field's, or narrower down to 160 px, but never narrower than its text), else on a line of its
   // own under the label, starting where the label does: e.g. a path field with its buttons.

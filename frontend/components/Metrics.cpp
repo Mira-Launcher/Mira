@@ -1,6 +1,7 @@
 #include "Metrics.h"
 
 #include <QComboBox>
+#include <QLayout>
 #include <QToolButton>
 #include <algorithm>
 
@@ -27,6 +28,13 @@ int ColumnsWidth(int columns, int column_width) {
 }
 
 int EndPadding(const QWidget* control) {
+  // A group (a field with buttons) ends with its last control.
+  if (control->metaObject() == &QWidget::staticMetaObject && control->layout() != nullptr) {
+    for (int i = control->layout()->count() - 1; i >= 0; --i) {
+      const QWidget* last = control->layout()->itemAt(i)->widget();
+      if (last != nullptr && !last->isHidden()) return EndPadding(last);
+    }
+  }
   bool frameless = false;
   if (const auto* tool = qobject_cast<const QToolButton*>(control)) {
     frameless = tool->autoRaise();

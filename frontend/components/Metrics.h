@@ -53,7 +53,8 @@ int CardWidthPx(CardWidth width);
 int ColumnsWidth(int columns, int column_width);
 
 // The space after the control that ends a row or card header: kFramelessEndPadding when its ink
-// sits inside a hover box (an icon or link button, a flat dropdown), else kRowPaddingX.
+// sits inside a hover box (an icon or link button, a flat dropdown, a group ending in one), else
+// kRowPaddingX.
 int EndPadding(const QWidget* control);
 
 }  // namespace mira_gui

@@ -46,7 +46,7 @@ QToolButton* PageHeader::SetBack(const QString& tip, const std::function<void()>
 
 void PageHeader::SetSubtitle(const QString& text) {
   subtitle_->setText(text);
-  subtitle_->setVisible(!text.isEmpty());
+  subtitle_->show();  // its line stays while empty, so the page under it never moves
 }
 
 void PageHeader::AddBesideTitle(QWidget* widget) {
