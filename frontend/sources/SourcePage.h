@@ -263,6 +263,7 @@ class SourcePage : public QWidget {
   QLabel* import_result_ = nullptr;
   TileGrid* library_grid_ = nullptr;
   QLabel* library_empty_ = nullptr;
+  QLabel* no_match_ = nullptr;
   QFrame* drop_zone_ = nullptr;  // an emulator's, in place of library_empty_
 
   QWidget* divider_ = nullptr;  // between the two sections

@@ -23,6 +23,10 @@ void KeepSpaceWhenHidden(QWidget* widget, bool keep) {
   widget->setSizePolicy(policy);
 }
 
+QString NoMatchText(const QString& items, const QString& search) {
+  return QString("No %1 match “%2”").arg(items, search);
+}
+
 QWidget* MakeDivider(QWidget* parent, Qt::Orientation orientation, int length) {
   auto* divider = new QWidget(parent);
   // Painted from base.qss, so a theme change recolors it with everything else.

@@ -21,6 +21,7 @@
 
 #include "../app/Notify.h"
 #include "../client/api/Stores.h"
+#include "../components/Labels.h"
 #include "../components/MenuPlacement.h"
 #include "../components/Metrics.h"
 #include "../components/Scrolling.h"
@@ -154,6 +155,7 @@ LibraryPage::LibraryPage(GameLibraryModel* library, ArtworkStore* artwork,
   content_layout->addWidget(grid_, /*stretch=*/1);
   empty_hint_ = new QLabel(content);
   empty_hint_->setAlignment(Qt::AlignCenter);
+  empty_hint_->setContentsMargins(0, 2 * theme::Current().grid_margin, 0, 0);
   SetTextStyle(empty_hint_, text::kDetail);
   empty_hint_->setVisible(false);
   content_layout->addWidget(empty_hint_);
@@ -759,8 +761,16 @@ void LibraryPage::FitGrid() {
       owned_section_->isVisible() || outside_section_->isVisible() || not_installed_;
   grid_->page_scrolls = page_scrolls;
   // The grid fills the page, or the results sit at the top with the space left below them.
-  content_layout_->setStretchFactor(grid_, page_scrolls ? 0 : 1);
-  content_layout_->setStretch(content_layout_->count() - 1, page_scrolls ? 1 : 0);
+  // With nothing to show, the line saying why sits where the first row of tiles would, and
+  // anything under it (Outside your filters) follows.
+  const bool hint = !empty_hint_->isHidden() && !not_installed_;
+  content_layout_->setStretchFactor(grid_, page_scrolls || hint ? 0 : 1);
+  content_layout_->setStretch(content_layout_->count() - 1, page_scrolls || hint ? 1 : 0);
+  if (hint) {
+    grid_->setVisible(false);
+    scroll_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    return;
+  }
   if (!page_scrolls) {
     grid_->setVisible(true);
     grid_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -879,7 +889,9 @@ void LibraryPage::UpdateEmptyState() {
   empty_hint_->setVisible(!shown && !none_to_show);
   if (!shown && !none_to_show) {
     const QString items = FilterKey() == "apps" ? "apps" : "games";
+    const QString search = search_->text().trimmed();
     empty_hint_->setText(!owned_matches_.empty() ? QString("Nothing installed matches")
+                         : !search.isEmpty()     ? NoMatchText(items, search)
                                                  : QString("No %1 match this filter").arg(items));
   }
 }

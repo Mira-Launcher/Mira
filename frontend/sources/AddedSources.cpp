@@ -36,10 +36,14 @@ QString Ago(std::int64_t unix_seconds) {
   return QString("%1 days ago").arg(seconds / 86400);
 }
 
+// A tile's line: its count, which always fits the tile.
 QString Status(const SourceEntry& entry) {
-  const QString items =
-      CountedOf(entry.games, entry.owned, CopyFor(entry.source.id.toStdString()).item);
-  QStringList details{items};
+  return CountedOf(entry.games, entry.owned, CopyFor(entry.source.id.toStdString()).item);
+}
+
+// The line's tooltip: the count, then what else is known about the source.
+QString Details(const SourceEntry& entry) {
+  QStringList details{Status(entry)};
   if (!entry.in_library) details << "kept off the library page";
   if (!entry.account.empty()) details << "signed in as " + QString::fromStdString(entry.account);
   if (entry.imported_at > 0) details << "imported " + Ago(entry.imported_at);
@@ -162,7 +166,10 @@ AddedSources::Tile& AddedSources::Build(const SourceEntry& entry) {
 void AddedSources::Update(Tile& tile) {
   const SourceEntry& entry = tile.entry;
   if (!tile.note.isEmpty() && Status(entry) != tile.note_status) tile.note.clear();
-  if (!tile.importing && tile.note.isEmpty()) tile.tile->Line()->setText(Status(entry));
+  if (!tile.importing && tile.note.isEmpty()) {
+    tile.tile->Line()->setText(Status(entry));
+    tile.tile->Line()->setToolTip(Details(entry));
+  }
   for (auto [toggle, on] : {std::pair{tile.in_library, entry.in_library},
                             std::pair{tile.in_sidebar, entry.in_sidebar}}) {
     if (toggle == nullptr) continue;
