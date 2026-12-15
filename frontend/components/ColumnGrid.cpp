@@ -61,6 +61,21 @@ void ColumnGrid::addItem(QLayoutItem* item) {
   invalidate();
 }
 
+void ColumnGrid::InsertCard(int index, QWidget* widget) {
+  addChildWidget(widget);
+  // `index` counts cards only: the headers stay ahead of them.
+  int cards = 0;
+  int at = 0;
+  for (; at < entries_.size(); ++at) {
+    if (entries_[at].header) continue;
+    if (cards == index) break;
+    ++cards;
+  }
+  entries_.insert(at, {new QWidgetItem(widget), false, {}});
+  flow_ = {};
+  invalidate();
+}
+
 void ColumnGrid::InsertHeader(int index, QWidget* widget) {
   addChildWidget(widget);
   int headers = 0;

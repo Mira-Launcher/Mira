@@ -28,6 +28,8 @@ class ColumnGrid : public QLayout {
 
   // A card, in the order added (addWidget).
   void addItem(QLayoutItem* item) override;
+  // A card at `index` among the cards (addWidget adds one at the end).
+  void InsertCard(int index, QWidget* widget);
   // A full-width line over the cards, e.g. the page's title; `index` among the headers.
   void InsertHeader(int index, QWidget* widget);
   void AddHeader(QWidget* widget) { InsertHeader(-1, widget); }

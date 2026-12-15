@@ -420,12 +420,27 @@ void GameEditForm::FitColumn() {
 
 Card* GameEditForm::AddCard(const QString& title) {
   auto* card = new Card(title, scroll_->widget());
-  grid_->addWidget(card);
-  if (const auto it = std::ranges::find(runs_cards_, title); it != runs_cards_.end())
+  // In CardColumns' order, whenever each card is made, so the grid reads as the jump list does;
+  // a group it doesn't list goes after the rest.
+  const auto rank = [this](const QString& name) {
+    const auto in = [&name](const std::vector<QString>& titles) {
+      return static_cast<int>(std::ranges::find(titles, name) - titles.begin());
+    };
+    const int game = in(game_cards_);
+    if (game < static_cast<int>(game_cards_.size())) return game;
+    const int runs = in(runs_cards_);
+    if (runs < static_cast<int>(runs_cards_.size())) return 1000 + runs;
+    return 2000;
+  };
+  const int mine = rank(title);
+  const auto after =
+      std::ranges::find_if(cards_, [&](const Card* other) { return rank(other->Title()) > mine; });
+  grid_->InsertCard(static_cast<int>(after - cards_.begin()), card);
+  if (mine >= 1000 && mine < 2000)  // a how-it-runs card
     grid_->Place(card, 2, 1);
   else  // the game's own cards, and any group CardColumns doesn't list
     grid_->Place(card, 2, 0);
-  cards_.push_back(card);
+  cards_.insert(after, card);
   return card;
 }
 

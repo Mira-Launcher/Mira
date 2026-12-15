@@ -11,17 +11,21 @@ using namespace mira_gui;
 
 TEST_CASE("The game panel's saves line shows all its text in the narrow and the wide panel") {
   nav_test::App();
-  for (const int width : {268, 340}) {
+  for (const int width : {220, 268, 340}) {
     for (const QString& text :
          QStringList{"12 backups · last after the session on 14 Nov", "3 backups · last today",
-                     "Saves changed here and in Steam's cloud"}) {
+                     "Saves changed here and in Steam's cloud", "Saves kept by Steam Cloud"}) {
       CAPTURE(width);
       CAPTURE(text.toStdString());
       GamePanel panel(nullptr);
+      // Its text comes once the saves are read, after the panel is laid out.
       panel.SetSavesShown(true);
-      panel.SetSaves(text, false);
+      panel.SetSaves("No saves yet", false);
+      panel.setFixedWidth(width);
       panel.resize(width, 900);
       panel.show();
+      panel.layout()->activate();
+      panel.SetSaves(text, false);
       panel.layout()->activate();
       QPushButton* line = nullptr;  // the saves line is the panel line holding labels
       for (auto* button : panel.findChildren<QPushButton*>("panel_line"))

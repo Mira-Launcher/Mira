@@ -165,3 +165,14 @@ TEST_CASE("A flowed card that grows stays in its column until the grid reflows")
   grid.Lay(Width(2));
   CHECK(grid.cards[1]->x() == second_column);
 }
+
+TEST_CASE("A card inserted among the others takes its place in the reading order") {
+  nav_test::App();
+  Grid grid({100, 100});
+  auto* inserted = new QWidget(&grid.host);
+  inserted->setFixedHeight(100);
+  grid.grid->InsertCard(1, inserted);
+  grid.Lay(Width(1));
+  CHECK(grid.cards[0]->y() < inserted->y());
+  CHECK(inserted->y() < grid.cards[1]->y());
+}

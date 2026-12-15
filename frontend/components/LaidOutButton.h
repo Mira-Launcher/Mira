@@ -9,7 +9,13 @@ namespace mira_gui {
 // wrapped labels inside got squeezed whenever the fonts were bigger than when it was made.
 class LaidOutButton : public QPushButton {
  public:
-  using QPushButton::QPushButton;
+  // As tall as its layout needs at its width: QPushButton's Fixed vertical policy would cap it at
+  // the one-line height of its size hint, cutting wrapped labels off.
+  explicit LaidOutButton(QWidget* parent = nullptr) : QPushButton(parent) {
+    QSizePolicy policy(QSizePolicy::Minimum, QSizePolicy::Preferred);
+    policy.setHeightForWidth(true);
+    setSizePolicy(policy);
+  }
   QSize sizeHint() const override {
     return layout() != nullptr ? layout()->sizeHint() : QPushButton::sizeHint();
   }
