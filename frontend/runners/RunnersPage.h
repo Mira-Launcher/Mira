@@ -85,7 +85,7 @@ class RunnersPage : public QWidget {
     RunnerInfo runner;
     QLabel* is_default = nullptr;  // in Make default's place on the default build
     Button* make_default = nullptr;
-    ElidedLabel* detail = nullptr;  // source, version and how many games use it
+    QLabel* detail = nullptr;  // source, version and how many games use it, wrapping
   };
   std::vector<InstalledTile> tiles_;  // the Installed card's, as last built
 

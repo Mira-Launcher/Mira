@@ -105,30 +105,6 @@ class ReflowGrid : public QWidget {
   int columns_ = 0;
 };
 
-// Keeps `child` in the bottom right corner of `parent`, which lays nothing out around it, as
-// either is resized (a restyle can change the child's size alone).
-class CornerPlacer : public QObject {
- public:
-  CornerPlacer(QWidget* parent, QWidget* child) : QObject(parent), parent_(parent), child_(child) {
-    parent->installEventFilter(this);
-    child->installEventFilter(this);
-  }
-
- protected:
-  bool eventFilter(QObject* watched, QEvent* event) override {
-    if (event->type() == QEvent::Resize || event->type() == QEvent::Show) {
-      constexpr int kMargin = 8;
-      child_->move(parent_->width() - child_->width() - kMargin,
-                   parent_->height() - child_->height() - kMargin);
-    }
-    return QObject::eventFilter(watched, event);
-  }
-
- private:
-  QWidget* parent_;
-  QWidget* child_;
-};
-
 // Keeps `card` as tall as it is and repaints once when the guard ends, so rebuilding its rows
 // doesn't collapse the page under it and bring it back as a flash.
 auto HoldHeight(Card* card) {
@@ -167,6 +143,8 @@ QString TileFacts(const QString& source, const RunnerInfo& runner, qsizetype use
   if (!source.isEmpty()) facts << source;
   if (!version.isEmpty() && !numeric && runner.version != runner.name) facts << version;
   facts << "Used by " + Counted(used, "game");
+  // A wrapping tile breaks the line between facts, never inside one ("Used by 0 / games").
+  for (QString& fact : facts) fact.replace(' ', QChar::Nbsp);
   return facts.join(" · ");
 }
 
@@ -439,7 +417,7 @@ void RunnersPage::RebuildInstalled() {
     tile->setObjectName("runner_tile");
     tile->setMinimumHeight(theme::TextPx(98));
     auto* layout = new QVBoxLayout(tile);
-    layout->setContentsMargins(10, 10, 8, 10);
+    layout->setContentsMargins(10, 10, 10, 10);
     layout->setSpacing(2);
     auto* top = new QHBoxLayout();
     top->setSpacing(6);
@@ -457,13 +435,14 @@ void RunnersPage::RebuildInstalled() {
     }
     layout->addLayout(top);
 
-    entry.detail = new ElidedLabel(FactsOf(runner), tile);
+    entry.detail = new QLabel(FactsOf(runner), tile);
     SetTextStyle(entry.detail, text::kSubtle);
+    entry.detail->setWordWrap(true);  // a long version takes a second line, not the tile's edge
     layout->addWidget(entry.detail);
     layout->addStretch(1);
 
-    // Over the tile's bottom right corner, so it adds no height of its own; the line beside it
-    // stops short of it.
+    // In the tile's bottom line, so the facts above wrap onto lines of their own and never run
+    // under it.
     entry.make_default = new Button("Make default", ButtonKind::Secondary, tile);
     entry.make_default->setFixedHeight(theme::TextPx(22));
     entry.make_default->adjustSize();
@@ -472,17 +451,13 @@ void RunnersPage::RebuildInstalled() {
               button->setEnabled(false);
               SetDefault(reference);
             });
-    new CornerPlacer(tile, entry.make_default);
-    entry.make_default->raise();
     // On the default build, said in the button's place and at its size, so nothing else moves.
     // ShowDefault picks between them, so a new default changes them in place.
     entry.is_default = new QLabel("Default", tile);
     SetTextStyle(entry.is_default, text::kSubtle);
     entry.is_default->setAlignment(Qt::AlignRight | Qt::AlignVCenter);  // to the tile's right edge
     entry.is_default->setFixedSize(entry.make_default->size());
-    new CornerPlacer(tile, entry.is_default);
     auto* bottom = new QHBoxLayout();
-    bottom->setContentsMargins(0, 0, entry.make_default->width(), 0);
     bottom->setSpacing(8);
     const auto update = std::ranges::find(updates_, runner.reference, &RunnerUpdate::reference);
     if (update != updates_.end()) {
@@ -493,7 +468,7 @@ void RunnersPage::RebuildInstalled() {
         auto* updating =
             new ElidedLabel("Updating to " + QString::fromStdString(update->label) + "…", tile);
         SetTextStyle(updating, text::kSubtle);
-        bottom->addWidget(updating);
+        bottom->addWidget(updating, /*stretch=*/1, Qt::AlignTop);
       } else {
         auto* update_button = new Button("Update", ButtonKind::Primary, tile);
         update_button->setToolTip("Update to " + QString::fromStdString(update->label));
@@ -508,8 +483,11 @@ void RunnersPage::RebuildInstalled() {
       // Not Mira's to remove or update: the distro's, Steam's or the system's.
       auto* managed = new ElidedLabel("Managed outside Mira", tile);
       SetTextStyle(managed, text::kDetail);
-      bottom->addWidget(managed);
+      bottom->addWidget(managed, /*stretch=*/1, Qt::AlignTop);  // right under the facts
     }
+    bottom->addStretch(0);
+    bottom->addWidget(entry.make_default, 0, Qt::AlignBottom);
+    bottom->addWidget(entry.is_default, 0, Qt::AlignBottom);
     layout->addLayout(bottom);
     tiles_.push_back(entry);
     grid->Add(tile);
