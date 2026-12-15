@@ -59,6 +59,11 @@ class ConnectRemoteCard : public SheetCard {
   QPushButton* connect_ = nullptr;
 };
 
+// Opens ConnectRemoteCard for `slot` ("primary" or "mirror") over `from`'s window, closing with
+// `from`; `connected` runs once the remote is in.
+ModalOverlay* OpenConnectRemote(QWidget* from, const std::string& slot,
+                                std::function<void()> connected);
+
 // Settings' Save sync card: what's connected, its mirror, and the saves waiting.
 class SaveRemoteCard : public Card {
   Q_OBJECT

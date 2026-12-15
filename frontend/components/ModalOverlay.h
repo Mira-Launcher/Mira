@@ -17,6 +17,9 @@ class ModalOverlay : public QWidget {
   void CoverWindow(QWidget* window);
 
   std::function<void()> on_backdrop_clicked;
+  // What Esc does while it's the topmost one with this set, ahead of the window's own Esc (which
+  // would otherwise close the page under it too).
+  std::function<void()> on_escape;
 
  protected:
   void paintEvent(QPaintEvent* event) override;

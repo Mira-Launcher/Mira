@@ -25,6 +25,8 @@ class SettingRow : public QWidget {
 
   // Right-aligned, in the order added.
   void AddControl(QWidget* control, int stretch = 0);
+  // Another control just before `anchor`, one AddControl placed: the row still ends on `anchor`.
+  void AddControlBefore(QWidget* control, QWidget* anchor);
   // A control that takes all the width the label leaves, e.g. a line of its own text, placed
   // right after the label.
   void AddWideControl(QWidget* control);

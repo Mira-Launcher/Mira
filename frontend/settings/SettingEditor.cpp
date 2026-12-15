@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "../client/EventHub.h"
 #include "../client/JsonMapping.h"
 #include "../client/api/Config.h"
 #include "../client/api/SaveRemote.h"
@@ -37,6 +38,7 @@
 #include "../components/Switch.h"
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
+#include "SaveRemoteCards.h"
 
 namespace mira_gui {
 namespace {
@@ -108,14 +110,29 @@ void AskDisplay(const ConfigSchemaEntry& entry, SettingRow* row, Switch* toggle,
   });
 }
 
-// Says under the saves toggle which remote it syncs with, or where to connect one.
-void NameSaveRemote(SettingRow* row) {
-  api::GetSaveRemoteAsync(row, [row](api::SaveRemoteState state) {
-    if (!state.ok) return;
-    const std::optional<api::SaveRemote>& remote = state.primary ? state.primary : state.mirror;
-    row->SetCaption(remote ? QString("Syncs with %1").arg(QString::fromStdString(remote->name))
-                           : QString("No remote connected. Connect one in Settings > Saves."));
-  });
+// Says under the saves toggle which remote it syncs with. With none, the toggle is dimmed and
+// Connect… beside it opens the same sheet as Settings' Save sync card.
+void NameSaveRemote(SettingRow* row, Switch* toggle) {
+  auto* connect = new QPushButton("Connect…", row);
+  connect->hide();
+  row->AddControlBefore(connect, toggle);
+  const auto load = [row, toggle, connect] {
+    api::GetSaveRemoteAsync(row, [row, toggle, connect](api::SaveRemoteState state) {
+      if (!state.ok) return;
+      const std::optional<api::SaveRemote>& remote = state.primary ? state.primary : state.mirror;
+      row->SetCaption(remote ? QString("Syncs with %1").arg(QString::fromStdString(remote->name))
+                             : QString("No remote connected"));
+      toggle->setEnabled(remote.has_value());
+      connect->setVisible(!remote);
+    });
+  };
+  QObject::connect(connect, &QPushButton::clicked, row,
+                   [row] { OpenConnectRemote(row, "primary", {}); });
+  QObject::connect(EventHub::Instance(), &EventHub::Received, row,
+                   [load](const std::string& type, const std::string&, bool live) {
+                     if (live && type == "saves.remote_changed") load();
+                   });
+  load();
 }
 
 }  // namespace
@@ -129,7 +146,7 @@ SettingRow* SettingEditor::Build(QWidget* parent, const QString& doc) {
     toggle->setAccessibleName(QString::fromStdString(label));
     row->AddControl(toggle);
     if (entry.key == "display.hdr") AskDisplay(entry, row, toggle, nullptr);
-    if (entry.key == "saves.remote") NameSaveRemote(row);
+    if (entry.key == "saves.remote") NameSaveRemote(row, toggle);
   } else if (entry.key == "display.resolution") {
     combo = new FlatCombo(row);
     combo->addItem("Unchanged", QString());

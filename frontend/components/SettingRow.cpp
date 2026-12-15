@@ -117,6 +117,11 @@ void SettingRow::AddControl(QWidget* control, int stretch) {
   line_->setContentsMargins(line);
 }
 
+void SettingRow::AddControlBefore(QWidget* control, QWidget* anchor) {
+  const int at = line_->indexOf(anchor);
+  line_->insertWidget(at < 0 ? line_->count() : at, control, 0, Qt::AlignVCenter);
+}
+
 void SettingRow::AddWideControl(QWidget* control) {
   // Before the revert button, whose kept space would indent it past the other rows' labels.
   line_->insertWidget(label_end_++, control, 1, Qt::AlignVCenter);
