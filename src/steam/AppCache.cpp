@@ -189,6 +189,20 @@ std::set<std::string> NotPlayableInAppCache(const fs::path& steam_root,
   return others;
 }
 
+std::set<std::string> WindowsOnlyInAppCache(const fs::path& steam_root,
+                                            const std::set<std::string>& appids) {
+  std::set<std::string> windows_only;
+  if (appids.empty()) return windows_only;
+  ForEachApp(
+      steam_root, [&appids](std::uint32_t id) { return appids.contains(std::to_string(id)); },
+      [&windows_only](std::uint32_t id, Node& app) {
+        const std::string oslist = strings::ToLower(Text(app.Child("common"), "oslist"));
+        if (!oslist.empty() && oslist.find("linux") == std::string::npos)
+          windows_only.insert(std::to_string(id));
+      });
+  return windows_only;
+}
+
 void SortLikeSteam(std::vector<OwnedGame>& games, const std::optional<fs::path>& steam_root) {
   std::map<std::string, std::string> keys;
   for (const OwnedGame& game : games) keys[game.appid] = strings::ToLower(game.name);

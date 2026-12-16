@@ -187,6 +187,40 @@ TEST_CASE("A Steam game Valve maps to Proton is Windows before its first launch"
 }
 
 TEST_CASE(
+    "A Steam game with no Linux build is Windows before its first launch, and a native mark on it "
+    "is put right") {
+  test::TestEnv env("steam-windows-only");
+  const fs::path steam = env.config.GetPath("steam.root");
+  InstallApp(steam, "500", "Windows Only");
+  InstallApp(steam, "600", "Both");
+  InstallApp(steam, "700", "Unlisted");
+  const auto le = [](std::uint64_t value) {
+    std::string bytes;
+    for (int i = 0; i < 4; ++i) bytes += char((value >> (8 * i)) & 0xff);
+    return bytes;
+  };
+  const std::string end(1, '\x08');
+  std::string appinfo = le(0x07564428) + le(1);
+  for (const auto& [id, oslist] : {std::pair{500, "windows"}, std::pair{600, "windows,linux"}}) {
+    const std::string body =
+        Key('\0', "appinfo") + Key('\0', "common") + Text("oslist", oslist) + end + end + end;
+    appinfo += le(id) + le(60 + body.size()) + std::string(60, '\0') + body;
+  }
+  Touch(steam / "appcache" / "appinfo.vdf", appinfo + le(0));
+  model::Game marked;  // imported as native before Mira read Steam's platforms
+  marked.id = "steam-500";
+  marked.source = "steam";
+  marked.platform = model::Platform::Native;
+  REQUIRE(env.games.Upsert(marked).has_value());
+
+  steam::SteamScanner scanner(env.config, env.games, env.events);
+  REQUIRE(scanner.Scan().has_value());
+  CHECK(env.games.Find("steam-500")->platform == model::Platform::Windows);
+  CHECK(env.games.Find("steam-600")->platform == model::Platform::Native);
+  CHECK(env.games.Find("steam-700")->platform == model::Platform::Native);
+}
+
+TEST_CASE(
     "A Steam game in two libraries comes from the newer manifest and a picked Proton counts") {
   test::TestEnv env("steam-two-libraries");
   const fs::path steam = env.config.GetPath("steam.root");
