@@ -79,9 +79,8 @@ Result<library::ImportSummary> SteamScanner::Scan() {
     // Steam's own record covers launches from Steam itself; the later date and larger total win.
     if (const auto it = activity.find(app.appid); it != activity.end()) {
       game.play_seconds = std::max(game.play_seconds, it->second.play_seconds);
-      if (it->second.last_played_at > game.last_played_at.value_or(0)) {
-        game.last_played_at = it->second.last_played_at;
-      }
+      const std::int64_t played = PlayedAt(app, it->second);
+      if (played > game.last_played_at.value_or(0)) game.last_played_at = played;
     }
     // Steam rewrites manifests all the time, and the watcher rescans for each: SaveImported skips a
     // game Steam says nothing new about.

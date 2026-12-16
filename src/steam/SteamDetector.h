@@ -27,6 +27,10 @@ struct SteamApp {
   std::filesystem::path client_install_path;  // STEAM_COMPAT_CLIENT_INSTALL_PATH Steam itself used
   std::filesystem::path steam_root;
   std::filesystem::path library_root;
+  // The manifest's LastPlayed, set only by a launch since the files were installed: 0 until then,
+  // absent from manifests older Steams wrote.
+  std::optional<std::int64_t> launched_at;
+  std::int64_t updated_at = 0;  // the manifest's LastUpdated: when an install or update finished
 };
 
 // What's needed to run something through the same Proton build Steam
@@ -93,7 +97,8 @@ std::set<std::string> OwnedByOthers(const std::filesystem::path& steam_root,
 std::optional<ProtonCompatInfo> ResolveProtonCompatInfo(
     const std::filesystem::path& compat_data_dir);
 
-// What Steam recorded for one app on the account, however it was launched.
+// What Steam recorded for one app on the account, however it was launched. Steam also stamps
+// LastPlayed while it installs a game, so see PlayedAt for an installed one.
 struct AppActivity {
   std::int64_t last_played_at = 0;  // unix seconds; 0 if never played
   std::int64_t play_seconds = 0;
@@ -104,5 +109,10 @@ struct AppActivity {
 // (config/loginusers.vdf). Empty when neither file can be read.
 std::map<std::string, AppActivity> ReadAppActivity(const std::filesystem::path& steam_root,
                                                    std::string_view steamid64);
+
+// When `app` was last played by `activity`'s record, or 0 when it wasn't: the install stamps a
+// LastPlayed too, so with no launch since the install, a date less than a day before it finished
+// is that stamp. One from long before is a play before a reinstall, and counts.
+std::int64_t PlayedAt(const SteamApp& app, const AppActivity& activity);
 
 }  // namespace mira::steam

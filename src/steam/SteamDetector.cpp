@@ -278,8 +278,11 @@ std::vector<SteamApp> ListApps(const fs::path& steam_root) {
         app.client_install_path = info->client_install_path;
       }
 
+      if (const VdfValue* launched = state->Get({"LastPlayed"}); launched != nullptr)
+        app.launched_at = ParseInt64(launched);
       // The same game in two libraries: the manifest Steam wrote last is the live one.
       const std::int64_t stamp = ParseInt64(state->Get({"LastUpdated"}));
+      app.updated_at = stamp;
       const auto kept = updated_at.find(app.appid);
       if (kept != updated_at.end()) {
         if (stamp <= kept->second) continue;
@@ -348,6 +351,14 @@ std::map<std::string, AppActivity> ReadAppActivity(const fs::path& steam_root,
     if (entry.last_played_at > 0 || entry.play_seconds > 0) activity[appid] = entry;
   }
   return activity;
+}
+
+std::int64_t PlayedAt(const SteamApp& app, const AppActivity& activity) {
+  constexpr std::int64_t kDay = 24 * 60 * 60;
+  if (app.launched_at && *app.launched_at > 0)
+    return std::max(*app.launched_at, activity.last_played_at);
+  if (app.launched_at && activity.last_played_at >= app.updated_at - kDay) return 0;
+  return activity.last_played_at;
 }
 
 }  // namespace mira::steam

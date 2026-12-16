@@ -20,11 +20,14 @@ constexpr const char* kOtherUser = "76561198000000002";
 constexpr const char* kRecentFolder = "39734273";
 constexpr const char* kOtherFolder = "39734274";
 
-void InstallApp(const fs::path& steam, const std::string& appid, const std::string& name) {
-  Touch(steam / "steamapps" / std::format("appmanifest_{}.acf", appid),
-        std::format(
-            R"("AppState" {{ "appid" "{0}" "name" "{1}" "installdir" "{1}" "StateFlags" "4" }})",
-            appid, name));
+// `fields` adds manifest keys, as in R"("LastPlayed" "0")".
+void InstallApp(const fs::path& steam, const std::string& appid, const std::string& name,
+                const std::string& fields = "") {
+  Touch(
+      steam / "steamapps" / std::format("appmanifest_{}.acf", appid),
+      std::format(
+          R"("AppState" {{ "appid" "{0}" "name" "{1}" "installdir" "{1}" "StateFlags" "4" {2} }})",
+          appid, name, fields));
   Touch(steam / "steamapps" / "common" / name / "game", "", /*executable=*/true);
 }
 
@@ -88,6 +91,32 @@ TEST_CASE(
   WriteActivity(steam, kRecentFolder, R"("70" { "LastPlayed" "1700000000" "Playtime" "5" })");
   REQUIRE(scanner.Scan().has_value());
   CHECK_FALSE(env.games.Find("steam-70")->last_played_at.has_value());
+}
+
+TEST_CASE("A game Steam installed but never started isn't recently played") {
+  test::TestEnv env("steam-install-stamp");
+  REQUIRE(env.config.Set("steam.import_playtime", true).has_value());
+  const fs::path steam = env.config.GetPath("steam.root");
+  Touch(steam / "config" / "loginusers.vdf",
+        std::format(R"("users" {{ "{}" {{ "MostRecent" "1" }} }})", kRecentUser));
+  constexpr std::int64_t kInstalled = 1800000000;
+  const std::string fresh = std::format(R"("LastPlayed" "0" "LastUpdated" "{}")", kInstalled);
+  // Installed just now: Steam stamped LastPlayed as it installed.
+  InstallApp(steam, "400", "Portal", fresh);
+  // Reinstalled, but played long before.
+  InstallApp(steam, "620", "Portal 2", fresh);
+  // Started since it was installed.
+  InstallApp(steam, "70", "Half-Life",
+             std::format(R"("LastPlayed" "{}" "LastUpdated" "{}")", kInstalled + 60, kInstalled));
+  WriteActivity(steam, kRecentFolder,
+                std::format(R"("400" {{ "LastPlayed" "{}" }} "620" {{ "LastPlayed" "1700000000" }})"
+                            R"( "70" {{ "LastPlayed" "{}" }})",
+                            kInstalled - 120, kInstalled + 60));
+  steam::SteamScanner scanner(env.config, env.games, env.events);
+  REQUIRE(scanner.Scan().has_value());
+  CHECK_FALSE(env.games.Find("steam-400")->last_played_at.has_value());
+  CHECK(env.games.Find("steam-620")->last_played_at == 1700000000);
+  CHECK(env.games.Find("steam-70")->last_played_at == kInstalled + 60);
 }
 
 TEST_CASE("Flathub's Steam is found, with its own pid file") {

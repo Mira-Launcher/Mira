@@ -98,18 +98,17 @@ json SteamInstalledJson(Services& s) {
   const auto root = steam::FindSteamRoot(s.config);
   if (!root) return {{"found", false}, {"games", json::array()}};
   const auto activity = steam::ReadAppActivity(*root, steam::LocalSteamId(s.config));
-  const auto played = [&activity](const std::string& appid) {
-    const auto it = activity.find(appid);
-    return it == activity.end() ? std::int64_t{0} : it->second.last_played_at;
+  const auto played = [&activity](const steam::SteamApp& app) {
+    const auto it = activity.find(app.appid);
+    return it == activity.end() ? std::int64_t{0} : steam::PlayedAt(app, it->second);
   };
   std::vector<steam::SteamApp> apps = steam::ListApps(*root);
-  std::ranges::stable_sort(apps, std::greater{},
-                           [&played](const steam::SteamApp& app) { return played(app.appid); });
+  std::ranges::stable_sort(apps, std::greater{}, played);
   json games = json::array();
   for (const steam::SteamApp& app : apps) {
     if (s.Conceals("steam-" + app.appid)) continue;
     json game = {{"appid", app.appid}, {"name", app.name}};
-    if (const std::int64_t at = played(app.appid); at > 0) game["last_played_at"] = at;
+    if (const std::int64_t at = played(app); at > 0) game["last_played_at"] = at;
     games.push_back(std::move(game));
   }
   return {{"found", true}, {"games", games}};
