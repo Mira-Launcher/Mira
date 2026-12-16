@@ -1,11 +1,10 @@
 #include "core/Lane.h"
 
-#include <malloc.h>
-
 #include <chrono>
 #include <exception>
 
 #include "core/Log.h"
+#include "core/Memory.h"
 
 namespace mira {
 namespace {
@@ -80,7 +79,7 @@ void Lane::Work(std::stop_token stop, Worker* self) {
       --live_;
       lock.unlock();
       // Quiet for a while: hand what the work freed back to the system.
-      malloc_trim(0);
+      core::TrimHeap();
       return;
     }
     std::function<void()> task = std::move(queue_.front());

@@ -2,7 +2,6 @@
 
 #include <curl/curl.h>
 #ifdef __GLIBC__
-#include <malloc.h>
 #endif
 #include <strings.h>
 
@@ -16,6 +15,7 @@
 #include <thread>
 
 #include "core/Log.h"
+#include "core/Memory.h"
 #include "net/HttpCache.h"
 
 namespace mira::net {
@@ -305,10 +305,8 @@ class Pool {
     running_ = false;
     lock.unlock();
     curl_multi_cleanup(multi);  // closes the cached connections
-#ifdef __GLIBC__
     // TLS leaves many small freed blocks behind; give them back rather than keep them while idle.
-    malloc_trim(0);
-#endif
+    core::TrimHeap();
   }
 
   std::mutex mutex_;
