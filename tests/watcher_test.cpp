@@ -7,7 +7,10 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <mutex>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include "config/Config.h"
 #include "steam/SteamScanner.h"
@@ -244,6 +247,40 @@ TEST_CASE("Watcher imports a Steam game once Steam has finished installing it") 
 
   write_manifest(4);  // fully installed
   CHECK(test::WaitUntil([&] { return env.games.Find("steam-504230").has_value(); }));
+
+  watcher.Stop();
+  watcher_thread.join();
+}
+
+TEST_CASE("Watcher tells which Steam game's achievement progress was written") {
+  test::TestEnv env("watch-steam-stats");
+  const fs::path steam = env.config.GetPath("steam.root");
+  fs::create_directories(steam / "steamapps");
+  const fs::path stats = steam / "appcache" / "stats";
+  fs::create_directories(stats);
+  std::mutex mutex;
+  std::vector<std::string> told;
+  library::Watcher watcher(env.config, env.games, env.events);
+  watcher.OnSteamStats([&](const std::string& appid) {
+    const std::lock_guard lock(mutex);
+    told.push_back(appid);
+  });
+  std::thread watcher_thread([&] { watcher.Run(); });
+  REQUIRE(test::WaitUntil([&] { return watcher.RootsWatched() > 0; }));
+
+  Touch(stats / "UserGameStatsSchema_504230.bin", "schema");  // not progress
+  Touch(stats / "UserGameStats_42_504230.bin", "1");
+  Touch(stats / "UserGameStats_42_504230.bin", "2");  // written again: told once
+  REQUIRE(test::WaitUntil([&] {
+    const std::lock_guard lock(mutex);
+    return !told.empty();
+  }));
+  // NOLINT(mira-test-sleep): a second, wrong call would come after the settle wait
+  std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+  {
+    const std::lock_guard lock(mutex);
+    CHECK(told == std::vector<std::string>{"504230"});
+  }
 
   watcher.Stop();
   watcher_thread.join();

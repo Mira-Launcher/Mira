@@ -206,6 +206,8 @@ int main(int argc, char** argv) {
   watcher.OnSteamChanged([&services] {
     if (services.games.Source("steam").enabled) services.ScanSteamLater();
   });
+  watcher.OnSteamStats(
+      [&services](const std::string& appid) { services.RefreshSteamAchievements(appid); });
   watcher.UseUnclearMoves(services.unclear_moves);
   watcher.UseDrops(services.drops);
   watcher.UseFoundArchives(services.found_archives);

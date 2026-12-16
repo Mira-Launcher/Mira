@@ -37,7 +37,6 @@
 #include "runner/Downloader.h"
 #include "saves/Cloud.h"
 #include "saves/remote/RemoteSync.h"
-#include "steam/Shortcuts.h"
 #include "store/GameStore.h"
 #include "voice/Voice.h"
 
@@ -78,9 +77,6 @@ class Services {
   // {password, locked}: GET /v1/hidden's answer and hidden.changed's payload.
   nlohmann::json HiddenState() const;
   void PublishHiddenState();
-  // Puts Mira's shortcut in Steam, or with nullopt takes it out (steam.mira_shortcut off).
-  Result<steam::ShortcutChange> SetMiraShortcut(
-      std::optional<std::pair<std::string, std::string>> wanted);
 
  private:
   std::mutex scan_mutex_;
@@ -294,6 +290,9 @@ class Services {
   // After a session ends: RefreshAchievements on the achievements lane, unless achievements are
   // off or the game was found to have none within the last week.
   void RefreshAchievementsAfterPlay(const std::string& id);
+  // Steam wrote the achievement progress of `appid`: RefreshAchievements on the achievements lane
+  // for each game Steam runs as it, so an unlock shows while the game is still being played.
+  void RefreshSteamAchievements(const std::string& appid);
 
   // Updates the save-location list (saves::UpdateManifest) as a job on the saves lane, or finds
   // the update already running. The job's id.
@@ -459,14 +458,6 @@ class Services {
   std::chrono::steady_clock::time_point remote_retry_at_{};
   std::mutex exit_files_mutex_;
   std::map<std::string, std::vector<std::filesystem::path>> exit_files_;
-
-  // Mira's own Steam shortcut as last asked for (exe, launch options). Steam rewrites
-  // shortcuts.vdf from memory as it exits, so one written while it ran is written again after.
-  std::mutex mira_shortcut_mutex_;
-  std::optional<std::pair<std::string, std::string>> mira_shortcut_;
-  bool mira_shortcut_redo_ = false;
-  Result<steam::ShortcutChange> WriteMiraShortcutLocked();
-  bool RedoMiraShortcut();  // true while still waiting for Steam to exit
 
   // One import of a source at a time: two at once would each add the same new games.
   std::mutex import_locks_mutex_;

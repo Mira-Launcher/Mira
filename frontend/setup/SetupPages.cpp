@@ -1373,11 +1373,6 @@ void DonePage::Leave() {
   change.start_on_login = login_->isChecked();
   if (big_screen_ != nullptr) change.big_screen_at_start = big_screen_->isChecked();
   SaveSetupPrefs(context_, change);
-  // Steam's Big Picture can then switch to Mira's big screen.
-  if (BigScreen()) {
-    api::PatchConfigAsync(this, {{"steam.mira_shortcut", "a boolean", "true"}},
-                          [](const PatchConfigResult&) {});
-  }
   bigscreen::ApplyStartOnLogin(login_->isChecked());
 }
 

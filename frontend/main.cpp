@@ -141,7 +141,6 @@ int main(int argc, char** argv) {
         // A no-op on a desktop with no tray (Tray.cpp): window->close() then
         // means exactly what it always did.
         mira_gui::tray::Attach(window);
-        mira_gui::bigscreen::UpdateSteamShortcut(window);
         if (first_launch) {
           // Set up Mira opens instead of the main window, which shows once it closes.
           QObject::connect(window->OpenSetup(prefs), &mira_gui::SetupWindow::Finished, window,

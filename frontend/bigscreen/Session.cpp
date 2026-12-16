@@ -10,7 +10,6 @@
 #include <QStandardPaths>
 
 #include "../app/Display.h"
-#include "../client/api/Library.h"
 
 namespace mira_gui::bigscreen {
 
@@ -34,14 +33,6 @@ bool ApplyStartOnLogin(bool on) {
   if (file.open(QIODevice::ReadOnly) && file.readAll() == entry) return true;
   file.close();
   return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(entry) == entry.size();
-}
-
-void UpdateSteamShortcut(QObject* context) {
-  const QString exe = display::Program();
-  const bool installed = !qEnvironmentVariable("APPIMAGE").isEmpty() || exe.startsWith("/usr/") ||
-                         exe.startsWith("/opt/");
-  if (!installed) return;
-  api::UpdateSteamShortcutAsync(context, exe.toStdString(), "--big-screen");
 }
 
 SleepWatcher::SleepWatcher(QObject* parent) : QObject(parent) {
