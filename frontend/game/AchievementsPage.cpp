@@ -11,9 +11,11 @@
 #include <QScrollArea>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <algorithm>
 
 #include "../client/api/Artwork.h"
 #include "../components/ActivationKey.h"
+#include "../components/FlatCombo.h"
 #include "../components/FlowLayout.h"
 #include "../components/IconButton.h"
 #include "../components/ProgressRail.h"
@@ -160,6 +162,18 @@ void AchievementTile::Fill() {
   icon_->Set(pixmap_, !item_.unlocked, masked);
 }
 
+namespace {
+std::string g_order = "game";
+}  // namespace
+
+std::string AchievementsPage::RememberedOrder() {
+  return g_order;
+}
+
+void AchievementsPage::SetRememberedOrder(const std::string& order) {
+  g_order = order;
+}
+
 AchievementsPage::AchievementsPage(std::string id, QWidget* parent)
     : QWidget(parent), id_(std::move(id)) {
   auto* layout = new QVBoxLayout(this);
@@ -174,6 +188,23 @@ AchievementsPage::AchievementsPage(std::string id, QWidget* parent)
   rail_ = new ProgressRail(controls_);
   controls->addWidget(count_);
   controls->addWidget(rail_);
+  auto* order_row = new QHBoxLayout();
+  order_row->setContentsMargins(0, 4, 0, 0);
+  order_row->addWidget(new QLabel("Order", controls_));
+  order_row->addStretch(1);
+  order_ = new FlatCombo(controls_);
+  order_->addItem("Game's order", "game");
+  order_->addItem("Recently unlocked", "unlocked");
+  order_->addItem("Rarest first", "rarest");
+  order_->addItem("Most common first", "common");
+  order_->setCurrentIndex(std::max(0, order_->findData(QString::fromStdString(g_order))));
+  connect(order_, &QComboBox::currentIndexChanged, this, [this] {
+    g_order = order_->currentData().toString().toStdString();
+    Sort();
+    emit OrderPicked();
+  });
+  order_row->addWidget(order_);
+  controls->addLayout(order_row);
   controls_->hide();  // until the host places it
 
   scroll_ = new QScrollArea(this);
@@ -206,13 +237,38 @@ void AchievementsPage::Show(const AchievementsResult& set) {
 
   for (AchievementTile* tile : tiles_) tile->deleteLater();
   tiles_.clear();
+  made_.clear();
   columns_ = 0;
   for (const Achievement& item : set.items) {
     auto* tile = new AchievementTile(item, scroll_->widget());
     tiles_.push_back(tile);
+    made_.push_back(tile);
     connect(tile, &AchievementTile::Revealed, this, [this, tile] { LoadIcon(tile); });
     LoadIcon(tile);
   }
+  Sort();
+}
+
+void AchievementsPage::Sort() {
+  tiles_ = made_;  // each order starts from the store's
+  const auto by = [this](auto key) { std::ranges::stable_sort(tiles_, key); };
+  // Unknown rarity, and locked ones for Recently unlocked, keep the store's order after the rest.
+  if (g_order == "unlocked") {
+    by([](const AchievementTile* a, const AchievementTile* b) {
+      const auto when = [](const Achievement& item) {
+        return item.unlocked ? std::max<std::int64_t>(item.unlocked_at, 0) : -1;
+      };
+      return when(a->item()) > when(b->item());
+    });
+  } else if (g_order == "rarest" || g_order == "common") {
+    const bool rarest = g_order == "rarest";
+    by([rarest](const AchievementTile* a, const AchievementTile* b) {
+      const double x = a->item().rarity, y = b->item().rarity;
+      if ((x < 0) != (y < 0)) return y < 0;
+      return rarest ? x < y : x > y;
+    });
+  }
+  columns_ = 0;
   Arrange();
 }
 

@@ -30,7 +30,7 @@ Result<void> SteamRunner::Provision(const model::Game& game,
 }
 
 Result<Command> SteamRunner::BuildCommand(const model::Game& game,
-                                          const std::optional<model::RunnerBuild>&) const {
+                                          const std::optional<model::RunnerBuild>& build) const {
   if (game.exe_path.empty()) {
     // Steam keeps a game's real launch command in its own appinfo cache, not on disk.
     return Err("no_executable", "Mira doesn't know which file starts this Steam game",
@@ -52,7 +52,9 @@ Result<Command> SteamRunner::BuildCommand(const model::Game& game,
                  "couldn't determine which Proton build this prefix uses. Run this game once "
                  "through Steam first");
     }
-    command.argv = {info->proton_path.string(), "run"};
+    // A build picked for the game (steam.proton) runs in place of the one Steam set up.
+    const fs::path proton = build ? fs::path(build->path) / "proton" : info->proton_path;
+    command.argv = {proton.string(), "run"};
     std::ranges::move(WindowsProgram(exe), std::back_inserter(command.argv));
     command.env["STEAM_COMPAT_DATA_PATH"] = game.data_dir;
     command.env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = info->client_install_path.string();

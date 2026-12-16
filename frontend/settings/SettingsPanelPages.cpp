@@ -805,6 +805,59 @@ void SettingsPanel::BuildShortcutsPage() {
                         index] { shortcuts_[index].saved = shortcuts_[index].edit->Keys(); }}));
   }
   for (auto& [card, fields] : cards) AddCardReset(card, std::move(fields), {});
+  BuildPageShortcuts(page);
+}
+
+void SettingsPanel::BuildPageShortcuts(SettingsPage* page) {
+  namespace pages = page_shortcuts;
+  // Folded: unlike the cards above, its rows pick a page rather than a key.
+  Card* card = page->AddCard("Jump to a page");
+  card->SetCollapsible(/*collapsed=*/true);
+  const std::vector<std::string>& defaults = previews_.page_defaults;
+  std::vector<size_t> fields;
+  for (int digit = 0; digit < pages::kCount; ++digit) {
+    const QString keys = pages::Keys(digit).toString(QKeySequence::NativeText);
+    auto* row = new SettingRow(keys, {});
+    auto* combo = new FlatCombo(row);
+    combo->setAccessibleName(keys);
+    for (const pages::Target& target : previews_.page_targets)
+      combo->addItem(target.label, QString::fromStdString(target.id));
+    combo->addItem("Nothing", QString());
+    // A pick that's gone since (a source taken out, a tag no game has) still shows what it was.
+    const QString current = QString::fromStdString(pages::For(digit, defaults));
+    if (combo->findData(current) < 0) combo->addItem(current, current);
+    combo->setCurrentIndex(combo->findData(current));
+    row->AddControl(combo);
+    card->AddRow(row);
+    nav_->RegisterRow(row, keys + " jump to a page shortcut keyboard");
+    connect(combo, &QComboBox::currentIndexChanged, this, &SettingsPanel::Refresh);
+    const QString fallback = QString::fromStdString(pages::Default(digit, defaults));
+    page_shortcut_combos_.push_back(combo);
+    auto saved = std::make_shared<QVariant>(combo->currentData());
+    page_shortcut_saved_.push_back(saved);
+    fields.push_back(AddPrefField(
+        {.row = row,
+         .changed = [combo, saved] { return combo->currentData() != *saved; },
+         .is_default = [combo, fallback] { return combo->currentData().toString() == fallback; },
+         .revert = [combo, saved] { combo->setCurrentIndex(combo->findData(*saved)); },
+         .reset = [combo, fallback] { combo->setCurrentIndex(combo->findData(fallback)); },
+         .mark_saved = [combo, saved] { *saved = combo->currentData(); }}));
+  }
+  AddCardReset(card, std::move(fields), {});
+}
+
+std::vector<std::string> SettingsPanel::PageShortcutPicks() const {
+  std::vector<std::string> picks;
+  const std::vector<std::string>& defaults = previews_.page_defaults;
+  for (int digit = 0; digit < static_cast<int>(page_shortcut_combos_.size()); ++digit) {
+    const std::string pick = page_shortcut_combos_[digit]->currentData().toString().toStdString();
+    const std::string fallback = page_shortcuts::Default(digit, defaults);
+    // The default stays unpicked, so it follows the sidebar's sources as they change.
+    picks.push_back(pick == fallback ? std::string()
+                    : pick.empty()   ? std::string(page_shortcuts::kNothing)
+                                     : pick);
+  }
+  return picks;
 }
 
 }  // namespace mira_gui

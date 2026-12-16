@@ -26,6 +26,7 @@
 #include "runner/ProtonRunner.h"
 #include "runner/RefMigration.h"
 #include "runner/RunnerRegistry.h"
+#include "runner/RunnerUpdates.h"
 #include "runner/UmuDatabase.h"
 #include "runner/WineRunner.h"
 #include "support/TestEnv.h"
@@ -330,6 +331,20 @@ TEST_CASE("A runner update moves what follows the old build, and hand-picked gam
   CHECK(env.games.Find("hollow-knight")->runner_ref == "proton:GE-Proton11-8");
   CHECK(env.games.Find("satisfactory")->runner_ref == "proton:Kron4ek-Proton-9");
   CHECK(env.config.GetString("launchers.runner") == "proton:GE-Proton11-9");
+}
+
+TEST_CASE("A runner release is offered as an update only once 72 hours pass without a newer one") {
+  using namespace std::chrono;
+  const system_clock::time_point now = sys_days{2026y / December / 16} + 12h;
+  runner::ReleaseAsset release;
+  release.published_at = "2026-12-14T12:00:01Z";  // just under 72 hours old
+  CHECK_FALSE(runner::Settled(release, now));
+  release.published_at = "2026-12-13T12:00:00Z";
+  CHECK(runner::Settled(release, now));
+  release.published_at = "2026-12-16T09:30:00.000+01:00";  // GitLab's form
+  CHECK_FALSE(runner::Settled(release, now));
+  release.published_at = "";  // a source without dates still gets updates
+  CHECK(runner::Settled(release, now));
 }
 
 TEST_CASE("Steam's Proton is found in a library on another drive") {

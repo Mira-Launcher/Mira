@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -40,7 +41,15 @@ struct RunnerUpdate {
   ReleaseAsset latest;
 };
 
-// Removable builds whose source's newest release isn't installed yet.
+// How long a source's newest release must go without a newer one before it's offered as an update:
+// some sources push broken builds and replace them within days.
+inline constexpr std::chrono::hours kUpdateSettleTime{72};
+
+// Whether `newest` was published at least kUpdateSettleTime before `now`. A release without a
+// readable date counts as settled, so a source that gives none still gets updates.
+bool Settled(const ReleaseAsset& newest, std::chrono::system_clock::time_point now);
+
+// Removable builds whose source's newest release isn't installed yet and has settled.
 std::vector<RunnerUpdate> FindRunnerUpdates(const config::Config& config,
                                             const RunnerRegistry& registry);
 

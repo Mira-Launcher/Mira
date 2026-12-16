@@ -269,7 +269,8 @@ QVariant GameLibraryModel::data(const QModelIndex& index, int role) const {
         const auto launching = launching_.find(game.id);
         if (launching == launching_.end()) {
           // Playing says more while it runs.
-          if (!game.store_update.empty() && !game.running) return QString("Update ready");
+          if ((!game.store_update.empty() || game.update_waiting) && !game.running)
+            return QString("Update ready");
           return {};
         }
         const qint64 dots = (QDateTime::currentMSecsSinceEpoch() - launching->second) / 400 % 4;

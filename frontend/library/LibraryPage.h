@@ -57,14 +57,15 @@ class LibraryPage : public QWidget {
 
   QString FilterKey() const;
   void SetFilterKey(const QString& key);
-  // Ctrl+1…9: the filter in that row of the pill's list.
-  void PickFilter(int row);
-  int FilterCount() const;
   // What toggles hidden mode, for the filter menu's Hidden games switch.
   void SetHiddenShortcut(const QString& shortcut);
   // Only the games with `tag`, as picking it alone in the pill's Tags section would; clears the
   // search.
   void ShowTag(const QString& tag);
+  // A filter by its key, or the Not installed tab, as its tab would; clears the search.
+  void ShowFilter(const QString& key);
+  // The filters a Ctrl+digit can show, key and label: the tabs, then the filter menu's others.
+  static std::vector<std::pair<QString, QString>> JumpFilters();
   // All games, no tags picked, no search.
   void ClearFilters();
   const std::string& SortKey() const;
@@ -76,6 +77,8 @@ class LibraryPage : public QWidget {
   void FocusSearch();
   // Esc: clears the search, then the selection.
   void ClearSearchOrSelection();
+  // Empties the search; false when there was none.
+  bool ClearSearch();
   void ClearSelection();
   // The selected tiles' ids and names, in grid order.
   std::vector<std::pair<std::string, QString>> SelectedGames() const;

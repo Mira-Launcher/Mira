@@ -21,6 +21,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <optional>
+#include <ranges>
 #include <utility>
 
 #include "../app/Display.h"
@@ -635,6 +636,7 @@ void SettingsPanel::Save() {
       shortcuts_changed = true;
       if (field.edit->Keys() == field.default_keys) {
         keybindings::ResetOverride(field.id);
+        prefs.cleared_shortcuts.push_back(field.id.toStdString());
       } else {
         keybindings::SetOverride(field.id, field.edit->Keys());
       }
@@ -642,6 +644,16 @@ void SettingsPanel::Save() {
     if (shortcuts_changed) {
       prefs.shortcut_overrides = keybindings::Current();
       merged.shortcut_overrides = prefs.shortcut_overrides;
+    }
+    const bool pages_changed = std::ranges::any_of(
+        std::views::iota(size_t{0}, page_shortcut_combos_.size()), [this](size_t digit) {
+          return page_shortcut_combos_[digit]->currentData() != *page_shortcut_saved_[digit];
+        });
+    if (pages_changed) {
+      std::vector<std::string> picks = PageShortcutPicks();
+      page_shortcuts::Load(picks);
+      prefs.page_shortcuts = picks;
+      merged.page_shortcuts = std::move(picks);
     }
 
     using Choices = SidebarStyleChoices::Choices;

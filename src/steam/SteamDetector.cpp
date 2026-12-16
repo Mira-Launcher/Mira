@@ -258,7 +258,9 @@ std::vector<SteamApp> ListApps(const fs::path& steam_root) {
       app.install_dir = steamapps / "common" / *installdir->scalar;
       app.steam_root = steam_root;
       app.library_root = library;
-      app.updating = (value & (2 | 1024)) != 0;  // update required or running
+      // Update required (2) is queued until Steam starts it (update started 1024, running 256).
+      app.updating = (value & (256 | 1024)) != 0;
+      app.update_waiting = (value & 2) != 0 && !app.updating;
 
       if (!fs::is_directory(app.install_dir, ec))
         continue;  // manifest with no actual content on disk
@@ -278,8 +280,11 @@ std::vector<SteamApp> ListApps(const fs::path& steam_root) {
         app.client_install_path = info->client_install_path;
       }
 
+      if (const VdfValue* launched = state->Get({"LastPlayed"}); launched != nullptr)
+        app.launched_at = ParseInt64(launched);
       // The same game in two libraries: the manifest Steam wrote last is the live one.
       const std::int64_t stamp = ParseInt64(state->Get({"LastUpdated"}));
+      app.updated_at = stamp;
       const auto kept = updated_at.find(app.appid);
       if (kept != updated_at.end()) {
         if (stamp <= kept->second) continue;
@@ -295,6 +300,12 @@ std::vector<SteamApp> ListApps(const fs::path& steam_root) {
   for (const SteamApp& app : apps) ids.insert(app.appid);
   const std::set<std::string> others = NotPlayableInAppCache(steam_root, ids);
   std::erase_if(apps, [&others](const SteamApp& app) { return others.contains(app.appid); });
+  // Never launched with Steam Play on for every game: no prefix yet, but no Linux build either.
+  const std::set<std::string> windows_only = WindowsOnlyInAppCache(steam_root, ids);
+  for (SteamApp& app : apps) {
+    app.windows_only = windows_only.contains(app.appid);
+    if (app.windows_only) app.is_native = false;
+  }
   return apps;
 }
 
@@ -348,6 +359,14 @@ std::map<std::string, AppActivity> ReadAppActivity(const fs::path& steam_root,
     if (entry.last_played_at > 0 || entry.play_seconds > 0) activity[appid] = entry;
   }
   return activity;
+}
+
+std::int64_t PlayedAt(const SteamApp& app, const AppActivity& activity) {
+  constexpr std::int64_t kDay = 24 * 60 * 60;
+  if (app.launched_at && *app.launched_at > 0)
+    return std::max(*app.launched_at, activity.last_played_at);
+  if (app.launched_at && activity.last_played_at >= app.updated_at - kDay) return 0;
+  return activity.last_played_at;
 }
 
 }  // namespace mira::steam

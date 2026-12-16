@@ -158,6 +158,7 @@ void FillFrontendPrefs(FrontendPrefsResult& result, const json& body) {
   read_string("sort_by", result.prefs.sort_by);
   read_bool("sort_descending", result.prefs.sort_descending);
   read_string("not_installed_sort", result.prefs.not_installed_sort);
+  read_string("achievements_order", result.prefs.achievements_order);
   read_string("theme", result.prefs.theme);
   read_bool("drag_select", result.prefs.drag_select);
   read_bool("double_click_play", result.prefs.double_click_play);
@@ -238,6 +239,7 @@ void FillFrontendPrefs(FrontendPrefsResult& result, const json& body) {
     if (table.contains(key) && table[key].is_array()) out = mapping::Strings(table, key);
   };
   read_strings("big_screen_recent_searches", result.prefs.big_screen_recent_searches);
+  read_strings("page_shortcuts", result.prefs.page_shortcuts);
 }
 
 PatchConfigResult SaveFrontendPrefsSync(const FrontendPrefs& prefs) {
@@ -251,6 +253,7 @@ PatchConfigResult SaveFrontendPrefsSync(const FrontendPrefs& prefs) {
   if (prefs.sort_by) table["sort_by"] = *prefs.sort_by;
   if (prefs.sort_descending) table["sort_descending"] = *prefs.sort_descending;
   if (prefs.not_installed_sort) table["not_installed_sort"] = *prefs.not_installed_sort;
+  if (prefs.achievements_order) table["achievements_order"] = *prefs.achievements_order;
   if (prefs.theme) table["theme"] = *prefs.theme;
   if (prefs.drag_select) table["drag_select"] = *prefs.drag_select;
   if (prefs.double_click_play) table["double_click_play"] = *prefs.double_click_play;
@@ -266,6 +269,8 @@ PatchConfigResult SaveFrontendPrefsSync(const FrontendPrefs& prefs) {
     for (const auto& [id, keys] : *prefs.shortcut_overrides) shortcuts[id] = keys;
     table["shortcuts"] = shortcuts;
   }
+  for (const std::string& id : prefs.cleared_shortcuts) table["shortcuts"][id] = nullptr;
+  if (prefs.page_shortcuts) table["page_shortcuts"] = *prefs.page_shortcuts;
   if (prefs.sidebar_recent_count) table["sidebar_recent_count"] = *prefs.sidebar_recent_count;
   if (prefs.sidebar_source_counts) table["sidebar_source_counts"] = *prefs.sidebar_source_counts;
   if (prefs.sidebar_source_covers) table["sidebar_source_covers"] = *prefs.sidebar_source_covers;
@@ -373,7 +378,7 @@ std::optional<ChangedPrefs> ParseChangedPrefs(const std::string& payload) {
   for (const char* key :
        {"window_width", "window_height", "window_maximized", "tile_width", "sidebar_width",
         "details_width", "library_filter", "sort_by", "sort_descending", "not_installed_sort",
-        "source_tile_widths", "page_tile_widths", "source_imported_at"}) {
+        "achievements_order", "source_tile_widths", "page_tile_widths", "source_imported_at"}) {
     table.erase(key);
   }
   return ChangedPrefs{std::move(result.prefs), table.dump()};

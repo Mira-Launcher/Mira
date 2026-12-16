@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "../app/PageShortcuts.h"
 #include "../app/Shortcuts.h"
 #include "../client/Async.h"
 #include "../client/Types.h"
@@ -247,6 +248,15 @@ class LibraryWindow : public QMainWindow,
   // Points the sidebar's highlight and the slider at what's on screen.
   void UpdateLibraryNavActive();
   void ShowLibrary();
+  // Closes the pages over the library, after asking about a dirty card; false when it was kept.
+  bool LeaveForLibrary();
+  // Ctrl+(digit + 1): the page Settings › Shortcuts picked for it, else its default.
+  void JumpToPage(int digit);
+  // What a Ctrl+digit can open now, and what each opens by default.
+  std::pair<std::vector<mira_gui::page_shortcuts::Target>, std::vector<std::string>> PageChoices()
+      const;
+  // The sources the sidebar lists, id and name, in its order.
+  std::vector<std::pair<QString, QString>> SidebarSources() const;
   // The Sources page, in the grid's place like the Runners page. `catalog` shows Add source.
   void OpenSourcesPage(bool catalog);
   void CloseSourcesPage();

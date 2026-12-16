@@ -48,8 +48,6 @@ class GameEditForm : public QWidget {
   void SetTagSuggestions(const QStringList& tags);
   // The library's tags in the order the chips show (TagOrder).
   void SetTagOrder(std::vector<std::string> order);
-  // Extra space under the last card, so a change bar floating over it never covers a row.
-  void SetBottomRoom(int height);
   // A column of cards' width; two fit side by side when there's room, else one.
   void SetColumnWidth(int width);
 
@@ -119,6 +117,8 @@ class GameEditForm : public QWidget {
   // POST /v1/games/{id}/detect: rebuilds the list of programs from the game's folder.
   void DetectExecutable();
   void ShowInstallPath();
+  // Measures what its files and its own prefix take, in the background, into the size row.
+  void MeasureSize();
   void UpdateModified();
   mira_gui::GamePatch CurrentPatch() const;
 
@@ -198,6 +198,9 @@ class GameEditForm : public QWidget {
       nullptr;  // its emulator, then the others that play it: picking one moves it
   SettingRow* install_row_ = nullptr;
   SettingRow* data_dir_row_ = nullptr;
+  SettingRow* size_row_ = nullptr;
+  QLabel* size_text_ = nullptr;
+  std::string measured_path_;  // the folder the size row measured, measured again once it moves
   bool arranged_ = false;
 
   QScrollArea* scroll_ = nullptr;
@@ -206,7 +209,6 @@ class GameEditForm : public QWidget {
   std::vector<QString> runs_cards_;  // CardColumns' columns, once Arrange knows the kind
   std::vector<QString> game_cards_;
   std::vector<Card*> cards_;  // in the order made
-  int bottom_room_ = 0;
   mira_gui::OverridesEditor* overrides_ = nullptr;
 };
 

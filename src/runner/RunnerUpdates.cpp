@@ -1,6 +1,7 @@
 #include "runner/RunnerUpdates.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <format>
 #include <future>
 
@@ -70,6 +71,20 @@ bool HasInstalled(const std::vector<model::RunnerBuild>& builds, const ReleaseAs
   });
 }
 
+bool Settled(const ReleaseAsset& newest, std::chrono::system_clock::time_point now) {
+  using namespace std::chrono;
+  // GitHub's "2026-12-14T10:00:00Z"; GitLab's offset, if any, is off by hours at most.
+  int y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
+  if (std::sscanf(newest.published_at.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d", &y, &mo, &d, &h, &mi,
+                  &s) != 6)
+    return true;
+  const year_month_day day{year{y}, month{static_cast<unsigned>(mo)},
+                           std::chrono::day{static_cast<unsigned>(d)}};
+  if (!day.ok()) return true;
+  const sys_seconds published = sys_days{day} + hours{h} + minutes{mi} + seconds{s};
+  return now - published >= kUpdateSettleTime;
+}
+
 std::vector<RunnerUpdate> FindRunnerUpdates(const config::Config& config,
                                             const RunnerRegistry& registry) {
   struct Candidate {
@@ -103,7 +118,8 @@ std::vector<RunnerUpdate> FindRunnerUpdates(const config::Config& config,
   std::vector<RunnerUpdate> out;
   for (std::size_t i = 0; i < candidates.size(); ++i) {
     const auto releases = asked[i].get();
-    if (!releases || releases->empty() || HasInstalled(candidates[i].builds, releases->front()))
+    if (!releases || releases->empty() || HasInstalled(candidates[i].builds, releases->front()) ||
+        !Settled(releases->front(), std::chrono::system_clock::now()))
       continue;
     out.push_back(
         {std::move(candidates[i].build), std::move(candidates[i].family), releases->front()});

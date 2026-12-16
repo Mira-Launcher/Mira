@@ -43,6 +43,12 @@
 namespace mira_gui {
 namespace {
 
+// What a runner picker calls its empty value: the default runner, unless the schema names it.
+QString EmptyRunnerLabel(const ConfigSchemaEntry& entry) {
+  return entry.zero_text.empty() ? QString("Default runner")
+                                 : QString::fromStdString(entry.zero_text);
+}
+
 // Names 0 when it means something ("Automatic"), and reads that name back as 0.
 class NumberBox : public QDoubleSpinBox {
  public:
@@ -202,7 +208,7 @@ SettingRow* SettingEditor::Build(QWidget* parent, const QString& doc) {
     if (entry.default_display == "auto")
       combo->addItem("Auto (best available)", "auto");
     else
-      combo->addItem("Default runner", QString());
+      combo->addItem(EmptyRunnerLabel(entry), QString());
     row->AddControl(combo);
   } else if (entry.type == "an array of strings" && !entry.choices.empty()) {
     chips = new ChipGroup(row);
@@ -495,7 +501,7 @@ void FillRunnerCombo(QComboBox* combo, const RunnersResult& runners,
   combo->blockSignals(true);
   combo->clear();
   // A default runner setting is the default itself, so it offers Auto in its place.
-  if (entry.default_display != "auto") combo->addItem("Default runner", QString());
+  if (entry.default_display != "auto") combo->addItem(EmptyRunnerLabel(entry), QString());
   if (entry.runner_kinds.empty() || entry.default_display == "auto")
     combo->addItem("Auto (best available)", "auto");
   if (runners.ok) {

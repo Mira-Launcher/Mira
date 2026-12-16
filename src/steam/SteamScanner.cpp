@@ -62,8 +62,9 @@ Result<library::ImportSummary> SteamScanner::Scan() {
     game.source = "steam";
     if (!existing || game.name.empty()) game.name = app.name;  // a rename stays
     game.install_path = app.install_dir.string();
-    // Set on import only: a platform picked by hand stays through rescans.
-    if (!existing)
+    // Set on import only: a platform picked by hand stays through rescans. A game with no Linux
+    // build can't be native, so one marked so before Mira read Steam's platforms is put right.
+    if (!existing || (app.windows_only && game.platform == model::Platform::Native))
       game.platform = app.is_native ? model::Platform::Native : model::Platform::Windows;
     game.data_dir = app.compat_data_dir.string();
     game.runner_ref = "steam:" + app.appid;
@@ -79,9 +80,8 @@ Result<library::ImportSummary> SteamScanner::Scan() {
     // Steam's own record covers launches from Steam itself; the later date and larger total win.
     if (const auto it = activity.find(app.appid); it != activity.end()) {
       game.play_seconds = std::max(game.play_seconds, it->second.play_seconds);
-      if (it->second.last_played_at > game.last_played_at.value_or(0)) {
-        game.last_played_at = it->second.last_played_at;
-      }
+      const std::int64_t played = PlayedAt(app, it->second);
+      if (played > game.last_played_at.value_or(0)) game.last_played_at = played;
     }
     // Steam rewrites manifests all the time, and the watcher rescans for each: SaveImported skips a
     // game Steam says nothing new about.

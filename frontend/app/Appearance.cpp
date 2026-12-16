@@ -2,6 +2,7 @@
 
 #include "../theme/Theme.h"
 #include "KeyBindings.h"
+#include "PageShortcuts.h"
 
 namespace mira_gui {
 
@@ -29,6 +30,7 @@ void ApplyAppearance(const FrontendPrefs& prefs) {
   if (name != theme::CurrentName() || !same_shapes) theme::Configure(name, overrides);
   keybindings::LoadOverrides(
       prefs.shortcut_overrides.value_or(std::map<std::string, std::string>{}));
+  page_shortcuts::Load(prefs.page_shortcuts.value_or(std::vector<std::string>{}));
 }
 
 }  // namespace mira_gui

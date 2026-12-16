@@ -320,6 +320,15 @@ Result<Command> PrepareCommand(Services& s, model::Game& game,
                             runner::RunnerRegistry::Resolved{registry.FindByKind("native"), {}})
                       : registry.Resolve(registry.ResolveRef(game), &game);
   if (!resolved) return std::unexpected(resolved.error());
+  // A Steam game launched directly runs in Steam's prefix, with the Proton build picked for it.
+  if (resolved->runner->kind() == "steam") {
+    const std::string picked = config::Resolver(s.config, game.overrides).GetString("steam.proton");
+    if (!picked.empty()) {
+      auto proton = registry.Resolve(picked, &game);
+      if (!proton) return std::unexpected(proton.error());
+      resolved->build = proton->build;
+    }
+  }
 
   model::Game target = game;
   const bool windows_path = program && program->exe_path.size() > 1 && program->exe_path[1] == ':';

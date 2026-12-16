@@ -317,6 +317,8 @@ void GamePanel::SetJumps(const std::vector<GameEditForm::JumpGroup>& groups, QSc
 }
 
 bool GamePanel::eventFilter(QObject* watched, QEvent* event) {
+  if (event->type() == QEvent::Wheel && WheelChangesValue(watched))
+    return true;  // a page's control in the panel
   if ((watched == saves_ || watched == achievements_) &&
       (event->type() == QEvent::LayoutRequest || event->type() == QEvent::ShowToParent ||
        event->type() == QEvent::HideToParent))
@@ -350,6 +352,11 @@ void GamePanel::ShowJumps() {
   lower_->setCurrentIndex(0);
 }
 
+void GamePanel::SetChangeBar(QWidget* bar) {
+  bar->setParent(this);
+  static_cast<QVBoxLayout*>(layout())->addWidget(bar);
+}
+
 int GamePanel::WidthFor(const QWidget* controls) const {
   return controls->minimumSizeHint().width() + 2 * kPad;
 }
@@ -359,7 +366,16 @@ void GamePanel::ShowPage(const QString& title, QWidget* controls) {
   if (page_controls_ != controls) {
     if (page_controls_ != nullptr) page_controls_->hide();
     if (controls != nullptr) {
-      if (page_layout_->indexOf(controls) < 0) page_layout_->insertWidget(1, controls);
+      if (page_layout_->indexOf(controls) < 0) {
+        page_layout_->insertWidget(1, controls);
+        // As in a scrolling page, a dropdown, number box or slider never takes the wheel.
+        for (QWidget* control : controls->findChildren<QWidget*>()) {
+          if (WheelChangesValue(control)) {
+            control->setFocusPolicy(Qt::StrongFocus);
+            control->installEventFilter(this);
+          }
+        }
+      }
       controls->show();
     }
     page_controls_ = controls;

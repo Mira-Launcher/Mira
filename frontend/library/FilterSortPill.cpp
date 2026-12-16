@@ -270,6 +270,12 @@ QString FilterSortPill::FilterKey() const {
   return item != nullptr ? item->data(Qt::UserRole).toString() : QString("all");
 }
 
+std::vector<std::pair<QString, QString>> FilterSortPill::Filters() {
+  std::vector<std::pair<QString, QString>> filters;
+  for (const FilterEntry& entry : kFilters) filters.emplace_back(entry.key, entry.label);
+  return filters;
+}
+
 QStringList FilterSortPill::FilterKeys() const {
   QStringList keys;
   for (const FilterEntry& entry : kFilters) keys << entry.key;

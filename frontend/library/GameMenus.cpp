@@ -60,7 +60,7 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
     setup->setEnabled(!installing);
     setup->setToolTip("Choose the program that starts or installs it");
   } else {
-    play = menu.addAction(running ? "Stop" : RunVerb(game));
+    play = menu.addAction(running ? "Stop" : MenuRunVerb(game));
     play->setEnabled(CanPlayOrStop(game));
   }
   // A store's game ("<source>-<ref>") can be updated through its store.

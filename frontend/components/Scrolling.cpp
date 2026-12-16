@@ -41,9 +41,7 @@ class PageKeys : public QObject {
     // do.
     if (event->type() == QEvent::Wheel || event->type() == QEvent::Polish) {
       auto* control = qobject_cast<QWidget*>(watched);
-      if (control == nullptr || InnerArea(control) != area_ ||
-          !(qobject_cast<QComboBox*>(control) || qobject_cast<QAbstractSpinBox*>(control) ||
-            qobject_cast<QSlider*>(control))) {
+      if (control == nullptr || InnerArea(control) != area_ || !WheelChangesValue(control)) {
         return false;
       }
       if (event->type() == QEvent::Polish) {
@@ -179,10 +177,18 @@ void SetUpSmoothWheel() {
   qApp->installEventFilter(new SmoothWheel(qApp));
 }
 
+bool WheelChangesValue(const QObject* control) {
+  return qobject_cast<const QComboBox*>(control) ||
+         qobject_cast<const QAbstractSpinBox*>(control) || qobject_cast<const QSlider*>(control);
+}
+
 void SetUpScrolling(QAbstractScrollArea* area, QWidget* scope) {
   area->verticalScrollBar()->setSingleStep(std::max(
       1, QWheelEvent::DefaultDeltasPerStep / std::max(1, QApplication::wheelScrollLines())));
   new PageKeys(area, scope != nullptr ? scope : area);
+  // Its undrawn 1 px bar held always: a bar coming and going narrows the page by that pixel, and a
+  // layout fitted to the width (tiles to a row, cards to columns) can then flip between two fits.
+  area->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
 }
 
 void SettleLayout(QWidget* page) {

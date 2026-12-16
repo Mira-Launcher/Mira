@@ -208,7 +208,7 @@ Battle.net (`battlenet`), Ubisoft Connect (`ubisoft`), the EA app (`ea`) and Mic
 | `mira runners sources [proton\|wine]` | `GET /v1/runners/sources` | Where builds download from, preferred first. |
 | `mira runners catalog [--kind K] [--source ID]` | `GET /v1/runners/catalog` | Releases from one source, marking installed ones. Defaults to Proton and its first source. |
 | `mira runners download --kind K --tag TAG [--source ID]` | `POST /v1/runners/download` | Downloads and installs a release in the background. |
-| `mira runners updates` | `GET /v1/runners/updates` | Installed builds with a newer release. |
+| `mira runners updates` | `GET /v1/runners/updates` | Installed builds with a newer release, once it has gone 72 hours without a newer one. |
 | `mira runners update <kind:name>` | `POST /v1/runners/update` | Installs the newer release and moves runner settings and the games whose build Mira picked onto it; games set to the build by hand stay on it. The old build stays. |
 | `mira runners remove <kind:name>` | `DELETE /v1/runners/{kind}:{name}` | Removes a build. Only builds inside the search paths can be removed. |
 | `mira runners tools [install umu\|winetricks\|rclone]` | `GET /v1/runners/tools` | Shows umu-launcher and winetricks, or installs one of the three. |

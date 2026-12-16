@@ -54,9 +54,9 @@ class AchievementTile : public QFrame {
   QLabel* rarity_ = nullptr;
 };
 
-// The game card's Achievements page: every achievement as a tile, in the store's order, with the
-// count and its progress rail in Controls for the card's panel. Icons load as the page shows them
-// and go with it.
+// The game card's Achievements page: every achievement as a tile, in the store's order or the one
+// picked, with the count, its progress rail and the order in Controls for the card's panel. Icons
+// load as the page shows them and go with it.
 class AchievementsPage : public QWidget {
   Q_OBJECT
 
@@ -67,6 +67,14 @@ class AchievementsPage : public QWidget {
   void Show(const AchievementsResult& set);
   // The count and its rail, for the host to show beside the page.
   QWidget* Controls() const { return controls_; }
+  // The order every game's page opens in, kept in the frontend's prefs: "game" (the store's),
+  // "unlocked" (most recently unlocked first), "rarest" or "common".
+  static std::string RememberedOrder();
+  static void SetRememberedOrder(const std::string& order);
+
+ signals:
+  // Another order was picked, for the frontend's prefs.
+  void OrderPicked();
 
  protected:
   void resizeEvent(QResizeEvent* event) override;
@@ -74,6 +82,8 @@ class AchievementsPage : public QWidget {
  private:
   // Places the tiles in as many columns as fit.
   void Arrange();
+  // The tiles in the picked order, laid out again.
+  void Sort();
   void LoadIcon(AchievementTile* tile);
   // Starts queued icon requests while fewer than kIconRequests are out.
   void NextIcons();
@@ -87,9 +97,11 @@ class AchievementsPage : public QWidget {
   QWidget* controls_ = nullptr;
   QLabel* count_ = nullptr;
   ProgressRail* rail_ = nullptr;
+  class FlatCombo* order_ = nullptr;
   QScrollArea* scroll_ = nullptr;
   QGridLayout* grid_ = nullptr;
-  std::vector<AchievementTile*> tiles_;
+  std::vector<AchievementTile*> tiles_;  // in the order shown
+  std::vector<AchievementTile*> made_;   // in the store's order
   int columns_ = 0;
   // Loaded icons by key, state and version, so a refresh that changes nothing reloads none.
   std::map<std::string, QPixmap> icons_;

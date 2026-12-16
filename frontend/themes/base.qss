@@ -759,16 +759,19 @@ mira_gui--Card QWidget#segmented QPushButton {
   min-height: 0;
 }
 
-/* A longer choice in a card is its value and a chevron, boxed only on hover. The box reaches past
- * the rows' controls (a row ends it with kFramelessEndPadding), and its chevron ends where the
- * switches and fields of the rows around it do (components/FlatCombo sizes from this). */
-mira_gui--Card QComboBox:!editable {
+/* A longer choice in a card (or the game card's panel) is its value and a chevron, boxed only on
+ * hover. The box reaches past the rows' controls (a row ends it with kFramelessEndPadding), and its
+ * chevron ends where the switches and fields of the rows around it do (components/FlatCombo sizes
+ * from this). */
+mira_gui--Card QComboBox:!editable,
+QWidget#game_panel QComboBox:!editable {
   background: transparent;
   border: 1px solid transparent;
   padding-right: 0;
 }
 
-mira_gui--Card QComboBox:!editable::drop-down {
+mira_gui--Card QComboBox:!editable::drop-down,
+QWidget#game_panel QComboBox:!editable::drop-down {
   subcontrol-origin: border;
   subcontrol-position: center right;
   width: 12px;
@@ -776,12 +779,15 @@ mira_gui--Card QComboBox:!editable::drop-down {
 
 /* Pulled right within the drop-down's own box, so the chevron's tip ends 8 px inside the hover box,
  * where a switch's edge does (the glyph and the drop-down both pad it). */
-mira_gui--Card QComboBox:!editable::down-arrow {
+mira_gui--Card QComboBox:!editable::down-arrow,
+QWidget#game_panel QComboBox:!editable::down-arrow {
   margin-right: -1px;
 }
 
 mira_gui--Card QComboBox:!editable:hover,
-mira_gui--Card QComboBox:!editable:focus {
+mira_gui--Card QComboBox:!editable:focus,
+QWidget#game_panel QComboBox:!editable:hover,
+QWidget#game_panel QComboBox:!editable:focus {
   background: @surface_alt;
 }
 
@@ -982,21 +988,12 @@ QLabel#game_edit_title, QLabel#page_title {
   font-weight: 700;
 }
 
-/* The saves and achievements lines, which open their pages: filled rows like the cards over the
- * art, as wide as the buttons above them, lit on hover. The saves line's text is in labels inside
- * it. */
+/* The saves and achievements lines, which open their pages: buttons like Store info and Change
+ * art above them, with their text at the left. The saves line's text is in labels inside it. */
 QPushButton#panel_line {
-  background: @surface_over_art;
-  border: none;
-  border-radius: @radius_control;
   padding: 4px 8px;
   color: @text;
   text-align: left;
-}
-
-QPushButton#panel_line:hover,
-QPushButton#panel_line:focus {
-  background: @surface_alt;
 }
 
 QPushButton#panel_line QLabel {

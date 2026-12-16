@@ -83,6 +83,8 @@ struct GameSummary {
   bool owned_by_other_account = false;  // a Steam game another account here owns (family-shared)
   // The newer build its store has, by name; empty when it's up to date or its store isn't asked.
   std::string store_update;
+  bool update_waiting = false;  // Steam has an update queued for it
+  bool play_updates = false;    // and starting it through Steam installs that first
   bool running = false;
   std::vector<std::string> tools;  // names of its tool options open now
   // Slot ("cover", "hero", ...) -> version, only for slots with an image.
@@ -171,6 +173,10 @@ inline std::vector<std::string> InTagOrder(std::vector<std::string> tags,
 // An app is opened and runs; a game is played.
 inline const char* RunVerb(const GameSummary& game) {
   return IsApp(game) ? "Open" : "Play";
+}
+// The menu's Play, which says when Steam updates the game before it starts.
+inline const char* MenuRunVerb(const GameSummary& game) {
+  return game.play_updates ? (IsApp(game) ? "Update and Open" : "Update and Play") : RunVerb(game);
 }
 inline const char* RunningLabel(const GameSummary& game) {
   return IsApp(game) ? "Running" : "Playing";
@@ -1170,6 +1176,8 @@ struct FrontendPrefs {
   std::optional<std::string> sort_by;  // "name" | "last_played" | "playtime" | "status"
   std::optional<bool> sort_descending;
   std::optional<std::string> not_installed_sort;  // "store" | "name" | "reviews" | "protondb"
+  // The game card's Achievements page: "game" | "unlocked" | "rarest" | "common".
+  std::optional<std::string> achievements_order;
   // A theme name (ui/Theme.h), or "auto" (the default) to follow the
   // desktop's own light/dark preference.
   std::optional<std::string> theme;
@@ -1193,6 +1201,11 @@ struct FrontendPrefs {
   // QKeySequence::toString(PortableText) string. An id absent here just
   // means "whatever that action's own default is" -- see keybindings::All().
   std::optional<std::map<std::string, std::string>> shortcut_overrides;
+  // Ids whose override went back to the default, deleted from the file on save: the map above is
+  // merged into it, so leaving one out keeps it.
+  std::vector<std::string> cleared_shortcuts;
+  // What Ctrl+1 to Ctrl+9 open (app/PageShortcuts.h), one per digit: "" for the default.
+  std::optional<std::vector<std::string>> page_shortcuts;
   // How many recently played games the sidebar lists besides running ones
   // (0, the default, hides them), and whether source rows show a game count.
   std::optional<int> sidebar_recent_count;

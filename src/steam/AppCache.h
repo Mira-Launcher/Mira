@@ -48,6 +48,12 @@ bool OwnedInAppCache(const std::filesystem::path& steam_root, const std::string&
 std::set<std::string> NotPlayableInAppCache(const std::filesystem::path& steam_root,
                                             const std::set<std::string>& appids);
 
+// Those of `appids` whose app cache entry lists the platforms they run on (common/oslist) without
+// Linux: games with only a Windows build, which Steam runs through Proton even before it makes them
+// a prefix.
+std::set<std::string> WindowsOnlyInAppCache(const std::filesystem::path& steam_root,
+                                            const std::set<std::string>& appids);
+
 // The folder of the Proton Valve's Steam Play config picks for `appid` (app 891390's
 // app_mappings), when that Proton is installed in one of Steam's libraries.
 std::optional<std::filesystem::path> ValveProtonFor(const std::filesystem::path& steam_root,
