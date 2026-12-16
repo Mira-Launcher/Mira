@@ -5,6 +5,8 @@
 #include <QStringList>
 #include <QWidget>
 #include <string>
+#include <utility>
+#include <vector>
 
 class QLabel;
 class QListWidget;
@@ -30,6 +32,8 @@ class FilterSortPill : public QWidget {
   // "attention" and "apps" are the frontend's own groupings.
   QString FilterKey() const;
   QStringList FilterKeys() const;
+  // Each filter's key and label, in the menu's order.
+  static std::vector<std::pair<QString, QString>> Filters();
   // -1 for a key it doesn't list.
   int FilterRow(const QString& key) const;
   void SetFilterRow(int row);

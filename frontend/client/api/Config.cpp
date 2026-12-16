@@ -239,6 +239,7 @@ void FillFrontendPrefs(FrontendPrefsResult& result, const json& body) {
     if (table.contains(key) && table[key].is_array()) out = mapping::Strings(table, key);
   };
   read_strings("big_screen_recent_searches", result.prefs.big_screen_recent_searches);
+  read_strings("page_shortcuts", result.prefs.page_shortcuts);
 }
 
 PatchConfigResult SaveFrontendPrefsSync(const FrontendPrefs& prefs) {
@@ -268,6 +269,8 @@ PatchConfigResult SaveFrontendPrefsSync(const FrontendPrefs& prefs) {
     for (const auto& [id, keys] : *prefs.shortcut_overrides) shortcuts[id] = keys;
     table["shortcuts"] = shortcuts;
   }
+  for (const std::string& id : prefs.cleared_shortcuts) table["shortcuts"][id] = nullptr;
+  if (prefs.page_shortcuts) table["page_shortcuts"] = *prefs.page_shortcuts;
   if (prefs.sidebar_recent_count) table["sidebar_recent_count"] = *prefs.sidebar_recent_count;
   if (prefs.sidebar_source_counts) table["sidebar_source_counts"] = *prefs.sidebar_source_counts;
   if (prefs.sidebar_source_covers) table["sidebar_source_covers"] = *prefs.sidebar_source_covers;

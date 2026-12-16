@@ -9,10 +9,12 @@
 #include <QWidget>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "../app/PageShortcuts.h"
 #include "../client/Async.h"
 #include "../client/Types.h"
 #include "../sidebar/SidebarStyleCard.h"
@@ -54,6 +56,9 @@ class SettingsPanel : public QWidget {
     ArtworkStore* artwork = nullptr;
     std::vector<GameSummary> pinned;
     std::vector<GameSummary> recent;  // most recent first, running ones included
+    // What Ctrl+1 to Ctrl+9 can open (app/PageShortcuts.h), and what each opens by default.
+    std::vector<page_shortcuts::Target> page_targets;
+    std::vector<std::string> page_defaults;
   };
 
   explicit SettingsPanel(Previews previews, QWidget* parent = nullptr);
@@ -178,6 +183,10 @@ class SettingsPanel : public QWidget {
   void SaveMiraFolders(const QStringList& folders);
   void BuildSidebarCards();
   void BuildShortcutsPage();
+  // Ctrl+1 to Ctrl+9's pages, a dropdown each.
+  void BuildPageShortcuts(SettingsPage* page);
+  // The pages picked, as FrontendPrefs::page_shortcuts keeps them.
+  std::vector<std::string> PageShortcutPicks() const;
   void BuildSchemaPages();
   // The rows a schema item opens to (a store, an emulator, a download) say what they are once the
   // sources, the emulators and the values are known.
@@ -226,6 +235,8 @@ class SettingsPanel : public QWidget {
   void FinishSave(bool ok, const QString& error);
 
   Previews previews_;
+  std::vector<QComboBox*> page_shortcut_combos_;
+  std::vector<std::shared_ptr<QVariant>> page_shortcut_saved_;
   SettingsNavWidget* nav_ = nullptr;
   ChangeBar* change_bar_ = nullptr;
 

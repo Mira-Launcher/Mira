@@ -68,6 +68,7 @@ set(MIRA_GUI_SHARED_SOURCES ${MIRA_GUI_API_SOURCES}
   app/DaemonSupervisor.cpp
   app/DesktopController.cpp
   app/ErrorHelp.cpp
+  app/PageShortcuts.cpp
   bigscreen/GamepadInput.cpp
   client/EventHub.cpp
   client/EventStream.cpp

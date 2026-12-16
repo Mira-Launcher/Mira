@@ -300,14 +300,6 @@ void LibraryPage::SetFilterKey(const QString& key) {
   if (const int row = pill_->FilterRow(key); row >= 0) pill_->SetFilterRow(row);
 }
 
-void LibraryPage::PickFilter(int row) {
-  pill_->SetFilterRow(row);
-}
-
-int LibraryPage::FilterCount() const {
-  return static_cast<int>(pill_->FilterKeys().size());
-}
-
 void LibraryPage::SetHiddenShortcut(const QString& shortcut) {
   hidden_shortcut_ = shortcut;
   pill_->SetShowingHidden(library_->ShowingHidden(), shortcut);
@@ -820,6 +812,26 @@ void LibraryPage::ApplyFilter() {
 void LibraryPage::ShowTag(const QString& tag) {
   search_->clear();
   pill_->SetPickedTags({tag});
+}
+
+void LibraryPage::ShowFilter(const QString& key) {
+  search_->clear();
+  if (key == kNotInstalled) return tabs_->SetCurrent(key);
+  SetNotInstalled(false);
+  SetFilterKey(key);
+  tabs_->SetCurrent(key);  // none lit for a filter without a tab
+}
+
+std::vector<std::pair<QString, QString>> LibraryPage::JumpFilters() {
+  std::vector<std::pair<QString, QString>> filters;
+  for (const auto& [key, label] : kFilterTabs) filters.emplace_back(key, label);
+  filters.emplace_back(kNotInstalled, "Not installed");
+  for (const auto& [key, label] : FilterSortPill::Filters()) {
+    if (std::ranges::none_of(filters, [&](const auto& tab) { return tab.first == key; }) &&
+        key != "all")
+      filters.emplace_back(key, label);
+  }
+  return filters;
 }
 
 void LibraryPage::ClearFilters() {

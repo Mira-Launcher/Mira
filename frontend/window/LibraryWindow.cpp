@@ -46,6 +46,7 @@
 #include "../app/Display.h"
 #include "../app/KeyBindings.h"
 #include "../app/Notify.h"
+#include "../app/PageShortcuts.h"
 #include "../app/Tray.h"
 #include "../bigscreen/BigScreenWindow.h"
 #include "../bigscreen/Session.h"
@@ -460,7 +461,7 @@ void LibraryWindow::BuildShortcuts() {
       {
           {"Ctrl+F", "Focus the search box", "focus_search", "Library"},
           {"Esc", "Clear the search, then the selection", "clear_or_deselect", "Library"},
-          {"Ctrl+1…9", "Pick a filter", {}, "Library"},
+          {"Ctrl+1…9", "Jump to a page", {}, "Library"},
           {"Ctrl+H", "Show only hidden games, or leave hidden mode", "toggle_hidden", "Library"},
           {"Enter", "Play the selected game, or stop it while it runs", "play_stop", "Library"},
           {"Alt+Enter", "Game settings", "details_settings", "Library"},
@@ -559,15 +560,12 @@ void LibraryWindow::BuildShortcuts() {
                                                             : kDefaultTileWidth);
   });
 
-  // Ctrl+1 through Ctrl+8, in filter order. Guarded by count() rather than
-  // by the filter list so adding a ninth filter cannot walk past Ctrl+9. Not
-  // registered with keybindings: nine near-identical rebindable rows for
-  // "pick the Nth filter" isn't worth the Settings screen space, and the
-  // filter list itself isn't fixed enough to make good default labels for.
-  for (int row = 0; row < grid_page_->FilterCount() && row < 9; ++row) {
+  // Ctrl+1 to Ctrl+9 open a page each, picked in Settings › Shortcuts (app/PageShortcuts.h); the
+  // keys themselves stay.
+  for (int digit = 0; digit < mira_gui::page_shortcuts::kCount; ++digit) {
     auto* action = new QAction(this);
-    action->setShortcut(QKeySequence(Qt::CTRL | static_cast<Qt::Key>(Qt::Key_1 + row)));
-    connect(action, &QAction::triggered, this, [this, row] { grid_page_->PickFilter(row); });
+    action->setShortcut(mira_gui::page_shortcuts::Keys(digit));
+    connect(action, &QAction::triggered, this, [this, digit] { JumpToPage(digit); });
     addAction(action);
   }
 
@@ -1880,14 +1878,7 @@ void LibraryWindow::OpenGameDialog(const std::string& id) {
   connect(game_card_, &mira_gui::GameCard::PlayClicked, this, [this, id] { ToggleRunning(id); });
   connect(game_card_, &mira_gui::GameCard::PrefsChanged, this, &LibraryWindow::ScheduleSavePrefs);
   connect(game_card_, &mira_gui::GameCard::TagFilterRequested, this, [this](const QString& tag) {
-    if (!LeaveOverlays()) return;  // a dirty card was kept open
-    if (source_page_ != nullptr) CloseSource();
-    CloseRunners();
-    CloseDownloadsPage();
-    CloseTags();
-    CloseSourcesPage();
-    UpdateLibraryNavActive();
-    grid_page_->ShowTag(tag);
+    if (LeaveForLibrary()) grid_page_->ShowTag(tag);
   });
   game_edit_overlay_layout_->addWidget(game_card_, 0, 0, Qt::AlignCenter);
   root_stack_->setCurrentWidget(game_edit_overlay_);
@@ -2067,6 +2058,7 @@ QWidget* LibraryWindow::BuildSettingsPage() {
     previews.pinned.push_back(*game);
   for (const mira_gui::GameSummary* game : library_->RecentlyPlayed(10))
     previews.recent.push_back(*game);
+  std::tie(previews.page_targets, previews.page_defaults) = PageChoices();
   settings_panel_ = new mira_gui::SettingsPanel(std::move(previews), page);
   close_settings_after_save_ = false;
   connect(settings_panel_, &mira_gui::SettingsPanel::LoadFailed, this, [this](QString error) {
@@ -2625,6 +2617,57 @@ void LibraryWindow::RowClicked(const std::string& id) {
   last_row_click_.start();
   const mira_gui::GameSummary* game = FindGame(id);
   if (game != nullptr && mira_gui::CanPlayOrStop(*game)) ToggleRunning(id);
+}
+
+bool LibraryWindow::LeaveForLibrary() {
+  if (!LeaveOverlays()) return false;  // a dirty card was kept open
+  if (source_page_ != nullptr) CloseSource();
+  CloseRunners();
+  CloseDownloadsPage();
+  CloseTags();
+  CloseSourcesPage();
+  UpdateLibraryNavActive();
+  return true;
+}
+
+std::pair<std::vector<mira_gui::page_shortcuts::Target>, std::vector<std::string>>
+LibraryWindow::PageChoices() const {
+  namespace pages = mira_gui::page_shortcuts;
+  const auto filters = mira_gui::LibraryPage::JumpFilters();
+  const auto sources = SidebarSources();
+  const std::vector<std::string> tags = mira_gui::TagOrder(library_->Games());
+  return {pages::Targets(filters, sources, tags), pages::Defaults(filters, sources, tags)};
+}
+
+std::vector<std::pair<QString, QString>> LibraryWindow::SidebarSources() const {
+  std::vector<std::pair<QString, QString>> sources;
+  for (const mira_gui::SourceEntry& entry : sidebar_->SourceEntries()) {
+    if (entry.ready && entry.in_sidebar) sources.emplace_back(entry.source.id, entry.source.name);
+  }
+  return sources;
+}
+
+void LibraryWindow::JumpToPage(int digit) {
+  namespace pages = mira_gui::page_shortcuts;
+  const std::string target = pages::For(digit, PageChoices().second);
+  const auto after = [&target](std::string_view prefix) -> std::optional<QString> {
+    if (!target.starts_with(prefix)) return std::nullopt;
+    return QString::fromStdString(target.substr(prefix.size()));
+  };
+  if (const auto key = after("library:")) {
+    if (LeaveForLibrary()) grid_page_->ShowFilter(*key);
+  } else if (const auto tag = after("tag:")) {
+    if (LeaveForLibrary()) grid_page_->ShowTag(*tag);
+  } else if (const auto id = after("source:")) {
+    // A source taken out of the sidebar since keeps its digit but opens nothing.
+    if (const mira_gui::SourceInfo* source = mira_gui::FindSourceInfo(*id)) OpenSource(*source);
+  } else if (target == "tags") {
+    OpenTags();
+  } else if (target == "runners") {
+    OpenRunners();
+  } else if (target == "downloads") {
+    OpenDownloadsPage();
+  }
 }
 
 void LibraryWindow::ShowLibrary() {

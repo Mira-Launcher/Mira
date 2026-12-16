@@ -1201,6 +1201,11 @@ struct FrontendPrefs {
   // QKeySequence::toString(PortableText) string. An id absent here just
   // means "whatever that action's own default is" -- see keybindings::All().
   std::optional<std::map<std::string, std::string>> shortcut_overrides;
+  // Ids whose override went back to the default, deleted from the file on save: the map above is
+  // merged into it, so leaving one out keeps it.
+  std::vector<std::string> cleared_shortcuts;
+  // What Ctrl+1 to Ctrl+9 open (app/PageShortcuts.h), one per digit: "" for the default.
+  std::optional<std::vector<std::string>> page_shortcuts;
   // How many recently played games the sidebar lists besides running ones
   // (0, the default, hides them), and whether source rows show a game count.
   std::optional<int> sidebar_recent_count;
