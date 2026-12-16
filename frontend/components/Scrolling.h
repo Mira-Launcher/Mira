@@ -11,6 +11,9 @@ namespace mira_gui {
 // takes the wheel. Its bar is always on, so the page's width never changes as it grows.
 void SetUpScrolling(QAbstractScrollArea* area, QWidget* scope = nullptr);
 
+// A dropdown, number box or slider: a control the wheel would change, so it never takes the wheel.
+bool WheelChangesValue(const QObject* control);
+
 // Every wheel notch in the app glides its scroll area to where it would have jumped, and notches
 // while it glides add up. Touchpads keep their own pixel steps.
 void SetUpSmoothWheel();

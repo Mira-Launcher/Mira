@@ -69,6 +69,7 @@
 #include "../downloads/DownloadsPage.h"
 #include "../downloads/LinkDownloads.h"
 #include "../downloads/PasswordPopup.h"
+#include "../game/AchievementsPage.h"
 #include "../game/GameCard.h"
 #include "../game/GameSetupCard.h"
 #include "../game/InstallerCards.h"
@@ -694,6 +695,7 @@ mira_gui::FrontendPrefs LibraryWindow::LayoutPrefs() const {
   prefs.sort_by = grid_page_->SortKey();
   prefs.sort_descending = grid_page_->SortDescending();
   prefs.not_installed_sort = grid_page_->TitleSortKey();
+  prefs.achievements_order = mira_gui::AchievementsPage::RememberedOrder();
   const QList<int> sizes = splitter_->sizes();
   if (sizes.size() == 2) prefs.sidebar_width = sizes[0];
   return prefs;
@@ -1040,6 +1042,8 @@ mira_gui::LibraryPage* LibraryWindow::BuildLibraryPage(const mira_gui::FrontendP
   auto* page = new mira_gui::LibraryPage(library_, artwork_, prefs.sort_by.value_or("name"),
                                          prefs.sort_descending.value_or(false), tile_width, this);
   page->SetTitleSortKey(prefs.not_installed_sort.value_or("store"));
+  if (prefs.achievements_order)
+    mira_gui::AchievementsPage::SetRememberedOrder(*prefs.achievements_order);
   connect(page, &mira_gui::LibraryPage::FilterChanged, this, &LibraryWindow::ScheduleSavePrefs);
   connect(page, &mira_gui::LibraryPage::SortChanged, this, &LibraryWindow::ScheduleSavePrefs);
   connect(page, &mira_gui::LibraryPage::GameActivated, this, [this](const std::string& id) {
@@ -1874,6 +1878,7 @@ void LibraryWindow::OpenGameDialog(const std::string& id) {
   SizeGameEditCard(game_card_);
   connect(game_card_, &mira_gui::GameCard::CloseRequested, this, &LibraryWindow::CloseGameEdit);
   connect(game_card_, &mira_gui::GameCard::PlayClicked, this, [this, id] { ToggleRunning(id); });
+  connect(game_card_, &mira_gui::GameCard::PrefsChanged, this, &LibraryWindow::ScheduleSavePrefs);
   connect(game_card_, &mira_gui::GameCard::TagFilterRequested, this, [this](const QString& tag) {
     if (!LeaveOverlays()) return;  // a dirty card was kept open
     if (source_page_ != nullptr) CloseSource();

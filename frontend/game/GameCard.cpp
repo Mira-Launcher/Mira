@@ -571,6 +571,7 @@ void GameCard::OpenAchievements() {
   if (achievements_page_ == nullptr) {
     achievements_page_ = new AchievementsPage(id_, stack_);
     stack_->addWidget(achievements_page_);
+    connect(achievements_page_, &AchievementsPage::OrderPicked, this, &GameCard::PrefsChanged);
     achievements_page_->Show(*achievements_);
   }
   ShowStackPage(achievements_page_, "Achievements", achievements_page_->Controls());

@@ -69,6 +69,8 @@ class GameCard : public CardBackdrop {
   void PlayClicked();
   // A tag chip was clicked: show the library's games with that tag.
   void TagFilterRequested(QString tag);
+  // Achievements' order changed, to be kept with the frontend's prefs.
+  void PrefsChanged();
 
  private:
   void ApplyPanelWidth();

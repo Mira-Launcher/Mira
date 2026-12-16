@@ -1176,6 +1176,8 @@ struct FrontendPrefs {
   std::optional<std::string> sort_by;  // "name" | "last_played" | "playtime" | "status"
   std::optional<bool> sort_descending;
   std::optional<std::string> not_installed_sort;  // "store" | "name" | "reviews" | "protondb"
+  // The game card's Achievements page: "game" | "unlocked" | "rarest" | "common".
+  std::optional<std::string> achievements_order;
   // A theme name (ui/Theme.h), or "auto" (the default) to follow the
   // desktop's own light/dark preference.
   std::optional<std::string> theme;
