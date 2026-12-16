@@ -44,7 +44,6 @@
 #include "saves/Backups.h"
 #include "steam/FriendsStatus.h"
 #include "steam/QuietInstall.h"
-#include "steam/Shortcuts.h"
 #include "steam/SteamDetector.h"
 #include "steam/SteamWebApi.h"
 #include "system/Packages.h"
@@ -639,23 +638,6 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                                 steam::SteamCommand(s.config));
     if (!set) return SendError(res, codes::StatusOf(set.error().code, 409), set.error());
     SendJson(res, {{"status", body.value("status", std::string())}});
-  });
-
-  http.Post("/v1/steam/shortcut", [&s](const Request& req, Response& res) {
-    const json body = json::parse(req.body.empty() ? "{}" : req.body, nullptr, false);
-    if (body.is_discarded() || !body.is_object() || !body.contains("exe") ||
-        !body["exe"].is_string() || body["exe"].get<std::string>().empty())
-      return SendError(res, 400, "invalid_body", "expected {\"exe\", \"launch_options\"}");
-    if (!s.config.GetBool("steam.mira_shortcut")) return SendJson(res, {{"status", "disabled"}});
-    if (!steam::FindSteamRoot(s.config))
-      return SendError(res, 404, codes::kSteamNotFound, "Steam isn't installed");
-    const auto change = s.SetMiraShortcut(
-        std::pair{body["exe"].get<std::string>(), body.value("launch_options", std::string())});
-    if (!change) return SendError(res, 500, change.error());
-    SendJson(res, {{"status", "ok"},
-                   {"added", change->added},
-                   {"updated", change->updated},
-                   {"failed", change->failed}});
   });
 
   http.Post("/v1/steam/bigpicture", [&s](const Request&, Response& res) {

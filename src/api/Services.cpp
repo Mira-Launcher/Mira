@@ -54,12 +54,9 @@
 #include "saves/Saves.h"
 #include "saves/remote/Apply.h"
 #include "saves/remote/RemoteConfig.h"
-#include "steam/AccountFolders.h"
 #include "steam/Achievements.h"
-#include "steam/FriendsStatus.h"
 #include "steam/GridArt.h"
 #include "steam/QuietInstall.h"
-#include "steam/Shortcuts.h"
 #include "steam/SteamDetector.h"
 #include "steam/SteamScanner.h"
 #include "steam/SteamWebApi.h"
@@ -393,11 +390,6 @@ void Services::SettingsChanged(const std::vector<std::string>& keys) {
         log::Warn("could not take Mira's art out of Steam: {}", removed.error().message);
     }
   }
-  if (std::ranges::contains(keys, std::string("steam.mira_shortcut")) &&
-      !config.GetBool("steam.mira_shortcut") && steam::FindSteamRoot(config)) {
-    if (auto removed = SetMiraShortcut(std::nullopt); !removed)
-      log::Warn("could not take Mira's shortcut out of Steam: {}", removed.error().message);
-  }
   events.Publish("config.changed", {{"keys", keys}, {"frontend", config.FrontendSettings()}});
 }
 
@@ -600,7 +592,6 @@ void Services::WatchExternalGames() {
     }
     LockHiddenWhenIdle();
     RetryRemoteSyncs();
-    const bool shortcut_waiting = RedoMiraShortcut();
     const bool steam_uninstalling = CheckSteamUninstalls();
 
     const std::pair revisions{games.Revision(), config.Revision()};
@@ -618,8 +609,7 @@ void Services::WatchExternalGames() {
         }
       }
     }
-    wait = candidates.empty() && !steam_uninstalling && !shortcut_waiting ? kIdleScanEvery
-                                                                          : kScanEvery;
+    wait = candidates.empty() && !steam_uninstalling ? kIdleScanEvery : kScanEvery;
     if (candidates.empty()) continue;  // nothing to watch: don't touch /proc
 
     index.Refresh();
@@ -1276,37 +1266,6 @@ Result<void> Services::UninstallThroughSteam(std::span<const model::Game> steam_
     return std::unexpected(removed.error());
   }
   return {};
-}
-
-Result<steam::ShortcutChange> Services::SetMiraShortcut(
-    std::optional<std::pair<std::string, std::string>> wanted) {
-  const std::lock_guard lock(mira_shortcut_mutex_);
-  mira_shortcut_ = std::move(wanted);
-  return WriteMiraShortcutLocked();
-}
-
-Result<steam::ShortcutChange> Services::WriteMiraShortcutLocked() {
-  const auto root = steam::FindSteamRoot(config);
-  if (!root) return Err(codes::kSteamNotFound, "Steam isn't installed");
-  auto change = mira_shortcut_
-                    ? steam::EnsureShortcut(*root, steam::kMiraShortcut, mira_shortcut_->first,
-                                            mira_shortcut_->second)
-                    : steam::RemoveShortcut(*root, steam::kMiraShortcut);
-  // Steam rewrites the file as it closes; and with no account yet, it's written once one signs in.
-  mira_shortcut_redo_ = change && (steam::SteamRunning(steam::SteamPidFile(config)) ||
-                                   (mira_shortcut_ && steam::AccountFolders(*root).empty()));
-  return change;
-}
-
-bool Services::RedoMiraShortcut() {
-  const std::lock_guard lock(mira_shortcut_mutex_);
-  if (!mira_shortcut_redo_ || steam::SteamRunning(steam::SteamPidFile(config)))
-    return mira_shortcut_redo_;
-  if (auto change = WriteMiraShortcutLocked(); !change) {
-    mira_shortcut_redo_ = false;
-    log::Warn("could not write Mira's shortcut to Steam again: {}", change.error().message);
-  }
-  return mira_shortcut_redo_;
 }
 
 bool Services::CheckSteamUninstalls() {
@@ -2110,6 +2069,18 @@ void Services::RefreshAchievementsAfterPlay(const std::string& id) {
     if (!refreshed)
       log::Info("couldn't check {}'s achievements: {}", id, refreshed.error().message);
   });
+}
+
+void Services::RefreshSteamAchievements(const std::string& appid) {
+  if (!config.GetBool("achievements.enabled")) return;
+  const std::string ref = "steam:" + appid;
+  for (const model::Game& game : games.All()) {
+    if (game.runner_ref != ref) continue;
+    achievements.Post([this, id = game.id] {
+      if (auto refreshed = RefreshAchievements(id); !refreshed)
+        log::Info("couldn't check {}'s achievements: {}", id, refreshed.error().message);
+    });
+  }
 }
 
 void Services::EnsureWindowsRunner() {

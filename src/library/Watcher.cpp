@@ -14,6 +14,8 @@
 #include <cstring>
 #include <iterator>
 #include <set>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -36,6 +38,25 @@ constexpr int kWatchMask = IN_CREATE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE |
 constexpr int kSteamMask = IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE;
 constexpr std::int64_t kSteamSettleMs = 3000;
 constexpr std::int64_t kSteamLookMs = 5000;
+// Steam writes a game's stats file a few times in a row as an achievement unlocks.
+constexpr int kSteamStatsMask = IN_CLOSE_WRITE | IN_MOVED_TO;
+constexpr std::int64_t kSteamStatsSettleMs = 1000;
+
+// The app id in "UserGameStats_<account>_<appid>.bin", or empty for any other file (the schema's
+// "UserGameStatsSchema_<appid>.bin" included).
+std::string StatsAppId(std::string_view name) {
+  constexpr std::string_view kPrefix = "UserGameStats_", kSuffix = ".bin";
+  if (!name.starts_with(kPrefix) || !name.ends_with(kSuffix)) return {};
+  name.remove_prefix(kPrefix.size());
+  name.remove_suffix(kSuffix.size());
+  const auto split = name.find('_');
+  if (split == std::string_view::npos || split == 0) return {};
+  const std::string_view account = name.substr(0, split), appid = name.substr(split + 1);
+  const auto digits = [](std::string_view s) {
+    return !s.empty() && std::ranges::all_of(s, [](char c) { return c >= '0' && c <= '9'; });
+  };
+  return digits(account) && digits(appid) ? std::string(appid) : std::string();
+}
 
 std::int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -225,6 +246,13 @@ void Watcher::WatchRoots() {
       watches_[wd] = {.root = steamapps, .dir = steamapps, .steam = true};
     }
   }
+  if (steam_root && on_steam_stats_) {
+    // Made by Steam the first time a game with stats runs; until then, looked for on Rewatch.
+    const fs::path stats = *steam_root / "appcache" / "stats";
+    const int wd = inotify_add_watch(inotify_fd_, stats.c_str(), kSteamStatsMask);
+    if (wd >= 0 && !watches_.contains(wd))
+      watches_[wd] = {.root = stats, .dir = stats, .steam_stats = true};
+  }
   WatchMissingParents();
   RearmTimer();
   ++roots_watched_;  // events queue in inotify from here, read once the loop runs
@@ -275,7 +303,8 @@ void Watcher::RearmTimer() {
   // A missing root is waited for by mount changes and its nearest parent's watch, unless one of
   // those couldn't be set up.
   const bool roots_polled = !missing_roots_.empty() && (mounts_fd_ < 0 || parent_watch_failed_);
-  if (pending_.empty() && steam_changed_ms_ == 0 && !roots_polled && !steam_looked_for) {
+  if (pending_.empty() && steam_changed_ms_ == 0 && steam_stats_ms_.empty() && !roots_polled &&
+      !steam_looked_for) {
     timerfd_settime(timer_fd_, 0, &spec, nullptr);  // all-zero disarms it
     return;
   }
@@ -288,7 +317,7 @@ void Watcher::RearmTimer() {
   std::int64_t slow_ms = 5000;
   if (steam_looked_for)
     slow_ms = roots_polled ? std::min(slow_ms, steam_look_every_ms_) : steam_look_every_ms_;
-  const bool slow_only = pending_.empty() && steam_changed_ms_ == 0;
+  const bool slow_only = pending_.empty() && steam_changed_ms_ == 0 && steam_stats_ms_.empty();
   const long kPollMs = core::Waited(std::chrono::milliseconds(slow_only ? slow_ms : 500)).count();
   spec.it_value.tv_sec = kPollMs / 1000;
   spec.it_value.tv_nsec = (kPollMs % 1000) * 1000000L;
@@ -498,6 +527,11 @@ void Watcher::HandleInotify() {
         continue;
       }
       if (event->len == 0) continue;
+      if (watched->second.steam_stats) {
+        if (auto appid = StatsAppId(event->name); !appid.empty())
+          steam_stats_ms_[std::move(appid)] = NowMs();
+        continue;
+      }
       if (watched->second.steam) {
         // Each write restarts the wait, so the scan comes once the install or uninstall is done.
         const std::string_view name = event->name;
@@ -720,6 +754,12 @@ void Watcher::HandleDebounceTick() {
     log::Info("Steam's installed games changed, importing");
     on_steam_changed_();
   }
+  std::erase_if(steam_stats_ms_, [&](const auto& entry) {
+    if (now - entry.second < core::Waited(std::chrono::milliseconds(kSteamStatsSettleMs)).count())
+      return false;
+    on_steam_stats_(entry.first);
+    return true;
+  });
 
   for (auto& [path, entry] : pending_) {
     // Walked once per debounce window, not every tick: a big tree's walk is slow.

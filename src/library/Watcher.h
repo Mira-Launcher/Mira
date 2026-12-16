@@ -60,6 +60,12 @@ class Watcher {
   // seconds: an install, update or uninstall in Steam is done. Without it Steam isn't watched.
   // Before Run().
   void OnSteamChanged(std::function<void()> callback) { on_steam_changed_ = std::move(callback); }
+  // Runs on the watcher's thread with a Steam app id once Steam has written that game's
+  // achievement progress (appcache/stats/UserGameStats_<account>_<appid>.bin), which it does as
+  // one unlocks. Without it the stats folder isn't watched. Before Run().
+  void OnSteamStats(std::function<void(const std::string&)> callback) {
+    on_steam_stats_ = std::move(callback);
+  }
   // Where a scan runs an installer it starts on its own. Before Run().
   void UseInstallLane(Lane& lane) { installs_ = &lane; }
   // Where its scans keep the unclear moves they find. Before Run().
@@ -140,6 +146,8 @@ class Watcher {
   int settings_wd_ = -1;  // settings.toml's folder
   std::function<void()> on_settings_saved_;
   std::function<void()> on_steam_changed_;
+  std::function<void(const std::string&)> on_steam_stats_;
+  std::map<std::string, std::int64_t> steam_stats_ms_;  // app id -> its stats file last written
   std::set<std::filesystem::path>
       missing_roots_;  // library roots not there, looked for on mount changes and new folders
   std::int64_t steam_changed_ms_ = 0;  // when Steam last wrote a manifest; 0 once scanned
@@ -155,6 +163,7 @@ class Watcher {
     std::string emulator = {};  // an emulator's games folder, not a library root
     bool mira_folder = false;   // a Mira folder's top, whose new entries are sorted
     bool steam = false;         // a Steam library's steamapps, for its app manifests
+    bool steam_stats = false;   // Steam's appcache/stats, for achievement progress
   };
   std::map<int, Watched> watches_;  // inotify watch descriptor -> what it watches
   std::atomic<int> roots_watched_{0};
