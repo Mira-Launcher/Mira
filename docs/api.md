@@ -507,7 +507,7 @@ Every release from one source (the kind's first by default, UMU-Proton for Proto
 Body `{"kind", "tag", "source"?}`. Without `source`, the source whose builds `tag` is named like (`GE-Proton10-1` is GE-Proton's), else the kind's first. Downloads a release into the first search path of its kind, checking its `.sha512sum`, `.sha256sum` or `sha256sums.txt` when there is one; a mismatch discards the download. A job (kind `runner`). Events: `runners.download.started`/`finished`/`failed` with `{kind, tag, name, label, source}`, and `runners.download.progress` with those plus `progress` (0 to 1) as each percent arrives, when the release's size is known. When a download finishes, games a missing runner kept from being set up are provisioned again.
 
 ### `GET /v1/runners/updates`
-Removable builds whose source has a newer release:
+Removable builds whose source has a newer release that has gone 72 hours without a newer one, so a broken build its source soon replaces isn't offered. `GET /v1/runners/catalog` still lists every release.
 
 ```json
 [{ "reference": "wine:wine-11.17-staging-tkg-amd64", "source": "wine_staging_tkg",
@@ -515,7 +515,7 @@ Removable builds whose source has a newer release:
 ```
 
 ### `POST /v1/runners/update`
-Body `{"reference": "kind:name", "games"?: ["id"]}`. Installs the newer release like a download, then moves what follows the old build onto the new one: every runner setting naming it (`default_runner.windows`, a store's `<id>.runner`, ...) and the games whose build Mira picked for them (their `picked` is `auto` in `GET /v1/runners/{reference}/games`). A game whose build the user picked stays on the old one unless its id is in `games`; their overrides naming the build move with them. The old build stays. The moved games arrive as `games.updated`, then `runners.updated {kind, from, to, games}` fires before `runners.download.finished`, which then carries `replaced`. `409 no_update` when nothing is newer.
+Body `{"reference": "kind:name", "games"?: ["id"]}`. Installs the newer release like a download, then moves what follows the old build onto the new one: every runner setting naming it (`default_runner.windows`, a store's `<id>.runner`, ...) and the games whose build Mira picked for them (their `picked` is `auto` in `GET /v1/runners/{reference}/games`). A game whose build the user picked stays on the old one unless its id is in `games`; their overrides naming the build move with them. The old build stays. The moved games arrive as `games.updated`, then `runners.updated {kind, from, to, games}` fires before `runners.download.finished`, which then carries `replaced`. `409 no_update` when nothing newer has been out 72 hours.
 
 ### `GET /v1/runners/{reference}/games`
 The games set to that build: `[{"id", "name", "picked"}]`, `picked` being `auto` when Mira chose the build for the game (it follows the build's updates) or `user` when the user did (it stays on the build through an update unless asked).
