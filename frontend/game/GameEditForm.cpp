@@ -79,7 +79,8 @@ QString IdentityText(const mira_gui::GameDetail& game) {
 
 // The settings a store's card holds for its games, in this order, rather than Overrides.
 std::vector<std::string> StoreKeys(const std::string& source) {
-  if (source == "steam") return {"steam.launch_mode", "steam.launch_silent", "saves.skip_cloud"};
+  if (source == "steam")
+    return {"steam.launch_mode", "steam.proton", "steam.launch_silent", "saves.skip_cloud"};
   if (source == "epic") return {"epic.eos_overlay", "saves.cloud"};
   if (source == "gog") return {"gog.comet", "saves.cloud"};
   return {};
@@ -97,7 +98,7 @@ const std::vector<std::string>& SteamHandoffKeys() {
                                                 "display.resolution", "display.hdr",
                                                 "gamescope.enabled",  "gamescope.game_size",
                                                 "gamescope.upscaler", "gamescope.fps_limit",
-                                                "gamescope.args"};
+                                                "gamescope.args",     "steam.proton"};
   return keys;
 }
 

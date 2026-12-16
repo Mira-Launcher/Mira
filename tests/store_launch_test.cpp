@@ -206,6 +206,57 @@ TEST_CASE(
   CHECK(ReadText(dir / "fir" / "run.sh.args").find("-epic") == std::string::npos);
 }
 
+TEST_CASE("A Steam game launched directly runs in Steam's prefix with the Proton build picked") {
+  test::LiveServer server(test::TempDir("store-launch-steam-proton"));
+  const fs::path dir = server.config().File().parent_path();
+  // A Proton stand-in that notes which build ran, with what, in which prefix.
+  const auto proton = [](const fs::path& root, const std::string& name) {
+    test::Touch(root / "proton",
+                "#!/bin/sh\nprintf '%s %s\\n' \"" + name +
+                    "\" \"$STEAM_COMPAT_DATA_PATH\" >> \"$STEAM_COMPAT_DATA_PATH/ran\"\n",
+                /*executable=*/true);
+    test::Touch(root / "toolmanifest.vdf", "");
+    test::Touch(root / "version", "1700000000 " + name);
+    fs::create_directories(root / "files" / "share" / "fonts");
+  };
+  proton(dir / "steam-proton", "Proton-Steam");
+  proton(dir / "runners" / "GE-Proton-Test", "GE-Proton-Test");
+  REQUIRE(server.MutableConfig()
+              .Set("runner_search_paths", json::array({(dir / "runners").string()}))
+              .has_value());
+  // Steam's record of the build it set the prefix up with.
+  const fs::path prefix = dir / "compatdata" / "400";
+  test::Touch(prefix / "config_info",
+              "1\n" + (dir / "steam-proton" / "files" / "share" / "fonts").string() + "/\n2\n" +
+                  (dir / "steam").string() + "\n");
+  test::Touch(dir / "portal" / "portal.exe", "");
+  model::Game game;
+  game.id = "steam-400";
+  game.name = "Portal";
+  game.source = "steam";
+  game.platform = model::Platform::Windows;
+  game.status = model::GameStatus::Ready;
+  game.runner_ref = "steam:400";
+  game.data_dir = prefix.string();
+  game.install_path = (dir / "portal").string();
+  game.exe_path = "portal.exe";
+  game.overrides["steam.launch_mode"] = "direct";
+  REQUIRE(server.games().Upsert(game).has_value());
+  auto client = server.Client();
+
+  Play(server, client, "steam-400");
+  CHECK(ReadText(prefix / "ran") == "Proton-Steam " + prefix.string() + "\n");
+
+  const auto picked =
+      client.Patch("/v1/games/steam-400/config",
+                   json{{"steam.proton", "proton:GE-Proton-Test"}}.dump(), "application/json");
+  REQUIRE(picked);
+  REQUIRE(picked->status == 200);
+  Play(server, client, "steam-400");
+  CHECK(ReadText(prefix / "ran") ==
+        "Proton-Steam " + prefix.string() + "\nGE-Proton-Test " + prefix.string() + "\n");
+}
+
 TEST_CASE("comet runs once beside GOG games, signed in without a token on its command line") {
   if (!test::Has(test::SystemdUserSession(), "systemd user session")) return;
   test::LiveServer server(test::TempDir("store-launch-gog"));

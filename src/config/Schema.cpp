@@ -1148,6 +1148,21 @@ Schema::Schema() {
          .constraint = Choices({{"steam", "Through Steam"}, {"direct", "Directly"}}),
          .applies = {.sources = {"steam"}}});
 
+  s.Add({.key = "steam.proton",
+         .label = "Proton",
+         .type = Type::String,
+         .default_value = "",
+         .scope = Scope::PerGame,
+         .doc = "The Proton build a Steam game launched directly runs with, in the prefix Steam "
+                "set up. Empty uses the build Steam set up the prefix with. Launches through Steam "
+                "use Steam's own choice.",
+         .constraint = OptionalRunnerRef(),
+         .is_runner_ref = true,
+         .runner_kinds = {"proton"},
+         .zero_text = "As Steam set it",
+         .applies = {.sources = {"steam"}, .platforms = {"windows"}},
+         .depends_on = {.key = "steam.launch_mode", .value = "direct"}});
+
   s.Add({.key = "steam.launch_silent",
          .label = "Keep Steam's window closed",
          .type = Type::Bool,
