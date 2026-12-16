@@ -20,14 +20,13 @@ constexpr const char* kOtherUser = "76561198000000002";
 constexpr const char* kRecentFolder = "39734273";
 constexpr const char* kOtherFolder = "39734274";
 
-// `fields` adds manifest keys, as in R"("LastPlayed" "0")".
+// `fields` adds manifest keys, as in R"("LastPlayed" "0")"; `flags` is Steam's StateFlags.
 void InstallApp(const fs::path& steam, const std::string& appid, const std::string& name,
-                const std::string& fields = "") {
-  Touch(
-      steam / "steamapps" / std::format("appmanifest_{}.acf", appid),
-      std::format(
-          R"("AppState" {{ "appid" "{0}" "name" "{1}" "installdir" "{1}" "StateFlags" "4" {2} }})",
-          appid, name, fields));
+                const std::string& fields = "", int flags = 4) {
+  Touch(steam / "steamapps" / std::format("appmanifest_{}.acf", appid),
+        std::format(R"("AppState" {{ "appid" "{0}" "name" "{1}" "installdir" "{1}" )"
+                    R"("StateFlags" "{3}" {2} }})",
+                    appid, name, fields, flags));
   Touch(steam / "steamapps" / "common" / name / "game", "", /*executable=*/true);
 }
 
@@ -214,17 +213,18 @@ TEST_CASE(
   CHECK_FALSE(apps[0].is_native);
 }
 
-TEST_CASE("A Steam game with an update waiting or running is listed as updating") {
+TEST_CASE("A Steam game's queued update waits, and one Steam has started is updating") {
   test::TestEnv env("steam-updating");
   const fs::path steam = env.config.GetPath("steam.root");
   InstallApp(steam, "400", "Portal");
-  InstallApp(steam, "620", "Portal 2");
-  Touch(
-      steam / "steamapps" / "appmanifest_620.acf",
-      R"("AppState" { "appid" "620" "name" "Portal 2" "installdir" "Portal 2" "StateFlags" "6" })");
+  InstallApp(steam, "620", "Portal 2", "", 4 | 2);         // update required
+  InstallApp(steam, "70", "Half-Life", "", 4 | 2 | 1024);  // update started
 
-  for (const steam::SteamApp& app : steam::ListApps(steam))
-    CHECK(app.updating == (app.appid == "620"));
+  for (const steam::SteamApp& app : steam::ListApps(steam)) {
+    CAPTURE(app.appid);
+    CHECK(app.update_waiting == (app.appid == "620"));
+    CHECK(app.updating == (app.appid == "70"));
+  }
 }
 
 TEST_CASE("The Steam ID setting takes an ID, a profile link or a profile name") {

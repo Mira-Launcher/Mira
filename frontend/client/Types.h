@@ -83,6 +83,8 @@ struct GameSummary {
   bool owned_by_other_account = false;  // a Steam game another account here owns (family-shared)
   // The newer build its store has, by name; empty when it's up to date or its store isn't asked.
   std::string store_update;
+  bool update_waiting = false;  // Steam has an update queued for it
+  bool play_updates = false;    // and starting it through Steam installs that first
   bool running = false;
   std::vector<std::string> tools;  // names of its tool options open now
   // Slot ("cover", "hero", ...) -> version, only for slots with an image.
@@ -171,6 +173,10 @@ inline std::vector<std::string> InTagOrder(std::vector<std::string> tags,
 // An app is opened and runs; a game is played.
 inline const char* RunVerb(const GameSummary& game) {
   return IsApp(game) ? "Open" : "Play";
+}
+// The menu's Play, which says when Steam updates the game before it starts.
+inline const char* MenuRunVerb(const GameSummary& game) {
+  return game.play_updates ? (IsApp(game) ? "Update and Open" : "Update and Play") : RunVerb(game);
 }
 inline const char* RunningLabel(const GameSummary& game) {
   return IsApp(game) ? "Running" : "Playing";

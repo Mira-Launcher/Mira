@@ -42,6 +42,7 @@ void RunnerUpdater::Update(const Build& old, const std::string& release,
         }
         dialog.AddButton("Cancel", /*accept=*/false);
         dialog.AddButton("Update", /*accept=*/true, /*default_button=*/true);
+        emit Asking();
         if (dialog.exec() != QDialog::Accepted) return started({.cancelled = true});
         std::vector<std::string> also_move;
         for (const auto& [id, pick] : picks) {
@@ -77,6 +78,7 @@ void RunnerUpdater::DownloadChanged(const QString& key) {
   // Removing a build still in use would move its games off it.
   if (done.stays_used) return;
   const Build& old = done.old;
+  emit Asking();
   if (notify::Confirm(window_, "Update finished",
                       QString("Everything that used %1 now uses %2. Remove %1?")
                           .arg(QString::fromStdString(old.label), downloads_->NameFor(*entry)),

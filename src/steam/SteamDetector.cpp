@@ -258,7 +258,9 @@ std::vector<SteamApp> ListApps(const fs::path& steam_root) {
       app.install_dir = steamapps / "common" / *installdir->scalar;
       app.steam_root = steam_root;
       app.library_root = library;
-      app.updating = (value & (2 | 1024)) != 0;  // update required or running
+      // Update required (2) is queued until Steam starts it (update started 1024, running 256).
+      app.updating = (value & (256 | 1024)) != 0;
+      app.update_waiting = (value & 2) != 0 && !app.updating;
 
       if (!fs::is_directory(app.install_dir, ec))
         continue;  // manifest with no actual content on disk

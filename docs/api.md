@@ -107,6 +107,7 @@ Lists games, optionally filtered by `status` (`setting_up`, `ready`, `not_set_up
 - `art` lists the art slots Mira has an image cached for, each with a version: `{"cover": "18f3a…-2c41", "hero": "…"}`. A slot left out has no image, so `GET /v1/games/{id}/artwork` for it would 404. The version changes whenever the slot's image does, so a client can keep its copy until then. Every game record has it, and so do `game.metadata_ready`, `game.metadata_failed` and `game.artwork_selected`.
 
 - `store_url` is the game's page on the store it's from, when there is one: Steam's from its appid, itch's and GOG's from the store's last listing (`GET /v1/library`). Left out otherwise.
+- A Steam game's `status` reads `updating` while Steam downloads or applies an update (it still launches, through Steam). `update_waiting` is true while Steam has one queued but not started, and `play_updates` too when the game launches through Steam, which installs the update before starting it. Left out otherwise; updated with each Steam scan.
 - `owned_by_other_account` is true for a Steam game whose manifest's `LastOwner` is another account than the selected one (`steam.steamid64`, or the last signed-in): a family-shared game. Left out otherwise; updated with each Steam scan.
 
 - `reviewed` turns true once someone changes or confirms the game.

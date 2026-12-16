@@ -40,6 +40,10 @@ class RunnerUpdater : public QObject {
   void Update(const Build& old, const std::string& release,
               std::function<void(const Started&)> started);
 
+ signals:
+  // Right before a question opens: which games move, or whether to remove the old build.
+  void Asking();
+
  private:
   struct Replacing {
     Build old;

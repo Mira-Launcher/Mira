@@ -488,8 +488,9 @@ class Services {
   // while any are still waited for.
   std::atomic<bool> steam_rescan_ = false;  // a Steam change seen while a scan ran
   std::mutex steam_others_mutex_;
-  std::set<std::string> steam_others_;    // Steam games another account owns, by game id
-  std::set<std::string> steam_updating_;  // Steam games with an update waiting or running
+  std::set<std::string> steam_others_;          // Steam games another account owns, by game id
+  std::set<std::string> steam_updating_;        // Steam games Steam is updating
+  std::set<std::string> steam_update_waiting_;  // and ones with an update queued
   bool CheckSteamUninstalls();
 
   std::mutex stop_mutex_;

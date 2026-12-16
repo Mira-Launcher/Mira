@@ -19,7 +19,8 @@ struct SteamApp {
   std::string appid;
   std::string name;
   std::filesystem::path install_dir;      // absolute
-  bool updating = false;                  // an update is waiting or running
+  bool updating = false;                  // Steam is downloading or applying an update
+  bool update_waiting = false;            // an update is queued, not started yet
   bool is_native = false;                 // no Proton prefix in compatdata: a native Linux game
   std::filesystem::path compat_data_dir;  // <library>/steamapps/compatdata/<appid>; empty if native
   std::filesystem::path proton_path;      // the "proton" script Steam actually used for this app;

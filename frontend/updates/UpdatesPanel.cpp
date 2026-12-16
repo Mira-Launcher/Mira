@@ -66,6 +66,8 @@ QLabel* ReleaseLink(QWidget* parent, const UpdateInfo& mira) {
 UpdatesPanel::UpdatesPanel(UpdateChecker* checker, MiraUpdater* mira, RunnerUpdater* runners,
                            DownloadTracker* downloads, QWidget* parent)
     : Popover(parent), checker_(checker), mira_(mira), runners_(runners), downloads_(downloads) {
+  // A runner update's question takes over from the list.
+  connect(runners_, &RunnerUpdater::Asking, this, &QWidget::hide);
   setFixedWidth(380);
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 6);

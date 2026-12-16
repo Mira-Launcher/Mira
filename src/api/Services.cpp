@@ -569,9 +569,15 @@ void Services::AddRecordFields(json& record, const model::Game& game,
   if (game.source == "steam") {
     const std::lock_guard lock(steam_others_mutex_);
     if (steam_others_.contains(game.id)) record["owned_by_other_account"] = true;
-    // Steam is updating it or has an update waiting; it still launches, through Steam.
+    // Steam is updating it; it still launches, through Steam.
     if (steam_updating_.contains(game.id) && game.status == model::GameStatus::Ready)
       record["status"] = "updating";
+    if (steam_update_waiting_.contains(game.id)) {
+      record["update_waiting"] = true;
+      // Steam installs a queued update before it starts the game.
+      if (config::Resolver(config, game.overrides).GetString("steam.launch_mode") == "steam")
+        record["play_updates"] = true;
+    }
   }
 }
 
@@ -795,17 +801,23 @@ Result<json> Services::ScanSteam() {
       for (const std::string& appid : steam::OwnedByOthers(*root, steam::LocalSteamId(config)))
         others.insert("steam-" + appid);
       std::set<std::string> updating;
-      for (const steam::SteamApp& app : steam::ListApps(*root))
+      std::set<std::string> waiting;
+      for (const steam::SteamApp& app : steam::ListApps(*root)) {
         if (app.updating) updating.insert("steam-" + app.appid);
+        if (app.update_waiting) waiting.insert("steam-" + app.appid);
+      }
       std::set<std::string> changed;
       {
         const std::lock_guard lock(steam_others_mutex_);
         std::ranges::set_symmetric_difference(updating, steam_updating_,
                                               std::inserter(changed, changed.end()));
+        std::ranges::set_symmetric_difference(waiting, steam_update_waiting_,
+                                              std::inserter(changed, changed.end()));
         steam_others_ = std::move(others);
         steam_updating_ = std::move(updating);
+        steam_update_waiting_ = std::move(waiting);
       }
-      // Their status reads Updating or Ready again.
+      // Their status reads Updating, Update ready or Ready again.
       for (const std::string& id : changed)
         if (const auto game = games.Find(id)) events.Publish("game.updated", Record(*game));
     }
