@@ -181,7 +181,8 @@ void GameCard::Build(const GameSummary* title) {
               LoadAchievements(/*refresh=*/true);
           });
 
-  bar_ = new ChangeBar(right);
+  bar_ = new ChangeBar(nullptr, /*docked=*/true);
+  panel_->SetChangeBar(bar_);
   // While the art picker is open the bar is its Cancel and Use.
   connect(bar_, &ChangeBar::DiscardClicked, this, [this] {
     if (ArtPickerOpen()) return picker_->ResetPick();
@@ -428,10 +429,6 @@ void GameCard::CloseArtPicker(bool applied) {
 void GameCard::UpdateBar() {
   if (form_ == nullptr) return;
   bar_->SetCount(form_->ChangeCount());
-  if (!bar_->isHidden() && bar_->RoomNeeded() > bottom_room_) {
-    bottom_room_ = bar_->RoomNeeded();
-    form_->SetBottomRoom(bottom_room_);
-  }
 }
 
 QString GameCard::Noun() const {

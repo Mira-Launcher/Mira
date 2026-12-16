@@ -62,6 +62,8 @@ class GamePanel : public QWidget {
   void ShowPage(const QString& title, QWidget* controls);
   // The panel width that fits `controls` whole.
   int WidthFor(const QWidget* controls) const;
+  // Unsaved changes' bar, at the panel's bottom under the jump list or a page's controls.
+  void SetChangeBar(QWidget* bar);
 
  signals:
   void SavesClicked();

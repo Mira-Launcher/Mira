@@ -350,6 +350,11 @@ void GamePanel::ShowJumps() {
   lower_->setCurrentIndex(0);
 }
 
+void GamePanel::SetChangeBar(QWidget* bar) {
+  bar->setParent(this);
+  static_cast<QVBoxLayout*>(layout())->addWidget(bar);
+}
+
 int GamePanel::WidthFor(const QWidget* controls) const {
   return controls->minimumSizeHint().width() + 2 * kPad;
 }

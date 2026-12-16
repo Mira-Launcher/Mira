@@ -35,6 +35,7 @@
 #include "../components/Card.h"
 #include "../components/ColumnGrid.h"
 #include "../components/FlatCombo.h"
+#include "../components/Format.h"
 #include "../components/Metrics.h"
 #include "../components/PathField.h"
 #include "../components/Scrolling.h"
@@ -310,9 +311,18 @@ GameEditForm::GameEditForm(std::string id, QWidget* parent) : QWidget(parent), i
   data_dir_row_->AddControlBelow(
       FieldWithButtons(data_dir_edit_, {open_data_dir_, change_data_dir_}));
 
+  size_row_ = new SettingRow(
+      "Size on disk",
+      "What its folder takes, then the prefix Mira made for it. A prefix other games use too isn't "
+      "measured.",
+      this);
+  size_text_ = new QLabel(this);
+  SetTextStyle(size_text_, text::kSubtle);
+  size_row_->AddControl(size_text_);
+
   for (SettingRow* row : {exe_row_, args_row_, working_dir_row_, launch_options_row_,
                           play_starts_row_, only_choice_row_, runner_row_, emulator_row_, name_row_,
-                          tags_row_, install_row_, data_dir_row_})
+                          tags_row_, install_row_, data_dir_row_, size_row_})
     row->hide();  // until Arrange puts it in a card
 
   overrides_ = new mira_gui::OverridesEditor(id_, this);
@@ -406,17 +416,12 @@ void GameEditForm::SetTagOrder(std::vector<std::string> order) {
   tags_edit_->SetOrder(std::move(order));
 }
 
-void GameEditForm::SetBottomRoom(int height) {
-  bottom_room_ = height;
-  FitColumn();
-}
-
 void GameEditForm::SetColumnWidth(int width) {
   grid_->SetColumnWidth(width);
 }
 
 void GameEditForm::FitColumn() {
-  cards_layout_->setContentsMargins(kCardInset, kCardInset, kCardInset, 28 + bottom_room_);
+  cards_layout_->setContentsMargins(kCardInset, kCardInset, kCardInset, 28);
 }
 
 Card* GameEditForm::AddCard(const QString& title) {
@@ -542,9 +547,9 @@ void GameEditForm::Arrange(const mira_gui::GameDetail& game) {
   overrides_->PlaceGroup("Scripts", scripts);
   overrides_->HideWhenEmpty(scripts);
   if (emulated)
-    add_card("Files", {install_row_});
+    add_card("Files", {install_row_, size_row_});
   else
-    add_card("Files", {install_row_, data_dir_row_});
+    add_card("Files", {install_row_, data_dir_row_, size_row_});
   // Every other group of settings the game can use is a card of its own.
   overrides_->SetCardMaker([this](const std::string& group_label) {
     return AddCard(QString::fromStdString(group_label));
@@ -580,6 +585,34 @@ void GameEditForm::Load() {
   });
 }
 
+void GameEditForm::MeasureSize() {
+  measured_path_ = install_path_;
+  // Keeps its room while it measures, so nothing under it moves.
+  size_text_->setText("Measuring…");
+  api::GetRemovalPlansAsync(this, {id_}, [this](RemovalPlansResult plans) {
+    // Another app's files (a launcher's, a desktop entry's) aren't Mira's to measure.
+    if (!plans.ok || plans.plans.empty() || plans.plans.front().files.empty()) {
+      size_row_->hide();
+      return;
+    }
+    const bool shared = !plans.plans.front().prefix_shared_with.empty();
+    api::GetRemovalSizesAsync(this, {id_}, [this, shared](RemovalSizesResult sizes) {
+      const auto found = sizes.sizes.find(id_);
+      if (!sizes.ok || found == sizes.sizes.end()) {
+        size_row_->hide();
+        return;
+      }
+      const RemovalSize& size = found->second;
+      QString text = SizeText(static_cast<qint64>(size.files));
+      if (shared)
+        text += " · shared prefix";
+      else if (size.prefix > 0)
+        text += " · prefix " + SizeText(static_cast<qint64>(size.prefix));
+      size_text_->setText(text);
+    });
+  });
+}
+
 void GameEditForm::Populate(const mira_gui::GameDetail& game) {
   loaded_ = true;
   emit Loaded(QString::fromStdString(game.name));
@@ -603,6 +636,7 @@ void GameEditForm::Populate(const mira_gui::GameDetail& game) {
   change_data_dir_->setToolTip("Point this " + noun_ + " at another prefix");
   ShowInstallPath();
   data_dir_ = game.data_dir;
+  if (game.install_path != measured_path_) MeasureSize();
   ShowDataDir();
   // A desktop entry's files belong to another app, and a store keeps track of its own games.
   const bool repointable =

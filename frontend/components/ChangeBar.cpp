@@ -1,5 +1,6 @@
 #include "ChangeBar.h"
 
+#include <QBoxLayout>
 #include <QEvent>
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
@@ -12,29 +13,35 @@
 
 namespace mira_gui {
 
-ChangeBar::ChangeBar(QWidget* over) : QFrame(over) {
+ChangeBar::ChangeBar(QWidget* over, bool docked) : QFrame(over), docked_(docked) {
   setObjectName("change_bar");
-  auto* layout = new QHBoxLayout(this);
-  layout->setContentsMargins(16, 8, 8, 8);
-  layout->setSpacing(10);
+  layout_ = new QBoxLayout(QBoxLayout::LeftToRight, this);
+  layout_->setContentsMargins(docked ? 12 : 16, 8, 8, 8);
+  layout_->setSpacing(10);
   text_ = new QLabel(this);
-  layout->addWidget(text_);
-  layout->addSpacing(6);
+  text_->setWordWrap(docked);
+  layout_->addWidget(text_, docked ? 1 : 0);
+  auto* buttons = new QHBoxLayout();
+  buttons->setSpacing(10);
+  buttons->addStretch(1);
   discard_ = new QPushButton("Discard", this);
   connect(discard_, &QPushButton::clicked, this, &ChangeBar::DiscardClicked);
-  layout->addWidget(discard_);
+  buttons->addWidget(discard_);
   save_ = new Button("Save", ButtonKind::Primary, this);
   save_->setDefault(true);
   connect(save_, &QPushButton::clicked, this, &ChangeBar::SaveClicked);
-  layout->addWidget(save_);
+  buttons->addWidget(save_);
+  if (!docked) layout_->addSpacing(6);
+  layout_->addLayout(buttons);
 
-  auto* shadow = new QGraphicsDropShadowEffect(this);
-  shadow->setBlurRadius(28);
-  shadow->setOffset(0, 8);
-  shadow->setColor(QColor(0, 0, 0, 90));
-  setGraphicsEffect(shadow);
-
-  over->installEventFilter(this);
+  if (!docked) {
+    auto* shadow = new QGraphicsDropShadowEffect(this);
+    shadow->setBlurRadius(28);
+    shadow->setOffset(0, 8);
+    shadow->setColor(QColor(0, 0, 0, 90));
+    setGraphicsEffect(shadow);
+    over->installEventFilter(this);
+  }
   hide();
 }
 
@@ -51,7 +58,9 @@ void ChangeBar::SetText(const QString& text, const QString& save, const QString&
   save_->SetKind(destructive ? ButtonKind::Danger : ButtonKind::Primary);
   discard_->setText(discard);
   setVisible(!text.isEmpty());
-  if (!text.isEmpty()) {
+  if (docked_) {
+    Arrange();
+  } else if (!text.isEmpty()) {
     adjustSize();
     Place();
     raise();
@@ -69,8 +78,22 @@ void ChangeBar::SetBusy(bool busy) {
 }
 
 bool ChangeBar::eventFilter(QObject* watched, QEvent* event) {
-  if (watched == parentWidget() && event->type() == QEvent::Resize) Place();
+  if (!docked_ && watched == parentWidget() && event->type() == QEvent::Resize) Place();
   return QFrame::eventFilter(watched, event);
+}
+
+void ChangeBar::resizeEvent(QResizeEvent* event) {
+  QFrame::resizeEvent(event);
+  if (docked_) Arrange();
+}
+
+void ChangeBar::Arrange() {
+  const QMargins margins = layout_->contentsMargins();
+  const int beside = margins.left() + margins.right() + text_->sizeHint().width() +
+                     layout_->spacing() + discard_->sizeHint().width() + 10 +
+                     save_->sizeHint().width();
+  const auto direction = beside <= width() ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
+  if (layout_->direction() != direction) layout_->setDirection(direction);
 }
 
 void ChangeBar::Place() {

@@ -982,21 +982,12 @@ QLabel#game_edit_title, QLabel#page_title {
   font-weight: 700;
 }
 
-/* The saves and achievements lines, which open their pages: filled rows like the cards over the
- * art, as wide as the buttons above them, lit on hover. The saves line's text is in labels inside
- * it. */
+/* The saves and achievements lines, which open their pages: buttons like Store info and Change
+ * art above them, with their text at the left. The saves line's text is in labels inside it. */
 QPushButton#panel_line {
-  background: @surface_over_art;
-  border: none;
-  border-radius: @radius_control;
   padding: 4px 8px;
   color: @text;
   text-align: left;
-}
-
-QPushButton#panel_line:hover,
-QPushButton#panel_line:focus {
-  background: @surface_alt;
 }
 
 QPushButton#panel_line QLabel {
