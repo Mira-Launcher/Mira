@@ -40,6 +40,10 @@ constexpr int kCardColumn = 516;
 constexpr int kColumnGap = 12;
 // A column's width at the current text size: wider at a larger one, so labels still fit.
 int CardColumnWidth();
+// How narrow a column may get to keep one more beside it (a 1920 px screen at 150% fits two of
+// these on a Settings page), at the current text size.
+constexpr int kCardColumnMin = 480;
+int CardColumnMinWidth();
 // The widths of a card that stands alone (SheetCard), at the tuned text size: Narrow for a question
 // or a short form, Medium for most, Wide for one with long paths or several choices side by side.
 enum class CardWidth { Narrow, Medium, Wide };
@@ -49,7 +53,8 @@ int CardWidthPx(CardWidth width);
 int ColumnsWidth(int columns, int column_width);
 
 // The space after the control that ends a row or card header: kFramelessEndPadding when its ink
-// sits inside a hover box (an icon or link button, a flat dropdown), else kRowPaddingX.
+// sits inside a hover box (an icon or link button, a flat dropdown, a group ending in one), else
+// kRowPaddingX.
 int EndPadding(const QWidget* control);
 
 }  // namespace mira_gui

@@ -1,6 +1,7 @@
 #include <doctest.h>
 
 #include <QWidget>
+#include <algorithm>
 #include <vector>
 
 #include "NavWindow.h"
@@ -79,6 +80,25 @@ TEST_CASE("A column grid fits as many columns as the width allows and never stre
   CHECK(grid.cards[1]->x() == 0);
 }
 
+TEST_CASE("Columns narrow down to their minimum before the grid gives one up") {
+  nav_test::App();
+  Grid grid({120, 340, 80, 200});
+  grid.grid->SetMinColumnWidth(480);
+
+  // Short of two full columns, two narrower ones share the width exactly, side by side.
+  const int width = Width(2) - 60;
+  CHECK(grid.grid->Columns(width) == 2);
+  grid.Lay(width);
+  const int each = (width - kColumnGap) / 2;
+  CHECK(grid.cards[0]->width() == each);
+  CHECK(grid.grid->GridLeft(width) == 0);
+  CHECK(std::ranges::any_of(grid.cards, [&](QWidget* c) { return c->x() == each + kColumnGap; }));
+  // Past the minimum, it drops to one column and keeps the card's own width.
+  CHECK(grid.grid->Columns(2 * 480 + kColumnGap - 1) == 1);
+  grid.Lay(Width(1) + 100);
+  CHECK(grid.cards[0]->width() == kCardWidth);
+}
+
 TEST_CASE("A column grid uses no more columns than it has cards showing") {
   nav_test::App();
   Grid grid({100, 100, 100});
@@ -144,4 +164,15 @@ TEST_CASE("A flowed card that grows stays in its column until the grid reflows")
   grid.grid->Reflow();
   grid.Lay(Width(2));
   CHECK(grid.cards[1]->x() == second_column);
+}
+
+TEST_CASE("A card inserted among the others takes its place in the reading order") {
+  nav_test::App();
+  Grid grid({100, 100});
+  auto* inserted = new QWidget(&grid.host);
+  inserted->setFixedHeight(100);
+  grid.grid->InsertCard(1, inserted);
+  grid.Lay(Width(1));
+  CHECK(grid.cards[0]->y() < inserted->y());
+  CHECK(inserted->y() < grid.cards[1]->y());
 }

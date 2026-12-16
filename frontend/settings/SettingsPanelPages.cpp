@@ -257,7 +257,6 @@ void SettingsPanel::BuildInterfacePage() {
   // Wraps: built-in themes and the user's own copies can outgrow the card.
   auto* tiles_layout = new FlowLayout(tiles, 10);
   tiles_layout->setContentsMargins(0, 0, 0, 4);
-  tiles_layout->SetSpread(true);
   themes_ = new QButtonGroup(this);
   QStringList names{"auto"};
   names << theme::Available();

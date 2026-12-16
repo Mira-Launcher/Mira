@@ -1,6 +1,7 @@
 #include "Metrics.h"
 
 #include <QComboBox>
+#include <QLayout>
 #include <QToolButton>
 #include <algorithm>
 
@@ -13,6 +14,10 @@ int CardColumnWidth() {
   return std::max(kCardColumn, theme::TextPx(kCardColumn));
 }
 
+int CardColumnMinWidth() {
+  return std::max(kCardColumnMin, theme::TextPx(kCardColumnMin));
+}
+
 int CardWidthPx(CardWidth width) {
   const int tuned = width == CardWidth::Narrow ? 440 : width == CardWidth::Medium ? 560 : 620;
   return std::max(tuned, theme::TextPx(tuned));
@@ -23,6 +28,13 @@ int ColumnsWidth(int columns, int column_width) {
 }
 
 int EndPadding(const QWidget* control) {
+  // A group (a field with buttons) ends with its last control.
+  if (control->metaObject() == &QWidget::staticMetaObject && control->layout() != nullptr) {
+    for (int i = control->layout()->count() - 1; i >= 0; --i) {
+      const QWidget* last = control->layout()->itemAt(i)->widget();
+      if (last != nullptr && !last->isHidden()) return EndPadding(last);
+    }
+  }
   bool frameless = false;
   if (const auto* tool = qobject_cast<const QToolButton*>(control)) {
     frameless = tool->autoRaise();

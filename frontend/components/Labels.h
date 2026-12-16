@@ -25,6 +25,9 @@ QWidget* MakeDivider(QWidget* parent, Qt::Orientation orientation, int length = 
 // `widget` keeps its space in the layout while hidden, so showing it doesn't shift its neighbours.
 void KeepSpaceWhenHidden(QWidget* widget, bool keep = true);
 
+// What a search that matches nothing says, e.g. No games match “celest”.
+QString NoMatchText(const QString& items, const QString& search);
+
 // One line of text that shrinks with an ellipsis instead of pushing what's
 // beside it out of view; the full text is its tooltip while cut.
 class ElidedLabel : public QLabel {

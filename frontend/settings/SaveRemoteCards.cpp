@@ -368,31 +368,37 @@ void SaveRemoteCard::Disconnect(const std::string& slot, const QString& name) {
 
 void SaveRemoteCard::OpenConnect(const std::string& slot) {
   if (overlay_ != nullptr) return;
-  QWidget* host = window();
-  overlay_ = new ModalOverlay(host);
-  auto* column = new QVBoxLayout(overlay_);
+  overlay_ = OpenConnectRemote(this, slot, [this] { Load(); });
+}
+
+ModalOverlay* OpenConnectRemote(QWidget* from, const std::string& slot,
+                                std::function<void()> connected) {
+  QWidget* host = from->window();
+  auto* overlay = new ModalOverlay(host);
+  auto* column = new QVBoxLayout(overlay);
   column->setContentsMargins(32, 32, 32, 32);
-  auto* card = new ConnectRemoteCard(slot, overlay_);
+  auto* card = new ConnectRemoteCard(slot, overlay);
   column->addStretch(1);
   column->addWidget(card, 0, Qt::AlignHCenter);
   column->addStretch(1);
   // A click beside it doesn't close it: what's typed would be lost.
-  const auto close = [this] {
-    if (overlay_ == nullptr) return;
-    overlay_->hide();
-    overlay_->deleteLater();
-    overlay_ = nullptr;
+  const auto close = [overlay] {
+    overlay->hide();
+    overlay->deleteLater();
   };
-  connect(card, &ConnectRemoteCard::CloseRequested, this, close);
-  connect(card, &ConnectRemoteCard::Connected, this, [this, close] {
-    close();
-    Load();
-  });
-  // Goes with this card.
-  connect(this, &QObject::destroyed, overlay_, &QObject::deleteLater);
-  overlay_->CoverWindow(host);
-  overlay_->show();
-  overlay_->raise();
+  QObject::connect(card, &ConnectRemoteCard::CloseRequested, overlay, close);
+  overlay->on_escape = close;
+  QObject::connect(card, &ConnectRemoteCard::Connected, from,
+                   [close, connected = std::move(connected)] {
+                     close();
+                     if (connected) connected();
+                   });
+  // Goes with what opened it.
+  QObject::connect(from, &QObject::destroyed, overlay, &QObject::deleteLater);
+  overlay->CoverWindow(host);
+  overlay->show();
+  overlay->raise();
+  return overlay;
 }
 
 }  // namespace mira_gui

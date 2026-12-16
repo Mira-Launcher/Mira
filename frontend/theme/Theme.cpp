@@ -1,6 +1,5 @@
 #include "Theme.h"
 
-#include <QAbstractSpinBox>
 #include <QApplication>
 #include <QDir>
 #include <QEvent>
@@ -9,7 +8,6 @@
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QHash>
-#include <QLineEdit>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
@@ -177,11 +175,6 @@ class AppStyle : public QProxyStyle {
 
   void polish(QWidget* widget) override {
     QProxyStyle::polish(widget);
-    // A spin box ignores the stylesheet's padding, so its text would sit against the left edge
-    // while a line edit's is indented. The same 8 px, less the inner edit's own 2.
-    if (auto* spin = qobject_cast<QAbstractSpinBox*>(widget)) {
-      if (auto* edit = spin->findChild<QLineEdit*>()) edit->setTextMargins(6, 0, 0, 0);
-    }
     // A popup's rounded corners show what's under it, not the square of its own window. Before its
     // window is made, as polishing comes first when it's shown.
     if (g_see_through_popups &&

@@ -7,9 +7,10 @@
 
 namespace mira_gui {
 
-// Where a game card's cards go: two columns, the game itself on the left and how it runs on the
-// right, each a list of card titles in order. The one place to change their order. A card for a
-// settings group not listed here (one mirad adds later) goes at the end of the left column.
+// Where a game card's cards go: two columns, the game itself on the left and how it runs (its
+// scripts too) on the right, each a list of card titles in order. The one place to change their
+// order. A card for a settings group not listed here (one mirad adds later) goes at the end of the
+// left column.
 struct CardColumns {
   std::vector<QString> runs;  // "How it runs"
   std::vector<QString> game;  // "The game"

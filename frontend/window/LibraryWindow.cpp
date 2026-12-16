@@ -504,6 +504,15 @@ void LibraryWindow::BuildShortcuts() {
   // settings first, then clear the search, then clear the selection.
   add_action(this, "clear_or_deselect", "Clear the search, then the selection",
              QKeySequence(Qt::Key_Escape), {}, [this] {
+               // A sheet over everything (connecting a saves remote) closes alone.
+               const QList<QWidget*> children = findChildren<QWidget*>();
+               for (auto it = children.rbegin(); it != children.rend(); ++it) {
+                 auto* overlay = dynamic_cast<mira_gui::ModalOverlay*>(*it);
+                 if (overlay != nullptr && overlay->isVisible() && overlay->on_escape) {
+                   overlay->on_escape();
+                   return;
+                 }
+               }
                if (sources_page_ != nullptr && sources_page_->SetupOpen()) {
                  sources_page_->CloseSetup();
                  return;

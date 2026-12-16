@@ -74,7 +74,10 @@ class GamePanel : public QWidget {
   void resizeEvent(QResizeEvent* event) override;
   // The saves line's two parts on one line, or the second under the first when they don't fit.
   void FitSavesLine();
+  void FitLinesHeight();
   void FitUpdate();
+  int JumpRowHeight() const;
+  int JumpHeadingGap() const;
 
   CoverChip* cover_ = nullptr;
   ClampedLabel* title_ = nullptr;
@@ -88,11 +91,14 @@ class GamePanel : public QWidget {
   QPushButton* art_ = nullptr;
   QBoxLayout* buttons_ = nullptr;  // Store info and Change art
   LaidOutButton* saves_ = nullptr;
+  QLabel* saves_icon_ = nullptr;
   QLabel* saves_left_ = nullptr;
   QLabel* saves_dot_ = nullptr;
   QLabel* saves_right_ = nullptr;
   QPushButton* achievements_ = nullptr;
   QWidget* facts_ = nullptr;  // the saves and achievements lines, their room kept
+  int one_line_ = 0;          // the lines' height while loading, so nothing below moves
+  bool compact_ = false;
 
   QStackedWidget* lower_ = nullptr;
   QWidget* jumps_page_ = nullptr;

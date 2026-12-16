@@ -226,7 +226,7 @@ GameEditForm::GameEditForm(std::string id, QWidget* parent) : QWidget(parent), i
   SetTextStyle(identity_text_, text::kSubtle);
   identity_text_->setWordWrap(true);
   identity_text_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);  // ends where controls do
-  identity_row_->AddControl(identity_text_, 1);
+  identity_row_->AddEndControl(identity_text_);  // all the width the label leaves, then wraps
   identity_row_->hide();
   fix_row_ = new SettingRow("Game fix",
                             "Proton's protonfixes for this game, found by its umu game ID", this);
@@ -420,12 +420,27 @@ void GameEditForm::FitColumn() {
 
 Card* GameEditForm::AddCard(const QString& title) {
   auto* card = new Card(title, scroll_->widget());
-  grid_->addWidget(card);
-  if (const auto it = std::ranges::find(runs_cards_, title); it != runs_cards_.end())
+  // In CardColumns' order, whenever each card is made, so the grid reads as the jump list does;
+  // a group it doesn't list goes after the rest.
+  const auto rank = [this](const QString& name) {
+    const auto in = [&name](const std::vector<QString>& titles) {
+      return static_cast<int>(std::ranges::find(titles, name) - titles.begin());
+    };
+    const int game = in(game_cards_);
+    if (game < static_cast<int>(game_cards_.size())) return game;
+    const int runs = in(runs_cards_);
+    if (runs < static_cast<int>(runs_cards_.size())) return 1000 + runs;
+    return 2000;
+  };
+  const int mine = rank(title);
+  const auto after =
+      std::ranges::find_if(cards_, [&](const Card* other) { return rank(other->Title()) > mine; });
+  grid_->InsertCard(static_cast<int>(after - cards_.begin()), card);
+  if (mine >= 1000 && mine < 2000)  // a how-it-runs card
     grid_->Place(card, 2, 1);
   else  // the game's own cards, and any group CardColumns doesn't list
     grid_->Place(card, 2, 0);
-  cards_.push_back(card);
+  cards_.insert(after, card);
   return card;
 }
 

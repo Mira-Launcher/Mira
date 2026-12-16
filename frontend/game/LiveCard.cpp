@@ -16,7 +16,7 @@ void LiveCard::AddInfoRow(const QString& label, std::function<QString()> text,
   auto* value = new ElidedLabel(QString(), row);
   SetTextStyle(value, text::kSubtle);
   value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-  row->AddControl(value, 1);
+  row->AddEndControl(value);  // all the width the label leaves before it's cut short
   AddRow(row);
   AddLive([row, value, text = std::move(text), tooltip = std::move(tooltip)] {
     value->setText(text());

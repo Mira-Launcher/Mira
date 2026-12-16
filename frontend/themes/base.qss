@@ -316,7 +316,14 @@ mira_gui--NavRow:disabled {
   color: @text_muted;
 }
 
-/* The game panel's jump list: a quiet mark for the card in view, so Play stays the bright thing. */
+/* The game panel's jump list: its rows have a fixed height (GamePanel), so no vertical padding, which
+ * would clip a short row's descenders. */
+QWidget#game_panel mira_gui--NavRow {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+/* A quiet mark for the card in view, so Play stays the bright thing. */
 QWidget#game_panel mira_gui--NavRow:checked {
   background: @surface_alt;
   color: @text;
@@ -480,6 +487,12 @@ QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {
   padding: 4px 8px;
   selection-background-color: @accent;
   selection-color: @on_accent;
+}
+
+/* A line edit's text sits 2 px further in than its padding says, so a dropdown's is moved to
+ * match: every field's text starts at the same inset. */
+QComboBox {
+  padding-left: 10px;
 }
 
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus,
@@ -969,10 +982,11 @@ QLabel#game_edit_title, QLabel#page_title {
   font-weight: 700;
 }
 
-/* The game panel's saves and achievements lines, which open their pages: flat rows that light up
- * on hover like a nav row. The saves line's text is in labels inside it. */
+/* The saves and achievements lines, which open their pages: filled rows like the cards over the
+ * art, as wide as the buttons above them, lit on hover. The saves line's text is in labels inside
+ * it. */
 QPushButton#panel_line {
-  background: transparent;
+  background: @surface_over_art;
   border: none;
   border-radius: @radius_control;
   padding: 4px 8px;

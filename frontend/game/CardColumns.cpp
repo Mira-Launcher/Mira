@@ -12,13 +12,12 @@ CardColumns CardColumnsFor(const GameDetail& game, const QString& store) {
     columns.runs = {"Runner"};
     if (!store.isEmpty()) columns.runs.push_back(store);
   }
-  for (const char* title : {"Display", "Performance and overlay", "Stopping and logs"})
+  for (const char* title : {"Display", "Performance and overlay", "Stopping and logs", "Scripts"})
     columns.runs.emplace_back(title);
   columns.game = {"Details", "Game detection"};
   if (game.source != "steam" && !game.runner_ref.starts_with("emulator:"))
     columns.game.emplace_back("Launch");
-  for (const char* title : {"Files", "Scripts", "Saves", "Menu entries"})
-    columns.game.emplace_back(title);
+  for (const char* title : {"Files", "Saves", "Menu entries"}) columns.game.emplace_back(title);
   return columns;
 }
 

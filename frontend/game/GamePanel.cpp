@@ -29,8 +29,10 @@ namespace {
 
 // The panel's side padding: the cards' inset, as the right side's cards start on it too.
 constexpr int kPad = kCardInset + 4;
-// A jump row's height, as the sidebar's rows.
+// A jump row's height, as the sidebar's rows, and in the compact panel a little less, so every
+// row fits a 1280x720 window (1920x1080 at 150%).
 constexpr int kJumpRow = 28;
+constexpr int kCompactJumpRow = 24;
 // The cover, and its smaller size in the compact panel.
 constexpr QSize kCover(132, 198);
 constexpr QSize kCompactCover(112, 168);
@@ -100,17 +102,20 @@ GamePanel::GamePanel(ArtworkStore* artwork, QWidget* parent) : QWidget(parent) {
   saves_layout->setContentsMargins(8, 4, 8, 4);
   saves_layout->setHorizontalSpacing(8);
   saves_layout->setVerticalSpacing(2);
+  saves_icon_ = new QLabel(saves_);
+  icons::Follow(saves_icon_, icons::Glyph::Save, 16);
   saves_left_ = new WrapWhenNarrowLabel(QString(), saves_);
   saves_dot_ = new QLabel("·", saves_);
   saves_right_ = new WrapWhenNarrowLabel(QString(), saves_);
   saves_right_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-  for (QLabel* label : {saves_left_, saves_dot_, saves_right_})
+  for (QLabel* label : {saves_icon_, saves_left_, saves_dot_, saves_right_})
     label->setAttribute(Qt::WA_TransparentForMouseEvents);
-  saves_layout->addWidget(saves_left_, 0, 0);
-  saves_layout->addWidget(saves_dot_, 0, 1);
-  saves_layout->addWidget(saves_right_, 0, 2);
-  saves_layout->setColumnStretch(0, 1);
-  saves_layout->setColumnStretch(2, 1);
+  saves_layout->addWidget(saves_icon_, 0, 0);
+  saves_layout->addWidget(saves_left_, 0, 1);
+  saves_layout->addWidget(saves_dot_, 0, 2);
+  saves_layout->addWidget(saves_right_, 0, 3);
+  saves_layout->setColumnStretch(1, 1);
+  saves_layout->setColumnStretch(3, 1);
   connect(saves_, &QPushButton::clicked, this, &GamePanel::SavesClicked);
   saves_->hide();
   lines->addWidget(saves_);
@@ -122,7 +127,11 @@ GamePanel::GamePanel(ArtworkStore* artwork, QWidget* parent) : QWidget(parent) {
   achievements_->hide();
   lines->addWidget(achievements_);
   saves_->ensurePolished();
-  facts_->setMinimumHeight(saves_->sizeHint().height());
+  one_line_ = saves_->sizeHint().height();
+  facts_->setMinimumHeight(one_line_);
+  // Their room follows their text's font, which comes with the style, and their showing.
+  saves_->installEventFilter(this);
+  achievements_->installEventFilter(this);
   layout->addWidget(facts_);
 
   layout->addWidget(MakeDivider(this, Qt::Horizontal));
@@ -174,7 +183,8 @@ void GamePanel::resizeEvent(QResizeEvent* event) {
 void GamePanel::FitSavesLine() {
   auto* grid = static_cast<QGridLayout*>(saves_->layout());
   const QMargins margins = grid->contentsMargins();
-  const int room = width() - 2 * kPad - margins.left() - margins.right();
+  const int room = width() - 2 * kPad - margins.left() - margins.right() -
+                   saves_icon_->sizeHint().width() - grid->horizontalSpacing();
   const auto natural = [](const QLabel* label) {
     return label->fontMetrics().horizontalAdvance(label->text()) + 1;
   };
@@ -191,17 +201,30 @@ void GamePanel::FitSavesLine() {
   // otherwise the second part goes under the first rather than being cut short.
   grid->removeWidget(saves_right_);
   if (one_line)
-    grid->addWidget(saves_right_, 0, 2);
+    grid->addWidget(saves_right_, 0, 3);
   else
-    grid->addWidget(saves_right_, 1, 0, 1, 3);
+    grid->addWidget(saves_right_, 1, 1, 1, 3);
   saves_right_->setAlignment((one_line ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter);
   saves_right_->setVisible(two);
   saves_dot_->setVisible(two && one_line);
-  grid->setColumnStretch(2, two && one_line ? 1 : 0);
+  grid->setColumnStretch(3, two && one_line ? 1 : 0);
   if (two && one_line && (left > parts / 2 || right > parts / 2)) {
     saves_left_->setFixedWidth(left);
     saves_right_->setFixedWidth(parts - left);
   }
+  FitLinesHeight();
+}
+
+void GamePanel::FitLinesHeight() {
+  // The panel's layout doesn't grow the lines for wrapped text once it's laid out, nor count a line
+  // shown after its text came, so their room is set to what they need at the panel's width.
+  const int width = this->width() - 2 * kPad;
+  int height = 0;
+  int shown = 0;
+  if (!saves_->isHidden()) height += saves_->heightForWidth(width), ++shown;
+  if (!achievements_->isHidden()) height += achievements_->sizeHint().height(), ++shown;
+  if (shown > 1) height += facts_->layout()->spacing();
+  facts_->setMinimumHeight(std::max(one_line_, height));
 }
 
 void GamePanel::SetSaves(const QString& text, bool attention) {
@@ -244,7 +267,19 @@ void GamePanel::SetCoverShown(bool shown) {
 }
 
 void GamePanel::SetCompact(bool compact) {
+  compact_ = compact;
   cover_->setFixedSize(compact ? kCompactCover : kCover);
+  for (const JumpRow& row : jump_rows_) row.button->setFixedHeight(JumpRowHeight());
+  for (size_t i = 0; i < jump_headings_.size(); ++i)
+    jump_headings_[i]->setContentsMargins(0, i == 0 ? 0 : JumpHeadingGap(), 0, 3);
+}
+
+int GamePanel::JumpRowHeight() const {
+  return compact_ ? kCompactJumpRow : kJumpRow;
+}
+
+int GamePanel::JumpHeadingGap() const {
+  return compact_ ? 4 : 8;
 }
 
 void GamePanel::SetJumps(const std::vector<GameEditForm::JumpGroup>& groups, QScrollArea* scroll) {
@@ -263,12 +298,12 @@ void GamePanel::SetJumps(const std::vector<GameEditForm::JumpGroup>& groups, QSc
   int at = 0;
   for (const auto& group : groups) {
     auto* heading = MakeGroupHeading(jumps_page_, group.title);
-    heading->setContentsMargins(0, at == 0 ? 0 : 8, 0, 3);
+    heading->setContentsMargins(0, at == 0 ? 0 : JumpHeadingGap(), 0, 3);
     jumps_layout_->insertWidget(at++, heading);
     jump_headings_.push_back(heading);
     for (Card* card : group.cards) {
       auto* button = new NavRow(card->Title(), jumps_page_);
-      button->setFixedHeight(kJumpRow);
+      button->setFixedHeight(JumpRowHeight());
       button->setCursor(Qt::PointingHandCursor);
       QLabel* note = button->Note();
       SetTextStyle(note, text::kSubtle);
@@ -282,6 +317,10 @@ void GamePanel::SetJumps(const std::vector<GameEditForm::JumpGroup>& groups, QSc
 }
 
 bool GamePanel::eventFilter(QObject* watched, QEvent* event) {
+  if ((watched == saves_ || watched == achievements_) &&
+      (event->type() == QEvent::LayoutRequest || event->type() == QEvent::ShowToParent ||
+       event->type() == QEvent::HideToParent))
+    FitLinesHeight();
   if ((event->type() == QEvent::ShowToParent || event->type() == QEvent::HideToParent) &&
       std::ranges::contains(jump_cards_, watched))
     SyncJumps();

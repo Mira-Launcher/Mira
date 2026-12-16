@@ -117,9 +117,19 @@ void SettingRow::AddControl(QWidget* control, int stretch) {
   line_->setContentsMargins(line);
 }
 
+void SettingRow::AddControlBefore(QWidget* control, QWidget* anchor) {
+  const int at = line_->indexOf(anchor);
+  line_->insertWidget(at < 0 ? line_->count() : at, control, 0, Qt::AlignVCenter);
+}
+
 void SettingRow::AddWideControl(QWidget* control) {
   // Before the revert button, whose kept space would indent it past the other rows' labels.
   line_->insertWidget(label_end_++, control, 1, Qt::AlignVCenter);
+  line_->setStretch(label_end_, 0);  // the spacer between the label and the controls
+}
+
+void SettingRow::AddEndControl(QWidget* control) {
+  AddControl(control, 1);
   line_->setStretch(label_end_, 0);  // the spacer between the label and the controls
 }
 
@@ -171,7 +181,7 @@ int SettingRow::LabelLeft() const {
 QHBoxLayout* SettingRow::AddLineBelow(QWidget* widget, int left, int gap, int stretch) {
   auto* below = new QHBoxLayout();
   const QMargins line = line_->contentsMargins();
-  below->setContentsMargins(line.left() + left, 0, kRowPaddingX, line.bottom());
+  below->setContentsMargins(line.left() + left, 0, EndPadding(widget), line.bottom());
   line_->setContentsMargins(line.left(), line.top(), line.right(), gap);
   below->addWidget(widget, stretch);
   outer_->addLayout(below);
@@ -233,7 +243,7 @@ void SettingRow::PlaceControl() {
   if (beside) {
     below_line_->removeWidget(movable_);
     line_->addWidget(movable_, 0, Qt::AlignVCenter);
-    line_->setContentsMargins(line.left(), line.top(), line.right(), line_bottom_);
+    line_->setContentsMargins(line.left(), line.top(), EndPadding(movable_), line_bottom_);
     below_margins_ = below_line_->contentsMargins();
     below_line_->setContentsMargins(0, 0, 0, 0);  // empty, it adds no height
   } else {

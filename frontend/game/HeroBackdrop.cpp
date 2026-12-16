@@ -231,6 +231,16 @@ void CardBackdrop::paintEvent(QPaintEvent*) {
     dim.setAlphaF(0.55);
     painter.fillRect(rect(), dim);
     if (ShowsHero()) painter.drawPixmap(0, 0, sharp_);
+    // The whole header darker (lighter on a light theme), so the panel's name and status read
+    // over a busy hero; it fades out by the jump list, with no edge.
+    QLinearGradient header(0, 0, 0, height() * 0.55);
+    QColor veil = base;
+    veil.setAlphaF(0.5);
+    header.setColorAt(0, veil);
+    header.setColorAt(0.6, veil);
+    veil.setAlphaF(0);
+    header.setColorAt(1, veil);
+    painter.fillRect(rect(), header);
     QLinearGradient scrim(0, 0, 0, height());
     QColor shade = base;
     shade.setAlphaF(0.15);

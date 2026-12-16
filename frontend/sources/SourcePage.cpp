@@ -117,7 +117,7 @@ SourcePage::SourcePage(const SourceInfo& source, GameLibraryModel* library, Artw
   // The toolbar stays put while the page scrolls.
   auto* top = new QWidget(this);
   auto* top_layout = new QVBoxLayout(top);
-  top_layout->setContentsMargins(22, 14, 22, 0);
+  top_layout->setContentsMargins(kPageStart, kPageTop, kTopBarEnd, 0);  // Filter ends under Close
   top_layout->addWidget(BuildTopRow());
   outer->addWidget(top);
 
@@ -716,6 +716,9 @@ QWidget* SourcePage::BuildLibrarySection() {
 
   library_empty_ = MakeLabel(section, QString(), text::kDetail);
   layout->addWidget(library_empty_);
+  no_match_ = MakeLabel(section, QString(), text::kDetail);
+  no_match_->hide();
+  layout->addWidget(no_match_);
   if (IsEmulator()) layout->addWidget(BuildDropZone(section));
 
   library_grid_ = new TileGrid(tile_, artwork_, section);
@@ -795,6 +798,12 @@ QWidget* SourcePage::BuildOutsideSection() {
 }
 
 void SourcePage::UpdateOutside() {
+  // A filter that hides every game in the library says so, where the tiles would be.
+  if (no_match_ != nullptr) {
+    const QString search = filter_->text().trimmed();
+    no_match_->setVisible(library_count_ > 0 && games_->rowCount() == 0 && !search.isEmpty());
+    no_match_->setText(NoMatchText(CopyFor(id_).item + "s", search));
+  }
   if (outside_section_ == nullptr) return;
   const int games = outside_games_->rowCount();
   outside_library_grid_->setVisible(games > 0);
