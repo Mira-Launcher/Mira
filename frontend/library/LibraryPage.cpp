@@ -336,11 +336,13 @@ void LibraryPage::FocusSearch() {
 }
 
 void LibraryPage::ClearSearchOrSelection() {
-  if (!search_->text().isEmpty()) {
-    search_->clear();
-    return;
-  }
-  ClearSelection();
+  if (!ClearSearch()) ClearSelection();
+}
+
+bool LibraryPage::ClearSearch() {
+  if (search_->text().isEmpty()) return false;
+  search_->clear();
+  return true;
 }
 
 void LibraryPage::ClearSelection() {
@@ -768,18 +770,20 @@ void LibraryPage::FitGrid() {
   content_layout_->setStretch(content_layout_->count() - 1, page_scrolls || hint ? 1 : 0);
   if (hint) {
     grid_->setVisible(false);
-    scroll_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    scroll_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     return;
   }
+  // Whichever scrolls holds its undrawn 1 px bar always: a bar coming and going would narrow the
+  // row by that pixel, and at an exact fit one column fewer can need the bar that took it.
   if (!page_scrolls) {
     grid_->setVisible(true);
-    grid_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    grid_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     grid_->setMinimumHeight(0);
     grid_->setMaximumHeight(QWIDGETSIZE_MAX);
     scroll_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     return;
   }
-  scroll_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+  scroll_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
   grid_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   grid_->setVisible(!not_installed_ && games_->rowCount() > 0);
   if (not_installed_) return;

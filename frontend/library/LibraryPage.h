@@ -76,6 +76,8 @@ class LibraryPage : public QWidget {
   void FocusSearch();
   // Esc: clears the search, then the selection.
   void ClearSearchOrSelection();
+  // Empties the search; false when there was none.
+  bool ClearSearch();
   void ClearSelection();
   // The selected tiles' ids and names, in grid order.
   std::vector<std::pair<std::string, QString>> SelectedGames() const;

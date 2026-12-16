@@ -2637,8 +2637,8 @@ void LibraryWindow::ShowLibrary() {
     CloseDownloadsPage();
   } else if (TagsShown()) {
     CloseTags();
-  } else {
-    // Already on the library: a second click shows all of it again.
+  } else if (!grid_page_->ClearSearch()) {
+    // Already on the library: a click leaves a search first, then shows all of it again.
     grid_page_->ClearFilters();
   }
   UpdateLibraryNavActive();

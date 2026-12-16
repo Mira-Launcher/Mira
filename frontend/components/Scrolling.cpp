@@ -183,6 +183,9 @@ void SetUpScrolling(QAbstractScrollArea* area, QWidget* scope) {
   area->verticalScrollBar()->setSingleStep(std::max(
       1, QWheelEvent::DefaultDeltasPerStep / std::max(1, QApplication::wheelScrollLines())));
   new PageKeys(area, scope != nullptr ? scope : area);
+  // Its undrawn 1 px bar held always: a bar coming and going narrows the page by that pixel, and a
+  // layout fitted to the width (tiles to a row, cards to columns) can then flip between two fits.
+  area->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
 }
 
 void SettleLayout(QWidget* page) {
