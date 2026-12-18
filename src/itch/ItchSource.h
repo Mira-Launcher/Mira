@@ -8,6 +8,7 @@ namespace mira::itch {
 // itch::InstallTitle.
 class ItchSource : public library::ILibrarySource {
  public:
+  std::string CancelLoses() const override { return "What it downloaded so far is deleted."; }
   std::string Name() const override { return "itch"; }
 
   Result<std::vector<library::CatalogEntry>> Catalog(const config::Config& config,

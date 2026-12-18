@@ -11,6 +11,9 @@ namespace mira::steam {
 // branch.
 class SteamSource : public library::ILibrarySource {
  public:
+  std::string CancelLoses() const override {
+    return "What Steam downloaded so far is deleted, and Steam restarts to let go of it.";
+  }
   std::string Name() const override { return "steam"; }
 
   Result<std::vector<library::CatalogEntry>> Catalog(const config::Config& config,

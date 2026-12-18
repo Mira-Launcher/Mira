@@ -226,7 +226,7 @@ void RegisterStoreRoutes(Router& http, Services& s) {
     s.catalogs.SignedOut(store->id);
     s.games.Metadata().DropCatalog(store->id);
     s.games.MarkSourceAdded(store->id, false);
-    s.events.Publish("sources.changed", json::object());
+    s.events.Publish("sources.changed", {{"source", store->id}, {"ready", true}});
     // Not only at start: games that sign in through it need it now.
     if (std::string_view(store->id) == "epic") s.operations.Post([&s] { s.EnsureEosOverlay(); });
     SendJson(res, StatusJson(*store, store->status(s.config), s.config));
@@ -258,7 +258,7 @@ void RegisterStoreRoutes(Router& http, Services& s) {
     if (done) {
       s.catalogs.SignedOut(req.matches[1].str());
       s.games.Metadata().DropCatalog(req.matches[1].str());
-      s.events.Publish("sources.changed", json::object());
+      s.events.Publish("sources.changed", {{"source", req.matches[1].str()}, {"ready", true}});
     }
     SendResult(res, done);
   });

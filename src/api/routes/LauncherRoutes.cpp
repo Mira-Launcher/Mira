@@ -115,7 +115,7 @@ void RegisterLauncherRoutes(Router& http, Services& s) {
             return std::unexpected(done.error());
           }
           s.games.MarkSourceAdded(launcher->id, false);
-          s.events.Publish("sources.changed", json::object());
+          s.events.Publish("sources.changed", {{"source", launcher->id}, {"ready", true}});
           if (const auto imported = launchers::Import(s.config, s.games, s.events, *launcher)) {
             s.AfterImport(imported->added_games);
           } else {

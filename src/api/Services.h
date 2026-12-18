@@ -345,11 +345,14 @@ class Services {
   // their claim first.
   void SavesAfterPlay(const std::string& id, std::function<void()> then);
 
-  // After settings changed, however (a request, a reset, a hand edit of settings.toml): syncs the
-  // menu entries, runs SortingChanged when sorting's settings are among `keys`, and publishes
-  // config.changed with the keys (names only: values can be secrets) and the frontend table, so a
-  // client applies another client's change without asking again.
+  // After settings changed (`keys`, with "frontend" for the GUI's own table): applies what mirad
+  // does with them (ApplySettings), unless only "frontend" changed, and publishes config.changed
+  // with the keys, the non-secret ones' new values and the frontend table, so a client applies
+  // another client's change without asking again.
   void SettingsChanged(const std::vector<std::string>& keys);
+  // Re-reads what mirad itself uses from the changed settings: catalogs, the log level, the stop
+  // timeout, desktop menu entries, and SortingChanged when sorting's settings are among `keys`.
+  void ApplySettings(const std::vector<std::string>& keys);
   // After the library folders, tags.folders or tags.sorted_roots changed: watches the sorting
   // folders, tells clients every record changed (sort_root, folder_tags) and moves what's out of
   // place.

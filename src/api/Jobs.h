@@ -29,7 +29,7 @@ namespace mira::api {
 // message}, then job.finished {id, kind, target, result} or job.failed {id, kind, target, error:
 // {code, message, hint?, fix?}}, whose code is "cancelled" (and the job's state too) when a stop
 // was asked for, whatever the work returned. job.progress carries "cancellable": false once the
-// work says it can't be stopped.
+// work says it can't be stopped, and "cancel_loses" once it says what a cancel would lose.
 class JobRegistry {
  public:
   // What a job's work gets: a way to say how far along it is.
@@ -42,8 +42,13 @@ class JobRegistry {
     // Work that can't stop part way (a delete, an import) says so as it starts: a cancel then
     // errs not_cancellable, and clients don't offer one. Queued, it can still be cancelled.
     void Uncancellable();
+    // Work whose cancel loses something says what as it starts (a sentence, see
+    // ILibrarySource::CancelLoses), so clients ask before cancelling it.
+    void CancelLoses(const std::string& what);
 
    private:
+    // Sets `key` on the job's record and says so in a job.progress that names the job.
+    void Mark(const char* key, const nlohmann::json& value);
     JobRegistry& registry_;
     std::string id_;
   };

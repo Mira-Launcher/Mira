@@ -19,6 +19,7 @@
 #include "api/ErrorCodes.h"
 #include "api/Http.h"
 #include "config/Resolver.h"
+#include "config/Schema.h"
 #include "core/Command.h"
 #include "core/Json.h"
 #include "core/Log.h"
@@ -335,6 +336,21 @@ void Services::ReloadSettings() {
 }
 
 void Services::SettingsChanged(const std::vector<std::string>& keys) {
+  // The window's layout and the GUI's own choices ("frontend") change nothing mirad does: a resize
+  // or zoom saved mustn't reset catalog backoff or resync desktop entries.
+  if (std::ranges::any_of(keys, [](const std::string& key) { return key != "frontend"; }))
+    ApplySettings(keys);
+  // What changed, with the values a client can apply without asking again (never a secret's).
+  json values = json::object();
+  for (const std::string& key : keys) {
+    const config::Entry* entry = config::Schema::Instance().Find(key);
+    if (entry != nullptr && !entry->is_secret) values[key] = config.Get(key);
+  }
+  events.Publish("config.changed",
+                 {{"keys", keys}, {"values", values}, {"frontend", config.FrontendSettings()}});
+}
+
+void Services::ApplySettings(const std::vector<std::string>& keys) {
   catalogs.SettingsChanged();
   // Another key or account: Steam's stored owned list was someone else's answer, as after a
   // sign-in.
@@ -390,7 +406,6 @@ void Services::SettingsChanged(const std::vector<std::string>& keys) {
         log::Warn("could not take Mira's art out of Steam: {}", removed.error().message);
     }
   }
-  events.Publish("config.changed", {{"keys", keys}, {"frontend", config.FrontendSettings()}});
 }
 
 void Services::RefetchIfIdentityChanged(const model::Game& before, const model::Game& after) {
@@ -496,7 +511,7 @@ nlohmann::json Services::FinishImport(const std::string& source,
     events.Publish("games.removed", {{"ids", *removed}});
   }
   games.MarkSourceAdded(source, true);
-  events.Publish("sources.changed", nlohmann::json::object());
+  events.Publish("sources.changed", {{"source", source}});
   AfterImport(summary.added_games);
   return {{"added", summary.added}, {"updated", summary.updated}};
 }

@@ -580,7 +580,7 @@ Result<RemovalResult> RemoveSource(config::Config& config, store::GameStore& gam
 
   if (move_to != nullptr) {
     games.MarkSourceAdded(move_to->id, true);
-    events.Publish("sources.changed", nlohmann::json::object());
+    events.Publish("sources.changed", {{"source", move_to->id}});
   }
   store::SourceState state = games.Source(std::string(source));
   state.added = false;
