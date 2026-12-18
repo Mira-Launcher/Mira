@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <json.hpp>
 #include <map>
 #include <string>
@@ -33,6 +34,25 @@ inline int Int(const nlohmann::json& object, const char* key, int fallback = 0) 
   if (!object.is_object()) return fallback;
   const auto it = object.find(key);
   return (it != object.end() && it->is_number_integer()) ? it->get<int>() : fallback;
+}
+
+inline std::int64_t Int64(const nlohmann::json& object, const char* key,
+                          std::int64_t fallback = 0) {
+  if (!object.is_object()) return fallback;
+  const auto it = object.find(key);
+  return (it != object.end() && it->is_number_integer()) ? it->get<std::int64_t>() : fallback;
+}
+
+inline double Double(const nlohmann::json& object, const char* key, double fallback = 0) {
+  if (!object.is_object()) return fallback;
+  const auto it = object.find(key);
+  return (it != object.end() && it->is_number()) ? it->get<double>() : fallback;
+}
+
+inline bool Bool(const nlohmann::json& object, const char* key, bool fallback = false) {
+  if (!object.is_object()) return fallback;
+  const auto it = object.find(key);
+  return (it != object.end() && it->is_boolean()) ? it->get<bool>() : fallback;
 }
 
 // An error object: {"code", "message", "hint"?, "fix"?} as in mirad's error

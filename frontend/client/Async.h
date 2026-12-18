@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QCoreApplication>
+#include <QDebug>
 #include <QObject>
 #include <QPointer>
 #include <QThreadPool>
@@ -50,7 +51,12 @@ void Deliver(const QPointer<QObject>& guard, Fn fn) {
       app,
       [guard, fn = std::move(fn)]() mutable {
         if (guard.isNull()) return;
-        fn();
+        // A reply the GUI can't read (a mirad of another version) loses that reply, not the app.
+        try {
+          fn();
+        } catch (const std::exception& e) {
+          qWarning("Dropped a reply that failed: %s", e.what());
+        }
       },
       Qt::QueuedConnection);
 }

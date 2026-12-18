@@ -18,6 +18,7 @@
 #include "../app/Notify.h"
 #include "../client/EventHub.h"
 #include "../client/Jobs.h"
+#include "../client/JsonMapping.h"
 #include "../components/Button.h"
 #include "../components/CopyField.h"
 #include "../components/Labels.h"
@@ -105,8 +106,8 @@ ConnectRemoteCard::ConnectRemoteCard(const std::string& slot, QWidget* parent)
           [this](const std::string& type, const std::string& data, bool live) {
             if (!live || job_.empty() || type != "saves.remote_sign_in") return;
             const auto event = nlohmann::json::parse(data, nullptr, false);
-            if (!event.is_object() || event.value("slot", std::string()) != slot_) return;
-            const QUrl url(QString::fromStdString(event.value("url", std::string())));
+            if (!event.is_object() || mapping::Str(event, "slot") != slot_) return;
+            const QUrl url(QString::fromStdString(mapping::Str(event, "url")));
             // Only rclone's own page on this computer.
             if (url.scheme() != "http" || url.host() != "127.0.0.1") return;
             SetWorking("Sign in in your browser…");

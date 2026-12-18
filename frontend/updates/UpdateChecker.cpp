@@ -7,6 +7,7 @@
 
 #include "../app/ErrorHelp.h"
 #include "../client/EventHub.h"
+#include "../client/JsonMapping.h"
 #include "../client/api/Config.h"
 #include "../client/api/Library.h"
 
@@ -19,7 +20,7 @@ UpdateChecker::UpdateChecker(QObject* parent) : QObject(parent) {
             const auto payload = nlohmann::json::parse(data, nullptr, false);
             if (!payload.is_object()) return;
             // Something installed may be the newer release.
-            const std::string kind = payload.value("kind", std::string());
+            const std::string kind = mapping::Str(payload, "kind");
             const bool installed = type == "job.finished" &&
                                    (kind == "setup" || kind == "install" || kind == "runner");
             const bool setting_changed =
