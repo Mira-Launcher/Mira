@@ -409,9 +409,9 @@ TEST_CASE("Editing a game by PATCH keeps what it should and refuses what it can'
     const nlohmann::json body = nlohmann::json::parse(res->body);
     CHECK(body["games"].size() == 2);
 
-    CHECK(server.games().Find("a")->tags == std::vector<std::string>{"indie", "hidden"});
-    CHECK(server.games().Find("b")->tags == std::vector<std::string>{"indie", "hidden"});
-    CHECK(server.games().Find("c")->tags == std::vector<std::string>{"indie"});
+    CHECK(server.games().Find("a")->tags == std::vector<std::string>{"Indie", "hidden"});
+    CHECK(server.games().Find("b")->tags == std::vector<std::string>{"Indie", "hidden"});
+    CHECK(server.games().Find("c")->tags == std::vector<std::string>{"Indie"});
 
     // Already in that state: nothing changes, nothing is reported.
     auto again =

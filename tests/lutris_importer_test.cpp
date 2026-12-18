@@ -212,7 +212,7 @@ TEST_CASE("LutrisImporter reads wine and native rows, refuses incomplete ones, a
   REQUIRE(fx.games
               .Update("celeste",
                       [](model::Game& g) {
-                        g.tags = {"open world", "favorite", "hidden", "my-own-tag"};
+                        g.tags = {"Open World", "favorite", "hidden", "My Own Tag"};
                       })
               .has_value());
   REQUIRE(
@@ -222,7 +222,7 @@ TEST_CASE("LutrisImporter reads wine and native rows, refuses incomplete ones, a
   CHECK(second->added == 0);
   CHECK(second->updated == 0);  // the edits stay
   CHECK(fx.games.All().size() == 7);
-  CHECK(tags() == std::set<std::string>{"open world", "favorite", "hidden", "my-own-tag"});
+  CHECK(tags() == std::set<std::string>{"Open World", "favorite", "hidden", "My Own Tag"});
   CHECK(fx.games.Find("hades")->exe_path == "bin/Game.exe");
   CHECK(fx.games.Find("hades")->source == "lutris");
   // Two games whose programs share a folder aren't swapped.
