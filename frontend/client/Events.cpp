@@ -95,6 +95,16 @@ std::vector<std::string> ParseChangedKeys(const std::string& data) {
   return mapping::Strings(entry, "keys");
 }
 
+bool ChangedAmong(const std::string& data,
+                  const std::function<bool(const std::string&)>& concerns) {
+  const std::vector<std::string> keys = ParseChangedKeys(data);
+  return keys.empty() || std::ranges::any_of(keys, concerns);
+}
+
+bool SettingsChanged(const std::string& data) {
+  return ChangedAmong(data, [](const std::string& key) { return key != "frontend"; });
+}
+
 std::vector<std::string> ParseRemovedIds(const std::string& data) {
   const json entry = json::parse(data, nullptr, false);
   std::vector<std::string> ids;

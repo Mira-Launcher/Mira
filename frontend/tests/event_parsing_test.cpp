@@ -236,6 +236,18 @@ TEST_CASE("A config.changed names the settings that changed") {
   CHECK(events::ParseChangedKeys("not json").empty());
 }
 
+TEST_CASE("A window's layout saved isn't a settings change, while an older mirad's may be any") {
+  const std::string layout = R"({"keys": ["frontend"], "frontend": {"tile_width": 240}})";
+  const std::string voice = R"({"keys": ["voice.mode", "frontend"]})";
+  const auto is_voice = [](const std::string& key) { return key.starts_with("voice."); };
+  CHECK_FALSE(events::SettingsChanged(layout));
+  CHECK_FALSE(events::ChangedAmong(layout, is_voice));
+  CHECK(events::SettingsChanged(voice));
+  CHECK(events::ChangedAmong(voice, is_voice));
+  CHECK(events::SettingsChanged(R"({"keys": []})"));  // names none: any may have changed
+  CHECK(events::ChangedAmong(R"({})", is_voice));
+}
+
 TEST_CASE(
     "A notification carries whether it stays or only lists, the game it's about and its error") {
   NotificationEvent event;

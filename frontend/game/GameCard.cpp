@@ -144,42 +144,43 @@ void GameCard::Build(const GameSummary* title) {
   connect(library_, &QAbstractItemModel::modelReset, this, &GameCard::UpdatePlay);
   connect(library_, &QAbstractItemModel::dataChanged, this, &GameCard::UpdateIdentity);
   connect(library_, &QAbstractItemModel::modelReset, this, &GameCard::UpdateIdentity);
-  connect(EventHub::Instance(), &EventHub::Received, this,
-          [this](const std::string& type, const std::string& data, bool live) {
-            if (live && form_ != nullptr && ChangesThisGame(type, data)) {
-              form_->Reload();
-              LoadSaves();  // its saves settings may be what changed
-            }
-            // Settings' values show in the rows the game takes from Settings.
-            // After a gap, what the game's updates said may have been missed.
-            if (live && form_ != nullptr && (type == "config.changed" || type == "stream.gap"))
-              form_->Reload();
-            if (live && form_ != nullptr &&
-                ((type == "game.saves_changed" && events::ParseGameId(data) == id_) ||
-                 type == "saves.manifest_changed"))
-              LoadSaves();
-            // Its store info is fetched again when what it's found by changes.
-            if (live && store_info_ != nullptr && type == "game.metadata_ready" &&
-                events::ParseGameId(data) == id_)
-              store_info_->Load();
-            if (live && saves_page_ != nullptr && type == "game.saves_activity" &&
-                events::ParseGameId(data) == id_)
-              saves_page_->SetDoing(events::ParseSavesDoing(data));
-            if (live && form_ != nullptr && type == "config.changed" &&
-                std::ranges::any_of(events::ParseChangedKeys(data), [](const std::string& key) {
-                  return key.starts_with("saves.");
-                }))
-              LoadSaves();
-            // After a session, or a refresh asked for elsewhere.
-            if (live && form_ != nullptr && type == "game.achievements_ready" &&
-                events::ParseGameId(data) == id_)
-              LoadAchievements(/*refresh=*/false);
-            if (live && form_ != nullptr && type == "config.changed" &&
-                std::ranges::any_of(events::ParseChangedKeys(data), [](const std::string& key) {
-                  return key == "achievements.enabled" || key == "steam.steamid64";
-                }))
-              LoadAchievements(/*refresh=*/true);
-          });
+  connect(
+      EventHub::Instance(), &EventHub::Received, this,
+      [this](const std::string& type, const std::string& data, bool live) {
+        if (live && form_ != nullptr && ChangesThisGame(type, data)) {
+          form_->Reload();
+          LoadSaves();  // its saves settings may be what changed
+        }
+        // Settings' values show in the rows the game takes from Settings.
+        // After a gap, what the game's updates said may have been missed.
+        if (live && form_ != nullptr &&
+            ((type == "config.changed" && events::SettingsChanged(data)) || type == "stream.gap"))
+          form_->Reload();
+        if (live && form_ != nullptr &&
+            ((type == "game.saves_changed" && events::ParseGameId(data) == id_) ||
+             type == "saves.manifest_changed"))
+          LoadSaves();
+        // Its store info is fetched again when what it's found by changes.
+        if (live && store_info_ != nullptr && type == "game.metadata_ready" &&
+            events::ParseGameId(data) == id_)
+          store_info_->Load();
+        if (live && saves_page_ != nullptr && type == "game.saves_activity" &&
+            events::ParseGameId(data) == id_)
+          saves_page_->SetDoing(events::ParseSavesDoing(data));
+        if (live && form_ != nullptr && type == "config.changed" &&
+            std::ranges::any_of(events::ParseChangedKeys(data),
+                                [](const std::string& key) { return key.starts_with("saves."); }))
+          LoadSaves();
+        // After a session, or a refresh asked for elsewhere.
+        if (live && form_ != nullptr && type == "game.achievements_ready" &&
+            events::ParseGameId(data) == id_)
+          LoadAchievements(/*refresh=*/false);
+        if (live && form_ != nullptr && type == "config.changed" &&
+            std::ranges::any_of(events::ParseChangedKeys(data), [](const std::string& key) {
+              return key == "achievements.enabled" || key == "steam.steamid64";
+            }))
+          LoadAchievements(/*refresh=*/true);
+      });
 
   bar_ = new ChangeBar(nullptr, /*docked=*/true);
   panel_->SetChangeBar(bar_);

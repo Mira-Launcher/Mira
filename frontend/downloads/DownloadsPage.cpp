@@ -161,6 +161,7 @@ DownloadsPage::DownloadsPage(LinkDownloads* links, DownloadTracker* tracker, Art
   outer->addWidget(scroll, /*stretch=*/1);
 
   connect(tracker_, &DownloadTracker::Changed, this, &DownloadsPage::UpdateHeader);
+  connect(tracker_, &DownloadTracker::Progressed, this, &DownloadsPage::UpdateHeader);  // speed
   // The whole list read again: Waiting's order may have changed. Only it, so a password being
   // typed in Needs you keeps its box.
   connect(links_, &LinkDownloads::Changed, waiting, [waiting](const QString& id) {

@@ -17,6 +17,7 @@
 
 #include "../app/Notify.h"
 #include "../client/EventHub.h"
+#include "../client/Events.h"
 #include "../client/Jobs.h"
 #include "../client/api/Config.h"
 #include "../client/api/Games.h"
@@ -435,6 +436,8 @@ BigScreenWindow::BigScreenWindow(LibraryServices services, QWidget* parent)
   blanking_cookie_ = InhibitScreenBlanking();
   connect(input_, &GamepadInput::PadChanged, chrome_, qOverload<>(&QWidget::update));
   connect(services_.downloads, &DownloadTracker::Changed, chrome_, qOverload<>(&QWidget::update));
+  connect(services_.downloads, &DownloadTracker::Progressed, chrome_,
+          qOverload<>(&QWidget::update));
   toast_timer_.setSingleShot(true);
   toast_timer_.setInterval(2600);
   connect(&toast_timer_, &QTimer::timeout, this, [this] {
@@ -471,8 +474,19 @@ BigScreenWindow::BigScreenWindow(LibraryServices services, QWidget* parent)
   LoadPrefs();
   // Settings changed in the desktop window (or anywhere else) show here too.
   connect(EventHub::Instance(), &EventHub::Received, this,
-          [this](const std::string& type, const std::string&, bool live) {
-            if (live && (type == "config.changed" || type == "stream.gap")) LoadPrefs();
+          [this](const std::string& type, const std::string& data, bool live) {
+            if (!live) return;
+            if (type == "stream.gap") return LoadPrefs();
+            if (type != "config.changed") return;
+            if (events::SettingsChanged(data)) LoadSettings();
+            // The GUI's own table comes with the event; a window's layout saved changes none of
+            // what big screen shows.
+            if (const auto changed = api::ParseChangedPrefs(data);
+                changed && changed->fingerprint != prefs_fingerprint_) {
+              prefs_fingerprint_ = changed->fingerprint;
+              prefs_applied_ = ++prefs_request_;  // an older reply in flight is stale now
+              ShowPrefs(changed->prefs);
+            }
           });
   services_.owned_titles->RefreshIfStale();
   SelectTab(0);
@@ -486,22 +500,30 @@ BigScreenWindow::~BigScreenWindow() {
 }
 
 void BigScreenWindow::LoadPrefs() {
+  LoadSettings();
+  const int request = ++prefs_request_;  // an older reply never replaces a newer one
+  api::GetFrontendPrefsAsync(this, [this, request](FrontendPrefsResult result) {
+    if (!result.ok || request < prefs_applied_) return;
+    prefs_applied_ = request;
+    ShowPrefs(result.prefs);
+  });
+}
+
+void BigScreenWindow::LoadSettings() {
   api::GetConfigAsync(this, [this](ConfigResult result) {
     if (!result.ok) return;
     settings_ = std::move(result.values);
     RefreshPages();
   });
-  const int request = ++prefs_request_;  // an older reply never replaces a newer one
-  api::GetFrontendPrefsAsync(this, [this, request](FrontendPrefsResult result) {
-    if (!result.ok || request < prefs_applied_) return;
-    prefs_applied_ = request;
-    prefs_ = result.prefs;
-    prefs_loaded_ = true;
-    ApplyInputOptions();
-    RefreshPages();
-    hero_->update();
-    chrome_->update();
-  });
+}
+
+void BigScreenWindow::ShowPrefs(const FrontendPrefs& prefs) {
+  prefs_ = prefs;
+  prefs_loaded_ = true;
+  ApplyInputOptions();
+  RefreshPages();
+  hero_->update();
+  chrome_->update();
 }
 
 QString BigScreenWindow::Setting(const std::string& key, const QString& fallback) const {
@@ -837,10 +859,17 @@ void BigScreenWindow::CancelInstall(const Item& item) {
   if (entry->state == DownloadTracker::State::Paused) {
     api::DiscardPausedInstallAsync(this, entry->source.toStdString(), entry->ref.toStdString(),
                                    [](StoreActionResult) {});
+    Toast("Canceled " + name);
   } else if (const QString job = services_.downloads->JobFor(*entry); !job.isEmpty()) {
-    jobs::Cancel(this, job.toStdString(), [](ApiError) {});
+    const auto cancel = [this, name, job = job.toStdString()] {
+      jobs::Cancel(this, job, [](ApiError) {});
+      Toast("Canceled " + name);
+    };
+    // As the desktop asks: mirad says when a cancel deletes what was downloaded.
+    if (const QString loses = services_.downloads->CancelLoses(*entry); !loses.isEmpty())
+      return Confirm("Cancel " + name + "?", loses, "Cancel", cancel);
+    cancel();
   }
-  Toast("Canceled " + name);
 }
 
 void BigScreenWindow::Uninstall(const Item& item) {

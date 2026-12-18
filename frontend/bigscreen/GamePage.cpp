@@ -78,6 +78,7 @@ GamePage::GamePage(BigScreenWindow* window) : Page(window) {
   connect(services.library, &QAbstractItemModel::dataChanged, this, qOverload<>(&QWidget::update));
   connect(services.owned_titles, &OwnedTitles::Changed, this, &GamePage::Refresh);
   connect(services.downloads, &DownloadTracker::Changed, this, &GamePage::Refresh);
+  connect(services.downloads, &DownloadTracker::Progressed, this, qOverload<>(&QWidget::update));
   connect(services.artwork, &ArtworkStore::CoverChanged, this, qOverload<>(&QWidget::update));
   connect(services.artwork, &ArtworkStore::RequestsDropped, this, qOverload<>(&QWidget::update));
 }

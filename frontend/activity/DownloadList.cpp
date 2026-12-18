@@ -10,7 +10,6 @@
 
 #include "../app/ErrorHelp.h"
 #include "../app/Notify.h"
-#include "../client/Jobs.h"
 #include "../client/api/Stores.h"
 #include "../components/Button.h"
 #include "../components/Format.h"
@@ -22,6 +21,7 @@
 #include "../library/ArtworkStore.h"
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
+#include "InstallActions.h"
 
 namespace mira_gui {
 namespace {
@@ -135,9 +135,11 @@ DownloadList::DownloadList(DownloadTracker* tracker, ArtworkStore* artwork, Styl
   rows_->setSpacing(0);
   // The page's lists live only while it's open. An empty list is hidden, so its window (the
   // popover) is what says it's showing.
-  connect(tracker_, &DownloadTracker::Changed, this, [this](const QString& key) {
+  const auto follow = [this](const QString& key) {
     if ((window()->isVisible() || style_ == Style::Full) && !UpdateRow(key)) Rebuild();
-  });
+  };
+  connect(tracker_, &DownloadTracker::Changed, this, follow);
+  connect(tracker_, &DownloadTracker::Progressed, this, follow);
   // Only the rows showing that cover: a library-wide cover load would otherwise rebuild every row
   // per cover.
   connect(artwork_, &ArtworkStore::CoverChanged, this, [this](const QString& id) {
@@ -399,10 +401,10 @@ QWidget* DownloadList::BuildRow(const DownloadTracker::Entry& entry, bool first)
     }
     auto* cancel = new IconButton(icons::Glyph::Close, "Cancel", row);
     cancel->setObjectName("download_cancel");
-    connect(cancel, &QPushButton::clicked, this, [this, cancel, job] {
-      cancel->setEnabled(false);  // the row goes once mirad says it's cancelled
-      jobs::Cancel(this, job.toStdString(), [this, cancel = QPointer(cancel)](ApiError error) {
-        if (error.message.empty()) return;
+    connect(cancel, &QPushButton::clicked, this, [this, cancel, key = entry.key] {
+      const DownloadTracker::Entry* now = tracker_->Find(key);
+      if (now == nullptr) return;
+      CancelInstall(this, *tracker_, *now, [this, cancel = QPointer(cancel)](ApiError error) {
         if (cancel) cancel->setEnabled(true);
         notify::FailedRequest(this, "Could not cancel it", error);
       });

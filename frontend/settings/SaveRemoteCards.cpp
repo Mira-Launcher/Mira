@@ -9,6 +9,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -273,9 +274,15 @@ void ConnectRemoteCard::Connect(const std::string& host_keys) {
 }
 
 SaveRemoteCard::SaveRemoteCard(QWidget* parent) : Card("Save sync", parent) {
+  // Sync all changes every game's saves in turn: one reload once they've settled, not one each.
+  auto* reload = new QTimer(this);
+  reload->setSingleShot(true);
+  reload->setInterval(300);
+  connect(reload, &QTimer::timeout, this, &SaveRemoteCard::Load);
   connect(EventHub::Instance(), &EventHub::Received, this,
-          [this](const std::string& type, const std::string&, bool live) {
-            if (live && (type == "saves.remote_changed" || type == "game.saves_changed")) Load();
+          [reload](const std::string& type, const std::string&, bool live) {
+            if (live && (type == "saves.remote_changed" || type == "game.saves_changed"))
+              reload->start();
           });
   Load();
 }

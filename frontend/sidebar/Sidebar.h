@@ -114,7 +114,10 @@ class Sidebar : public QWidget {
   bool eventFilter(QObject* watched, QEvent* event) override;
 
  private:
-  void LoadSources(bool recheck_stores);  // a store's status is asked again only when set
+  // What's asked again beside the source list: nothing, the launchers' and emulators' installs
+  // (and a store's account only if never asked), or every store's account too.
+  enum class Recheck { None, Tools, All };
+  void LoadSources(Recheck recheck);
   QWidget* BuildGameHeading(QWidget* parent, const QString& text, QToolButton*& button);
   // Redrawn rather than stored: each glyph is painted in the theme's colors.
   void ApplyIcons();

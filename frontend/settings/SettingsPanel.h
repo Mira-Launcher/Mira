@@ -289,6 +289,7 @@ class SettingsPanel : public QWidget {
   int prefs_request_ = 0;
   async::Latest reloads_;  // config.changed reloads
   int prefs_applied_ = 0;
+  std::string prefs_fingerprint_;  // the last config.changed table shown, layout keys left out
   bool load_failed_ = false;
   int saves_pending_ = 0;
   int loads_pending_ = 2;  // the settings and the display prefs; Ready at zero

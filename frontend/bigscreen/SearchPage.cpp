@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "../client/EventHub.h"
+#include "../client/Events.h"
 #include "../client/api/Runners.h"
 #include "../client/api/Voice.h"
 #include "../components/Format.h"
@@ -67,9 +68,13 @@ SearchPage::SearchPage(BigScreenWindow* window) : Page(window) {
   connect(voice_input_, &VoiceInput::Failed, window_, &BigScreenWindow::Toast);
   LoadVoice();
   connect(EventHub::Instance(), &EventHub::Received, this,
-          [this](const std::string& type, const std::string&, bool live) {
+          [this](const std::string& type, const std::string& data, bool live) {
             if (!live) return;
-            if (type == "config.changed" || type == "stream.gap") LoadVoice();
+            if ((type == "config.changed" &&
+                 events::ChangedAmong(
+                     data, [](const std::string& key) { return key.starts_with("voice."); })) ||
+                type == "stream.gap")
+              LoadVoice();
             if (type == "whisper.setup.finished" || type == "whisper.setup.failed") {
               voice_setting_up_ = false;
               window_->Toast(type == "whisper.setup.finished" ? "Voice typing is ready"

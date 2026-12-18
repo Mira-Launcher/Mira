@@ -235,6 +235,7 @@ RunnersPage::RunnersPage(DownloadTracker* downloads, RunnerUpdater* updater, QWi
   column->addStretch(1);
 
   connect(downloads_, &DownloadTracker::Changed, this, &RunnersPage::DownloadChanged);
+  connect(downloads_, &DownloadTracker::Progressed, this, &RunnersPage::DownloadChanged);
   // Removed here, from the CLI or by another window.
   connect(EventHub::Instance(), &EventHub::Received, this,
           [this](const std::string& type, const std::string&, bool live) {

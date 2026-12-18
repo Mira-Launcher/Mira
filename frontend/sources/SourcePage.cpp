@@ -199,7 +199,7 @@ SourcePage::SourcePage(const SourceInfo& source, GameLibraryModel* library, Artw
   connect(EventHub::Instance(), &EventHub::ConnectionChanged, this, [this](bool connected) {
     if (connected) RefreshStatus();
   });
-  connect(downloads_, &DownloadTracker::Changed, this, [this](const QString& key) {
+  const auto follow = [this](const QString& key) {
     // A link that finished before it was seen live ends its re-download's "Downloading…".
     if (id_ == "local" && key.startsWith("link:")) {
       const DownloadTracker::Entry* link = downloads_->Find(key);
@@ -209,7 +209,9 @@ SourcePage::SourcePage(const SourceInfo& source, GameLibraryModel* library, Artw
     if (owned_grid_ != nullptr && (key.isEmpty() || key.startsWith(source_.id + ":") ||
                                    (id_ == "local" && key.startsWith("link:"))))
       RebuildOwnedTiles();
-  });
+  };
+  connect(downloads_, &DownloadTracker::Changed, this, follow);
+  connect(downloads_, &DownloadTracker::Progressed, this, follow);  // in place, same titles
   connect(library_, &GameLibraryModel::Changed, this, &SourcePage::LibraryUpdated);
   if (id_ == "local") {
     connect(removed_games_, &RemovedGames::Changed, this, [this] {

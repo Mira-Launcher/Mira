@@ -25,6 +25,7 @@
 
 #include "../app/Notify.h"
 #include "../client/EventHub.h"
+#include "../client/JsonMapping.h"
 #include "../client/api/Config.h"
 #include "../client/api/Emulators.h"
 #include "../client/api/Games.h"
@@ -88,7 +89,16 @@ Sidebar::Sidebar(GameLibraryModel* library, ArtworkStore* artwork, UpdateChecker
   spatial_nav::TabLast(this);  // after the page it opens
   connect(EventHub::Instance(), &EventHub::Received, this,
           [this](const std::string& type, const std::string& data, bool live) {
-            if (type == "sources.changed") RefreshSources();
+            // Replayed history is already in the first answer; a gap may hide anything.
+            if (!live) return;
+            if (type == "stream.gap") return RefreshSources();
+            if (type != "sources.changed") return;
+            // A store's account, a launcher or an emulator is asked again only when one may have
+            // been signed in or out, installed or removed; an import or a sidebar change isn't.
+            const nlohmann::json event = nlohmann::json::parse(data, nullptr, false);
+            const bool ready = !event.is_object() || !event.contains("source") ||
+                               mapping::Bool(event, "ready", false);
+            LoadSources(ready ? Recheck::All : Recheck::None);
           });
   connect(updates_, &UpdateChecker::Changed, this, &Sidebar::RefreshUpdates);
 
@@ -559,10 +569,10 @@ bool Sidebar::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void Sidebar::RefreshSources() {
-  LoadSources(/*recheck_stores=*/true);
+  LoadSources(Recheck::All);
 }
 
-void Sidebar::LoadSources(bool recheck_stores) {
+void Sidebar::LoadSources(Recheck recheck) {
   // Only the newest answer: an older one could bring back a source just removed.
   const auto request = sources_request_.Next();
   api::ListSourcesAsync(this, [this, request](SourcesResult result) {
@@ -586,12 +596,13 @@ void Sidebar::LoadSources(bool recheck_stores) {
     UpdateSources();
     emit SourcesChanged();
   });
+  if (recheck == Recheck::None) return;
   // A store counts as set up once signed in, a launcher once installed.
   for (const SourceInfo& source : AllSources()) {
     if (source.kind != SourceInfo::Kind::Store) continue;
     const QString id = source.id;
     // A store's status asks its account over the network; sign-ins and outs arrive as events.
-    if (!recheck_stores && source_ready_.contains(id)) continue;
+    if (recheck != Recheck::All && source_ready_.contains(id)) continue;
     api::GetStoreStatusAsync(this, id.toStdString(), [this, id, request](StoreStatusResult status) {
       // A failed request says nothing about the account; an older one may be from before a
       // sign-out.
@@ -798,7 +809,7 @@ std::vector<SourceEntry> Sidebar::SourceEntries() const {
 }
 
 void Sidebar::NoteImported(const QString&) {
-  RefreshSources();
+  LoadSources(Recheck::None);  // when it was imported
 }
 
 bool Sidebar::InLibrary(const QString& id) const {
@@ -818,7 +829,7 @@ void Sidebar::SetSourceInLibrary(const QString& id, bool in_library) {
         if (!result.ok) {
           notify::FailedRequest(this, "Could not change that source", result.error);
         }
-        LoadSources(/*recheck_stores=*/false);
+        LoadSources(Recheck::Tools);
       });
 }
 
@@ -905,7 +916,7 @@ void Sidebar::SetHiddenSidebarMirrors(bool mirrors) {
   api::SetHiddenSidebarMirrorsAsync(this, mirrors, [this](PatchConfigResult result) {
     if (!result.ok)
       notify::FailedRequest(this, "Could not save which sources the sidebar shows", result.error);
-    LoadSources(/*recheck_stores=*/false);
+    LoadSources(Recheck::Tools);
   });
 }
 
@@ -930,7 +941,7 @@ void Sidebar::SetSourceHidden(const QString& id, bool hidden) {
             notify::FailedRequest(this, "Could not save which sources the sidebar shows",
                                   result.error);
           }
-          LoadSources(/*recheck_stores=*/false);
+          LoadSources(Recheck::Tools);
         });
     return;
   }
@@ -946,7 +957,7 @@ void Sidebar::SetSourceHidden(const QString& id, bool hidden) {
           notify::FailedRequest(this, "Could not save which sources the sidebar shows",
                                 result.error);
         }
-        LoadSources(/*recheck_stores=*/false);
+        LoadSources(Recheck::Tools);
       });
 }
 

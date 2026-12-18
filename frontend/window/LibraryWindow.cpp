@@ -245,6 +245,8 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
   };
   downloads_->source_name = [](const QString& id) { return mira_gui::SourceName(id); };
   connect(downloads_, &mira_gui::DownloadTracker::Changed, this, &LibraryWindow::DownloadChanged);
+  connect(downloads_, &mira_gui::DownloadTracker::Progressed, this,
+          &LibraryWindow::DownloadChanged);
   // A notification the desktop didn't take waits in Activity rather than interrupting.
   mira_gui::notify::SetFallback([tracker = downloads_](mira_gui::notify::Level level,
                                                        const QString& what, const QString& detail,
@@ -1387,38 +1389,30 @@ void LibraryWindow::RefreshGames(std::function<void()> done, std::function<void(
   // Hidden games included (unless they're locked), so Ctrl+H is a client-side filter switch, not a
   // round trip.
   const auto request = games_request_.Next();
-  const int events_seen = game_events_;
-  replay_.reset();  // a newer list holds them
+  // The list may predate game events that land while it's out: they go again on top of it, so it
+  // never has to be asked twice.
+  replay_.emplace();
   // Kept until a refresh lands, so a newer one superseding this still runs it.
   if (done) refresh_done_.push_back(std::move(done));
   if (failed) refresh_failed_.push_back(std::move(failed));
-  mira_gui::api::ListAllGamesAsync(
-      this, [this, request, events_seen](mira_gui::GamesResult result) {
-        if (!request.Current()) return;  // a newer refresh is on its way
-        sidebar_->SetMiradReachable(result.ok);
-        // A game.updated landed while this was in flight, and the list may predate it. Asked again
-        // once, so a busy scan can't keep the list from ever landing; the callbacks wait for it.
-        if (result.ok && events_seen != game_events_ && request != games_retry_) {
-          RefreshGames();
-          games_retry_ = games_request_.Now();
-          replay_.emplace();  // what lands during the retry goes on top of its list
-          return;
-        }
-        const auto failing = std::exchange(refresh_failed_, {});
-        if (!result.ok) {
-          replay_.reset();
-          mira_gui::notify::FailedRequest(this, "Could not list games", result.error);
-          for (const auto& failed : failing) failed();
-          return;  // what's shown stays, and the callbacks wait for the next refresh
-        }
-        const auto waiting = std::exchange(refresh_done_, {});
-        // Before the tiles paint, so a game without art is never asked for it.
-        for (const mira_gui::GameSummary& game : result.games) artwork_->NoteArt(game.id, game.art);
-        library_->Replace(result.games);
-        if (auto replay = std::exchange(replay_, std::nullopt))
-          for (const auto& apply : *replay) apply();
-        for (const auto& done : waiting) done();
-      });
+  mira_gui::api::ListAllGamesAsync(this, [this, request](mira_gui::GamesResult result) {
+    if (!request.Current()) return;  // a newer refresh is on its way
+    sidebar_->SetMiradReachable(result.ok);
+    const auto failing = std::exchange(refresh_failed_, {});
+    if (!result.ok) {
+      replay_.reset();
+      mira_gui::notify::FailedRequest(this, "Could not list games", result.error);
+      for (const auto& failed : failing) failed();
+      return;  // what's shown stays, and the callbacks wait for the next refresh
+    }
+    const auto waiting = std::exchange(refresh_done_, {});
+    // Before the tiles paint, so a game without art is never asked for it.
+    for (const mira_gui::GameSummary& game : result.games) artwork_->NoteArt(game.id, game.art);
+    library_->Replace(result.games);
+    if (auto replay = std::exchange(replay_, std::nullopt))
+      for (const auto& apply : *replay) apply();
+    for (const auto& done : waiting) done();
+  });
 }
 
 void LibraryWindow::ConnectionChanged(bool connected) {
@@ -1566,7 +1560,6 @@ const mira_gui::GameSummary* LibraryWindow::FindGame(const std::string& id) cons
 }
 
 void LibraryWindow::UpsertGames(const std::vector<mira_gui::GameSummary>& games) {
-  ++game_events_;
   // A rename changes the placeholder's initials, and a new source (a game moved to another
   // emulator) its logo, so the rendered tile is stale even though the fetched artwork behind it
   // isn't. Only then: drawn covers are fetched again to be redrawn.
@@ -1592,9 +1585,8 @@ void LibraryWindow::UpsertGames(const std::vector<mira_gui::GameSummary>& games)
   if (replay_) replay_->push_back([this, games] { library_->Upsert(games); });
 }
 
-void LibraryWindow::RemoveGames(const std::vector<std::string>& ids) {
+void LibraryWindow::RemoveGames(const std::vector<std::string>& ids, bool live) {
   if (ids.empty()) return;
-  ++game_events_;  // a list asked for before this may still hold them
   for (const std::string& id : ids) {
     HideHoverCardOf(id);
     for (const char* kind : {"setup:", "installer-leftover:", "programs-found:"})
@@ -1602,7 +1594,7 @@ void LibraryWindow::RemoveGames(const std::vector<std::string>& ids) {
   }
   library_->Remove(ids);
   if (replay_) replay_->push_back([this, ids] { library_->Remove(ids); });
-  owned_titles_->Refresh();  // the titles are installable again
+  if (live) owned_titles_->Refresh();  // the titles are installable again
 }
 
 void LibraryWindow::HideHoverCard() {
@@ -2755,9 +2747,10 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
     ApplyChangedPrefs(data);
     return;
   }
+  // Replayed locks and unlocks are history: the state asked for on connecting is the current one.
   if (mira_gui::events::HiddenStateEvent state;
       mira_gui::events::ParseHiddenState(type, data, &state)) {
-    ApplyHiddenState(state.password, state.locked);
+    if (live) ApplyHiddenState(state.password, state.locked);
     return;
   }
   if (type == "notification") {
@@ -2841,7 +2834,7 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
 
   if (type == "game.removed") {
     const std::string id = mira_gui::events::ParseGameId(data);
-    if (!id.empty()) RemoveGames({id});
+    if (!id.empty()) RemoveGames({id}, live);
     return;
   }
   // A source turned on or off brings its games into the library or takes them out.
@@ -2850,7 +2843,7 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
     return;
   }
   if (type == "games.removed") {
-    RemoveGames(mira_gui::events::ParseRemovedIds(data));
+    RemoveGames(mira_gui::events::ParseRemovedIds(data), live);
     return;
   }
 

@@ -140,7 +140,10 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
   void resizeEvent(QResizeEvent* event) override;
 
  private:
+  // Settings and the GUI's own table, fetched again.
   void LoadPrefs();
+  void LoadSettings();
+  void ShowPrefs(const FrontendPrefs& prefs);
   friend class Chrome;
   // The store title whose key ("<source>-<ref>") this is, or null.
   const StoreTitle* FindTitle(const QString& key) const;
@@ -218,6 +221,7 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
   bool prefs_loaded_ = false;
   int prefs_request_ = 0;
   int prefs_applied_ = 0;
+  std::string prefs_fingerprint_;  // the last config.changed table applied, layout keys left out
   GamepadInput* input_ = nullptr;
   HeroBackground* hero_ = nullptr;
   QStackedWidget* stack_ = nullptr;

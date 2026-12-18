@@ -134,11 +134,25 @@ FrontendPrefsResult GetFrontendPrefsSync() {
                                         Shape::Object, FillFrontendPrefs);
 }
 
+// What the window keeps as it's used, not settings: a change to one re-applies nothing (it would
+// reset the library's filter, scrolling it to the top).
+std::string PrefsFingerprint(json table) {
+  for (const char* key :
+       {"window_width", "window_height", "window_maximized", "tile_width", "sidebar_width",
+        "details_width", "library_filter", "sort_by", "sort_descending", "not_installed_sort",
+        "achievements_order", "source_tile_widths", "page_tile_widths", "source_imported_at"}) {
+    table.erase(key);
+  }
+  return table.dump();
+}
+
 void FillFrontendPrefs(FrontendPrefsResult& result, const json& body) {
   // Frontend falls back to defaults rather than refusing to start on absense
   // or wrong kind after a hand-edit.
-  const json table = body.value("frontend", json::object());
+  const auto found = body.find("frontend");
+  const json table = found != body.end() ? *found : json::object();
   if (!table.is_object()) return;
+  result.fingerprint = PrefsFingerprint(table);
 
   const auto read_int = [&table](const char* key, std::optional<int>& out) {
     if (table.contains(key) && table[key].is_number_integer()) out = table[key].get<int>();
@@ -372,16 +386,7 @@ std::optional<ChangedPrefs> ParseChangedPrefs(const std::string& payload) {
     return std::nullopt;
   FrontendPrefsResult result;
   FillFrontendPrefs(result, body);
-  json table = body["frontend"];
-  // What the window keeps as it's used, not settings: a change to one re-applies nothing (it
-  // would reset the library's filter, scrolling it to the top).
-  for (const char* key :
-       {"window_width", "window_height", "window_maximized", "tile_width", "sidebar_width",
-        "details_width", "library_filter", "sort_by", "sort_descending", "not_installed_sort",
-        "achievements_order", "source_tile_widths", "page_tile_widths", "source_imported_at"}) {
-    table.erase(key);
-  }
-  return ChangedPrefs{std::move(result.prefs), table.dump()};
+  return ChangedPrefs{std::move(result.prefs), std::move(result.fingerprint)};
 }
 
 std::string ResolveSocketPath() {

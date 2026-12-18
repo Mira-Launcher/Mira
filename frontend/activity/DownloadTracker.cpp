@@ -93,6 +93,11 @@ bool DownloadTracker::CanPause(const Entry& entry) {
          (entry.source == "epic" || entry.source == "gog" || entry.source == "amazon");
 }
 
+QString DownloadTracker::CancelLoses(const Entry& entry) const {
+  const auto it = cancel_loses_.find(JobFor(entry));
+  return it != cancel_loses_.end() ? it->second : QString();
+}
+
 QString DownloadTracker::JobFor(const Entry& entry) const {
   if (entry.state != State::Running) return {};
   QString target;  // the target mirad started the job with
@@ -181,19 +186,27 @@ bool DownloadTracker::HandleJobEvent(const std::string& type, const std::string&
   if (kind == "install" || kind == "update" || kind == "runner" ||
       (kind == "setup" &&
        (target == "umu" || target == "winetricks" || target == "rclone" || target == "whisper"))) {
-    // Kept so that row can cancel it.
-    if (type == "job.started") {
-      job_by_target_[QString::fromStdString(target)] = id;
+    // Kept so that row can cancel it; progress names it too, for a start missed in a reconnect.
+    const QString on = QString::fromStdString(target);
+    const auto known = job_by_target_.find(on);
+    if (type == "job.started" ||
+        (type == "job.progress" && (known == job_by_target_.end() || known->second != id))) {
+      job_by_target_[on] = id;
       emit Changed(QString());  // its row can offer Cancel now
+    }
+    if (type == "job.progress" && event.contains("cancel_loses")) {
+      cancel_loses_[id] = QString::fromStdString(mapping::Str(event, "cancel_loses"));
     } else if (type == "job.finished" || type == "job.failed") {
       std::erase_if(job_by_target_, [&id](const auto& entry) { return entry.second == id; });
+      cancel_loses_.erase(id);
     }
     return true;
   }
   const QString key = KeyFor(Kind::Job, QString(), id);
   // Progress for a job whose start this stream never saw has no name to show.
   if (type != "job.started" && Find(key) == nullptr) return true;
-  Entry& entry = Upsert(Kind::Job, QString::fromStdString(mapping::Str(event, "kind")), id);
+  Entry& entry = Upsert(Kind::Job, QString::fromStdString(mapping::Str(event, "kind")), id,
+                        /*raise=*/type != "job.progress");
   if (type == "job.started") {
     entry.state = State::Running;
     NoteTitle("job", id, QString::fromStdString(mapping::Str(event, "label")));
@@ -201,6 +214,10 @@ bool DownloadTracker::HandleJobEvent(const std::string& type, const std::string&
     const int total = mapping::Int(event, "total");
     entry.progress = total > 0 ? static_cast<double>(mapping::Int(event, "done")) / total : -1;
     entry.message = QString::fromStdString(mapping::Str(event, "message"));
+    if (entry.state == State::Running) {
+      emit Progressed(entry.key);
+      return true;
+    }
   } else if (type == "job.finished") {
     // A job without steps (a scan, an import) is routine: its caller reports
     // the outcome, and a "Done" row per startup scan would only pile up.
@@ -422,14 +439,22 @@ bool DownloadTracker::HandleEvent(const std::string& type, const std::string& da
     }
     // Kron4ek's variants share a tag, so key by the release's name.
     const std::string& ref = runner.name.empty() ? runner.tag : runner.name;
-    Entry& entry =
-        Upsert(Kind::Runner, QString::fromStdString(runner.kind), QString::fromStdString(ref));
+    const QString key =
+        KeyFor(Kind::Runner, QString::fromStdString(runner.kind), QString::fromStdString(ref));
+    const Entry* before = Find(key);
+    const bool ticked = progress && before != nullptr && before->state == State::Running;
+    Entry& entry = Upsert(Kind::Runner, QString::fromStdString(runner.kind),
+                          QString::fromStdString(ref), /*raise=*/!ticked);
     if (!runner.label.empty())
       NoteTitle("runner:" + entry.source, entry.ref, QString::fromStdString(runner.label));
     entry.state = state;
     entry.error = runner.error;
     entry.progress = progress ? runner.progress : -1;
     if (DropIfCancelled(entry)) return true;
+    if (ticked) {
+      emit Progressed(entry.key);
+      return true;
+    }
     emit Changed(entry.key);
     return true;
   }
@@ -438,15 +463,22 @@ bool DownloadTracker::HandleEvent(const std::string& type, const std::string& da
   if (store.state == "progress") {
     // A launcher's install reports how far along it is too (Office's own figure); it has no title.
     const bool launcher = store.kind == "setup" && type.starts_with("launcher.");
-    Entry& entry = Upsert(launcher ? Kind::Launcher : Kind::Title,
-                          QString::fromStdString(store.source), QString::fromStdString(store.ref));
+    const Kind kind = launcher ? Kind::Launcher : Kind::Title;
+    const Entry* before =
+        Find(KeyFor(kind, QString::fromStdString(store.source), QString::fromStdString(store.ref)));
+    const bool ticked = before != nullptr && before->state == State::Running;
+    Entry& entry = Upsert(kind, QString::fromStdString(store.source),
+                          QString::fromStdString(store.ref), /*raise=*/!ticked);
     entry.state = State::Running;
     entry.progress = store.progress;
     entry.eta_seconds = store.eta_seconds;
     entry.bytes_per_second = store.bytes_per_second;
     entry.downloaded_bytes = store.downloaded_bytes;
     entry.total_bytes = store.total_bytes;
-    emit Changed(entry.key);
+    if (ticked)
+      emit Progressed(entry.key);
+    else
+      emit Changed(entry.key);
     return true;
   }
   if (store.state == "handed") {
@@ -492,7 +524,7 @@ bool DownloadTracker::DropIfCancelled(const Entry& entry) {
 }
 
 DownloadTracker::Entry& DownloadTracker::Upsert(Kind kind, const QString& source,
-                                                const QString& ref) {
+                                                const QString& ref, bool raise) {
   const QString key = KeyFor(kind, source, ref);
   auto found = std::find_if(entries_.begin(), entries_.end(),
                             [&key](const Entry& e) { return e.key == key; });
@@ -504,8 +536,8 @@ DownloadTracker::Entry& DownloadTracker::Upsert(Kind kind, const QString& source
     entry.ref = ref;
     entries_.insert(entries_.begin(), std::move(entry));
     found = entries_.begin();
-  } else if (found != entries_.begin()) {
-    // Newest activity first.
+  } else if (found != entries_.begin() && raise) {
+    // Newest activity first; a progress tick isn't news, so running ones don't trade places.
     std::rotate(entries_.begin(), found, found + 1);
     found = entries_.begin();
   }
@@ -640,7 +672,10 @@ void DownloadTracker::Poll() {
           // In case the event was missed.
           if (progress.state == "finished") found->state = State::Finished;
           if (progress.state == "failed") found->state = State::Failed;
-          emit Changed(key);
+          if (found->state == State::Running)
+            emit Progressed(key);
+          else
+            emit Changed(key);
         });
   }
   if (!any) poll_->stop();

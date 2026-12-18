@@ -1285,6 +1285,9 @@ struct FrontendPrefsResult {
   bool ok = false;
   ApiError error;
   FrontendPrefs prefs;
+  // The table minus the window's layout keys, to tell a config.changed that changes a setting
+  // from an echo of a layout save.
+  std::string fingerprint;
 };
 
 // GET /v1/games/{id}/installer[?path=].

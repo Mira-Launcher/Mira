@@ -27,6 +27,7 @@ class TagEdit;
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QTimer;
 class QPushButton;
 class QScrollArea;
 class QVBoxLayout;
@@ -100,7 +101,7 @@ class GameEditForm : public QWidget {
   Card* AddCard(const QString& title);
   // The batch PATCH /v1/games that turns the saved tags into `now`.
   mira_gui::GamesPatch TagsPatch(const std::optional<std::vector<std::string>>& now) const;
-  void Load();
+  void Load(bool runners = true);
   // Puts the rows into the cards this kind of game has, the first time it loads.
   void Arrange(const mira_gui::GameDetail& game);
   void Populate(const mira_gui::GameDetail& game);
@@ -136,7 +137,8 @@ class GameEditForm : public QWidget {
   mira_gui::GamePatch original_patch_;
   std::string original_pick_;  // the game's folder tag pick as saved
   bool populating_ = false;
-  bool loaded_ = false;  // Populate() has run once
+  bool loaded_ = false;       // Populate() has run once
+  QTimer* reload_ = nullptr;  // Reload's, so a burst of updates loads once
   bool stale_ = false;  // the game changed elsewhere while there were edits; Discard loads it again
 
   QLabel* last_error_label_ = nullptr;

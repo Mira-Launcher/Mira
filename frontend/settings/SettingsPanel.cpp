@@ -153,11 +153,19 @@ void SettingsPanel::FollowConfigChanges() {
             if (!live || (type != "config.changed" && type != "stream.gap")) return;
             // A gap may have hidden any change; an older mirad names no keys.
             const std::vector<std::string> keys = events::ParseChangedKeys(data);
-            const auto frontend = [](const std::string& key) {
-              return key.starts_with("frontend.");
-            };
+            const auto frontend = [](const std::string& key) { return key == "frontend"; };
             if (keys.empty() || !std::ranges::all_of(keys, frontend)) ReloadValues();
-            if (keys.empty() || std::ranges::any_of(keys, frontend)) {
+            // The table comes with the event; the window's layout saved changes nothing shown.
+            if (auto changed = api::ParseChangedPrefs(data);
+                changed && std::ranges::any_of(keys, frontend)) {
+              if (std::exchange(prefs_fingerprint_, changed->fingerprint) == changed->fingerprint)
+                return;
+              prefs_applied_ = ++prefs_request_;  // a reply still out is older
+              if (PrefsDirty())
+                shown_prefs_ = changed->prefs;
+              else
+                ShowFrontendPrefs(changed->prefs);
+            } else if (keys.empty() || std::ranges::any_of(keys, frontend)) {
               const int request = ++prefs_request_;  // an older reply never replaces a newer one
               api::GetFrontendPrefsAsync(this, [this, request](FrontendPrefsResult result) {
                 if (!result.ok || request < prefs_applied_) return;

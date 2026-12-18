@@ -137,6 +137,7 @@ int main(int argc, char** argv) {
         mira_gui::bigscreen::ApplyStartOnLogin(
             prefs.start_on_login.value_or(mira_gui::kStartOnLogin));
         auto* window = new LibraryWindow(prefs);
+        window->SeedAppliedPrefs(saved.fingerprint);
         window->setAttribute(Qt::WA_DeleteOnClose);
         // A no-op on a desktop with no tray (Tray.cpp): window->close() then
         // means exactly what it always did.

@@ -36,12 +36,30 @@ bool AddInstallActions(QMenu& menu, QWidget* parent, const DownloadTracker& trac
       });
     });
   }
-  menu.addAction("Cancel " + what, parent, [parent, job = job.toStdString()] {
-    jobs::Cancel(parent, job, [parent](ApiError error) {
-      if (!error.message.empty()) notify::FailedRequest(parent, "Could not cancel it", error);
+  menu.addAction("Cancel " + what, parent, [parent, &tracker, key = entry->key] {
+    const DownloadTracker::Entry* now = tracker.Find(key);
+    if (now == nullptr) return;  // finished meanwhile
+    CancelInstall(parent, tracker, *now, [parent](ApiError error) {
+      notify::FailedRequest(parent, "Could not cancel it", error);
     });
   });
   return true;
+}
+
+void CancelInstall(QWidget* parent, const DownloadTracker& tracker,
+                   const DownloadTracker::Entry& entry, std::function<void(ApiError)> failed) {
+  const std::string job = tracker.JobFor(entry).toStdString();
+  if (job.empty()) return;
+  const auto cancel = [parent, job, failed] {
+    jobs::Cancel(parent, job, [failed](ApiError error) {
+      if (!error.message.empty() && failed) failed(error);
+    });
+  };
+  const QString loses = tracker.CancelLoses(entry);
+  if (loses.isEmpty()) return cancel();
+  notify::Confirm(parent, QString("Cancel this %1?").arg(entry.update ? "update" : "install"),
+                  loses, entry.update ? "Cancel update" : "Cancel install", cancel,
+                  /*destructive=*/true);
 }
 
 }  // namespace mira_gui

@@ -24,6 +24,7 @@
 
 #include "../app/Notify.h"
 #include "../client/EventHub.h"
+#include "../client/Events.h"
 #include "../client/JsonMapping.h"
 #include "../client/api/Config.h"
 #include "../client/api/Tags.h"
@@ -343,7 +344,7 @@ class EscapeCancels : public QObject {
 bool ChangesTags(const std::string& type) {
   return type == "games.updated" || type == "game.updated" || type == "game.added" ||
          type == "game.removed" || type == "games.removed" || type == "game.metadata_ready" ||
-         type == "config.changed" || type == "hidden.changed";
+         type == "hidden.changed";
 }
 
 }  // namespace
@@ -453,8 +454,15 @@ TagsPage::TagsPage(ArtworkStore* artwork, QWidget* parent) : QWidget(parent), ar
   refresh_timer_->setInterval(300);
   connect(refresh_timer_, &QTimer::timeout, this, &TagsPage::Refresh);
   connect(EventHub::Instance(), &EventHub::Received, this,
-          [this](const std::string& type, const std::string&, bool live) {
-            if (live && ChangesTags(type)) RefreshSoon();
+          [this](const std::string& type, const std::string& data, bool live) {
+            const bool tag_settings =
+                type == "config.changed" && events::ChangedAmong(data, [](const std::string& key) {
+                  return key.starts_with("tags.") || key == "library_folders" ||
+                         key == "metadata.steam_by_name";
+                });
+            if (!live) return;
+            if (tag_settings) settings_stale_ = true;
+            if (ChangesTags(type) || tag_settings) RefreshSoon();
           });
   Refresh();
 }
@@ -579,7 +587,7 @@ void TagsPage::Refresh() {
     tags_loaded_ = true;
     Sync();
     // Games fetched before Steam tags were get them now, once a session.
-    if (tags_.steam_missing > 0 && settings_.steam && !g_fetching_steam) {
+    if (tags_.steam_missing > 0 && settings_loaded_ && settings_.steam && !g_fetching_steam) {
       g_fetching_steam = true;
       fetching_steam_ = true;
       SyncSteam();
@@ -593,8 +601,16 @@ void TagsPage::Refresh() {
       });
     }
   });
-  api::GetConfigAsync(this, [this](ConfigResult result) {
-    if (!result.ok) return Failed("Could not read the tag settings", result.error);
+  // The settings only when they changed: a game's edit changes the tags, not them.
+  if (settings_loaded_ && !settings_stale_) return;
+  settings_stale_ = false;
+  const auto settings_serial = settings_serial_.Next();
+  api::GetConfigAsync(this, [this, settings_serial](ConfigResult result) {
+    if (!settings_serial.Current()) return;  // a newer one is on its way
+    if (!result.ok) {
+      settings_stale_ = true;
+      return Failed("Could not read the tag settings", result.error);
+    }
     const auto value = [&](const char* key) {
       const auto found = result.values.find(key);
       return found != result.values.end() ? found->second : std::string();
@@ -605,8 +621,9 @@ void TagsPage::Refresh() {
     settings_.steam = value("tags.steam") != "false";
     settings_.steam_new_games = value("tags.steam_new_games") != "false";
     settings_.steam_by_name = value("metadata.steam_by_name") != "false";
-    settings_loaded_ = true;
+    const bool first = !std::exchange(settings_loaded_, true);
     Sync();
+    if (first && tags_loaded_ && tags_.steam_missing > 0) Refresh();  // asks Steam if it's on
   });
 }
 

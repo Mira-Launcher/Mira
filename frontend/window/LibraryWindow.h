@@ -93,6 +93,9 @@ class LibraryWindow : public QMainWindow,
   void ChooseSaves(const std::string& id, std::function<void(std::string choice)> chosen) override;
   // `prefs` is frontend.toml as read at startup; the theme is already applied.
   explicit LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* parent = nullptr);
+  // The saved table the window opened with, so the first config.changed after a layout save
+  // doesn't apply every setting again (and scroll the library to the top).
+  void SeedAppliedPrefs(std::string fingerprint) { applied_prefs_ = std::move(fingerprint); }
   mira_gui::LibraryServices services() const {
     return {library_, artwork_, downloads_, owned_titles_, menus_};
   }
@@ -165,7 +168,8 @@ class LibraryWindow : public QMainWindow,
   // What toggles hidden mode, as the user has it bound.
   QString HiddenShortcut() const;
   void UpsertGames(const std::vector<mira_gui::GameSummary>& games);
-  void RemoveGames(const std::vector<std::string>& ids);
+  // `live`: news, not replayed history, so the stores' lists are asked again too.
+  void RemoveGames(const std::vector<std::string>& ids, bool live = true);
   const mira_gui::GameSummary* FindGame(const std::string& id) const;
 
   // The slider moved: resizes whichever page is showing.
@@ -406,11 +410,8 @@ class LibraryWindow : public QMainWindow,
   // Bumped per RefreshGames, so an older reply landing late can't undo a newer one.
   mira_gui::async::Latest games_request_;
   std::set<std::string>
-      settled_;          // card keys settled since the unclear and archive lists were asked
-  int game_events_ = 0;  // game records applied from events, so a list reply can tell it is old
-  mira_gui::async::Latest::Ticket
-      games_retry_;  // the request that asked again, which doesn't ask again itself
-  // While the retry is out: the game events since, applied again over its list.
+      settled_;  // card keys settled since the unclear and archive lists were asked
+  // While a list is out: the game events since, applied again over it.
   std::optional<std::vector<std::function<void()>>> replay_;
   std::vector<std::function<void()>>
       refresh_done_;  // RefreshGames callbacks waiting on the latest reply

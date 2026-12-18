@@ -13,6 +13,7 @@
 #include "../app/ErrorHelp.h"
 #include "../app/Notify.h"
 #include "../client/EventHub.h"
+#include "../client/JsonMapping.h"
 #include "../client/api/Emulators.h"
 #include "../client/api/ModManagers.h"
 #include "../client/api/Runners.h"
@@ -114,14 +115,17 @@ UpdatesPanel::UpdatesPanel(UpdateChecker* checker, MiraUpdater* mira, RunnerUpda
   });
   connect(EventHub::Instance(), &EventHub::Received, this,
           [this, rebuild](const std::string& type, const std::string& data, bool) {
-            if (type != "job.started" && type != "job.finished" && type != "job.failed") return;
+            if (type != "job.started" && type != "job.progress" && type != "job.finished" &&
+                type != "job.failed")
+              return;
             const auto job = nlohmann::json::parse(data, nullptr, false);
             if (!job.is_object()) return;
-            const std::string kind = job.value("kind", std::string());
+            const std::string kind = mapping::Str(job, "kind");
             if (kind != "install" && kind != "setup") return;
-            const std::string target = job.value("target", std::string());
-            if (type == "job.started") {
-              running_.insert(target);
+            const std::string target = mapping::Str(job, "target");
+            // Progress names its job, so one started before a reconnect shows as running.
+            if (type == "job.started" || type == "job.progress") {
+              if (!running_.insert(target).second) return;
             } else {
               running_.erase(target);
             }

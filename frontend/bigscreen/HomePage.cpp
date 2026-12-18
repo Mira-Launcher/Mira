@@ -50,6 +50,7 @@ HomePage::HomePage(BigScreenWindow* window) : Page(window) {
   connect(&rebuild_, &QTimer::timeout, this, &HomePage::Rebuild);
   const LibraryServices& services = window->services();
   connect(services.library, &GameLibraryModel::Changed, &rebuild_, qOverload<>(&QTimer::start));
+  connect(services.downloads, &DownloadTracker::Progressed, this, qOverload<>(&QWidget::update));
   connect(services.downloads, &DownloadTracker::Changed, this, [this] {
     QStringList keys;
     for (const Item& item : Installs()) keys << item.key;
