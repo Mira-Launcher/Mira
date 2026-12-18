@@ -1017,62 +1017,64 @@ void Services::SortByTags(std::vector<std::string> ids) {
   });
   if (ids.empty()) return;
   const std::string target = ids.size() == 1 ? ids.front() : std::string();
-  jobs.Start("relocate", target, "Sorting game folders by tag",
-             [this, ids](JobRegistry::Progress& progress) -> Result<json> {
-               json moved = json::array();
-               json failed = json::array();
-               std::optional<Error> last_error;
-               int done = 0;
-               for (const std::string& id : ids) {
-                 if (ThisTaskStop().stop_requested()) break;  // the rest stay as they are
-                 progress.Report(done++, static_cast<int>(ids.size()));
-                 // Per game, so scans can run between moves.
-                 auto folders_lock = games.LockFolders();
-                 const auto game = games.Find(id);
-                 if (!game || !library::NeedsPlacing(config, *game)) continue;  // changed meanwhile
-                 const auto claim = Claim(id, "moved");
-                 if (!claim) continue;
-                 auto placed = library::Place(config, *game, *games.Snapshot());
-                 if (!placed) {
-                   log::Warn("couldn't sort {} by its tags: {}", id, placed.error().message);
-                   failed.push_back(BatchFailure(id, placed.error()));
-                   last_error = placed.error();
-                   continue;
-                 }
-                 auto saved = games.Update(id, [&](model::Game& stored) {
-                   stored.install_path = placed->install_path;
-                   stored.data_dir = placed->data_dir;
-                   stored.library_link = placed->library_link;
-                   stored.updated_at = model::NowSeconds();
-                 });
-                 if (!saved) {
-                   log::Error("moved {} to {} but couldn't save it: {}", id, placed->install_path,
-                              saved.error().message);
-                   // Back where the stored paths point. A loose AppImage moved alone, out of a
-                   // folder that stays.
-                   if (placed->install_path != game->install_path) {
-                     namespace fs = std::filesystem;
-                     std::error_code ec;
-                     const bool loose = fs::is_directory(game->install_path, ec);
-                     const fs::path exe = loose ? fs::path(game->exe_path) : fs::path();
-                     fs::rename(fs::path(placed->install_path) / exe,
-                                fs::path(game->install_path) / exe, ec);
-                     if (ec) log::Error("couldn't move {} back: {}", id, ec.message());
-                   }
-                   failed.push_back(BatchFailure(id, saved.error()));
-                   last_error = saved.error();
-                   continue;
-                 }
-                 library::PruneEmptyContainers(config, library::SortingFolderOf(config, *game),
-                                               *games.Snapshot());
-                 folders_lock.unlock();
-                 events.Publish("game.updated", Record(*saved));
-                 moved.push_back(id);
-               }
-               // A single game's failure is the job's, so a client shows it.
-               if (ids.size() == 1 && last_error) return std::unexpected(*last_error);
-               return json{{"moved", std::move(moved)}, {"failed", std::move(failed)}};
-             });
+  jobs.Start(
+      "relocate", target, "Sorting game folders by tag",
+      [this, ids](JobRegistry::Progress& progress) -> Result<json> {
+        json moved = json::array();
+        json failed = json::array();
+        std::optional<Error> last_error;
+        int done = 0;
+        for (const std::string& id : ids) {
+          if (ThisTaskStop().stop_requested()) break;  // the rest stay as they are
+          progress.Report(done++, static_cast<int>(ids.size()));
+          // Per game, so scans can run between moves.
+          auto folders_lock = games.LockFolders();
+          const auto game = games.Find(id);
+          if (!game || !library::NeedsPlacing(config, *game)) continue;  // changed meanwhile
+          const auto claim = Claim(id, "moved");
+          if (!claim) continue;
+          auto placed = library::Place(config, *game, *games.Snapshot());
+          if (!placed) {
+            log::Warn("couldn't sort {} by its tags: {}", id, placed.error().message);
+            failed.push_back(BatchFailure(id, placed.error()));
+            last_error = placed.error();
+            continue;
+          }
+          auto saved = games.Update(id, [&](model::Game& stored) {
+            stored.install_path = placed->install_path;
+            stored.data_dir = placed->data_dir;
+            stored.library_link = placed->library_link;
+            stored.updated_at = model::NowSeconds();
+          });
+          if (!saved) {
+            log::Error("moved {} to {} but couldn't save it: {}", id, placed->install_path,
+                       saved.error().message);
+            // Back where the stored paths point. A loose AppImage moved alone, out of a
+            // folder that stays.
+            if (placed->install_path != game->install_path) {
+              namespace fs = std::filesystem;
+              std::error_code ec;
+              const bool loose = fs::is_directory(game->install_path, ec);
+              const fs::path exe = loose ? fs::path(game->exe_path) : fs::path();
+              fs::rename(fs::path(placed->install_path) / exe, fs::path(game->install_path) / exe,
+                         ec);
+              if (ec) log::Error("couldn't move {} back: {}", id, ec.message());
+            }
+            failed.push_back(BatchFailure(id, saved.error()));
+            last_error = saved.error();
+            continue;
+          }
+          library::PruneEmptyContainers(config, library::SortingFolderOf(config, *game),
+                                        *games.Snapshot());
+          folders_lock.unlock();
+          events.Publish("game.updated", Record(*saved));
+          moved.push_back(id);
+        }
+        // A single game's failure is the job's, so a client shows it.
+        if (ids.size() == 1 && last_error) return std::unexpected(*last_error);
+        return json{{"moved", std::move(moved)}, {"failed", std::move(failed)}};
+      },
+      std::string(), &folder_sorts);
 }
 
 void Services::PublishAllGames() {
