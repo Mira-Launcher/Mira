@@ -77,6 +77,8 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
   Item ItemFor(const GameSummary& game) const;
   Item ItemFor(const StoreTitle& title) const;
   QPixmap Cover(const Item& item, QSize size) const;
+  // The game's color, the same one the desktop's card and sidebar take from its cover.
+  QColor Accent(const Item& item) const;
   // The game's logo, when it has one and it's loaded (fetched along with its hero).
   QPixmap Logo(const Item& item) const;
   // The item's install in the downloads list, if there is one running or paused.

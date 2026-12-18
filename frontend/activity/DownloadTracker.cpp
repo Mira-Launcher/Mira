@@ -184,8 +184,7 @@ bool DownloadTracker::HandleJobEvent(const std::string& type, const std::string&
   // Achievements refresh quietly behind the game card, which shows the result.
   if (kind == "achievements") return true;
   if (kind == "install" || kind == "update" || kind == "runner" ||
-      (kind == "setup" &&
-       (target == "umu" || target == "winetricks" || target == "rclone" || target == "whisper"))) {
+      (kind == "setup" && std::ranges::contains(kRunnerTools, std::string_view(target)))) {
     // Kept so that row can cancel it; progress names it too, for a start missed in a reconnect.
     const QString on = QString::fromStdString(target);
     const auto known = job_by_target_.find(on);

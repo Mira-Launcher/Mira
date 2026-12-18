@@ -8,6 +8,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include "../app/ErrorHelp.h"
 #include "../client/api/Emulators.h"
 #include "../client/api/Library.h"
 #include "../client/api/Stores.h"
@@ -227,12 +228,12 @@ void AddedSources::Import(const QString& id) {
   Tile& tile = tiles_[id];
   tile.importing = true;
   tile.tile->Line()->setText("Importing…");
-  const auto done = [this, id](bool ok, const std::string& error, int added, int updated) {
+  const auto done = [this, id](bool ok, const ApiError& error, int added, int updated) {
     if (!tiles_.contains(id)) return;
     Tile& tile = tiles_[id];
     tile.importing = false;
     tile.note = ok ? QString("Imported: %1 added, %2 updated").arg(added).arg(updated)
-                   : "Could not import: " + QString::fromStdString(error);
+                   : "Could not import: " + error_help::Describe(error);
     tile.note_status = Status(tile.entry);
     tile.tile->Line()->setText(tile.note);
     if (ok) emit Imported(id);

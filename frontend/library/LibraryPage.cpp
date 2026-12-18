@@ -781,12 +781,10 @@ void LibraryPage::FitGrid() {
   grid_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   grid_->setVisible(!not_installed_ && games_->rowCount() > 0);
   if (not_installed_) return;
-  const QSize cell = grid_->gridSize();
   const int margin = theme::Current().grid_margin;
-  // The viewport (inside the margins) less a pixel, as in Row(): a tile ending at the edge wraps.
-  const int per_row = std::max(1, (grid_->viewport()->width() - 1) / std::max(1, cell.width()));
+  const int per_row = grid_->Columns();  // inside the margins: they're the viewport's
   const int rows = (games_->rowCount() + per_row - 1) / per_row;
-  grid_->setFixedHeight(rows * cell.height() + 2 * margin + 2 * grid_->frameWidth());
+  grid_->setFixedHeight(rows * grid_->gridSize().height() + 2 * margin + 2 * grid_->frameWidth());
 }
 
 void LibraryPage::ApplyLayoutTokens() {

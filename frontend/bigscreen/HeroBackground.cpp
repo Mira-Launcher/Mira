@@ -8,8 +8,6 @@
 #include <QUrl>
 #include <QVideoFrame>
 #include <algorithm>
-#include <cmath>
-#include <numbers>
 #include <utility>
 
 #include "../client/api/Artwork.h"
@@ -19,36 +17,6 @@
 #include "Paint.h"
 
 namespace mira_gui::bigscreen {
-
-namespace {
-
-// The focus color from the art's bright, saturated pixels; invalid when the art is grey.
-QColor ArtAccent(const QPixmap& art) {
-  if (art.isNull()) return {};
-  const QImage image = art.toImage().scaled(24, 24, Qt::IgnoreAspectRatio, Qt::FastTransformation);
-  double x = 0, y = 0, sat = 0, val = 0, total = 0;
-  for (int py = 0; py < image.height(); ++py) {
-    for (int px = 0; px < image.width(); ++px) {
-      const QColor c = image.pixelColor(px, py).toHsv();
-      const double v = c.valueF();
-      if (v < 0.25) continue;
-      const double s = c.saturationF();
-      const double w = s * v;
-      const double angle = std::max(0.0, static_cast<double>(c.hsvHueF())) * 2 * std::numbers::pi;
-      x += w * std::cos(angle);
-      y += w * std::sin(angle);
-      sat += w * s;
-      val += w * v;
-      total += w;
-    }
-  }
-  if (total < 1.0) return {};
-  const double hue = std::fmod(std::atan2(y, x) / (2 * std::numbers::pi) + 1, 1.0);
-  return QColor::fromHsvF(hue, std::clamp(sat / total, 0.45, 0.85),
-                          std::clamp(val / total, 0.75, 0.95));
-}
-
-}  // namespace
 
 HeroBackground::HeroBackground(BigScreenWindow* window) : QWidget(window), window_(window) {
   setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -205,7 +173,7 @@ void HeroBackground::Show(const Item& item) {
   StartWaiting();
   // Picked once per game, from its cover: the art behind changes as the full hero arrives, and the
   // focus color mustn't change with it.
-  SetAccent(ArtAccent(window_->Cover(item, QSize(200, 300))));
+  SetAccent(window_->Accent(item));
 
   const auto hero = heroes_.constFind(key_);
   if (hero != heroes_.constEnd() && !logos_.contains(key_)) LoadLogo(key_);

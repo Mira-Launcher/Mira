@@ -263,14 +263,9 @@ bool ParseInstallEvent(const std::string& event_type, const std::string& data, I
 
 bool ParseStoreEvent(const std::string& event_type, const std::string& data, StoreEvent* out) {
   // Each runner tool's setup event has its own prefix. (A store's setup is a job.)
-  static const std::pair<std::string_view, std::string_view> kSetupPrefixes[] = {
-      {"umu.setup.", "umu"},
-      {"winetricks.setup.", "winetricks"},
-      {"rclone.setup.", "rclone"},
-      {"whisper.setup.", "whisper"},
-  };
   std::string_view state;
-  for (const auto& [prefix, source] : kSetupPrefixes) {
+  for (const std::string_view source : kRunnerTools) {
+    const std::string prefix = std::string(source) + ".setup.";
     if (event_type.starts_with(prefix)) {
       out->source = source;
       out->kind = "setup";

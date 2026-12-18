@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdint>
 #include <map>
@@ -19,6 +20,11 @@
 // are the one part of the client layer the UI is allowed to depend on
 // directly. See docs/api.md for the JSON each one mirrors.
 namespace mira_gui {
+
+// The runner tools mirad sets up on request (`POST /v1/runners/tools/{id}/setup`), each announced
+// by its own `<id>.setup.*` events.
+inline constexpr std::array<std::string_view, 4> kRunnerTools = {"umu", "winetricks", "rclone",
+                                                                 "whisper"};
 
 // A game's `art`: slot -> version of its cached image (docs/api.md).
 using ArtVersions = std::map<std::string, std::string>;

@@ -30,6 +30,7 @@
 #include "../game/RemoveGamesCard.h"
 #include "../game/SavesText.h"
 #include "../library/ArtworkStore.h"
+#include "../library/CoverArt.h"
 #include "../library/GameActions.h"
 #include "../library/GameLibraryModel.h"
 #include "../library/GameMenus.h"
@@ -665,6 +666,11 @@ QPixmap BigScreenWindow::Cover(const Item& item, QSize size) const {
   if (!item.game && !item.ref.isEmpty())
     cover = services_.artwork->TitleCover(item.source, item.ref, item.name, size, dpr);
   return cover;
+}
+
+QColor BigScreenWindow::Accent(const Item& item) const {
+  if (item.game) return services_.artwork->CoverColor(QString::fromStdString(item.game->id));
+  return DominantColor(Cover(item, QSize(200, 300)));  // a store title, not in the library
 }
 
 const DownloadTracker::Entry* BigScreenWindow::Download(const Item& item) const {

@@ -71,11 +71,9 @@ int TileGrid::VisibleCount() const {
 }
 
 void TileGrid::FitHeight() {
-  const QSize cell = gridSize();
-  // A pixel less, as in Row(): a tile ending exactly at the edge wraps.
-  const int per_row = qMax(1, (viewport()->width() - 1) / qMax(1, cell.width()));
+  const int per_row = Columns();
   const int rows = (VisibleCount() + per_row - 1) / per_row;
-  setFixedHeight(rows * cell.height() + 2 * frameWidth());
+  setFixedHeight(rows * gridSize().height() + 2 * frameWidth());
 }
 
 void TileGrid::scrollTo(const QModelIndex& index, ScrollHint hint) {

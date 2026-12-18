@@ -2,6 +2,7 @@
 
 #include <QItemSelection>
 #include <QListView>
+#include <algorithm>
 #include <functional>
 
 #include "HoverDwell.h"
@@ -27,6 +28,8 @@ class TileView : public QListView {
 
   // A pixel less: QListView wraps a tile that ends exactly at the row's edge.
   TileRow Row() const { return {viewport()->width() - 1, 0}; }
+  // How many tiles a row holds, by the same rule as Row().
+  int Columns() const { return std::max(1, Row().room / std::max(1, gridSize().width())); }
   // Background around the tiles, as viewport margins so the scrollbar stays at the edge.
   void SetPadding(int padding);
   void SetDragSelectEnabled(bool enabled);
