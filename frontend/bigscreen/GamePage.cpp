@@ -1,11 +1,13 @@
 #include "GamePage.h"
 
+#include <QImageReader>
 #include <QPainter>
 #include <QPainterPath>
 #include <QTextDocumentFragment>
 #include <QTextLayout>
 #include <algorithm>
 
+#include "../client/Async.h"
 #include "../client/api/Artwork.h"
 #include "../client/api/Games.h"
 #include "../client/api/Runners.h"
@@ -148,13 +150,27 @@ void GamePage::FetchShots(const QString& key, const GameMetadata& meta) {
 
 void GamePage::LoadOwnShots() {
   own_shots_.clear();
-  for (const QString& path : ScreenshotsFor(item_.name)) {
-    if (own_shots_.size() == kMaxOwnShots) break;
-    QPixmap shot(path);
-    if (shot.isNull()) continue;
-    if (shot.width() > kOwnShotPx) shot = shot.scaledToWidth(kOwnShotPx, Qt::SmoothTransformation);
-    own_shots_.push_back(shot);
-  }
+  // Read and shrunk off the GUI thread: each is a full-size capture.
+  async::Run(
+      this,
+      [name = item_.name] {
+        QList<QImage> shots;
+        for (const QString& path : ScreenshotsFor(name)) {
+          if (shots.size() == kMaxOwnShots) break;
+          QImageReader reader(path);
+          if (const QSize size = reader.size(); size.isValid() && size.width() > kOwnShotPx)
+            reader.setScaledSize(size.scaled(kOwnShotPx, size.height(), Qt::KeepAspectRatio));
+          if (QImage shot = reader.read(); !shot.isNull()) shots.push_back(std::move(shot));
+        }
+        return shots;
+      },
+      std::function<void(QList<QImage>)>([this, key = item_.key](const QList<QImage>& shots) {
+        if (key != item_.key) return;
+        own_shots_.clear();
+        for (const QImage& shot : shots) own_shots_.push_back(QPixmap::fromImage(shot));
+        update();
+      }),
+      async::Lane::Slow);
 }
 
 void GamePage::Shown() {

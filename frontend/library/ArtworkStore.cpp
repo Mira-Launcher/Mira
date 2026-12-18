@@ -280,8 +280,13 @@ QPixmap ArtworkStore::Draw(const QString& id, const QString& name, QSize tile,
   if (const auto playing = animations_.find(id); playing != animations_.end()) {
     Animation& animation = *playing->second;
     animation.drawn_at = clock_.elapsed();
-    if (!animation.sizes.contains(std::pair{tile, device_pixel_ratio}))
-      animation.sizes.append({tile, device_pixel_ratio});
+    const auto size = std::ranges::find_if(animation.sizes, [&](const Animation::Size& s) {
+      return s.tile == tile && s.device_pixel_ratio == device_pixel_ratio;
+    });
+    if (size != animation.sizes.end())
+      size->drawn_at = animation.drawn_at;
+    else
+      animation.sizes.push_back({tile, device_pixel_ratio, animation.drawn_at});
     if (animation.movie->state() != QMovie::Running) animation.movie->setPaused(false);
   }
   // Only what zooms is drawn quickly. The sidebar's covers keep their size and are drawn when
@@ -308,7 +313,7 @@ QPixmap ArtworkStore::Draw(const QString& id, const QString& name, QSize tile,
   // The zoom moving: the newest copy scaled quickly, and drawn smooth once it stops.
   if (quick) {
     if (const auto last = last_drawn_.constFind(id); last != last_drawn_.constEnd())
-      return FitToTile(*last, tile, device_pixel_ratio);
+      return FitToTile(*last, tile, device_pixel_ratio, /*quick=*/true);
   }
   if (thumbs_.contains(id)) {
     // Fetched again for this size, the last sharp copy stretched meanwhile (a settled zoom), else
@@ -753,8 +758,15 @@ void ArtworkStore::NextFrame(const QString& id) {
   }
   const QPixmap frame = animation.movie->currentPixmap();
   if (frame.isNull()) return;
-  for (const auto& [tile, dpr] : animation.sizes)
-    KeepScaled(ScaledKey(id, tile, dpr), FitToTile(frame, tile, dpr));
+  // Only the sizes still drawn: a zoom passes through dozens, each of which would otherwise be
+  // rendered again every frame from then on.
+  const qint64 now = clock_.elapsed();
+  std::erase_if(animation.sizes,
+                [now](const Animation::Size& size) { return now - size.drawn_at > 1000; });
+  for (const Animation::Size& size : animation.sizes) {
+    KeepScaled(ScaledKey(id, size.tile, size.device_pixel_ratio),
+               FitToTile(frame, size.tile, size.device_pixel_ratio, quick_));
+  }
   emit CoverFrame(id);
 }
 

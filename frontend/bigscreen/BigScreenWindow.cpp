@@ -433,7 +433,7 @@ BigScreenWindow::BigScreenWindow(LibraryServices services, QWidget* parent)
     chrome_->update();
   });
   connect(services_.downloads, &DownloadTracker::Changed, this, &BigScreenWindow::FollowDownloads);
-  blanking_cookie_ = InhibitScreenBlanking();
+  InhibitScreenBlanking(this, [this](unsigned cookie) { blanking_cookie_ = cookie; });
   connect(input_, &GamepadInput::PadChanged, chrome_, qOverload<>(&QWidget::update));
   connect(services_.downloads, &DownloadTracker::Changed, chrome_, qOverload<>(&QWidget::update));
   connect(services_.downloads, &DownloadTracker::Progressed, chrome_,

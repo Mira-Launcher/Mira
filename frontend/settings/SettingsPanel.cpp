@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QScopedValueRollback>
 #include <QSlider>
@@ -29,6 +30,7 @@
 #include "../app/KeyBindings.h"
 #include "../app/Notify.h"
 #include "../bigscreen/Session.h"
+#include "../client/Async.h"
 #include "../client/EventHub.h"
 #include "../client/Events.h"
 #include "../client/JsonMapping.h"
@@ -821,11 +823,9 @@ void SettingsPanel::ShowMiraFolders(const ConfigResult& config) {
   auto* items_layout = new QVBoxLayout(items);
   items_layout->setContentsMargins(0, 0, 0, 0);
   items_layout->setSpacing(0);
+  // Each disk's space is asked off the GUI thread: a sleeping or network disk can take seconds.
+  QList<QPointer<QLabel>> spaces;
   for (const QString& folder : folders) {
-    const QStorageInfo drive(ExpandHome(folder));
-    const QString space = drive.isValid()
-                              ? QString("%1 GB free").arg(drive.bytesAvailable() / 1'000'000'000)
-                              : QString("Not there: its disk isn't mounted");
     auto* row = new QWidget(items);
     QHBoxLayout* line = ListItemRow(row, /*button_last=*/folders.size() > 1);
     auto* icon = new QLabel(row);
@@ -834,9 +834,10 @@ void SettingsPanel::ShowMiraFolders(const ConfigResult& config) {
     auto* path = new QLabel(HomeRelative(ExpandHome(folder)), row);
     path->setMinimumHeight(kControlHeight);
     line->addWidget(path, /*stretch=*/1);
-    auto* free = new QLabel(space, row);
+    auto* free = new QLabel(row);
     SetTextStyle(free, text::kSubtle);
     line->addWidget(free);
+    spaces << free;
     items_layout->addWidget(row);
     if (folders.size() > 1) {
       QToolButton* remove = NewRemoveButton(row);
@@ -852,6 +853,23 @@ void SettingsPanel::ShowMiraFolders(const ConfigResult& config) {
       });
     }
   }
+  async::Run(
+      this,
+      [folders] {
+        QStringList texts;
+        for (const QString& folder : folders) {
+          const QStorageInfo drive(ExpandHome(folder));
+          texts << (drive.isValid()
+                        ? QString("%1 GB free").arg(drive.bytesAvailable() / 1'000'000'000)
+                        : QString("Not there: its disk isn't mounted"));
+        }
+        return texts;
+      },
+      std::function<void(QStringList)>([spaces](const QStringList& texts) {
+        for (qsizetype i = 0; i < spaces.size() && i < texts.size(); ++i)
+          if (spaces[i]) spaces[i]->setText(texts[i]);
+      }),
+      async::Lane::Slow);
   add_row->SetBelowFlush(items);
   auto* add = new QPushButton("Add folder…", add_row);
   connect(add, &QPushButton::clicked, this, [this] {

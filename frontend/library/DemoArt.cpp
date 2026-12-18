@@ -1,8 +1,11 @@
 #include "DemoArt.h"
 
 #include <QDateTime>
+#include <QImage>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+
+#include "../client/Async.h"
 
 namespace mira_gui {
 
@@ -27,13 +30,22 @@ DemoArt::DemoArt(QObject* parent) : QObject(parent), network_(new QNetworkAccess
       QNetworkReply* reply = network_->get(QNetworkRequest(url));
       connect(reply, &QNetworkReply::finished, this, [this, reply, i, hero] {
         reply->deleteLater();
-        QPixmap art;
-        if (reply->error() != QNetworkReply::NoError || !art.loadFromData(reply->readAll())) return;
-        // Kept no bigger than the previews draw it.
-        art = art.scaled(hero ? QSize(960, 310) : QSize(240, 360), Qt::KeepAspectRatioByExpanding,
-                         Qt::SmoothTransformation);
-        (hero ? heroes_ : covers_).insert(i, art);
-        emit Loaded();
+        if (reply->error() != QNetworkReply::NoError) return;
+        // Decoded and shrunk to no bigger than the previews draw it, off the GUI thread.
+        async::Run(
+            this,
+            [data = reply->readAll(), hero] {
+              const QImage art = QImage::fromData(data);
+              return art.isNull()
+                         ? art
+                         : art.scaled(hero ? QSize(960, 310) : QSize(240, 360),
+                                      Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+            },
+            std::function<void(QImage)>([this, i, hero](const QImage& art) {
+              if (art.isNull()) return;
+              (hero ? heroes_ : covers_).insert(i, QPixmap::fromImage(art));
+              emit Loaded();
+            }));
       });
     }
   }
