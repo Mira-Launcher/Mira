@@ -296,6 +296,7 @@ class SourcePage : public QWidget {
   // What the account owns and isn't installed, under the hidden mode, by ref, with its title.
   std::vector<std::pair<QString, QString>> owned_;
   QSet<QString> not_owned_;              // refs listed from a collection but not bought
+  QSet<QString> details_asked_;          // refs whose details were asked since the list came in
   QHash<QString, QString> tiers_;        // ref -> ProtonDB tier
   QHash<QString, QString> store_urls_;   // ref -> its store page
   QHash<QString, QString> hosts_;        // ref -> the site it comes from (StoreTitle::host)

@@ -8,6 +8,7 @@
 #include <map>
 #include <numbers>
 #include <ranges>
+#include <utility>
 
 #include "../client/api/Stores.h"
 #include "../library/ArtworkStore.h"
@@ -49,7 +50,13 @@ HomePage::HomePage(BigScreenWindow* window) : Page(window) {
   rebuild_.setInterval(50);
   connect(&rebuild_, &QTimer::timeout, this, &HomePage::Rebuild);
   const LibraryServices& services = window->services();
-  connect(services.library, &GameLibraryModel::Changed, &rebuild_, qOverload<>(&QTimer::start));
+  // Out of sight (another page, or big screen hidden for a game) it's rebuilt as it's shown.
+  connect(services.library, &GameLibraryModel::Changed, this, [this] {
+    if (isVisible())
+      rebuild_.start();
+    else
+      library_stale_ = true;
+  });
   connect(services.downloads, &DownloadTracker::Progressed, this, qOverload<>(&QWidget::update));
   connect(services.downloads, &DownloadTracker::Changed, this, [this] {
     QStringList keys;
@@ -503,6 +510,11 @@ void HomePage::paintEvent(QPaintEvent*) {
                 window_->Progress(item));
     }
   }
+}
+
+void HomePage::showEvent(QShowEvent* event) {
+  Page::showEvent(event);
+  if (std::exchange(library_stale_, false)) rebuild_.start();
 }
 
 }  // namespace mira_gui::bigscreen

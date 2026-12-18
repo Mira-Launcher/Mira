@@ -45,9 +45,9 @@ class TileView : public QListView {
   // Where the box may go, in the host's coordinates, instead of `bounds`: for a page whose cover
   // area goes on past the grid's own section.
   std::function<QRect()> band_area;
-  // A tile painted something that moves (a busy progress rail): repaint soon.
-  // Stops by itself once no paint asks again.
-  void KeepAnimating();
+  // A tile (at `tile`, in the viewport) painted something that moves (a busy progress rail):
+  // that tile repaints soon. Stops by itself once no paint asks again.
+  void KeepAnimating(const QRect& tile);
 
  protected:
   void mousePressEvent(QMouseEvent* event) override;
@@ -103,6 +103,7 @@ class TileView : public QListView {
   QWidget* band_bounds_ = nullptr;
   QTimer* autoscroll_timer_ = nullptr;
   QTimer* animation_timer_ = nullptr;
+  QRect animating_;                // the moving tiles to repaint next
   QItemSelection base_selection_;  // what was selected when the drag began
   HoverDwell hover_{[this](const QModelIndex& index) {
     if (on_hover) on_hover(index);

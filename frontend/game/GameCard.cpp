@@ -73,7 +73,7 @@ void GameCard::Build(const GameSummary* title) {
   if (game != nullptr) ShowGame(*game);
 
   // The first covers' previews, so Change art opens on pictures rather than placeholders.
-  // Dropped when the card closes.
+  // Kept until quit.
   api::GetMetadataAsync(this, id_, [this](GameMetadataResult result) {
     if (!result.ok || result.missing) return;
     std::vector<std::int64_t> ids;

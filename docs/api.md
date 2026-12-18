@@ -913,7 +913,7 @@ One cached preview. `404 thumb_not_cached` until fetched.
 Deletes all cached previews (`204`). The GUI calls it on quit, and `mirad` clears them on start and stop.
 
 ### `DELETE /v1/games/{id}/artwork/thumbs`
-Deletes one game's cached previews (`204`). The GUI calls it as the game's settings close.
+Deletes one game's cached previews (`204`). The GUI keeps them until it quits, when it clears them all.
 
 ### `POST /v1/games/{id}/metadata/refresh?announce=`
 Fetches one game again, even with `metadata.fetch` off. Mira does this by itself when what a game is found by changes (see `PATCH /v1/games/{id}`), and for every game without a cover when a SteamGridDB key is set or `metadata.fetch` is turned back on. Events: `game.metadata_ready`/`metadata_failed` with `code`, `error`, and the error's `hint` and `fix` when it has them. With `announce=1`, a failure also publishes a `notification`, except for `no_steamgriddb_key`.

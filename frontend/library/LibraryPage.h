@@ -173,6 +173,7 @@ class LibraryPage : public QWidget {
   FilterSortPill* pill_ = nullptr;
   SearchField* search_ = nullptr;
   QTimer* search_timer_ = nullptr;  // waits for typing to pause before ApplyFilter
+  bool holding_filter_ = false;     // ClearFilters applies once, after its resets
   ContinueRow* continue_row_ = nullptr;
   LibraryGrid* grid_ = nullptr;
   GameTileDelegate* delegate_ = nullptr;

@@ -310,7 +310,9 @@ bool Card::Expanded() const {
 
 void Card::resizeEvent(QResizeEvent* event) {
   QFrame::resizeEvent(event);
-  RoundBottomRow();  // a list folding or an expander opening resizes the card
+  // A list folding or an expander opening changes the card's height; a width alone (dragging the
+  // window) leaves the same row at the bottom.
+  if (event->size().height() != event->oldSize().height()) RoundBottomRow();
 }
 
 bool Card::event(QEvent* event) {

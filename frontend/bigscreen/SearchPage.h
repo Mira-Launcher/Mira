@@ -25,10 +25,13 @@ class SearchPage : public Page {
   bool Typed(const QString& text) override;
 
  protected:
+  // A library change while out of sight (another page, big screen hidden for a game) waits for it.
+  void showEvent(QShowEvent* event) override;
   void paintEvent(QPaintEvent* event) override;
   void hideEvent(QHideEvent* event) override;
 
  private:
+  bool library_stale_ = false;
   enum class Zone { Field, Keys, Filters, Results };
   void Search();
   // The saved searches shown while the query is empty.

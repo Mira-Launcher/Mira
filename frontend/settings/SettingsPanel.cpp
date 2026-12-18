@@ -370,11 +370,12 @@ void SettingsPanel::DescribeSourceItems() {
     for (const SourceState& source : result.sources) {
       if (source.added) added.insert(QString::fromStdString(source.id));
     }
+    QList<std::pair<QWidget*, bool>> gates;
     for (const auto& [key, expander] : items_) {
       if (key.first != "Sources") continue;
-      for (QWidget* row : expander->Rows())
-        nav_->SetRowGateVisible(row, added.contains(key.second));
+      for (QWidget* row : expander->Rows()) gates.append({row, added.contains(key.second)});
     }
+    nav_->SetRowsGateVisible(gates);
   });
 }
 

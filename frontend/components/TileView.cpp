@@ -9,6 +9,7 @@
 #include <QTimer>
 #include <QToolTip>
 #include <algorithm>
+#include <utility>
 
 #include "../theme/Theme.h"
 
@@ -28,12 +29,15 @@ void TileView::SetDragSelectEnabled(bool enabled) {
   if (!enabled) EndDrag();
 }
 
-void TileView::KeepAnimating() {
+void TileView::KeepAnimating(const QRect& tile) {
+  // Only the tiles that move repaint, not the whole grid.
+  animating_ |= tile;
   if (animation_timer_ == nullptr) {
     animation_timer_ = new QTimer(this);
     animation_timer_->setSingleShot(true);
     animation_timer_->setInterval(33);
-    connect(animation_timer_, &QTimer::timeout, viewport(), qOverload<>(&QWidget::update));
+    connect(animation_timer_, &QTimer::timeout, this,
+            [this] { viewport()->update(std::exchange(animating_, QRect())); });
   }
   if (!animation_timer_->isActive()) animation_timer_->start();
 }

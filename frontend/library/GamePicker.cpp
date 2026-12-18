@@ -151,9 +151,7 @@ GamePicker::GamePicker(ArtworkStore* artwork, const QString& back_label, QWidget
     for (PickTile* tile : tiles_) tile->update();
   });
   connect(artwork_, &ArtworkStore::CoverChanged, this, [this](const QString& id) {
-    for (PickTile* tile : tiles_) {
-      if (QString::fromStdString(tile->Game().id) == id) tile->update();
-    }
+    for (PickTile* tile : tile_by_id_.values(id)) tile->update();
   });
 }
 
@@ -206,6 +204,7 @@ void GamePicker::AddBarWidget(QWidget* widget) {
 
 void GamePicker::Clear() {
   tiles_.clear();
+  tile_by_id_.clear();
   hidden_section_ = nullptr;
   while (QLayoutItem* item = sections_->takeAt(0)) {
     if (item->widget() != nullptr) item->widget()->deleteLater();
@@ -225,6 +224,7 @@ void GamePicker::AddSection(const QString& heading, const std::vector<const Game
     connect(tile, &PickTile::toggled, this, &GamePicker::UpdateBar);
     flow->addWidget(tile);
     tiles_.append(tile);
+    tile_by_id_.insert(QString::fromStdString(tile->Game().id), tile);
   }
   sections_->addWidget(grid);
   if (hidden) hidden_section_ = grid;

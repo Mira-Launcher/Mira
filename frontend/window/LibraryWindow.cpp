@@ -947,8 +947,11 @@ void LibraryWindow::BuildTagsPage() {
   // Ctrl+wheel over the picker's covers.
   connect(tags_page_, &mira_gui::TagsPage::ZoomRequested, this,
           [this](int steps) { StepZoom(steps); });
-  connect(tags_page_, &mira_gui::TagsPage::PickerToggled, this,
-          &LibraryWindow::UpdateLibraryNavActive);
+  connect(tags_page_, &mira_gui::TagsPage::PickerToggled, this, [this] {
+    // Its covers follow a zoom only while shown; it catches up as it opens.
+    if (TagPickerShown()) tags_page_->SetTileWidth(PageTileWidth("tags"));
+    UpdateLibraryNavActive();
+  });
   main_stack_->addWidget(tags_page_);
 }
 
@@ -969,6 +972,7 @@ void LibraryWindow::OpenTags() {
         CloseDownloadsPage();
         CloseSourcesPage();
         main_stack_->setCurrentWidget(tags_page_);
+        if (TagPickerShown()) tags_page_->SetTileWidth(PageTileWidth("tags"));
         SetSourceControlsEnabled(false);
         UpdateLibraryNavActive();
       },
@@ -1185,7 +1189,7 @@ void LibraryWindow::ApplyTileWidth(int width) {
   if (tile_size_synced_) {
     library_tile_width_ = width;
     grid_page_->SetTileWidth(width);
-    if (tags_page_ != nullptr) tags_page_->SetTileWidth(width);
+    if (TagPickerShown()) tags_page_->SetTileWidth(width);
     if (SourcePageShown()) source_page_->SetTileWidth(width);
     return;
   }
@@ -1908,8 +1912,8 @@ void LibraryWindow::CloseGameEdit() {
   // Torn down rather than left alive off-screen: IsDirty() on a discarded
   // form would otherwise still read dirty, and wrongly prompt again on the
   // next Ctrl+Q from the grid.
+  // Its art previews stay until quit, so opening it again doesn't fetch them again.
   if (game_card_ != nullptr) {
-    mira_gui::api::ClearGameArtThumbsAsync(this, game_card_->id());
     game_edit_overlay_layout_->removeWidget(game_card_);
     game_card_->deleteLater();
     game_card_ = nullptr;

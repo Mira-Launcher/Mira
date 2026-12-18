@@ -16,7 +16,7 @@ namespace mira_gui {
 UpdateChecker::UpdateChecker(QObject* parent) : QObject(parent) {
   connect(EventHub::Instance(), &EventHub::Received, this,
           [this](const std::string& type, const std::string& data, bool live) {
-            if (!live) return;
+            if (!live || (type != "job.finished" && type != "config.changed")) return;
             const auto payload = nlohmann::json::parse(data, nullptr, false);
             if (!payload.is_object()) return;
             // Something installed may be the newer release.

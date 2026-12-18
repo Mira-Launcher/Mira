@@ -1,9 +1,11 @@
 #pragma once
 
 #include <QHash>
+#include <QList>
 #include <QString>
 #include <QWidget>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../theme/Icons.h"
@@ -61,6 +63,7 @@ class SettingsNavWidget : public QWidget {
   // A second visibility gate under the search filter, e.g. the overridable
   // flag in a game's settings. Defaults to true.
   void SetRowGateVisible(QWidget* row_widget, bool visible);
+  void SetRowsGateVisible(const QList<std::pair<QWidget*, bool>>& rows);
 
   void SetNavWidth(int width);
 

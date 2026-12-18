@@ -225,7 +225,7 @@ void GameTileDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
                 progress.toDouble(), tokens.accent, QColor(255, 255, 255, 40));
     if (progress.toDouble() < 0) {
       if (auto* view = dynamic_cast<TileView*>(const_cast<QWidget*>(option.widget)))
-        view->KeepAnimating();
+        view->KeepAnimating(rect);
     }
   }
   painter->restore();

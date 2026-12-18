@@ -2,6 +2,7 @@
 
 #include <QGuiApplication>
 #include <QLinearGradient>
+#include <QPaintEvent>
 #include <QPainter>
 #include <QScreen>
 #include <QUrl>
@@ -334,8 +335,31 @@ QPixmap HeroBackground::Blurred(const Item& item) const {
   return cover.isNull() ? QPixmap() : BlurredCover(cover, QSize(1600, 900));
 }
 
-void HeroBackground::paintEvent(QPaintEvent*) {
+void HeroBackground::paintEvent(QPaintEvent* event) {
   QPainter painter(this);
+  // Settled (no fade, no trailer), the scene is drawn once and copied from: the clock or the mic
+  // pulse repainting a corner otherwise redraws the whole screen's art and both gradients.
+  const bool settled = fade_.state() != QAbstractAnimation::Running && frame_.isNull();
+  if (!settled) {
+    scene_ = QPixmap();
+    return PaintScene(painter);
+  }
+  const qreal dpr = devicePixelRatioF();
+  const auto key =
+      std::tuple(current_.cacheKey(), size(), dpr, rows_drop_, theme::Current().window.rgba());
+  if (scene_.isNull() || scene_key_ != key) {
+    scene_ = QPixmap(size() * dpr);
+    scene_.setDevicePixelRatio(dpr);
+    QPainter cached(&scene_);
+    PaintScene(cached);
+    scene_key_ = key;
+  }
+  const QRect exposed = event->rect();
+  painter.drawPixmap(exposed, scene_,
+                     QRectF(QPointF(exposed.topLeft()) * dpr, QSizeF(exposed.size()) * dpr));
+}
+
+void HeroBackground::PaintScene(QPainter& painter) {
   const QColor base = theme::Current().window;
   painter.fillRect(rect(), base);
   // Fill the screen, cropping the longer side around the center.

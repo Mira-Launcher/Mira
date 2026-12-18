@@ -9,6 +9,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QResizeEvent>
+#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QStandardItemModel>
@@ -798,6 +799,7 @@ void LibraryPage::ApplyLayoutTokens() {
 }
 
 void LibraryPage::ApplyFilter() {
+  if (holding_filter_) return;
   // Rows the proxy drops leave the selection; nothing else moves.
   games_->SetFilterKey(FilterKey());
   games_->SetSearch(search_->text());
@@ -836,12 +838,17 @@ std::vector<std::pair<QString, QString>> LibraryPage::JumpFilters() {
 }
 
 void LibraryPage::ClearFilters() {
-  search_->clear();
-  title_filters_->Clear();
-  // The pill's own reset changes nothing when its filter is already All, as on Not installed.
-  tabs_->SetCurrent("all");
-  SetNotInstalled(false);
-  pill_->ClearFilters();
+  {
+    // Each reset below would filter the library again; once at the end does.
+    const QScopedValueRollback hold(holding_filter_, true);
+    search_->clear();
+    title_filters_->Clear();
+    // The pill's own reset changes nothing when its filter is already All, as on Not installed.
+    tabs_->SetCurrent("all");
+    SetNotInstalled(false);
+    pill_->ClearFilters();
+  }
+  ApplyFilter();
 }
 
 void LibraryPage::LibraryChanged() {
@@ -856,29 +863,36 @@ void LibraryPage::UpdateCounts() {
   const QString search = search_->text().trimmed();  // the tabs count what a search leaves
   // Apps kept out of the library still turn up in a search.
   const AppsIn apps = apps_ == AppsIn::Search && !search.isEmpty() ? AppsIn::All : apps_;
-  for (const QString& key : pill_->FilterKeys()) {
-    const auto count = std::ranges::count_if(
-        library_->Games(), [this, &key, &picked, &search, apps](const GameSummary& game) {
-          return library_->Shown(game) && library_->InLibrary(game) &&
-                 GameFilterProxy::MatchesKey(game, key, apps) &&
-                 GameFilterProxy::HasTags(game, picked) &&
-                 (search.isEmpty() ||
-                  GameFilterProxy::MatchesSearch(game, search, library_->KeysOf(game)));
-        });
-    pill_->SetCount(key, static_cast<int>(count));
-    tabs_->SetCount(key, static_cast<int>(count));
+  // Each game's search and library checks once, not once per filter key: a search folds names
+  // and tags.
+  const std::vector<GameSummary>& games = library_->Games();
+  std::vector<char> searched(games.size());
+  std::vector<char> counted(games.size());
+  bool all_searched = true;
+  for (std::size_t i = 0; i < games.size(); ++i) {
+    const GameSummary& game = games[i];
+    searched[i] =
+        library_->InLibrary(game) &&
+        (search.isEmpty() || GameFilterProxy::MatchesSearch(game, search, library_->KeysOf(game)));
+    all_searched = all_searched && searched[i];
+    counted[i] = searched[i] && library_->Shown(game) && GameFilterProxy::HasTags(game, picked);
   }
-  // Counted over the games this page can show, like the keys above.
+  for (const QString& key : pill_->FilterKeys()) {
+    int count = 0;
+    for (std::size_t i = 0; i < games.size(); ++i)
+      if (counted[i] && GameFilterProxy::MatchesKey(games[i], key, apps)) ++count;
+    pill_->SetCount(key, count);
+    tabs_->SetCount(key, count);
+  }
+  // Counted over the games this page can show, like the keys above; copied only when some aren't.
   std::vector<GameSummary> in_library;
-  std::ranges::copy_if(
-      library_->Games(), std::back_inserter(in_library), [&](const GameSummary& game) {
-        return library_->InLibrary(game) &&
-               (search.isEmpty() ||
-                GameFilterProxy::MatchesSearch(game, search, library_->KeysOf(game)));
-      });
+  if (!all_searched) {
+    for (std::size_t i = 0; i < games.size(); ++i)
+      if (searched[i]) in_library.push_back(games[i]);
+  }
   QList<FilterSortPill::TagCount> tags;
-  for (const LibraryTag& tag :
-       TagsUnder(in_library, FilterKey(), apps_, library_->ShowingHidden())) {
+  for (const LibraryTag& tag : TagsUnder(all_searched ? games : in_library, FilterKey(), apps_,
+                                         library_->ShowingHidden())) {
     tags.append({tag.tag, tag.count});
   }
   pill_->SetTags(tags);

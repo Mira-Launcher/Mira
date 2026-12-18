@@ -1193,13 +1193,9 @@ void BigScreenWindow::SelectTab(int index) {
   ShowPage(tabs_[index]);
 }
 
-// The page in front goes last, so the hero is its focused game and not another tab's.
 void BigScreenWindow::RefreshPages() {
-  auto* front = qobject_cast<Page*>(stack_->currentWidget());
-  for (Page* page : tabs_) {
-    if (page != front) page->PrefsChanged();
-  }
-  if (front != nullptr) front->PrefsChanged();
+  // The others pick the change up as they're shown (ShowPage calls Shown).
+  if (auto* front = qobject_cast<Page*>(stack_->currentWidget())) front->PrefsChanged();
 }
 
 void BigScreenWindow::ShowPage(Page* page) {

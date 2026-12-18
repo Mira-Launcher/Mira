@@ -526,9 +526,15 @@ std::vector<Picture> PreviewGames(const SetupContext& context, int count, bool h
         game.tags, [](const std::string& tag) { return tag == "hidden" || tag == "app"; });
     if (!kept_out) games.push_back(&game);
   }
-  std::ranges::stable_sort(games, std::greater{}, [](const GameSummary* game) {
-    return game->last_played_at.value_or(0);
-  });
+  // Only the first `count` are drawn, so only they are put in order (ties keep the library's),
+  // not the whole library on every paint.
+  const auto newer = [](const GameSummary* a, const GameSummary* b) {
+    const std::int64_t at = a->last_played_at.value_or(0);
+    const std::int64_t bt = b->last_played_at.value_or(0);
+    return at != bt ? at > bt : a < b;
+  };
+  const auto shown = games.begin() + std::min<std::ptrdiff_t>(count, std::ssize(games));
+  std::ranges::partial_sort(games, shown, newer);
   const auto samples = theme::SampleArt(theme::Current());
   std::vector<Picture> pictures;
   if (games.empty()) {

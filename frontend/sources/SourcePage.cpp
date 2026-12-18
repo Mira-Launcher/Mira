@@ -1071,18 +1071,35 @@ void SourcePage::UpdateCover(const QString& id) {
   if (!id.startsWith(prefix)) return;
   const QString ref = id.mid(prefix.size());
   owned_grid_->viewport()->update();
-  // Its details came with the cover, so its tier, reviews and tags may be new.
+  // Its details came with its first cover, so its tier, reviews and tags may be new. Asked once:
+  // most titles have none of them, and a zoom redraws every cover.
   if (tiers_.contains(ref) && tags_.contains(ref) && reviews_.contains(ref)) return;
+  if (details_asked_.contains(ref)) return;
+  details_asked_.insert(ref);
   api::GetTitleMetadataAsync(this, id_, ref.toStdString(), [this, ref](GameMetadataResult result) {
-    if (!result.ok) return;
+    if (!result.ok) {
+      details_asked_.remove(ref);
+      return;
+    }
     const GameMetadata& metadata = result.metadata;
-    if (!metadata.steam_tags.empty()) tags_.insert(ref, ToQStringList(metadata.steam_tags));
-    if (!metadata.protondb_tier.empty())
+    bool news = false;
+    if (!metadata.steam_tags.empty() && !tags_.contains(ref)) {
+      tags_.insert(ref, ToQStringList(metadata.steam_tags));
+      news = true;
+    }
+    if (!metadata.protondb_tier.empty() && !tiers_.contains(ref)) {
       tiers_.insert(ref, QString::fromStdString(metadata.protondb_tier));
-    if (!metadata.review_summary.empty())
+      news = true;
+    }
+    if (!metadata.review_summary.empty() && !reviews_.contains(ref)) {
       reviews_.insert(ref, QString::fromStdString(metadata.review_summary));
-    if (metadata.review_percent >= 0) review_percents_.insert(ref, metadata.review_percent);
-    RebuildOwnedTiles();
+      news = true;
+    }
+    if (metadata.review_percent >= 0 && !review_percents_.contains(ref)) {
+      review_percents_.insert(ref, metadata.review_percent);
+      news = true;
+    }
+    if (news) RebuildOwnedTiles();
   });
 }
 
@@ -1555,6 +1572,7 @@ void SourcePage::RefreshOwned(bool fresh) {
   } else {
     api::GetStoreLibraryAsync(this, id_, fresh, [this, done](StoreLibraryResult r) {
       if (!done()) return;
+      details_asked_.clear();  // a new list: what a title lacked may be there now
       ShowOwned(r);
       UpdateOwnedLoading();
     });
