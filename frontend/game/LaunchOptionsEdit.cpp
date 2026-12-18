@@ -70,12 +70,12 @@ LaunchOptionsEdit::LaunchOptionsEdit(QWidget* parent) : QWidget(parent) {
   add_ = new QPushButton("Add…", this);
   add_->setCursor(Qt::PointingHandCursor);
   connect(add_, &QPushButton::clicked, this, [this] {
-    LaunchOption option;
-    if (!Edit(option)) return;
-    option.id = FreeId(QString::fromStdString(option.name), launch_.options);
-    launch_.options.push_back(std::move(option));
-    Rebuild();
-    emit Changed();
+    Edit({}, [this](LaunchOption option) {
+      option.id = FreeId(QString::fromStdString(option.name), launch_.options);
+      launch_.options.push_back(std::move(option));
+      Rebuild();
+      emit Changed();
+    });
   });
 
   default_ = new FlatCombo(this);
@@ -134,14 +134,14 @@ void LaunchOptionsEdit::Rebuild() {
     connect(edit, &QToolButton::clicked, this, [this, id = option.id] {
       auto it = std::ranges::find(launch_.options, id, &LaunchOption::id);
       if (it == launch_.options.end()) return;
-      LaunchOption changed = *it;
-      if (!Edit(changed)) return;
-      // A live reload may have replaced the list while the dialog was open.
-      it = std::ranges::find(launch_.options, id, &LaunchOption::id);
-      if (it == launch_.options.end()) return;
-      *it = std::move(changed);
-      Rebuild();
-      emit Changed();
+      Edit(*it, [this, id](LaunchOption changed) {
+        // A live reload may have replaced the list while the dialog was open.
+        const auto at = std::ranges::find(launch_.options, id, &LaunchOption::id);
+        if (at == launch_.options.end()) return;
+        *at = std::move(changed);
+        Rebuild();
+        emit Changed();
+      });
     });
     layout->addWidget(edit);
     QToolButton* remove = NewRemoveButton(row);
@@ -176,15 +176,15 @@ void LaunchOptionsEdit::Rebuild() {
   only_->setChecked(at > 0 && launch_.only);
 }
 
-bool LaunchOptionsEdit::Edit(LaunchOption& option) {
-  PopupDialog dialog(this, Tone::Info,
-                     option.name.empty() ? "Add launch option" : "Edit launch option");
-  dialog.SetMessage(
+void LaunchOptionsEdit::Edit(LaunchOption option, std::function<void(LaunchOption)> saved) {
+  auto* dialog = new PopupDialog(this, Tone::Info,
+                                 option.name.empty() ? "Add launch option" : "Edit launch option");
+  dialog->SetMessage(
       "Another program that starts the game (a mod launcher), runs beside it (a deck tracker), or "
       "opens by itself (a mod manager). {game_dir}, {game_exe} and {prefix} in its arguments are "
       "filled in.");
-  dialog.SetWidth(CardWidth::Wide);
-  auto* form_widget = new QWidget(&dialog);
+  dialog->SetWidth(CardWidth::Wide);
+  auto* form_widget = new QWidget(dialog);
   auto* form = new QFormLayout(form_widget);
   form->setContentsMargins(0, 0, 0, 0);
   auto* name = new QLineEdit(QString::fromStdString(option.name), form_widget);
@@ -224,30 +224,32 @@ bool LaunchOptionsEdit::Edit(LaunchOption& option) {
   const auto play_only = [=] { sign_in->setEnabled(mode->currentData().toString() == "play"); };
   connect(mode, &QComboBox::currentIndexChanged, sign_in, play_only);
   play_only();
-  dialog.AddWidget(form_widget);
-  dialog.AddButton("Cancel", false);
-  QPushButton* save = dialog.AddButton(option.name.empty() ? "Add" : "Save", true, true);
+  dialog->AddWidget(form_widget);
+  dialog->AddButton("Cancel", false);
+  QPushButton* save = dialog->AddButton(option.name.empty() ? "Add" : "Save", true, true);
   const auto update = [=] {
     save->setEnabled(!name->text().trimmed().isEmpty() && !exe->text().trimmed().isEmpty());
   };
   connect(name, &QLineEdit::textChanged, save, update);
   connect(exe, &QLineEdit::textChanged, save, update);
   update();
-  if (dialog.exec() != QDialog::Accepted) return false;
-  option.name = name->text().trimmed().toStdString();
-  option.mode = mode->currentData().toString().toStdString();
-  option.exe = exe->text().trimmed().toStdString();
-  option.args = args->text().trimmed().toStdString();
-  option.native = windows_ && native->isChecked();
-  if (!store_.isEmpty()) {
-    const int choice = sign_in->currentData().toInt();
-    option.sign_in = choice < 0 ? std::nullopt : std::optional<bool>(choice == 1);
-  }
-  if (option.mode != "play" && !option.id.empty() && option.id == launch_.default_id) {
-    launch_.default_id.clear();
-    launch_.only = false;
-  }
-  return true;
+  dialog->Ask([=, this, saved = std::move(saved)](int result) mutable {
+    if (result != QDialog::Accepted) return;
+    option.name = name->text().trimmed().toStdString();
+    option.mode = mode->currentData().toString().toStdString();
+    option.exe = exe->text().trimmed().toStdString();
+    option.args = args->text().trimmed().toStdString();
+    option.native = windows_ && native->isChecked();
+    if (!store_.isEmpty()) {
+      const int choice = sign_in->currentData().toInt();
+      option.sign_in = choice < 0 ? std::nullopt : std::optional<bool>(choice == 1);
+    }
+    if (option.mode != "play" && !option.id.empty() && option.id == launch_.default_id) {
+      launch_.default_id.clear();
+      launch_.only = false;
+    }
+    saved(std::move(option));
+  });
 }
 
 }  // namespace mira_gui

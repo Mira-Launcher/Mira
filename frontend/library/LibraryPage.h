@@ -119,14 +119,14 @@ class LibraryPage : public QWidget {
   void FilterChanged();
   void SortChanged();
   void SelectionChanged();
-  void GameActivated(const std::string& id);  // a tile's double click
+  void GameActivated(std::string id);  // a tile's double click
   // Install pressed on a store match (the store picked, when several sell it).
   void InstallTitleRequested(const QString& source, const QString& ref);
   // Change cover on a not-installed title.
   void TitleCoverRequested(const QString& source, const QString& ref, const QString& name);
-  void PlayRequested(const std::string& id);  // a Continue playing card
-  void GameMenuRequested(const std::string& id, const QPoint& global_pos);
-  void BatchMenuRequested(const std::vector<std::string>& ids, const QPoint& global_pos);
+  void PlayRequested(std::string id);  // a Continue playing card
+  void GameMenuRequested(std::string id, QPoint global_pos);
+  void BatchMenuRequested(std::vector<std::string> ids, QPoint global_pos);
   // A tile's hover card after its dwell (`anchor` is global), and its end.
   void HoverRequested(const std::string& id, const QRect& anchor);
   void HoverEnded();

@@ -699,55 +699,56 @@ void LibraryPage::InstallMatch(const QModelIndex& index, const QPoint& global_po
     return;
   }
   // Owned on several stores: which copy to install is the player's call.
-  QMenu menu(this);
+  auto* menu = new QMenu(this);
   for (const auto& [source, ref] : match.copies) {
-    connect(menu.addAction("Install from " + SourceName(source)), &QAction::triggered, this,
+    connect(menu->addAction("Install from " + SourceName(source)), &QAction::triggered, this,
             [this, source, ref] { emit InstallTitleRequested(source, ref); });
   }
-  ExecInWindow(menu, global_pos);
+  PopupInWindow(menu, global_pos);
 }
 
 void LibraryPage::ShowTitleMenu(const QModelIndex& index, const QPoint& global_pos) {
   if (!index.isValid() || index.row() >= static_cast<int>(owned_matches_.size())) return;
   const OwnedMatch match = owned_matches_[index.row()];
-  QMenu menu(this);
+  auto* menu = new QMenu(this);
   bool installing = false;
   for (const auto& [source, ref] : match.copies)
-    installing |= install_actions && install_actions(menu, source, ref);
-  if (installing) menu.addSeparator();
+    installing |= install_actions && install_actions(*menu, source, ref);
+  if (installing) menu->addSeparator();
   if (index.data(GameTileDelegate::ActionEnabledRole).toBool()) {
     for (const auto& [source, ref] : match.copies) {
       const QString label =
           match.copies.size() == 1 ? QString("Install") : "Install from " + SourceName(source);
-      connect(menu.addAction(label), &QAction::triggered, this,
+      connect(menu->addAction(label), &QAction::triggered, this,
               [this, source, ref] { emit InstallTitleRequested(source, ref); });
     }
-    menu.addSeparator();
+    menu->addSeparator();
   }
   // The tile shows the first copy's cover.
-  connect(menu.addAction("Change cover…"), &QAction::triggered, this, [this, match] {
+  connect(menu->addAction("Change cover…"), &QAction::triggered, this, [this, match] {
     const auto& [source, ref] = match.copies.front();
     emit TitleCoverRequested(source, ref, match.title);
   });
   for (const auto& [source, page] : match.store_urls) {
     const QString label = match.store_urls.size() == 1 ? QString("Open store page")
                                                        : "Open store page on " + SourceName(source);
-    connect(menu.addAction(label), &QAction::triggered, this,
+    connect(menu->addAction(label), &QAction::triggered, this,
             [page] { QDesktopServices::openUrl(QUrl(page)); });
   }
   const bool hide = !library_->ShowingHidden();
-  connect(menu.addAction(hide ? "Hide" : "Unhide"), &QAction::triggered, this, [this, match, hide] {
-    for (const auto& [source, ref] : match.copies) {
-      api::SetTitlesHiddenAsync(this, source.toStdString(), {ref.toStdString()}, hide,
-                                [this, hide](StoreActionResult result) {
-                                  if (!result.ok)
-                                    notify::FailedRequest(
-                                        this, hide ? "Could not hide it" : "Could not unhide it",
-                                        result.error);
-                                });
-    }
-  });
-  ExecInWindow(menu, global_pos);
+  connect(menu->addAction(hide ? "Hide" : "Unhide"), &QAction::triggered, this,
+          [this, match, hide] {
+            for (const auto& [source, ref] : match.copies) {
+              api::SetTitlesHiddenAsync(
+                  this, source.toStdString(), {ref.toStdString()}, hide,
+                  [this, hide](StoreActionResult result) {
+                    if (!result.ok)
+                      notify::FailedRequest(
+                          this, hide ? "Could not hide it" : "Could not unhide it", result.error);
+                  });
+            }
+          });
+  PopupInWindow(menu, global_pos);
 }
 
 void LibraryPage::FitGrid() {

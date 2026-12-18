@@ -203,23 +203,23 @@ void AddedSources::ShowMenu(const QString& id) {
   if (!tiles_.contains(id)) return;
   const Tile& tile = tiles_[id];
   const SourceEntry entry = tile.entry;
-  QMenu menu(this);
-  menu.setToolTipsVisible(true);
+  auto* menu = new QMenu(this);
+  menu->setToolTipsVisible(true);
   if (id != "humble" && id != "local" && entry.source.kind != SourceInfo::Kind::ModManager) {
     const QString item = CopyFor(id.toStdString()).item;
-    QAction* import = menu.addAction("Import " + item + "s now", this, [this, id] { Import(id); });
+    QAction* import = menu->addAction("Import " + item + "s now", this, [this, id] { Import(id); });
     import->setEnabled(!tile.importing);
   }
   // Local is where games from no source go, so it can't be removed.
   if (id != "local") {
-    if (!menu.isEmpty()) menu.addSeparator();
-    QAction* remove = menu.addAction("Remove " + entry.source.name + "…", this, [this, entry] {
+    if (!menu->isEmpty()) menu->addSeparator();
+    QAction* remove = menu->addAction("Remove " + entry.source.name + "…", this, [this, entry] {
       RemoveSource(this, entry.source, [this, id = entry.source.id] { emit Removed(id); });
     });
     remove->setToolTip("Undo its setup. It goes back to Add source.");
   }
-  if (menu.isEmpty()) return;
-  ExecInWindow(menu, tile.more->mapToGlobal(QPoint(0, tile.more->height())));
+  if (menu->isEmpty()) return;
+  PopupInWindow(menu, tile.more->mapToGlobal(QPoint(0, tile.more->height())));
 }
 
 void AddedSources::Import(const QString& id) {

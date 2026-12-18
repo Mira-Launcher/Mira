@@ -100,8 +100,8 @@ class Sidebar : public QWidget {
   void StyleRequested();
   void TagsClicked();
   // A pinned or recently played row's click.
-  void PlayRequested(const std::string& id);
-  void GameMenuRequested(const std::string& id, const QPoint& global_pos);
+  void PlayRequested(std::string id);
+  void GameMenuRequested(std::string id, QPoint global_pos);
   // A game row's hover card after its dwell (`anchor` is global), and its end.
   void HoverRequested(const std::string& id, const QRect& anchor, const QString& hint);
   void HoverEnded();

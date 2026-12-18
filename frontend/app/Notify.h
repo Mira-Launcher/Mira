@@ -44,12 +44,12 @@ void FailedWithAction(QWidget* parent, const QString& what, const QString& detai
                       const QString& hint, const QString& action, std::function<void()> activate);
 
 // A question for while the window is hidden or minimized: a persistent
-// notification whose `action` raises the window and runs `activate`. False
-// with no notification service, so the caller asks in the window instead. `dismissed` runs if
-// it closes unanswered.
-bool AskOutOfSight(QWidget* parent, const QString& title, const QString& body,
+// notification whose `action` raises the window and runs `activate`. `undelivered` runs when no
+// notification service took it, so the caller asks in the window instead; `dismissed` runs if it
+// closes unanswered.
+void AskOutOfSight(QWidget* parent, const QString& title, const QString& body,
                    const QString& action, std::function<void()> activate,
-                   std::function<void()> dismissed = {});
+                   std::function<void()> dismissed = {}, std::function<void()> undelivered = {});
 
 // A failed mirad request: its message and hint, plus a button for its fix
 // (ui/ErrorHelp). Prefer this over Failed for any result.error.
@@ -67,19 +67,26 @@ void Notice(QWidget* parent, const QString& text, Level level = Level::Info);
 
 // Content the user asked to see (e.g. a runner kind's config keys), not a
 // notification, the answer to a button.
+//
+// These popups never wait: each returns at once and answers through its
+// callback, which runs only while `parent` still exists. Pass ids and values
+// into callbacks, never references into lists that may change meanwhile.
 void Info(QWidget* parent, const QString& title, const QString& message);
 
 // A question the caller must not proceed without an answer to. `accept`
 // labels the affirmative button with the verb about to happen, never "OK".
-// `destructive` keeps the focus on Cancel.
-bool Confirm(QWidget* parent, const QString& title, const QString& question, const QString& accept,
-             bool destructive = false);
+// `accepted` runs on that answer, `declined` on Cancel or a close. `destructive`
+// keeps the focus on Cancel.
+void Confirm(QWidget* parent, const QString& title, const QString& question, const QString& accept,
+             std::function<void()> accepted, bool destructive = false,
+             std::function<void()> declined = {});
 
 // The unsaved-edits prompt every Back/Close/Quit path shares. `what` names
-// what's unsaved, as a sentence ("This game's edits aren't saved."). True to
-// leave now (discarded); false to stay, cancelled or after calling `save`,
-// whose finishing is then the caller's cue to leave. No separate Cancel
-// button: the popup's own top-right X is that answer.
-bool LeaveUnsaved(QWidget* parent, const QString& what, const std::function<void()>& save);
+// what's unsaved, as a sentence ("This game's edits aren't saved."). `save`
+// runs on Save and exit, whose finishing is then the caller's cue to leave;
+// `leave` on Exit without saving. Neither when closed: the popup's own
+// top-right X is the Cancel.
+void LeaveUnsaved(QWidget* parent, const QString& what, std::function<void()> save,
+                  std::function<void()> leave);
 
 }  // namespace mira_gui::notify

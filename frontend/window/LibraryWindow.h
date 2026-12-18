@@ -132,6 +132,10 @@ class LibraryWindow : public QMainWindow,
   // Opens Add games, on the page for `path` unless that's empty.
   void OpenAddGames(const QString& path = {});
   void closeEvent(QCloseEvent* event) override;
+  // What quitting asks first (running downloads, unsaved edits), each over the window it's about;
+  // once every answer lets it go, Quit again.
+  void AskBeforeQuit();
+  bool QuitAsks() const;
   void QuitOrClose();
   void changeEvent(QEvent* event) override;
   void showEvent(QShowEvent* event) override;
@@ -230,15 +234,15 @@ class LibraryWindow : public QMainWindow,
   void SizeGameEditCard(QWidget* card);
   void CloseGameEdit();
   // Confirms first if the card has unsaved edits; the sidebar's Library nav
-  // row, and a click on the scrim.
-  void RequestCloseGameEdit();
+  // row, and a click on the scrim. When it asks, `then` runs once the card has closed.
+  void RequestCloseGameEdit(std::function<void()> then = {});
   bool GameEditOpen() const;
   // `focus_key` jumps straight to that schema field once loaded.
   void OpenSettings(const QString& focus_key = QString());
   void CloseSettings();
   // Confirms first if settings_panel_ is dirty; the settings page's own
-  // Back button.
-  void RequestCloseSettings();
+  // Back button. When it asks, `then` runs once Settings has closed.
+  void RequestCloseSettings(std::function<void()> then = {});
   bool SettingsOpen() const;
   // Greys out the library controls behind Settings while it's open.
   void SetSettingsChromeVisible(bool settings_open);
@@ -248,8 +252,9 @@ class LibraryWindow : public QMainWindow,
   // Points the sidebar's highlight and the slider at what's on screen.
   void UpdateLibraryNavActive();
   void ShowLibrary();
-  // Closes the pages over the library, after asking about a dirty card; false when it was kept.
-  bool LeaveForLibrary();
+  // Closes the pages over the library, after asking about a dirty card; false when it was kept,
+  // and `retry` runs once it has closed.
+  bool LeaveForLibrary(std::function<void()> retry = {});
   // Ctrl+(digit + 1): the page Settings › Shortcuts picked for it, else its default.
   void JumpToPage(int digit);
   // What a Ctrl+digit can open now, and what each opens by default.
@@ -278,8 +283,9 @@ class LibraryWindow : public QMainWindow,
   // click, which would otherwise land on whatever row moved under it.
   void RowClicked(const std::string& id);
   // Closes Settings and a game's card, asking first if either has unsaved
-  // edits. False while one stays open.
-  bool LeaveOverlays();
+  // edits. False while one stays open; `retry` then runs once it has closed (discarded, or
+  // saved), to take the step that asked.
+  bool LeaveOverlays(std::function<void()> retry = {});
   // The Runners page, in the grid's place like a source page.
   void OpenRunners();
   void CloseRunners();
@@ -331,6 +337,8 @@ class LibraryWindow : public QMainWindow,
   QWidget* top_bar_tint_ = nullptr;
   // Set by "Save and leave", so the save that follows closes Settings.
   bool close_settings_after_save_ = false;
+  bool quit_answered_ = false;  // AskBeforeQuit's questions came back yes: the next close quits
+  std::function<void()> after_settings_close_;  // RequestCloseSettings' `then`, waiting on the save
   QWidget* sidebar_card_overlay_ = nullptr;
   QGridLayout* sidebar_card_layout_ = nullptr;
   QWidget* sidebar_card_ = nullptr;

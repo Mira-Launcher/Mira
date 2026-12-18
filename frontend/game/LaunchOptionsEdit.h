@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QWidget>
+#include <functional>
 #include <string>
 #include <utility>
 
@@ -49,8 +50,8 @@ class LaunchOptionsEdit : public QWidget {
 
  private:
   void Rebuild();
-  // Edits `option` in a dialog; false if cancelled.
-  bool Edit(LaunchOption& option);
+  // Edits a copy of `option` in a dialog, handing it to `saved` unless cancelled.
+  void Edit(LaunchOption option, std::function<void(LaunchOption)> saved);
 
   GameLaunch launch_;
   bool windows_ = false;

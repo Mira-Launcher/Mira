@@ -355,16 +355,17 @@ void SaveRemoteCard::Show(const api::SaveRemoteState& state) {
 }
 
 void SaveRemoteCard::Disconnect(const std::string& slot, const QString& name) {
-  if (!notify::Confirm(this, "Disconnect " + name + "?",
-                       "Mira forgets how to sign in. Saves already there and the ones on this "
-                       "computer stay as they are.",
-                       "Disconnect"))
-    return;
-  api::DisconnectSaveRemoteAsync(this, slot, [this](api::SaveRemoteState state) {
-    if (!state.ok) return notify::FailedRequest(this, "Could not disconnect", state.error);
-    loads_.Skip();
-    Show(state);
-  });
+  notify::Confirm(this, "Disconnect " + name + "?",
+                  "Mira forgets how to sign in. Saves already there and the ones on this "
+                  "computer stay as they are.",
+                  "Disconnect", [this, slot] {
+                    api::DisconnectSaveRemoteAsync(this, slot, [this](api::SaveRemoteState state) {
+                      if (!state.ok)
+                        return notify::FailedRequest(this, "Could not disconnect", state.error);
+                      loads_.Skip();
+                      Show(state);
+                    });
+                  });
 }
 
 void SaveRemoteCard::OpenConnect(const std::string& slot) {

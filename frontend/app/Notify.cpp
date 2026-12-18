@@ -49,12 +49,12 @@ void Undelivered(QWidget* parent, Level level, const QString& what, const QStrin
     fallback(level, what, JoinDetail(detail, hint, "\n"), cause);
     return;
   }
-  PopupDialog dialog(parent, ToneOf(level), "Mira");
-  dialog.SetMessage(what);
-  if (const QString body = JoinDetail(detail, hint); !body.isEmpty()) dialog.SetDetail(body);
-  if (!action.isEmpty() && activate) dialog.SetAction(action, std::move(activate));
-  dialog.AddButton("OK", /*accept_role=*/true, /*default_button=*/true);
-  dialog.exec();
+  auto* dialog = new PopupDialog(parent, ToneOf(level), "Mira");
+  dialog->SetMessage(what);
+  if (const QString body = JoinDetail(detail, hint); !body.isEmpty()) dialog->SetDetail(body);
+  if (!action.isEmpty() && activate) dialog->SetAction(action, std::move(activate));
+  dialog->AddButton("OK", /*accept_role=*/true, /*default_button=*/true);
+  dialog->Ask();
 }
 
 }  // namespace
@@ -92,9 +92,11 @@ void FailedBecause(QWidget* parent, const QString& what, const QString& detail, 
                    const QString& action, std::function<void()> activate, const ApiError& cause) {
   const std::function<void()> on_action =
       activate ? RaiseThen(parent, activate) : std::function<void()>();
-  if (system_notifier::Send(Urgency::Persistent, what, JoinDetail(detail, hint), action, on_action))
-    return;
-  Undelivered(parent, Level::Error, what, detail, hint, action, std::move(activate), cause);
+  system_notifier::Send(
+      Urgency::Persistent, what, JoinDetail(detail, hint), action, on_action, {},
+      [parent = QPointer<QWidget>(parent), what, detail, hint, action, activate, cause] {
+        Undelivered(parent, Level::Error, what, detail, hint, action, activate, cause);
+      });
 }
 
 }  // namespace
@@ -104,11 +106,12 @@ void FailedWithAction(QWidget* parent, const QString& what, const QString& detai
   FailedBecause(parent, what, detail, hint, action, std::move(activate), {});
 }
 
-bool AskOutOfSight(QWidget* parent, const QString& title, const QString& body,
+void AskOutOfSight(QWidget* parent, const QString& title, const QString& body,
                    const QString& action, std::function<void()> activate,
-                   std::function<void()> dismissed) {
-  return system_notifier::Send(Urgency::Persistent, title, body, action,
-                               RaiseThen(parent, std::move(activate)), std::move(dismissed));
+                   std::function<void()> dismissed, std::function<void()> undelivered) {
+  system_notifier::Send(Urgency::Persistent, title, body, action,
+                        RaiseThen(parent, std::move(activate)), std::move(dismissed),
+                        std::move(undelivered));
 }
 
 void FailedRequest(QWidget* parent, const QString& what, const ApiError& error) {
@@ -119,55 +122,71 @@ void FailedRequest(QWidget* parent, const QString& what, const ApiError& error) 
 }
 
 void Warn(QWidget* parent, const QString& text) {
-  if (system_notifier::Send(Urgency::Persistent, "Mira", text)) return;
-  Undelivered(parent, Level::Warning, text, QString(), QString(), QString(), {});
+  system_notifier::Send(Urgency::Persistent, "Mira", text, QString(), {}, {},
+                        [parent = QPointer<QWidget>(parent), text] {
+                          Undelivered(parent, Level::Warning, text, QString(), QString(), QString(),
+                                      {});
+                        });
 }
 
 void Warn(QWidget* parent, const QString& text, const ApiError& error) {
   const std::optional<error_help::Action> action = error_help::ActionFor(error);
   const QString hint = error_help::HintFor(error);
-  if (system_notifier::Send(Urgency::Persistent, text, hint, action ? action->label : QString(),
-                            action ? RaiseThen(parent, action->run) : std::function<void()>()))
-    return;
-  Undelivered(parent, Level::Warning, text, QString(), hint, action ? action->label : QString(),
-              action ? action->run : std::function<void()>(), error);
+  const QString label = action ? action->label : QString();
+  const std::function<void()> run = action ? action->run : std::function<void()>();
+  system_notifier::Send(Urgency::Persistent, text, hint, label,
+                        run ? RaiseThen(parent, run) : std::function<void()>(), {},
+                        [parent = QPointer<QWidget>(parent), text, hint, label, run, error] {
+                          Undelivered(parent, Level::Warning, text, QString(), hint, label, run,
+                                      error);
+                        });
 }
 
 void Notice(QWidget* parent, const QString& text, Level level) {
-  if (system_notifier::Send(Urgency::Transient, "Mira", text)) return;
-  if (level == Level::Warning || level == Level::Error)
-    Undelivered(parent, level, text, QString(), QString(), QString(), {});
+  system_notifier::Send(Urgency::Transient, "Mira", text, QString(), {}, {},
+                        [parent = QPointer<QWidget>(parent), text, level] {
+                          if (level == Level::Warning || level == Level::Error)
+                            Undelivered(parent, level, text, QString(), QString(), QString(), {});
+                        });
 }
 
 void Info(QWidget* parent, const QString& title, const QString& message) {
-  PopupDialog dialog(parent, Tone::Info, title);
-  dialog.SetMessage(message);
-  dialog.AddButton("OK", /*accept_role=*/true, /*default_button=*/true);
-  dialog.exec();
+  auto* dialog = new PopupDialog(parent, Tone::Info, title);
+  dialog->SetMessage(message);
+  dialog->AddButton("OK", /*accept_role=*/true, /*default_button=*/true);
+  dialog->Ask();
 }
 
-bool Confirm(QWidget* parent, const QString& title, const QString& question, const QString& accept,
-             bool destructive) {
-  PopupDialog dialog(parent, destructive ? Tone::Warning : Tone::Info, title);
-  dialog.SetMessage(question);
+void Confirm(QWidget* parent, const QString& title, const QString& question, const QString& accept,
+             std::function<void()> accepted, bool destructive, std::function<void()> declined) {
+  auto* dialog = new PopupDialog(parent, destructive ? Tone::Warning : Tone::Info, title);
+  dialog->SetMessage(question);
   // Cancel keeps focus on anything destructive: a stray Return should
   // never pick the dangerous answer.
-  Button* go = dialog.AddButton(accept, /*accept_role=*/true, !destructive);
-  dialog.AddButton("Cancel", /*accept_role=*/false, destructive);
+  Button* go = dialog->AddButton(accept, /*accept_role=*/true, !destructive);
+  dialog->AddButton("Cancel", /*accept_role=*/false, destructive);
   if (destructive) go->SetKind(ButtonKind::Danger);
-  return dialog.exec() == QDialog::Accepted;
+  dialog->Ask([accepted = std::move(accepted), declined = std::move(declined)](int result) {
+    if (result == QDialog::Accepted) {
+      accepted();
+    } else if (declined) {
+      declined();
+    }
+  });
 }
 
-bool LeaveUnsaved(QWidget* parent, const QString& what, const std::function<void()>& save) {
-  PopupDialog dialog(parent, Tone::Warning, "Unsaved changes");
-  dialog.SetMessage(what);
+void LeaveUnsaved(QWidget* parent, const QString& what, std::function<void()> save,
+                  std::function<void()> leave) {
+  auto* dialog = new PopupDialog(parent, Tone::Warning, "Unsaved changes");
+  dialog->SetMessage(what);
   constexpr int kSave = 1;
   constexpr int kDiscard = 2;
-  dialog.AddButton("Save and exit", kSave, /*default_button=*/true);
-  dialog.AddButton("Exit without saving", kDiscard, /*default_button=*/false);
-  const int result = dialog.exec();
-  if (result == kSave) save();
-  return result == kDiscard;
+  dialog->AddButton("Save and exit", kSave, /*default_button=*/true);
+  dialog->AddButton("Exit without saving", kDiscard, /*default_button=*/false);
+  dialog->Ask([save = std::move(save), leave = std::move(leave)](int result) {
+    if (result == kSave) save();
+    if (result == kDiscard) leave();
+  });
 }
 
 Level LevelFromString(const QString& text) {

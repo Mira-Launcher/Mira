@@ -2,6 +2,7 @@
 
 #include <QString>
 #include <QWidget>
+#include <functional>
 #include <json.hpp>
 #include <map>
 #include <optional>
@@ -62,8 +63,8 @@ class GameEditForm : public QWidget {
   // Scrolls to `key`'s row, opening its expander.
   void RevealSetting(const std::string& key);
 
-  // False when the user called it off before anything was sent.
-  bool Save();
+  // Ends in SaveFinished, or SaveCancelled when the user calls it off before anything is sent.
+  void Save();
   // Fetches the game again, so a change made elsewhere shows; skipped while
   // there are unsaved edits, which it would otherwise overwrite.
   void Reload();
@@ -81,6 +82,7 @@ class GameEditForm : public QWidget {
   void Loaded(QString name);
   void LoadFailed(QString error, bool first);
   void SaveFinished(bool ok, QString error);
+  void SaveCancelled();
   // Any field edited, or put back.
   void Changed();
   // A tag chip was clicked: show the library's games with this tag.
@@ -89,6 +91,9 @@ class GameEditForm : public QWidget {
   void CardsChanged();
 
  private:
+  // Sends `patch` (when `fields_changed`), then the tags and overrides.
+  void Send(const GamePatch& patch, bool fields_changed, const std::function<void()>& save_tags,
+            const std::function<void(const std::string&)>& fail);
   // The cards' margins, with the bottom room under them.
   void FitColumn();
   // A card titled `title`, in its place in the game's card columns.

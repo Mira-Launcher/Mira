@@ -838,51 +838,13 @@ void LibraryWindow::closeEvent(QCloseEvent* event) {
     return;
   }
 
-  // mirad stops with the GUI that started it, cancelling what it's doing.
-  if (const int running = downloads_ != nullptr ? downloads_->RunningCount() : 0;
-      running > 0 &&
-      !mira_gui::notify::Confirm(
-          this, "Quit Mira?",
-          running == 1
-              ? "An install or download is still running. Quitting cancels it."
-              : QString("%1 installs or downloads are still running. Quitting cancels them.")
-                    .arg(running),
-          "Quit", /*destructive=*/true)) {
+  // The questions quitting asks are answered first, then Quit runs again and closes for real.
+  if (!quit_answered_ && QuitAsks()) {
     event->ignore();
+    AskBeforeQuit();
     return;
   }
-  if (!ConfirmLeaveSource([this] { close(); })) {
-    event->ignore();
-    return;
-  }
-  const bool settings_dirty = settings_panel_ != nullptr && settings_panel_->IsDirty();
-  const bool game_dirty = game_card_ != nullptr && GameEditOpen() && game_card_->IsDirty();
-  // Neither Save() finishes synchronously, so quit for real only once it
-  // has, via the one-shot below, not this closeEvent call.
-  const auto save = [this, settings_dirty] {
-    if (settings_dirty) {
-      close_settings_after_save_ = true;
-      connect(
-          settings_panel_, &mira_gui::SettingsPanel::SaveFinished, this,
-          [this](bool ok, QString) {
-            if (ok) QuitOrClose();
-          },
-          Qt::SingleShotConnection);
-      settings_panel_->Save();
-    } else {
-      connect(game_card_, &mira_gui::GameCard::Saved, this, &LibraryWindow::QuitOrClose,
-              Qt::SingleShotConnection);
-      game_card_->Save();
-    }
-  };
-  if ((settings_dirty || game_dirty) &&
-      !mira_gui::notify::LeaveUnsaved(
-          this,
-          settings_dirty ? "Settings changed but not saved" : "This game's edits aren't saved",
-          save)) {
-    event->ignore();
-    return;
-  }
+  quit_answered_ = false;
 
   FlushPrefs();
   mira_gui::api::ClearArtThumbsBlocking();
@@ -890,8 +852,60 @@ void LibraryWindow::closeEvent(QCloseEvent* event) {
   QMainWindow::closeEvent(event);
 }
 
+bool LibraryWindow::QuitAsks() const {
+  const mira_gui::SourceSettingsCard* card =
+      source_page_ != nullptr ? source_page_->Card() : nullptr;
+  return (downloads_ != nullptr && downloads_->RunningCount() > 0) ||
+         (card != nullptr && card->IsDirty()) ||
+         (settings_panel_ != nullptr && settings_panel_->IsDirty()) ||
+         (game_card_ != nullptr && GameEditOpen() && game_card_->IsDirty());
+}
+
+void LibraryWindow::AskBeforeQuit() {
+  // Quitting from the tray or big screen finds this window hidden: what it asks about is here.
+  const auto shown = [this]() -> QWidget* {
+    if (big_screen_ != nullptr && big_screen_->isVisible()) return big_screen_;
+    if (!isVisible()) {
+      show();
+      raise();
+      activateWindow();
+    }
+    return this;
+  };
+  // Posted: a close can't start from inside the one still running.
+  const auto quit = [this] {
+    quit_answered_ = true;
+    QTimer::singleShot(0, this, &LibraryWindow::QuitOrClose);
+  };
+  // Unsaved Settings or game edits: saved first, or left. Last, since saving takes a moment.
+  const auto edits = [this, shown, quit] {
+    const bool settings_dirty = settings_panel_ != nullptr && settings_panel_->IsDirty();
+    const bool game_dirty = game_card_ != nullptr && GameEditOpen() && game_card_->IsDirty();
+    if (!settings_dirty && !game_dirty) return quit();
+    shown();
+    if (settings_dirty) return RequestCloseSettings(quit);
+    RequestCloseGameEdit(quit);
+  };
+  // A source page's unsaved settings.
+  const auto source = [this, shown, edits] {
+    mira_gui::SourceSettingsCard* card = source_page_ != nullptr ? source_page_->Card() : nullptr;
+    if (card == nullptr || !card->IsDirty()) return edits();
+    shown();
+    ConfirmLeaveSource(edits);
+  };
+  // mirad stops with the GUI that started it, cancelling what it's doing.
+  const int running = downloads_ != nullptr ? downloads_->RunningCount() : 0;
+  if (running == 0) return source();
+  mira_gui::notify::Confirm(
+      shown(), "Quit Mira?",
+      running == 1 ? "An install or download is still running. Quitting cancels it."
+                   : QString("%1 installs or downloads are still running. Quitting cancels them.")
+                         .arg(running),
+      "Quit", source, /*destructive=*/true);
+}
+
 void LibraryWindow::OpenRunners() {
-  if (!LeaveOverlays()) return;
+  if (!LeaveOverlays([this] { OpenRunners(); })) return;
   if (runners_page_ != nullptr) {
     UpdateLibraryNavActive();
     return;
@@ -937,7 +951,7 @@ void LibraryWindow::BuildTagsPage() {
 }
 
 void LibraryWindow::OpenTags() {
-  if (!LeaveOverlays()) return;
+  if (!LeaveOverlays([this] { OpenTags(); })) return;
   if (TagsShown() || tags_page_ != nullptr) {  // shown, or loading to show
     UpdateLibraryNavActive();
     return;
@@ -1491,7 +1505,7 @@ void LibraryWindow::ToggleHiddenMode() {
     library_->SetShowingHidden(!library_->ShowingHidden());
     return;
   }
-  if (!LeaveOverlays()) return;
+  if (!LeaveOverlays([this] { ToggleHiddenMode(); })) return;
   auto* card = new mira_gui::HiddenUnlockCard;
   connect(card, &mira_gui::HiddenUnlockCard::CloseRequested, this,
           &LibraryWindow::CloseSidebarCard);
@@ -1658,7 +1672,7 @@ void LibraryWindow::ShowLoadedCard(const std::string& key, QWidget* card) {
 }
 
 void LibraryWindow::OpenGameSetup(const std::string& id) {
-  if (!LeaveOverlays()) return;
+  if (!LeaveOverlays([this, id] { OpenGameSetup(id); })) return;
   OfferSetup(id);
 }
 
@@ -1712,7 +1726,7 @@ void LibraryWindow::LoadSetupCard(const std::string& id, const std::string& key)
 }
 
 void LibraryWindow::OpenArchive(const QString& path) {
-  if (!LeaveOverlays()) return;
+  if (!LeaveOverlays([this, path] { OpenArchive(path); })) return;
   OfferArchive({.path = path.toStdString(), .name = QFileInfo(path).fileName().toStdString()});
 }
 
@@ -1848,7 +1862,7 @@ void LibraryWindow::LaunchGame(const std::string& id, const std::string& option)
 }
 
 void LibraryWindow::OpenTitleCover(const QString& source, const QString& ref, const QString& name) {
-  if (!LeaveOverlays()) return;
+  if (!LeaveOverlays([this, source, ref, name] { OpenTitleCover(source, ref, name); })) return;
   if (!GameEditOpen()) focus_before_card_ = QApplication::focusWidget();
   if (game_card_ != nullptr) CloseGameEdit();
   SetGridControlsEnabled(false);
@@ -1867,7 +1881,8 @@ void LibraryWindow::OpenTitleCover(const QString& source, const QString& ref, co
 }
 
 void LibraryWindow::OpenGameDialog(const std::string& id) {
-  if (!LeaveOverlays()) return;  // a dirty card or Settings page was kept
+  if (!LeaveOverlays([this, id] { OpenGameDialog(id); }))
+    return;  // a dirty card or Settings page was kept
   if (!GameEditOpen()) focus_before_card_ = QApplication::focusWidget();
   // Fresh instance each time: the card loads its id at construction.
   if (game_card_ != nullptr) CloseGameEdit();
@@ -1878,7 +1893,8 @@ void LibraryWindow::OpenGameDialog(const std::string& id) {
   connect(game_card_, &mira_gui::GameCard::PlayClicked, this, [this, id] { ToggleRunning(id); });
   connect(game_card_, &mira_gui::GameCard::PrefsChanged, this, &LibraryWindow::ScheduleSavePrefs);
   connect(game_card_, &mira_gui::GameCard::TagFilterRequested, this, [this](const QString& tag) {
-    if (LeaveForLibrary()) grid_page_->ShowTag(tag);
+    const auto show = [this, tag] { grid_page_->ShowTag(tag); };
+    if (LeaveForLibrary(show)) show();
   });
   game_edit_overlay_layout_->addWidget(game_card_, 0, 0, Qt::AlignCenter);
   root_stack_->setCurrentWidget(game_edit_overlay_);
@@ -1911,9 +1927,9 @@ void LibraryWindow::CloseGameEdit() {
   ShowNextCard();
 }
 
-void LibraryWindow::RequestCloseGameEdit() {
+void LibraryWindow::RequestCloseGameEdit(std::function<void()> then) {
   if (game_card_ != nullptr) {
-    game_card_->RequestClose();  // CloseRequested, once it may
+    game_card_->RequestClose(std::move(then));  // CloseRequested, once it may
   } else {
     CloseGameEdit();
   }
@@ -2036,14 +2052,19 @@ void LibraryWindow::UpdateLibraryNavActive() {
   SyncZoomSoon();  // its range, once a page shown for the first time is laid out
 }
 
-void LibraryWindow::RequestCloseSettings() {
-  if (settings_panel_ == nullptr || !settings_panel_->IsDirty() ||
-      mira_gui::notify::LeaveUnsaved(this, "Settings changed but not saved", [this] {
+void LibraryWindow::RequestCloseSettings(std::function<void()> then) {
+  if (settings_panel_ == nullptr || !settings_panel_->IsDirty()) return CloseSettings();
+  mira_gui::notify::LeaveUnsaved(
+      settings_panel_, "Settings changed but not saved",
+      [this, then] {
         close_settings_after_save_ = true;
+        after_settings_close_ = then;
         settings_panel_->Save();  // SaveFinished, connected in BuildSettingsPage, closes on success
-      })) {
-    CloseSettings();
-  }
+      },
+      [this, then] {
+        CloseSettings();
+        if (then) then();
+      });
 }
 
 QWidget* LibraryWindow::BuildSettingsPage() {
@@ -2068,6 +2089,7 @@ QWidget* LibraryWindow::BuildSettingsPage() {
   connect(settings_panel_, &mira_gui::SettingsPanel::SaveFinished, this,
           [this](bool ok, QString error) {
             const bool close = std::exchange(close_settings_after_save_, false);
+            const std::function<void()> then = std::exchange(after_settings_close_, nullptr);
             if (!ok) {
               if (!error.isEmpty())
                 mira_gui::notify::Failed(this, "Could not save the settings", error);
@@ -2075,14 +2097,14 @@ QWidget* LibraryWindow::BuildSettingsPage() {
             }
             // The change bar going away is the feedback; no notice for a save the user just made.
             sidebar_->RefreshSources();
-            if (close) CloseSettings();
+            if (!close) return;
+            CloseSettings();
+            if (then) then();
           });
   connect(settings_panel_, &mira_gui::SettingsPanel::PrefsSaved, this,
           &LibraryWindow::ApplySettingsPrefs);
-  connect(settings_panel_, &mira_gui::SettingsPanel::SourcesPageRequested, this, [this] {
-    RequestCloseSettings();
-    if (!SettingsOpen()) OpenSourcesPage(false);  // unsaved edits keep Settings up
-  });
+  connect(settings_panel_, &mira_gui::SettingsPanel::SourcesPageRequested, this,
+          [this] { OpenSourcesPage(false); });
   layout->addWidget(settings_panel_, /*stretch=*/1);
 
   auto* header = new QWidget();
@@ -2091,7 +2113,7 @@ QWidget* LibraryWindow::BuildSettingsPage() {
   header_layout->setSpacing(6);
   auto* back =
       new mira_gui::IconButton(mira_gui::icons::Glyph::ArrowLeft, "Back to the library", header);
-  connect(back, &QToolButton::clicked, this, &LibraryWindow::RequestCloseSettings);
+  connect(back, &QToolButton::clicked, this, [this] { RequestCloseSettings(); });
   header_layout->addWidget(back);
   auto* title = new QLabel("Settings", header);
   mira_gui::SetTextStyle(title, mira_gui::text::kHeading);
@@ -2160,7 +2182,7 @@ void LibraryWindow::ShowSidebarCard(QWidget* card) {
 }
 
 void LibraryWindow::OpenSidebarStyle() {
-  if (!LeaveOverlays()) return;
+  if (!LeaveOverlays([this] { OpenSidebarStyle(); })) return;
   const auto copies = [](const std::vector<const mira_gui::GameSummary*>& games) {
     std::vector<mira_gui::GameSummary> out;
     for (const mira_gui::GameSummary* game : games) out.push_back(*game);
@@ -2177,7 +2199,7 @@ void LibraryWindow::OpenSidebarStyle() {
 }
 
 void LibraryWindow::AskRemove(const std::vector<std::string>& ids) {
-  mira_gui::api::GetRemovalPlansAsync(this, ids, [this](mira_gui::RemovalPlansResult result) {
+  mira_gui::api::GetRemovalPlansAsync(this, ids, [this, ids](mira_gui::RemovalPlansResult result) {
     if (!result.ok) {
       mira_gui::notify::FailedRequest(this, "Could not remove the games", result.error);
       return;
@@ -2190,7 +2212,7 @@ void LibraryWindow::AskRemove(const std::vector<std::string>& ids) {
       games.push_back(*game);
       plans.push_back(std::move(plan));
     }
-    if (plans.empty() || !LeaveOverlays()) return;
+    if (plans.empty() || !LeaveOverlays([this, ids] { AskRemove(ids); })) return;
     std::vector<std::string> measured;
     for (const mira_gui::RemovalPlan& plan : plans) measured.push_back(plan.id);
     auto* card = new mira_gui::RemoveGamesCard(games, plans, artwork_);
@@ -2251,18 +2273,17 @@ void LibraryWindow::ChooseSaves(const std::string& id,
             });
     if (!ShowCard(card)) card->deleteLater();
   };
-  // Started from the tray: a notification brings the question up.
-  if ((!isVisible() || isMinimized()) &&
-      mira_gui::notify::AskOutOfSight(
-          this, QString::fromStdString(game->name) + "'s saves changed here and elsewhere",
-          "Choose which to start with", "Choose…",
-          [self = QPointer<LibraryWindow>(this), show, chosen] {
-            if (self != nullptr)
-              show();
-            else
-              chosen({});
-          },
-          [chosen] { chosen({}); })) {
+  // Started from the tray: a notification brings the question up, or the window with no service.
+  if (!isVisible() || isMinimized()) {
+    const auto ask_here = [self = QPointer<LibraryWindow>(this), show, chosen] {
+      if (self != nullptr)
+        show();
+      else
+        chosen({});
+    };
+    mira_gui::notify::AskOutOfSight(
+        this, QString::fromStdString(game->name) + "'s saves changed here and elsewhere",
+        "Choose which to start with", "Choose…", ask_here, [chosen] { chosen({}); }, ask_here);
     return;
   }
   show();
@@ -2313,12 +2334,13 @@ void LibraryWindow::SizeGameEditCard(QWidget* card) {
     game->SetLayout(panel, column, card_height >= kCoverHeight, panel == kCompactPanel);
 }
 
-bool LibraryWindow::LeaveOverlays() {
+bool LibraryWindow::LeaveOverlays(std::function<void()> retry) {
   CloseSidebarCard();                      // nothing unsaved: every choice is stored as it's made
   if (settings_loading_) CloseSettings();  // asked for, not shown yet: going elsewhere wins
-  if (SettingsOpen()) RequestCloseSettings();
-  if (GameEditOpen()) RequestCloseGameEdit();
-  // Still open: cancelled, or saving first. The nav row clicked to get here goes back to the page
+  // Each asks on its own: the retry comes back here for the other.
+  if (SettingsOpen()) RequestCloseSettings(retry);
+  if (!SettingsOpen() && GameEditOpen()) RequestCloseGameEdit(retry);
+  // Still open: asking, or saving first. The nav row clicked to get here goes back to the page
   // still shown.
   if (SettingsOpen() || GameEditOpen()) {
     UpdateLibraryNavActive();
@@ -2328,7 +2350,7 @@ bool LibraryWindow::LeaveOverlays() {
 }
 
 void LibraryWindow::OpenSource(const mira_gui::SourceInfo& source) {
-  if (!LeaveOverlays()) return;
+  if (!LeaveOverlays([this, source] { OpenSource(source); })) return;
   if (!ConfirmLeaveSource([this, source] { OpenSource(source); })) return;
   CloseRunners();
   CloseDownloadsPage();
@@ -2384,20 +2406,26 @@ void LibraryWindow::OpenSource(const mira_gui::SourceInfo& source) {
 bool LibraryWindow::ConfirmLeaveSource(std::function<void()> retry) {
   mira_gui::SourceSettingsCard* card = source_page_ != nullptr ? source_page_->Card() : nullptr;
   if (card == nullptr || !card->IsDirty()) return true;
-  const bool leave =
-      mira_gui::notify::LeaveUnsaved(this, "This source's settings changed but aren't saved", [&] {
+  // Asked from the card: if the page goes meanwhile, so does the question.
+  mira_gui::notify::LeaveUnsaved(
+      card, "This source's settings changed but aren't saved",
+      [this, card, retry] {
         // A failed save stays on the page, with its error on the card.
         connect(
             card, &mira_gui::SourceSettingsCard::SaveFinished, this,
-            [retry = std::move(retry)](bool ok) {
+            [retry](bool ok) {
               if (ok) retry();
             },
             Qt::SingleShotConnection);
         card->Save();
+      },
+      [card, retry] {
+        card->Discard();
+        retry();
       });
   // The nav row that was clicked checked itself; staying put unchecks it.
   UpdateLibraryNavActive();
-  return leave;
+  return false;
 }
 
 bool LibraryWindow::CloseSource(std::function<void()> retry) {
@@ -2508,7 +2536,7 @@ void LibraryWindow::DownloadChanged(const QString& key) {
 }
 
 void LibraryWindow::ShowGame(const std::string& id) {
-  if (!LeaveOverlays()) return;
+  if (!LeaveOverlays([this, id] { ShowGame(id); })) return;
   if (source_page_ != nullptr && !CloseSource([this, id] { ShowGame(id); })) return;
   CloseRunners();
   CloseDownloadsPage();
@@ -2526,7 +2554,7 @@ void LibraryWindow::OpenSourcesPage(bool catalog) {
     }
     return;
   }
-  if (!LeaveOverlays()) return;
+  if (!LeaveOverlays([this, catalog] { OpenSourcesPage(catalog); })) return;
   auto* page = new mira_gui::SourcesPage();
   sources_page_ = page;
   page->SetEntries(sidebar_->SourceEntries());
@@ -2575,7 +2603,7 @@ void LibraryWindow::SizeSourcesCard() {
 }
 
 void LibraryWindow::OpenDownloadsPage() {
-  if (!LeaveOverlays()) return;
+  if (!LeaveOverlays([this] { OpenDownloadsPage(); })) return;
   if (downloads_page_ != nullptr) {
     UpdateLibraryNavActive();
     return;
@@ -2619,8 +2647,8 @@ void LibraryWindow::RowClicked(const std::string& id) {
   if (game != nullptr && mira_gui::CanPlayOrStop(*game)) ToggleRunning(id);
 }
 
-bool LibraryWindow::LeaveForLibrary() {
-  if (!LeaveOverlays()) return false;  // a dirty card was kept open
+bool LibraryWindow::LeaveForLibrary(std::function<void()> retry) {
+  if (!LeaveOverlays(retry)) return false;  // a dirty card was kept open
   if (source_page_ != nullptr) CloseSource();
   CloseRunners();
   CloseDownloadsPage();
@@ -2655,9 +2683,11 @@ void LibraryWindow::JumpToPage(int digit) {
     return QString::fromStdString(target.substr(prefix.size()));
   };
   if (const auto key = after("library:")) {
-    if (LeaveForLibrary()) grid_page_->ShowFilter(*key);
+    const auto show = [this, key = *key] { grid_page_->ShowFilter(key); };
+    if (LeaveForLibrary(show)) show();
   } else if (const auto tag = after("tag:")) {
-    if (LeaveForLibrary()) grid_page_->ShowTag(*tag);
+    const auto show = [this, tag = *tag] { grid_page_->ShowTag(tag); };
+    if (LeaveForLibrary(show)) show();
   } else if (const auto id = after("source:")) {
     // A source taken out of the sidebar since keeps its digit but opens nothing.
     if (const mira_gui::SourceInfo* source = mira_gui::FindSourceInfo(*id)) OpenSource(*source);

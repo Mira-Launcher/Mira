@@ -1054,7 +1054,7 @@ mira_gui::GamesPatch GameEditForm::TagsPatch(
   return tags;
 }
 
-bool GameEditForm::Save() {
+void GameEditForm::Save() {
   const mira_gui::GamePatch current = CurrentPatch();
   const std::vector<mira_gui::GameConfigEdit> override_edits = overrides_->PendingEdits();
 
@@ -1143,19 +1143,29 @@ bool GameEditForm::Save() {
     const QString suffix = QFileInfo(QString::fromStdString(*patch.exe_path)).suffix().toLower();
     const bool native = !QStringList{"exe", "msi", "bat", "cmd", "html", "htm"}.contains(suffix);
     if (native) {
-      if (!notify::Confirm(this, "Delete the game's prefix?",
-                           "This program runs without Wine or Proton, so its prefix isn't needed "
-                           "any more. Its saves there are backed up first.",
-                           "Delete the prefix", /*destructive=*/true))
-        return false;
       patch.drop_prefix = true;
+      notify::Confirm(
+          this, "Delete the game's prefix?",
+          "This program runs without Wine or Proton, so its prefix isn't needed any more. Its "
+          "saves there are backed up first.",
+          "Delete the prefix",
+          [this, patch, fields_changed, save_tags, fail] {
+            Send(patch, fields_changed, save_tags, fail);
+          },
+          /*destructive=*/true, [this] { emit SaveCancelled(); });
+      return;
     }
   }
+  Send(patch, fields_changed, save_tags, fail);
+}
 
+void GameEditForm::Send(const GamePatch& patch, bool fields_changed,
+                        const std::function<void()>& save_tags,
+                        const std::function<void(const std::string&)>& fail) {
   setEnabled(false);
   if (!fields_changed) {
     save_tags();
-    return true;
+    return;
   }
   mira_gui::api::PatchGameAsync(this, id_, patch,
                                 [fail, save_tags](mira_gui::PatchGameResult result) {
@@ -1165,7 +1175,6 @@ bool GameEditForm::Save() {
                                   }
                                   save_tags();
                                 });
-  return true;
 }
 
 }  // namespace mira_gui

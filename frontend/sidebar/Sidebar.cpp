@@ -12,6 +12,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStyle>
@@ -949,12 +950,13 @@ void Sidebar::SetSourceHidden(const QString& id, bool hidden) {
       });
 }
 
-void Sidebar::ShowSourceMenu(const SourceInfo& source, const QPoint& global_pos) {
-  QMenu menu(this);
-  QAction* open = menu.addAction("Open " + source.name);
+void Sidebar::ShowSourceMenu(const SourceInfo& shown_source, const QPoint& global_pos) {
+  const SourceInfo source = shown_source;
+  auto* menu = new QMenu(this);
+  QAction* open = menu->addAction("Open " + source.name);
   QAction* update = nullptr;
   if (const QString what = source_updates_.value(source.id); !what.isEmpty())
-    update = menu.addAction(icons::For(icons::Glyph::Download), "Update " + what);
+    update = menu->addAction(icons::For(icons::Glyph::Download), "Update " + what);
   // Neighbours among the visible rows, in their shown order.
   std::vector<QPushButton*> shown;
   for (int row = 0; row < source_nav_layout_->count(); ++row) {
@@ -965,44 +967,54 @@ void Sidebar::ShowSourceMenu(const SourceInfo& source, const QPoint& global_pos)
                                    AllSources().begin()]
                           .nav;
   const auto position = std::ranges::find(shown, self);
-  QAction* up = menu.addAction("Move up");
+  QAction* up = menu->addAction("Move up");
   up->setEnabled(position != shown.end() && position != shown.begin());
-  QAction* down = menu.addAction("Move down");
+  QAction* down = menu->addAction("Move down");
   down->setEnabled(position != shown.end() && position + 1 != shown.end());
-  QAction* hide = menu.addAction("Hide from sidebar");
+  QAction* hide = menu->addAction("Hide from sidebar");
   // Worded as on the source's own page.
   QAction* remove = nullptr;
   if (source.kind != SourceInfo::Kind::Local) {
-    menu.addSeparator();
-    remove = menu.addAction(
+    menu->addSeparator();
+    remove = menu->addAction(
         icons::For(icons::Glyph::Trash, theme::Current().error),
         (source.kind == SourceInfo::Kind::Launcher ? "Uninstall " : "Remove ") + source.name + "…");
   }
-  menu.addSeparator();
-  QAction* manage = menu.addAction("Manage sources…");
-  QAction* settings = menu.addAction("Sidebar settings…");
-  QAction* chosen = ExecInWindow(menu, global_pos);
-  if (chosen == open) {
-    emit SourceClicked(source);
-  } else if (chosen != nullptr && chosen == update) {
-    UpdateSourceTool(source);
-  } else if (chosen == up) {
-    MoveSource(source.id, source_nav_layout_->indexOf(*(position - 1)));
-  } else if (chosen == down) {
-    MoveSource(source.id,
-               position + 2 == shown.end() ? -1 : source_nav_layout_->indexOf(*(position + 2)));
-  } else if (chosen == hide) {
-    SetSourceHidden(source.id, true);
-  } else if (chosen != nullptr && chosen == remove) {
-    RemoveSource(window(), source, [this, id = source.id] {
-      ForgetSource(id);
-      emit SourceRemoved(id);
-    });
-  } else if (chosen == manage) {
-    emit ManageSourcesRequested();
-  } else if (chosen == settings) {
-    emit SettingsRequested(SettingsPanel::kSidebarSourcesKey);
-  }
+  menu->addSeparator();
+  QAction* manage = menu->addAction("Manage sources…");
+  QAction* settings = menu->addAction("Sidebar settings…");
+  // The rows may be rebuilt while the menu is open: the neighbours are held by pointers that
+  // clear when they go, and found in the layout again on the answer.
+  const QPointer<QPushButton> before =
+      position != shown.end() && position != shown.begin() ? *(position - 1) : nullptr;
+  const bool down_to_end = position != shown.end() && position + 2 == shown.end();
+  const QPointer<QPushButton> after =
+      position != shown.end() && position + 1 != shown.end() && !down_to_end ? *(position + 2)
+                                                                             : nullptr;
+  connect(menu, &QMenu::triggered, this, [=, this](QAction* chosen) {
+    if (chosen == open) {
+      emit SourceClicked(source);
+    } else if (chosen != nullptr && chosen == update) {
+      UpdateSourceTool(source);
+    } else if (chosen == up) {
+      if (before != nullptr) MoveSource(source.id, source_nav_layout_->indexOf(before));
+    } else if (chosen == down) {
+      if (down_to_end || after != nullptr)
+        MoveSource(source.id, down_to_end ? -1 : source_nav_layout_->indexOf(after));
+    } else if (chosen == hide) {
+      SetSourceHidden(source.id, true);
+    } else if (chosen != nullptr && chosen == remove) {
+      RemoveSource(window(), source, [this, id = source.id] {
+        ForgetSource(id);
+        emit SourceRemoved(id);
+      });
+    } else if (chosen == manage) {
+      emit ManageSourcesRequested();
+    } else if (chosen == settings) {
+      emit SettingsRequested(SettingsPanel::kSidebarSourcesKey);
+    }
+  });
+  PopupInWindow(menu, global_pos);
 }
 
 void Sidebar::RefreshUpdates() {
@@ -1034,18 +1046,20 @@ void Sidebar::UpdateSourceTool(const SourceInfo& source) {
 }
 
 void Sidebar::ShowMenu(const QPoint& global_pos) {
-  QMenu menu(this);
-  QAction* manage = menu.addAction("Manage sources…");
-  QAction* customize = menu.addAction("Customize pinned and recent…");
-  QAction* settings = menu.addAction("Sidebar settings…");
-  QAction* chosen = ExecInWindow(menu, global_pos);
-  if (chosen == manage) {
-    emit ManageSourcesRequested();
-  } else if (chosen == customize) {
-    emit StyleRequested();
-  } else if (chosen == settings) {
-    emit SettingsRequested(SettingsPanel::kSidebarKey);
-  }
+  auto* menu = new QMenu(this);
+  QAction* manage = menu->addAction("Manage sources…");
+  QAction* customize = menu->addAction("Customize pinned and recent…");
+  QAction* settings = menu->addAction("Sidebar settings…");
+  connect(menu, &QMenu::triggered, this, [=, this](QAction* chosen) {
+    if (chosen == manage) {
+      emit ManageSourcesRequested();
+    } else if (chosen == customize) {
+      emit StyleRequested();
+    } else if (chosen == settings) {
+      emit SettingsRequested(SettingsPanel::kSidebarKey);
+    }
+  });
+  PopupInWindow(menu, global_pos);
 }
 
 void Sidebar::UpdateLibraryCount() {

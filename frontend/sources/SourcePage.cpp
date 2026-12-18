@@ -524,19 +524,22 @@ bool SourcePage::SettingsModalOpen() const {
 void SourcePage::CloseSettingsModal() {
   if (!SettingsModalOpen()) return;
   if (modal_card_ == settings_card_ && settings_card_->IsDirty()) {
-    const bool leave =
-        notify::LeaveUnsaved(this, "This source's settings changed but aren't saved", [this] {
+    notify::LeaveUnsaved(
+        this, "This source's settings changed but aren't saved",
+        [this] {
           connect(
               settings_card_, &SourceSettingsCard::SaveFinished, this,
               [this](bool ok) {
-                if (!ok) return;
-                settings_overlay_->hide();
+                if (ok) settings_overlay_->hide();
               },
               Qt::SingleShotConnection);
           settings_card_->Save();
+        },
+        [this] {
+          settings_card_->Discard();
+          settings_overlay_->hide();
         });
-    if (!leave) return;
-    settings_card_->Discard();
+    return;
   }
   settings_overlay_->hide();
 }
@@ -1272,21 +1275,23 @@ void SourcePage::AddGames(const std::vector<std::string>& paths) {
 }
 
 void SourcePage::AskStartFile(const StartChoice& choice) {
-  PopupDialog dialog(this, Tone::Info,
-                     "Which file starts " + QString::fromStdString(choice.name) + "?");
-  dialog.SetMessage(
+  auto* dialog = new PopupDialog(this, Tone::Info,
+                                 "Which file starts " + QString::fromStdString(choice.name) + "?");
+  dialog->SetMessage(
       "Its folder has more than one program. You can change it later in the game's settings.");
-  auto* files = new FlatCombo(&dialog);
+  auto* files = new FlatCombo(dialog);
   for (const std::string& file : choice.files) files->addItem(QString::fromStdString(file));
-  dialog.AddWidget(files);
-  dialog.AddButton("Use this file", true, true);
+  dialog->AddWidget(files);
+  dialog->AddButton("Use this file", true, true);
   // Mira already starts it with the first.
-  if (dialog.exec() != QDialog::Accepted || files->currentIndex() <= 0) return;
-  GamePatch patch;
-  patch.exe_path = files->currentText().toStdString();
-  api::PatchGameAsync(this, choice.id, patch, [this](PatchGameResult result) {
-    if (!result.ok)
-      notify::FailedRequest(this, "Could not change which file starts it", result.error);
+  dialog->Ask([this, id = choice.id, files](int answer) {
+    if (answer != QDialog::Accepted || files->currentIndex() <= 0) return;
+    GamePatch patch;
+    patch.exe_path = files->currentText().toStdString();
+    api::PatchGameAsync(this, id, patch, [this](PatchGameResult result) {
+      if (!result.ok)
+        notify::FailedRequest(this, "Could not change which file starts it", result.error);
+    });
   });
 }
 
@@ -2016,56 +2021,60 @@ void SourcePage::ShowOwnedMenu(TileGrid* grid, const QPoint& pos) {
   // One downloaded bundle adds to the library; several only download the rest.
   const bool add = refs.size() == 1 && humble_paths_.contains(refs.front());
   if (!add) refs.removeIf([this](const QString& ref) { return humble_paths_.contains(ref); });
-  QMenu menu(this);
+  auto* menu = new QMenu(this);
   if (selected.size() == 1 && downloads_ != nullptr &&
       AddInstallActions(
-          menu, this, *downloads_,
+          *menu, this, *downloads_,
           downloads_->LiveInstall(source_.id, QString::fromStdString(selected.front()), {})))
-    menu.addSeparator();
+    menu->addSeparator();
   const QString verb = add ? "Add to library…" : id_ == "humble" ? "Download" : "Install";
   const auto counted = [](const QString& label, size_t count) {
     return count > 1 ? QString("%1 (%2)").arg(label).arg(count) : label;
   };
-  QAction* start = menu.addAction(counted(verb, refs.size()));
+  QAction* start = menu->addAction(counted(verb, refs.size()));
   start->setEnabled(!refs.isEmpty());
   // Every title in the list shares the mode, so they all hide or all unhide.
   const bool hide = !library_->ShowingHidden();
   QAction* hide_action = nullptr;
   QAction* cover_action = nullptr;
   if (id_ != "humble") {
-    menu.addSeparator();
-    if (selected.size() == 1) cover_action = menu.addAction("Change cover…");
+    menu->addSeparator();
+    if (selected.size() == 1) cover_action = menu->addAction("Change cover…");
     if (const QString page = selected.size() == 1
                                  ? store_urls_.value(QString::fromStdString(selected.front()))
                                  : QString();
         !page.isEmpty()) {
-      connect(menu.addAction("Open store page"), &QAction::triggered, this,
+      connect(menu->addAction("Open store page"), &QAction::triggered, this,
               [page] { QDesktopServices::openUrl(QUrl(page)); });
     }
-    hide_action = menu.addAction(counted(hide ? "Hide" : "Unhide", selected.size()));
+    hide_action = menu->addAction(counted(hide ? "Hide" : "Unhide", selected.size()));
   }
-  QAction* chosen = ExecInWindow(menu, grid->viewport()->mapToGlobal(pos));
-  if (chosen != nullptr && chosen == cover_action) {
-    emit TitleCoverRequested(QString::fromStdString(id_), QString::fromStdString(selected.front()),
-                             index.data(GameTileDelegate::NameRole).toString());
-    return;
-  }
-  if (chosen != nullptr && chosen == hide_action) {
-    api::SetTitlesHiddenAsync(this, id_, std::move(selected), hide, [this](StoreActionResult r) {
-      if (!r.ok) ShowError(owned_note_, "Could not change what's hidden", r.error);
-    });
-    return;
-  }
-  if (chosen != start || !owned_grid_->on_action) return;
-  // Looked up again per title: each action can rebuild the tiles.
-  for (const QString& ref : refs) {
-    for (int row = 0; row < owned_model_->rowCount(); ++row) {
-      const QModelIndex match = owned_model_->index(row, 0);
-      if (match.data(GameTileDelegate::IdRole).toString() != ref) continue;
-      owned_grid_->on_action(match);
-      break;
+  // The tiles may be rebuilt while the menu is open: the answer reads only what's copied here.
+  const QString name = index.data(GameTileDelegate::NameRole).toString();
+  connect(menu, &QMenu::triggered, this, [=, this](QAction* chosen) mutable {
+    if (chosen == cover_action) {
+      emit TitleCoverRequested(QString::fromStdString(id_),
+                               QString::fromStdString(selected.front()), name);
+      return;
     }
-  }
+    if (chosen == hide_action) {
+      api::SetTitlesHiddenAsync(this, id_, std::move(selected), hide, [this](StoreActionResult r) {
+        if (!r.ok) ShowError(owned_note_, "Could not change what's hidden", r.error);
+      });
+      return;
+    }
+    if (chosen != start || !owned_grid_->on_action) return;
+    // Looked up again per title: each action can rebuild the tiles.
+    for (const QString& ref : refs) {
+      for (int row = 0; row < owned_model_->rowCount(); ++row) {
+        const QModelIndex match = owned_model_->index(row, 0);
+        if (match.data(GameTileDelegate::IdRole).toString() != ref) continue;
+        owned_grid_->on_action(match);
+        break;
+      }
+    }
+  });
+  PopupInWindow(menu, grid->viewport()->mapToGlobal(pos));
 }
 
 void SourcePage::ShowRemovedMenu(const QPoint& pos) {
@@ -2080,36 +2089,37 @@ void SourcePage::ShowRemovedMenu(const QPoint& pos) {
   const auto with_files = std::ranges::count_if(
       picked, [](const RemovedGame& game) { return !game.install_path.empty(); });
   const auto downloadable = std::ranges::count_if(picked, CanDownloadAgain);
-  QMenu menu(this);
-  QAction* add = menu.addAction(with_files > 1 ? QString("Add back (%1)").arg(with_files)
-                                               : QString("Add back"));
+  auto* menu = new QMenu(this);
+  QAction* add = menu->addAction(with_files > 1 ? QString("Add back (%1)").arg(with_files)
+                                                : QString("Add back"));
   add->setEnabled(with_files > 0 || (picked.size() == 1 && downloadable == 0));
   QAction* download =
       downloadable == 0
           ? nullptr
-          : menu.addAction(downloadable > 1 ? QString("Download again (%1)").arg(downloadable)
-                                            : QString("Download again"));
-  menu.addSeparator();
-  QAction* forget = menu.addAction(picked.size() > 1 ? QString("Forget %1…").arg(picked.size())
-                                                     : QString("Forget…"));
-  QAction* chosen = ExecInWindow(menu, owned_grid_->viewport()->mapToGlobal(pos));
-  if (chosen == nullptr) return;
-  if (chosen == forget) {
-    actions::ForgetRemovedGames(this, picked, [this] { removed_games_->Refresh(); });
-    return;
-  }
-  if (chosen == download) {
-    for (const RemovedGame& game : picked) {
-      if (CanDownloadAgain(game)) DownloadAgain(game);
+          : menu->addAction(downloadable > 1 ? QString("Download again (%1)").arg(downloadable)
+                                             : QString("Download again"));
+  menu->addSeparator();
+  QAction* forget = menu->addAction(picked.size() > 1 ? QString("Forget %1…").arg(picked.size())
+                                                      : QString("Forget…"));
+  connect(menu, &QMenu::triggered, this, [=, this](QAction* chosen) {
+    if (chosen == forget) {
+      actions::ForgetRemovedGames(this, picked, [this] { removed_games_->Refresh(); });
+      return;
     }
-    return;
-  }
-  if (chosen != add) return;
-  if (with_files == 0) return cards::Show(this, new AddGamesCard());
-  for (const RemovedGame& game : picked) {
-    if (!game.install_path.empty())
-      actions::AddBackRemovedGame(this, game, [this] { removed_games_->Refresh(); });
-  }
+    if (chosen == download) {
+      for (const RemovedGame& game : picked) {
+        if (CanDownloadAgain(game)) DownloadAgain(game);
+      }
+      return;
+    }
+    if (chosen != add) return;
+    if (with_files == 0) return cards::Show(this, new AddGamesCard());
+    for (const RemovedGame& game : picked) {
+      if (!game.install_path.empty())
+        actions::AddBackRemovedGame(this, game, [this] { removed_games_->Refresh(); });
+    }
+  });
+  PopupInWindow(menu, owned_grid_->viewport()->mapToGlobal(pos));
 }
 
 std::optional<DownloadTracker::TileProgress> SourcePage::RedownloadProgress(const QString& id,

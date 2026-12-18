@@ -887,14 +887,15 @@ void TagsPage::OpenPicker(const QString& name, bool existing) {
 void TagsPage::ShowMenu(const std::string& name, QWidget* anchor) {
   const TagSummary* tag = Mine(name);
   if (tag == nullptr) return;
-  QMenu menu(this);
+  auto* menu = new QMenu(this);
   const QString label = QString::fromStdString(name);
-  menu.addAction("Choose games…", this, [this, label] { OpenPicker(label, /*existing=*/true); });
+  menu->addAction("Choose games…", this, [this, label] { OpenPicker(label, /*existing=*/true); });
   // Once the menu has closed and handed focus back, or the edit would lose it at once and end.
-  bool rename = false;
-  menu.addAction("Rename…", this, [&rename] { rename = true; });
-  menu.addSeparator();
-  menu.addAction("Remove from every game…", this, [this, name, label, count = tag->ids.size()] {
+  menu->addAction("Rename…", this, [this, name] {
+    QTimer::singleShot(0, this, [this, name] { StartRename(name); });
+  });
+  menu->addSeparator();
+  menu->addAction("Remove from every game…", this, [this, name, label, count = tag->ids.size()] {
     ++asked_;
     bar_apply_ = [this, name] {
       api::RemoveTagAsync(this, name, [this, write = ++writes_](PatchGamesResult result) {
@@ -906,8 +907,7 @@ void TagsPage::ShowMenu(const std::string& name, QWidget* anchor) {
     bar_->SetText(QString("Remove %1 from %2?").arg(label, Counted(count, "game")), "Remove",
                   "Cancel", /*destructive=*/true);
   });
-  ExecInWindow(menu, anchor->mapToGlobal(QPoint(0, anchor->height())));
-  if (rename) StartRename(name);
+  PopupInWindow(menu, anchor->mapToGlobal(QPoint(0, anchor->height())));
 }
 
 void TagsPage::StartRename(const std::string& name) {

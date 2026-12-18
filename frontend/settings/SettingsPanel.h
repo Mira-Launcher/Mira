@@ -289,12 +289,15 @@ class SettingsPanel : public QWidget {
   int prefs_request_ = 0;
   async::Latest reloads_;  // config.changed reloads
   int prefs_applied_ = 0;
+  bool load_failed_ = false;
   int saves_pending_ = 0;
   int loads_pending_ = 2;  // the settings and the display prefs; Ready at zero
   bool values_loaded_ = false;
   // While every field takes its value at once: one Refresh after, not one per field.
   bool setting_values_ = false;
   void LoadDone();
+  // LoadFailed, once.
+  void FailLoad(const QString& error);
   QString save_error_;
 };
 

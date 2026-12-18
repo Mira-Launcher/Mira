@@ -96,7 +96,10 @@ void SettingsPanel::LoadFrontendPrefs() {
 
   const int request = ++prefs_request_;
   api::GetFrontendPrefsAsync(this, [this, request](FrontendPrefsResult result) {
-    // Else the defaults (or a newer reply) are already shown.
+    // With nothing loaded, the defaults on screen would read as saved and a Save would apply them
+    // to the window: as for a failed schema load, Settings doesn't open. A failed refetch keeps
+    // what was loaded.
+    if (!result.ok && !shown_prefs_) return FailLoad(error_help::Describe(result.error));
     if (result.ok && request >= prefs_applied_) {
       prefs_applied_ = request;
       ShowFrontendPrefs(result.prefs);
@@ -190,6 +193,11 @@ void SettingsPanel::ReloadValues() {
   }));
 }
 
+void SettingsPanel::FailLoad(const QString& error) {
+  // Once: the schema, config and prefs loads can each fail.
+  if (!std::exchange(load_failed_, true)) emit LoadFailed(error);
+}
+
 void SettingsPanel::LoadDone() {
   if (--loads_pending_ == 0) emit Ready();
 }
@@ -199,7 +207,7 @@ void SettingsPanel::LoadDone() {
 void SettingsPanel::Load() {
   api::GetConfigSchemaAsync(this, [this](ConfigSchemaResult schema) {
     if (!schema.ok) {
-      emit LoadFailed(error_help::Describe(schema.error));
+      FailLoad(error_help::Describe(schema.error));
       return;
     }
     for (ConfigSchemaEntry& entry : schema.entries) {
@@ -219,7 +227,7 @@ void SettingsPanel::Load() {
 
     api::GetConfigAsync(this, [this](ConfigResult config) {
       if (!config.ok) {
-        emit LoadFailed(error_help::Describe(config.error));
+        FailLoad(error_help::Describe(config.error));
         return;
       }
       ShowMiraFolders(config);
@@ -710,10 +718,9 @@ void SettingsPanel::FinishSave(bool ok, const QString& error) {
   Refresh();
   emit SaveFinished(ok, error);
   // Once everything is saved: display settings take a restart.
-  if (std::exchange(restart_prompt_, false) && ok &&
-      notify::Confirm(this, "Restart Mira?", "Mira applies this the next time it opens",
-                      "Restart now")) {
-    display::Restart({"--desktop"});
+  if (std::exchange(restart_prompt_, false) && ok) {
+    notify::Confirm(this, "Restart Mira?", "Mira applies this the next time it opens",
+                    "Restart now", [] { display::Restart({"--desktop"}); });
   }
 }
 
@@ -827,13 +834,13 @@ void SettingsPanel::ShowMiraFolders(const ConfigResult& config) {
       QToolButton* remove = NewRemoveButton(row);
       line->addWidget(remove);
       connect(remove, &QToolButton::clicked, this, [this, folder] {
-        if (!notify::Confirm(this, "Remove this Mira folder?",
-                             "Its games and apps leave the library. Nothing is deleted from the "
-                             "disk, and adding the folder again brings them back.",
-                             "Remove")) {
-          return;
-        }
-        EditMiraFolders([folder](QStringList& folders) { folders.removeAll(folder); });
+        notify::Confirm(
+            this, "Remove this Mira folder?",
+            "Its games and apps leave the library. Nothing is deleted from the "
+            "disk, and adding the folder again brings them back.",
+            "Remove", [this, folder] {
+              EditMiraFolders([folder](QStringList& folders) { folders.removeAll(folder); });
+            });
       });
     }
   }

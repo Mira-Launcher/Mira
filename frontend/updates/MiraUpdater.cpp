@@ -97,10 +97,15 @@ void MiraUpdater::Start(const QString& latest, const QString& newest) {
                            : closing.size() == 1 ? QString("Close game and update")
                                                  : QString("Close games and update");
     if (more_steps_) question += QString(" It then goes on to %1.").arg(newest);
-    if (!notify::Confirm(window_, "Update Mira to " + latest + "?", question, accept,
-                         /*destructive=*/true))
-      return;
+    return notify::Confirm(
+        window_, "Update Mira to " + latest + "?", question, accept, [this] { Download(); },
+        /*destructive=*/true);
   }
+  Download();
+}
+
+void MiraUpdater::Download() {
+  if (Busy()) return;  // asked twice before the first answer
   percent_ = 0;
   message_.clear();
   SetState(State::Downloading);

@@ -129,11 +129,10 @@ DownloadsPage::DownloadsPage(LinkDownloads* links, DownloadTracker* tracker, Art
     connect(section.list, &DownloadList::LinkMenuRequested, this, &DownloadsPage::ShowLinkMenu);
     connect(section.list, &DownloadList::LinkRemoveRequested, this, [this](const QString& id) {
       const DownloadInfo* download = links_->Find(id.toStdString());
-      if (download != nullptr && download->state != "done" &&
-          !notify::Confirm(this, "Cancel this download?", "What it downloaded so far is deleted",
-                           "Cancel download", /*destructive=*/true))
-        return;
-      links_->Remove(id.toStdString());
+      if (download == nullptr || download->state == "done") return links_->Remove(id.toStdString());
+      notify::Confirm(
+          this, "Cancel this download?", "What it downloaded so far is deleted", "Cancel download",
+          [this, id] { links_->Remove(id.toStdString()); }, /*destructive=*/true);
     });
     sections_.push_back(section);
     return sections_.back();
@@ -237,14 +236,14 @@ void DownloadsPage::ShowLinkMenu(const QString& id, const QPoint& at) {
   const DownloadInfo* found = links_->Find(id.toStdString());
   if (found == nullptr) return;
   const DownloadInfo download = *found;
-  QMenu menu(this);
-  menu.addAction("Rename…", this, [this, download] {
+  auto* menu = new QMenu(this);
+  menu->addAction("Rename…", this, [this, download] {
     const auto name = AskText("Rename download", "The name it gets in your library.",
                               QString::fromStdString(download.name), "Name", "Rename");
     if (name && !name->trimmed().isEmpty())
       links_->Edit(download.id, {{"name", name->trimmed().toStdString()}});
   });
-  menu.addAction(
+  menu->addAction(
       download.password.empty() ? "Add password…" : "Change password…", this, [this, download] {
         const auto password = AskText(
             "Archive password", "Tried first once it's downloaded, then the saved passwords.",
@@ -253,7 +252,7 @@ void DownloadsPage::ShowLinkMenu(const QString& id, const QPoint& at) {
           links_->SubmitPassword(download.id, password->toStdString());
       });
   if (!download.store) {
-    menu.addAction("Change extraction location…", this, [this, download] {
+    menu->addAction("Change extraction location…", this, [this, download] {
       const std::string& now =
           download.destination.empty() ? download.folder : download.destination;
       const auto folder =
@@ -264,7 +263,7 @@ void DownloadsPage::ShowLinkMenu(const QString& id, const QPoint& at) {
         links_->Edit(download.id, {{"destination", folder->toStdString()}});
     });
   }
-  ExecInWindow(menu, at);
+  PopupInWindow(menu, at);
 }
 
 std::optional<QString> DownloadsPage::AskText(const QString& title, const QString& message,
