@@ -9,6 +9,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QResizeEvent>
+#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QStandardItemModel>
@@ -384,7 +385,7 @@ void LibraryPage::SetTileWidth(int width) {
   tile_width_ = width;
   zoom_settle_->Step(GameTileDelegate::CoverWidth(width));
   delegate_->SetTileSize(TileSize());
-  grid_->setGridSize(TileSize());
+  grid_->SetGridSize(TileSize());
   outside_grid_->SetTileSize(TileSize());
   owned_grid_->SetTileSize(TileSize());
   FitGrid();
@@ -392,12 +393,13 @@ void LibraryPage::SetTileWidth(int width) {
   SettleLayout(scroll_->widget());
 }
 
-void LibraryPage::PrefetchTileWidth(int width) {
+void LibraryPage::ZoomTowards(int width) {
   const QSize tile(width, TileHeight(width, zoom_by_rows_ ? Row() : TileRow{}));
   zoom_settle_->Prefetched(GameTileDelegate::CoverWidth(width));
-  GameTileDelegate::PrefetchShown(grid_, artwork_, tile);
-  GameTileDelegate::PrefetchShown(outside_grid_, artwork_, tile);
-  GameTileDelegate::PrefetchShown(owned_grid_, artwork_, tile);
+  for (TileView* grid : std::initializer_list<TileView*>{grid_, outside_grid_, owned_grid_}) {
+    GameTileDelegate::PrefetchShown(grid, artwork_, tile);
+    grid->ReflowTowards(tile);
+  }
 }
 
 TileRow LibraryPage::Row() const {
@@ -699,55 +701,56 @@ void LibraryPage::InstallMatch(const QModelIndex& index, const QPoint& global_po
     return;
   }
   // Owned on several stores: which copy to install is the player's call.
-  QMenu menu(this);
+  auto* menu = new QMenu(this);
   for (const auto& [source, ref] : match.copies) {
-    connect(menu.addAction("Install from " + SourceName(source)), &QAction::triggered, this,
+    connect(menu->addAction("Install from " + SourceName(source)), &QAction::triggered, this,
             [this, source, ref] { emit InstallTitleRequested(source, ref); });
   }
-  ExecInWindow(menu, global_pos);
+  PopupInWindow(menu, global_pos);
 }
 
 void LibraryPage::ShowTitleMenu(const QModelIndex& index, const QPoint& global_pos) {
   if (!index.isValid() || index.row() >= static_cast<int>(owned_matches_.size())) return;
   const OwnedMatch match = owned_matches_[index.row()];
-  QMenu menu(this);
+  auto* menu = new QMenu(this);
   bool installing = false;
   for (const auto& [source, ref] : match.copies)
-    installing |= install_actions && install_actions(menu, source, ref);
-  if (installing) menu.addSeparator();
+    installing |= install_actions && install_actions(*menu, source, ref);
+  if (installing) menu->addSeparator();
   if (index.data(GameTileDelegate::ActionEnabledRole).toBool()) {
     for (const auto& [source, ref] : match.copies) {
       const QString label =
           match.copies.size() == 1 ? QString("Install") : "Install from " + SourceName(source);
-      connect(menu.addAction(label), &QAction::triggered, this,
+      connect(menu->addAction(label), &QAction::triggered, this,
               [this, source, ref] { emit InstallTitleRequested(source, ref); });
     }
-    menu.addSeparator();
+    menu->addSeparator();
   }
   // The tile shows the first copy's cover.
-  connect(menu.addAction("Change cover…"), &QAction::triggered, this, [this, match] {
+  connect(menu->addAction("Change cover…"), &QAction::triggered, this, [this, match] {
     const auto& [source, ref] = match.copies.front();
     emit TitleCoverRequested(source, ref, match.title);
   });
   for (const auto& [source, page] : match.store_urls) {
     const QString label = match.store_urls.size() == 1 ? QString("Open store page")
                                                        : "Open store page on " + SourceName(source);
-    connect(menu.addAction(label), &QAction::triggered, this,
+    connect(menu->addAction(label), &QAction::triggered, this,
             [page] { QDesktopServices::openUrl(QUrl(page)); });
   }
   const bool hide = !library_->ShowingHidden();
-  connect(menu.addAction(hide ? "Hide" : "Unhide"), &QAction::triggered, this, [this, match, hide] {
-    for (const auto& [source, ref] : match.copies) {
-      api::SetTitlesHiddenAsync(this, source.toStdString(), {ref.toStdString()}, hide,
-                                [this, hide](StoreActionResult result) {
-                                  if (!result.ok)
-                                    notify::FailedRequest(
-                                        this, hide ? "Could not hide it" : "Could not unhide it",
-                                        result.error);
-                                });
-    }
-  });
-  ExecInWindow(menu, global_pos);
+  connect(menu->addAction(hide ? "Hide" : "Unhide"), &QAction::triggered, this,
+          [this, match, hide] {
+            for (const auto& [source, ref] : match.copies) {
+              api::SetTitlesHiddenAsync(
+                  this, source.toStdString(), {ref.toStdString()}, hide,
+                  [this, hide](StoreActionResult result) {
+                    if (!result.ok)
+                      notify::FailedRequest(
+                          this, hide ? "Could not hide it" : "Could not unhide it", result.error);
+                  });
+            }
+          });
+  PopupInWindow(menu, global_pos);
 }
 
 void LibraryPage::FitGrid() {
@@ -779,12 +782,10 @@ void LibraryPage::FitGrid() {
   grid_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   grid_->setVisible(!not_installed_ && games_->rowCount() > 0);
   if (not_installed_) return;
-  const QSize cell = grid_->gridSize();
   const int margin = theme::Current().grid_margin;
-  // The viewport (inside the margins) less a pixel, as in Row(): a tile ending at the edge wraps.
-  const int per_row = std::max(1, (grid_->viewport()->width() - 1) / std::max(1, cell.width()));
+  const int per_row = grid_->Columns();  // inside the margins: they're the viewport's
   const int rows = (games_->rowCount() + per_row - 1) / per_row;
-  grid_->setFixedHeight(rows * cell.height() + 2 * margin + 2 * grid_->frameWidth());
+  grid_->setFixedHeight(rows * grid_->gridSize().height() + 2 * margin + 2 * grid_->frameWidth());
 }
 
 void LibraryPage::ApplyLayoutTokens() {
@@ -797,6 +798,7 @@ void LibraryPage::ApplyLayoutTokens() {
 }
 
 void LibraryPage::ApplyFilter() {
+  if (holding_filter_) return;
   // Rows the proxy drops leave the selection; nothing else moves.
   games_->SetFilterKey(FilterKey());
   games_->SetSearch(search_->text());
@@ -835,12 +837,17 @@ std::vector<std::pair<QString, QString>> LibraryPage::JumpFilters() {
 }
 
 void LibraryPage::ClearFilters() {
-  search_->clear();
-  title_filters_->Clear();
-  // The pill's own reset changes nothing when its filter is already All, as on Not installed.
-  tabs_->SetCurrent("all");
-  SetNotInstalled(false);
-  pill_->ClearFilters();
+  {
+    // Each reset below would filter the library again; once at the end does.
+    const QScopedValueRollback hold(holding_filter_, true);
+    search_->clear();
+    title_filters_->Clear();
+    // The pill's own reset changes nothing when its filter is already All, as on Not installed.
+    tabs_->SetCurrent("all");
+    SetNotInstalled(false);
+    pill_->ClearFilters();
+  }
+  ApplyFilter();
 }
 
 void LibraryPage::LibraryChanged() {
@@ -855,29 +862,36 @@ void LibraryPage::UpdateCounts() {
   const QString search = search_->text().trimmed();  // the tabs count what a search leaves
   // Apps kept out of the library still turn up in a search.
   const AppsIn apps = apps_ == AppsIn::Search && !search.isEmpty() ? AppsIn::All : apps_;
-  for (const QString& key : pill_->FilterKeys()) {
-    const auto count = std::ranges::count_if(
-        library_->Games(), [this, &key, &picked, &search, apps](const GameSummary& game) {
-          return library_->Shown(game) && library_->InLibrary(game) &&
-                 GameFilterProxy::MatchesKey(game, key, apps) &&
-                 GameFilterProxy::HasTags(game, picked) &&
-                 (search.isEmpty() ||
-                  GameFilterProxy::MatchesSearch(game, search, library_->KeysOf(game)));
-        });
-    pill_->SetCount(key, static_cast<int>(count));
-    tabs_->SetCount(key, static_cast<int>(count));
+  // Each game's search and library checks once, not once per filter key: a search folds names
+  // and tags.
+  const std::vector<GameSummary>& games = library_->Games();
+  std::vector<char> searched(games.size());
+  std::vector<char> counted(games.size());
+  bool all_searched = true;
+  for (std::size_t i = 0; i < games.size(); ++i) {
+    const GameSummary& game = games[i];
+    searched[i] =
+        library_->InLibrary(game) &&
+        (search.isEmpty() || GameFilterProxy::MatchesSearch(game, search, library_->KeysOf(game)));
+    all_searched = all_searched && searched[i];
+    counted[i] = searched[i] && library_->Shown(game) && GameFilterProxy::HasTags(game, picked);
   }
-  // Counted over the games this page can show, like the keys above.
+  for (const QString& key : pill_->FilterKeys()) {
+    int count = 0;
+    for (std::size_t i = 0; i < games.size(); ++i)
+      if (counted[i] && GameFilterProxy::MatchesKey(games[i], key, apps)) ++count;
+    pill_->SetCount(key, count);
+    tabs_->SetCount(key, count);
+  }
+  // Counted over the games this page can show, like the keys above; copied only when some aren't.
   std::vector<GameSummary> in_library;
-  std::ranges::copy_if(
-      library_->Games(), std::back_inserter(in_library), [&](const GameSummary& game) {
-        return library_->InLibrary(game) &&
-               (search.isEmpty() ||
-                GameFilterProxy::MatchesSearch(game, search, library_->KeysOf(game)));
-      });
+  if (!all_searched) {
+    for (std::size_t i = 0; i < games.size(); ++i)
+      if (searched[i]) in_library.push_back(games[i]);
+  }
   QList<FilterSortPill::TagCount> tags;
-  for (const LibraryTag& tag :
-       TagsUnder(in_library, FilterKey(), apps_, library_->ShowingHidden())) {
+  for (const LibraryTag& tag : TagsUnder(all_searched ? games : in_library, FilterKey(), apps_,
+                                         library_->ShowingHidden())) {
     tags.append({tag.tag, tag.count});
   }
   pill_->SetTags(tags);

@@ -6,6 +6,7 @@
 
 #include "../app/Notify.h"
 #include "../client/EventHub.h"
+#include "../client/JsonMapping.h"
 #include "../client/api/Downloads.h"
 
 namespace mira_gui {
@@ -20,7 +21,7 @@ LinkDownloads::LinkDownloads(QObject* parent) : QObject(parent) {
         const auto payload = nlohmann::json::parse(data, nullptr, false);
         if (!payload.is_object()) return;
         if (type == "download.changed") return Store(api::ParseDownload(payload));
-        const std::string id = payload.value("id", std::string());
+        const std::string id = mapping::Str(payload, "id");
         if (std::erase_if(downloads_, [&id](const DownloadInfo& d) { return d.id == id; }) > 0) {
           emit Removed(QString::fromStdString(id));
           emit NoticeChanged();

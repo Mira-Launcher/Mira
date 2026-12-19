@@ -103,8 +103,9 @@ class LibraryPage : public QWidget {
 
   int TileWidth() const { return tile_width_; }
   void SetTileWidth(int width);
-  // The covers on screen drawn ahead at `width`, the size a zoom is on its way to.
-  void PrefetchTileWidth(int width);
+  // A zoom step is on its way to `width`: the covers on screen are drawn ahead at it, and tiles
+  // that change rows there move as Settings says over the step.
+  void ZoomTowards(int width);
   // The row its tiles snap to fill, or with `zoom_by_rows` the height their rows fill; room 0 when
   // none show.
   TileRow Row() const;
@@ -119,14 +120,14 @@ class LibraryPage : public QWidget {
   void FilterChanged();
   void SortChanged();
   void SelectionChanged();
-  void GameActivated(const std::string& id);  // a tile's double click
+  void GameActivated(std::string id);  // a tile's double click
   // Install pressed on a store match (the store picked, when several sell it).
   void InstallTitleRequested(const QString& source, const QString& ref);
   // Change cover on a not-installed title.
   void TitleCoverRequested(const QString& source, const QString& ref, const QString& name);
-  void PlayRequested(const std::string& id);  // a Continue playing card
-  void GameMenuRequested(const std::string& id, const QPoint& global_pos);
-  void BatchMenuRequested(const std::vector<std::string>& ids, const QPoint& global_pos);
+  void PlayRequested(std::string id);  // a Continue playing card
+  void GameMenuRequested(std::string id, QPoint global_pos);
+  void BatchMenuRequested(std::vector<std::string> ids, QPoint global_pos);
   // A tile's hover card after its dwell (`anchor` is global), and its end.
   void HoverRequested(const std::string& id, const QRect& anchor);
   void HoverEnded();
@@ -173,6 +174,7 @@ class LibraryPage : public QWidget {
   FilterSortPill* pill_ = nullptr;
   SearchField* search_ = nullptr;
   QTimer* search_timer_ = nullptr;  // waits for typing to pause before ApplyFilter
+  bool holding_filter_ = false;     // ClearFilters applies once, after its resets
   ContinueRow* continue_row_ = nullptr;
   LibraryGrid* grid_ = nullptr;
   GameTileDelegate* delegate_ = nullptr;

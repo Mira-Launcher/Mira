@@ -63,29 +63,32 @@ void NotifyFailures(QWidget* parent, const std::vector<GameFailure>& failures,
 }
 
 // Asked when only Firefox's family could open a web game: install Chromium, or play in Firefox
-// from now on (then it launches). True when it launches again.
-bool AskForChromium(QWidget* parent, const ApiError& error, const std::function<void()>& relaunch) {
+// from now on (then it launches through `relaunch`). `declined` runs on any other answer.
+void AskForChromium(QWidget* parent, const ApiError& error, std::function<void()> relaunch,
+                    std::function<void()> declined) {
   constexpr int kFirefox = 2;
-  PopupDialog dialog(parent, Tone::Info, "Play web games in Chromium?");
-  dialog.SetMessage(
+  auto* dialog = new PopupDialog(parent, Tone::Info, "Play web games in Chromium?");
+  dialog->SetMessage(
       "Firefox opens web games as a plain browser window. Chromium opens each in a window of its "
       "own, like any game.");
-  dialog.AddButton("Play in Firefox", kFirefox);
-  dialog.AddButton("Install Chromium", QDialog::Accepted, /*default_button=*/true);
-  const int answer = dialog.exec();
-  if (answer == QDialog::Accepted) {
-    if (const auto action = error_help::ActionFor(error)) action->run();
-  } else if (answer == kFirefox) {
-    api::PatchConfigAsync(parent, {ConfigEdit{"runners.browser_firefox", "a boolean", "true"}},
-                          [parent, relaunch](PatchConfigResult result) {
-                            if (!result.ok)
-                              return notify::FailedRequest(parent, "Could not save that",
-                                                           result.error);
-                            relaunch();
-                          });
-    return true;
-  }
-  return false;
+  dialog->AddButton("Play in Firefox", kFirefox);
+  dialog->AddButton("Install Chromium", QDialog::Accepted, /*default_button=*/true);
+  dialog->Ask([parent, error, relaunch, declined](int answer) {
+    if (answer == kFirefox) {
+      api::PatchConfigAsync(parent, {ConfigEdit{"runners.browser_firefox", "a boolean", "true"}},
+                            [parent, relaunch](PatchConfigResult result) {
+                              if (!result.ok)
+                                return notify::FailedRequest(parent, "Could not save that",
+                                                             result.error);
+                              relaunch();
+                            });
+      return;
+    }
+    if (answer == QDialog::Accepted) {
+      if (const auto action = error_help::ActionFor(error)) action->run();
+    }
+    if (declined) declined();
+  });
 }
 
 // Launches from this app still waiting for mirad or a saves choice, by game.
@@ -129,13 +132,12 @@ void Launch(QWidget* parent, const std::string& id, const std::string& option,
         done();
         if (!result.ok && result.error.code == mira::codes::kChromiumSuggested) {
           const QPointer<QWidget> alive(parent);
-          if (!AskForChromium(parent, result.error,
-                              [alive, id, option, on_launched, on_failed] {
-                                if (!alive.isNull())
-                                  Launch(alive, id, option, on_launched, on_failed);
-                              }) &&
-              on_failed)
-            on_failed();
+          AskForChromium(
+              parent, result.error,
+              [alive, id, option, on_launched, on_failed] {
+                if (!alive.isNull()) Launch(alive, id, option, on_launched, on_failed);
+              },
+              on_failed);
           return;
         }
         if (!result.ok) {
@@ -161,17 +163,17 @@ void ChoosePlay(QWidget* parent, const GameSummary& game,
   const std::vector<PlayChoice> choices = PlayChoices(game, all);
   const std::vector<PlayChoice> tools = all ? ToolChoices(game) : std::vector<PlayChoice>();
   if (choices.size() == 1 && tools.empty()) return launch(choices.front().option);
-  QMenu menu(parent);
+  auto* menu = new QMenu(parent);
   for (const PlayChoice& choice : choices) {
-    menu.addAction(choice.label, [&launch, option = choice.option] { launch(option); });
+    menu->addAction(choice.label, [launch, option = choice.option] { launch(option); });
   }
-  if (!tools.empty()) menu.addSection("Tools");
+  if (!tools.empty()) menu->addSection("Tools");
   for (const PlayChoice& tool : tools) {
-    menu.addAction(tool.label, [parent, id = game.id, option = tool.option] {
+    menu->addAction(tool.label, [parent, id = game.id, option = tool.option] {
       Launch(parent, id, option, {});
     });
   }
-  ExecInWindow(menu, QCursor::pos());
+  PopupInWindow(menu, QCursor::pos());
 }
 
 void Stop(QWidget* parent, const std::string& id) {
@@ -222,38 +224,41 @@ void ForgetRemovedGames(QWidget* parent, const std::vector<RemovedGame>& games,
                   : "The prefixes and save backups they kept are deleted, and can't be "
                     "recovered.");
   if (files) lines << (one ? "Its files stay." : "Their files stay.");
-  PopupDialog dialog(parent, kept_data ? Tone::Warning : Tone::Info,
-                     one ? "Forget " + name + "?" : QString("Forget %1 games?").arg(games.size()));
-  dialog.SetMessage(lines.join(" "));
+  auto* dialog =
+      new PopupDialog(parent, kept_data ? Tone::Warning : Tone::Info,
+                      one ? "Forget " + name + "?" : QString("Forget %1 games?").arg(games.size()));
+  dialog->SetMessage(lines.join(" "));
   // Off by default: play history is the one thing a game added again would take back.
   Switch* history = nullptr;
   if (played)
-    history = dialog.AddSwitch(one ? "Forget its play history" : "Forget their play history");
+    history = dialog->AddSwitch(one ? "Forget its play history" : "Forget their play history");
   // Red when it deletes anything, as removing games is.
-  Button* forget = dialog.AddButton("Forget", /*accept=*/true);
+  Button* forget = dialog->AddButton("Forget", /*accept=*/true);
   const auto deletes = [forget, kept_data, history] {
     const bool red = kept_data || (history != nullptr && history->isChecked());
     forget->SetKind(red ? ButtonKind::Danger : ButtonKind::Secondary);
   };
   deletes();
   if (history != nullptr) QObject::connect(history, &Switch::toggled, forget, deletes);
-  dialog.AddButton("Cancel", /*accept=*/false, /*default_button=*/true);
-  if (dialog.exec() != QDialog::Accepted) return;
-  std::vector<std::string> ids;
-  std::map<std::string, QString> names;
-  for (const RemovedGame& game : games) {
-    ids.push_back(game.id);
-    names[game.id] = QString::fromStdString(game.name);
-  }
-  api::ForgetRemovedGamesAsync(parent, ids, history != nullptr && history->isChecked(),
-                               [parent, names, done](ForgetRemovedGamesResult result) {
-                                 if (!result.ok)
-                                   notify::FailedRequest(parent, "Could not forget the games",
-                                                         result.error);
-                                 else
-                                   NotifyFailures(parent, result.failed, names, "Could not forget");
-                                 if (done) done();
-                               });
+  dialog->AddButton("Cancel", /*accept=*/false, /*default_button=*/true);
+  dialog->Ask([parent, games, history, done](int answer) {
+    if (answer != QDialog::Accepted) return;
+    std::vector<std::string> ids;
+    std::map<std::string, QString> names;
+    for (const RemovedGame& game : games) {
+      ids.push_back(game.id);
+      names[game.id] = QString::fromStdString(game.name);
+    }
+    api::ForgetRemovedGamesAsync(
+        parent, ids, history != nullptr && history->isChecked(),
+        [parent, names, done](ForgetRemovedGamesResult result) {
+          if (!result.ok)
+            notify::FailedRequest(parent, "Could not forget the games", result.error);
+          else
+            NotifyFailures(parent, result.failed, names, "Could not forget");
+          if (done) done();
+        });
+  });
 }
 
 void RemoveGames(QWidget* parent, const std::vector<RemovalPlan>& plans, bool delete_saves,

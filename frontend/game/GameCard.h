@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QImage>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -55,8 +56,9 @@ class GameCard : public CardBackdrop {
   void Back();
   // The Saves page, once the game's saves have loaded.
   void OpenSaves();
-  // Asks first when the edits aren't saved; CloseRequested once it may close.
-  void RequestClose();
+  // Asks first when the edits aren't saved; CloseRequested once it may close. When it had to ask,
+  // `then` runs after that CloseRequested (discarded, or saved), so the step that asked goes on.
+  void RequestClose(std::function<void()> then = {});
   // A new cover for `id`, which may be another game's.
   void UpdateCover(const std::string& id);
   // The panel's width, the cards' column width, whether the panel shows the cover, and whether it's
@@ -148,6 +150,7 @@ class GameCard : public CardBackdrop {
   ChangeBar* bar_ = nullptr;
   // Set by "Save and exit", so the save that follows closes the card.
   bool close_after_save_ = false;
+  std::function<void()> after_close_;  // RequestClose's `then`, waiting on the save
   bool saving_ = false;
 };
 

@@ -172,6 +172,7 @@ void RegisterConfigRoutes(Router& http, Services& s) {
       for (const config::Entry& entry : config::Schema::Instance().Entries()) {
         if (body->contains(config::Schema::Pointer(entry.key))) keys.push_back(entry.key);
       }
+      if (body->contains("frontend")) keys.push_back("frontend");
       s.SettingsChanged(keys);
     }
     SendResult(res, result);

@@ -128,7 +128,9 @@ void StartLibraryInstall(Services& s, const Request& req, Response& res,
   s.StartJob(
       req, res, is_update ? "update" : "install", source + "-" + ref,
       (is_update ? "Updating " : "Installing ") + ref,
-      [&s, src = &src, source, ref, is_update](JobRegistry::Progress&) -> Result<json> {
+      [&s, src = &src, source, ref, is_update](JobRegistry::Progress& progress) -> Result<json> {
+        if (const std::string loses = src->CancelLoses(); !loses.empty())
+          progress.CancelLoses(loses);
         // No launch, delete, move or saves restore while the store tool writes its files.
         // A resume right after a pause waits for the paused run to let go of it.
         const auto claim = [&] {
@@ -770,7 +772,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                                                       delete_data, roms, claimed);
                  if (!removed) return std::unexpected(removed.error());
                  s.SyncDesktopEntries();
-                 s.events.Publish("sources.changed", json::object());
+                 s.events.Publish("sources.changed", {{"source", source}, {"ready", true}});
                  return json{{"removed", removed->removed}, {"problems", removed->problems}};
                });
   });
@@ -831,7 +833,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
       copy_sidebar();
     }
     SendJson(res, {{"hidden_sidebar_mirrors", s.games.HiddenSidebarMirrors()}});
-    s.events.Publish("sources.changed", json::object());
+    s.events.Publish("sources.changed", {{"source", ""}});
   });
 
   http.Patch(R"(/v1/sources/([a-z0-9-]+))", [&s, source_json, copy_sidebar](const Request& req,
@@ -876,7 +878,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     // Steam added before it's installed is looked for from now on.
     if (id == "steam" && state.added != was_added && s.on_roots_changed) s.on_roots_changed();
     SendJson(res, source_json(s.games.CountBySource(s.hidden.Locked()), state));
-    s.events.Publish("sources.changed", json::object());
+    s.events.Publish("sources.changed", {{"source", id}});
   });
 
   http.Put("/v1/sources/order", [&s](const Request& req, Response& res) {
@@ -891,7 +893,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     }
     s.games.SetSourceOrder(ids);
     SendJson(res, {{"ok", true}});
-    s.events.Publish("sources.changed", json::object());
+    s.events.Publish("sources.changed", {{"source", ""}});
   });
 
   const auto send_source_runner = [](Response& res, const Result<library::SourceRunner>& runner) {

@@ -77,7 +77,7 @@ std::vector<fs::path> PathsOf(const Request& req, Response& res) {
 
 void SourceAdded(Services& s, const emulators::Emulator& emulator, bool has_games) {
   s.games.MarkSourceAdded(emulator.id, has_games);
-  s.events.Publish("sources.changed", json::object());
+  s.events.Publish("sources.changed", {{"source", emulator.id}, {"ready", true}});
   if (s.on_roots_changed) s.on_roots_changed();
 }
 

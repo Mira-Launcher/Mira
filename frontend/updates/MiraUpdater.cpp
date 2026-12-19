@@ -13,6 +13,7 @@
 #include "../app/Notify.h"
 #include "../client/EventHub.h"
 #include "../client/Jobs.h"
+#include "../client/JsonMapping.h"
 #include "../client/api/Config.h"
 #include "../client/api/Games.h"
 #include "../client/api/Library.h"
@@ -53,13 +54,16 @@ MiraUpdater::MiraUpdater(GameLibraryModel* library, DownloadTracker* downloads, 
             if (!live || state_ != State::Downloading || !type.starts_with("job.")) return;
             const auto payload = nlohmann::json::parse(data, nullptr, false);
             if (!payload.is_object()) return;
-            const std::string id = payload.value("id", std::string());
-            if (type == "job.started" && payload.value("kind", std::string()) == "mira_update") {
+            const std::string id = mapping::Str(payload, "id");
+            const bool ours = mapping::Str(payload, "kind") == "mira_update";
+            // Progress names its job too, so one whose start was missed (a reconnect) is found.
+            if ((type == "job.started" || type == "job.progress") && ours && job_ != id) {
               job_ = id;
               if (cancel_requested_) Cancel();
-            } else if (type == "job.progress" && id == job_ && !job_.empty()) {
-              percent_ = payload.value("done", 0);
-              message_ = QString::fromStdString(payload.value("message", std::string()));
+            }
+            if (type == "job.progress" && id == job_ && !job_.empty()) {
+              percent_ = mapping::Int(payload, "done");
+              message_ = QString::fromStdString(mapping::Str(payload, "message"));
               emit Progress();
             }
           });
@@ -97,10 +101,15 @@ void MiraUpdater::Start(const QString& latest, const QString& newest) {
                            : closing.size() == 1 ? QString("Close game and update")
                                                  : QString("Close games and update");
     if (more_steps_) question += QString(" It then goes on to %1.").arg(newest);
-    if (!notify::Confirm(window_, "Update Mira to " + latest + "?", question, accept,
-                         /*destructive=*/true))
-      return;
+    return notify::Confirm(
+        window_, "Update Mira to " + latest + "?", question, accept, [this] { Download(); },
+        /*destructive=*/true);
   }
+  Download();
+}
+
+void MiraUpdater::Download() {
+  if (Busy()) return;  // asked twice before the first answer
   percent_ = 0;
   message_.clear();
   SetState(State::Downloading);

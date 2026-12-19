@@ -5,8 +5,10 @@
 #include <QTimer>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "../client/EventHub.h"
+#include "../client/Events.h"
 #include "../client/api/Runners.h"
 #include "../client/api/Voice.h"
 #include "../components/Format.h"
@@ -40,7 +42,12 @@ bool TagMatches(const Item& item, const QString& query) {
 
 SearchPage::SearchPage(BigScreenWindow* window) : Page(window) {
   const LibraryServices& services = window->services();
-  connect(services.library, &GameLibraryModel::Changed, this, &SearchPage::Search);
+  connect(services.library, &GameLibraryModel::Changed, this, [this] {
+    if (isVisible())
+      Search();
+    else
+      library_stale_ = true;
+  });
   connect(services.owned_titles, &OwnedTitles::Changed, this, &SearchPage::Search);
   connect(services.artwork, &ArtworkStore::CoverChanged, this, qOverload<>(&QWidget::update));
   connect(services.artwork, &ArtworkStore::RequestsDropped, this, qOverload<>(&QWidget::update));
@@ -67,9 +74,13 @@ SearchPage::SearchPage(BigScreenWindow* window) : Page(window) {
   connect(voice_input_, &VoiceInput::Failed, window_, &BigScreenWindow::Toast);
   LoadVoice();
   connect(EventHub::Instance(), &EventHub::Received, this,
-          [this](const std::string& type, const std::string&, bool live) {
+          [this](const std::string& type, const std::string& data, bool live) {
             if (!live) return;
-            if (type == "config.changed" || type == "stream.gap") LoadVoice();
+            if ((type == "config.changed" &&
+                 events::ChangedAmong(
+                     data, [](const std::string& key) { return key.starts_with("voice."); })) ||
+                type == "stream.gap")
+              LoadVoice();
             if (type == "whisper.setup.finished" || type == "whisper.setup.failed") {
               voice_setting_up_ = false;
               window_->Toast(type == "whisper.setup.finished" ? "Voice typing is ready"
@@ -468,6 +479,11 @@ void SearchPage::paintEvent(QPaintEvent*) {
     DrawCover(painter, box, window_->Cover(results_[size_t(i)], grid.Tile()), u, focused,
               !results_[size_t(i)].installed(), window_->Progress(results_[size_t(i)]));
   }
+}
+
+void SearchPage::showEvent(QShowEvent* event) {
+  Page::showEvent(event);
+  if (std::exchange(library_stale_, false)) Search();
 }
 
 }  // namespace mira_gui::bigscreen

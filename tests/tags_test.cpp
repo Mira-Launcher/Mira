@@ -1,6 +1,7 @@
 #include <doctest.h>
 #include <httplib.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -101,7 +102,7 @@ TEST_CASE("The tag list counts your tags and suggests the Steam tags you don't h
   const json listed = GetTags(client);
   const json& mine = listed["tags"];
   REQUIRE(mine.size() == 3);
-  CHECK(mine[0]["name"] == "rpg");  // most games first, spelled as first seen, any case counted
+  CHECK(mine[0]["name"] == "Rpg");  // most games first, in the one spelling the library keeps
   CHECK(mine[0]["ids"] == json::array({"a", "b"}));
   CHECK(mine[0]["folder"] == true);
   CHECK(mine[0]["steam_ids"] == json::array({"a"}));
@@ -135,7 +136,7 @@ TEST_CASE("A new game gets the user's tags that Steam gives it, as the library s
   const auto tagged = server.games().Find("new");
   REQUIRE(tagged.has_value());
   // Indie isn't one of the user's tags, and favorite has its own action.
-  CHECK(tagged->tags == std::vector<std::string>{"Mine", "roguelike", "Platformer"});
+  CHECK(tagged->tags == std::vector<std::string>{"Mine", "Roguelike", "Platformer"});
   const auto updated = test::WaitForEvent(server.events(), "game.updated");
   REQUIRE(updated.has_value());
   CHECK(updated->payload.value("id", std::string()) == "new");
@@ -204,6 +205,31 @@ TEST_CASE("Setting, renaming and removing a tag across the library, with its fol
                                    "application/json");
   REQUIRE(meaning != nullptr);
   CHECK(meaning->status == 400);
+}
+
+TEST_CASE("A tag typed in any case is kept in one spelling, so a typed Hidden hides the game") {
+  LiveServer server(TempDir("tags-spelling-state"));
+  const fs::path root = TempDir("tags-spelling-games");
+  AddGame(server.games(), "celeste", root / "Celeste", {"RPG"});
+  AddGame(server.games(), "balatro", root / "Balatro");
+  httplib::Client client = server.Client();
+
+  const auto res = client.Patch(
+      "/v1/games",
+      json{{"ids", {"balatro"}}, {"add_tags", {"rpg", "Hidden", "deck builder", "HIDDEN"}}}.dump(),
+      "application/json");
+  REQUIRE(res != nullptr);
+  REQUIRE(res->status == 200);
+  // The library's spelling, the meaning tag lowercase, a new tag in Title Case, no duplicates.
+  CHECK(server.games().Find("balatro")->tags ==
+        std::vector<std::string>{"RPG", "hidden", "Deck Builder"});
+
+  // Hidden like any hidden game: out of the library list unless asked for.
+  const auto listed = client.Get("/v1/games");
+  REQUIRE(listed != nullptr);
+  const json games = json::parse(listed->body);
+  CHECK(std::ranges::none_of(games, [](const json& game) { return game["id"] == "balatro"; }));
+  CHECK(std::ranges::any_of(games, [](const json& game) { return game["id"] == "celeste"; }));
 }
 
 TEST_CASE("Fetching Steam tags fills in the games whose metadata has none") {

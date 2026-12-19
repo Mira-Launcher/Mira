@@ -60,19 +60,19 @@ bool OpenTerminal(const QStringList& argv) {
 // The command in a copyable field, with Open terminal.
 void ShowCommand(QWidget* parent, const QString& title, const QString& message,
                  const QString& detail, const QStringList& argv) {
-  PopupDialog dialog(parent, detail.isEmpty() ? Tone::Info : Tone::Danger, title);
-  dialog.SetMessage(message);
-  if (!detail.isEmpty()) dialog.SetDetail(detail);
+  auto* dialog = new PopupDialog(parent, detail.isEmpty() ? Tone::Info : Tone::Danger, title);
+  dialog->SetMessage(message);
+  if (!detail.isEmpty()) dialog->SetDetail(detail);
 
-  dialog.AddWidget(new CopyField("sudo " + argv.join(' '), &dialog));
+  dialog->AddWidget(new CopyField("sudo " + argv.join(' '), dialog));
 
-  QPushButton* terminal = dialog.AddButton("Open terminal", false, true);
-  QObject::connect(terminal, &QPushButton::clicked, &dialog, [parent, argv] {
+  QPushButton* terminal = dialog->AddButton("Open terminal", false, true);
+  QObject::connect(terminal, &QPushButton::clicked, dialog, [dialog, argv] {
     if (!OpenTerminal(argv)) {
-      notify::Notice(parent, "No terminal found; copy the command instead", notify::Level::Warning);
+      notify::Notice(dialog, "No terminal found; copy the command instead", notify::Level::Warning);
     }
   });
-  dialog.exec();
+  dialog->Ask();
 }
 
 }  // namespace
@@ -151,13 +151,18 @@ void RunAsRoot(QWidget* parent, const std::vector<std::string>& command, const Q
 void InstallPackages(QWidget* parent, const std::vector<std::string>& install, const QString& names,
                      bool restart, std::function<void(bool installed)> done) {
   // mirad's command turns on Arch's multilib repository first (see system::Report): asked first.
-  if (install.size() > 3 && install[3] == "mira-enable-multilib" &&
-      !notify::Confirm(parent, "Turn on multilib?",
-                       "Installing " + names +
-                           " needs Arch's multilib repository, which is off. Mira can turn it "
-                           "on; that also updates your system's packages.",
-                       "Turn on and install"))
-    return done(false);
+  if (install.size() > 3 && install[3] == "mira-enable-multilib") {
+    return notify::Confirm(
+        parent, "Turn on multilib?",
+        "Installing " + names +
+            " needs Arch's multilib repository, which is off. Mira can turn it on; that also "
+            "updates your system's packages.",
+        "Turn on and install",
+        [parent, install, names, restart, done] {
+          RunAsRoot(parent, install, names, "install", restart, done);
+        },
+        /*destructive=*/false, [done] { done(false); });
+  }
   RunAsRoot(parent, install, names, "install", restart, std::move(done));
 }
 

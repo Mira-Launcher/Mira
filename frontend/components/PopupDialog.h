@@ -1,7 +1,9 @@
 #pragma once
 
 #include <QDialog>
+#include <QPointer>
 #include <QString>
+#include <functional>
 
 #include "Button.h"
 #include "Metrics.h"
@@ -62,6 +64,11 @@ class PopupDialog : public QDialog {
   // two outcomes (see notify::LeaveUnsaved).
   Button* AddButton(const QString& text, int result, bool default_button = false);
 
+  // Shows the dialog without waiting and deletes it once answered. `answered` gets the button's
+  // result, and runs only while the widget it was asked from still exists: if that goes first
+  // (a page closed under it), the dialog goes with it, unanswered.
+  void Ask(std::function<void(int result)> answered = {});
+
  protected:
   void paintEvent(QPaintEvent* event) override;
   void showEvent(QShowEvent* event) override;
@@ -70,7 +77,8 @@ class PopupDialog : public QDialog {
   void mousePressEvent(QMouseEvent* event) override;
 
  private:
-  bool overlay_ = false;  // over its window, rather than a window of its own
+  QPointer<QWidget> asker_;  // the parent it was asked from, before HostWindow
+  bool overlay_ = false;     // over its window, rather than a window of its own
   SheetCard* card_ = nullptr;
   QVBoxLayout* body_ = nullptr;
   QHBoxLayout* buttons_ = nullptr;

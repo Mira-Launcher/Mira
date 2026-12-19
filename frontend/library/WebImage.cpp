@@ -1,9 +1,12 @@
 #include "WebImage.h"
 
+#include <QImage>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QUrl>
+
+#include "../client/Async.h"
 
 namespace mira_gui {
 
@@ -23,13 +26,15 @@ void FetchWebImage(QNetworkAccessManager* network, const QString& url, QObject* 
   // Freed even when `context` goes first: the manager may outlive it.
   QObject::connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
   QObject::connect(context, &QObject::destroyed, reply, &QNetworkReply::abort);
-  QObject::connect(reply, &QNetworkReply::finished, context, [reply, done = std::move(done)] {
-    const QByteArray data = reply->readAll();
-    QPixmap pixmap;
-    if (reply->error() != QNetworkReply::NoError || data.size() > kMaxImageBytes ||
-        !pixmap.loadFromData(data))
-      return;
-    done(pixmap);
+  QObject::connect(reply, &QNetworkReply::finished, context, [reply, context, done] {
+    QByteArray data = reply->readAll();
+    if (reply->error() != QNetworkReply::NoError || data.size() > kMaxImageBytes) return;
+    // Decoded off the GUI thread: a big screenshot takes tens of milliseconds.
+    async::Run(
+        context, [data = std::move(data)] { return QImage::fromData(data); },
+        std::function<void(QImage)>([done](const QImage& image) {
+          if (!image.isNull()) done(QPixmap::fromImage(image));
+        }));
   });
 }
 

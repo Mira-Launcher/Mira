@@ -22,6 +22,7 @@
 
 #include "../app/Notify.h"
 #include "../bigscreen/Session.h"
+#include "../client/Async.h"
 #include "../client/EventHub.h"
 #include "../client/api/Config.h"
 #include "../client/api/Library.h"
@@ -357,17 +358,32 @@ WelcomePage::WelcomePage(const SetupContext& context) : context_(context) {
 
 void WelcomePage::ShowFolder() {
   path_->setText(HomeRelative(folder_));
-  // The drive it's on, through the nearest folder that exists yet.
-  QString existing = folder_;
-  while (!QFileInfo::exists(existing) && existing != QFileInfo(existing).path()) {
-    existing = QFileInfo(existing).path();
-  }
-  const QStorageInfo drive(existing);
-  const qint64 total = drive.bytesTotal();
-  used_->SetProgress(total > 0 ? 1.0 - static_cast<double>(drive.bytesAvailable()) / total : 0);
-  free_->setText(QString("%1 free of %2").arg(SizeText(drive.bytesAvailable()), SizeText(total)));
-  static const QSet<QByteArray> kRisky = {"ntfs", "ntfs3", "fuseblk", "exfat", "vfat", "msdos"};
-  drive_warning_->setVisible(kRisky.contains(drive.fileSystemType()));
+  struct Drive {
+    qint64 total = 0;
+    qint64 free = 0;
+    QByteArray type;
+  };
+  // The drive it's on, through the nearest folder that exists yet, asked off the GUI thread: a
+  // sleeping or network disk can take seconds.
+  async::Run(
+      this,
+      [folder = folder_] {
+        QString existing = folder;
+        while (!QFileInfo::exists(existing) && existing != QFileInfo(existing).path())
+          existing = QFileInfo(existing).path();
+        const QStorageInfo drive(existing);
+        return Drive{drive.bytesTotal(), drive.bytesAvailable(), drive.fileSystemType()};
+      },
+      std::function<void(Drive)>([this, folder = folder_](const Drive& drive) {
+        if (folder != folder_) return;  // another folder was picked meanwhile
+        used_->SetProgress(drive.total > 0 ? 1.0 - static_cast<double>(drive.free) / drive.total
+                                           : 0);
+        free_->setText(QString("%1 free of %2").arg(SizeText(drive.free), SizeText(drive.total)));
+        static const QSet<QByteArray> kRisky = {"ntfs",  "ntfs3", "fuseblk",
+                                                "exfat", "vfat",  "msdos"};
+        drive_warning_->setVisible(kRisky.contains(drive.type));
+      }),
+      async::Lane::Slow);
 }
 
 void WelcomePage::ChooseFolder(const QString& folder) {

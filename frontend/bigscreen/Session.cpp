@@ -3,10 +3,13 @@
 #include <QCoreApplication>
 #include <QDBusConnection>
 #include <QDBusInterface>
+#include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDBusReply>
 #include <QDir>
 #include <QFile>
+#include <QPointer>
 #include <QStandardPaths>
 
 #include "../app/Display.h"
@@ -59,18 +62,38 @@ void Power(QObject* context, const char* action, std::function<void(bool)> done)
                    });
 }
 
-unsigned InhibitScreenBlanking() {
-  QDBusInterface saver("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver",
-                       "org.freedesktop.ScreenSaver");
-  const QDBusReply<unsigned> cookie = saver.call("Inhibit", "Mira", "Big screen is open");
-  return cookie.isValid() ? cookie.value() : 0;
+namespace {
+
+QDBusMessage ScreenSaverCall(const char* method) {
+  return QDBusMessage::createMethodCall("org.freedesktop.ScreenSaver",
+                                        "/org/freedesktop/ScreenSaver",
+                                        "org.freedesktop.ScreenSaver", method);
+}
+
+}  // namespace
+
+void InhibitScreenBlanking(QObject* context, std::function<void(unsigned)> done) {
+  QDBusMessage inhibit = ScreenSaverCall("Inhibit");
+  inhibit << QString("Mira") << QString("Big screen is open");
+  auto* watcher =
+      new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(inhibit), qApp);
+  QObject::connect(watcher, &QDBusPendingCallWatcher::finished, qApp,
+                   [watcher, guard = QPointer<QObject>(context), done = std::move(done)] {
+                     watcher->deleteLater();
+                     const QDBusPendingReply<unsigned> reply = *watcher;
+                     const unsigned cookie = reply.isError() ? 0 : reply.value();
+                     if (guard)
+                       done(cookie);
+                     else
+                       ReleaseScreenBlanking(cookie);
+                   });
 }
 
 void ReleaseScreenBlanking(unsigned cookie) {
   if (cookie == 0) return;
-  QDBusInterface saver("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver",
-                       "org.freedesktop.ScreenSaver");
-  saver.call("UnInhibit", cookie);
+  QDBusMessage release = ScreenSaverCall("UnInhibit");
+  release << cookie;
+  QDBusConnection::sessionBus().asyncCall(release);
 }
 
 }  // namespace mira_gui::bigscreen

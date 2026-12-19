@@ -8,8 +8,10 @@
 #include <map>
 #include <numbers>
 #include <ranges>
+#include <utility>
 
 #include "../client/api/Stores.h"
+#include "../components/Motion.h"
 #include "../library/ArtworkStore.h"
 #include "../library/GameLibraryModel.h"
 #include "../library/GamePresentation.h"
@@ -49,7 +51,14 @@ HomePage::HomePage(BigScreenWindow* window) : Page(window) {
   rebuild_.setInterval(50);
   connect(&rebuild_, &QTimer::timeout, this, &HomePage::Rebuild);
   const LibraryServices& services = window->services();
-  connect(services.library, &GameLibraryModel::Changed, &rebuild_, qOverload<>(&QTimer::start));
+  // Out of sight (another page, or big screen hidden for a game) it's rebuilt as it's shown.
+  connect(services.library, &GameLibraryModel::Changed, this, [this] {
+    if (isVisible())
+      rebuild_.start();
+    else
+      library_stale_ = true;
+  });
+  connect(services.downloads, &DownloadTracker::Progressed, this, qOverload<>(&QWidget::update));
   connect(services.downloads, &DownloadTracker::Changed, this, [this] {
     QStringList keys;
     for (const Item& item : Installs()) keys << item.key;
@@ -381,17 +390,22 @@ void HomePage::Animate() {
       (1000.0 / 60);
   if (!frame_clock_.isValid()) frame_clock_.start();
   bool moving = false;
-  const auto ease = [&moving, frames](double& value, double target, double snap,
-                                      double rate = 0.25) {
-    if (std::abs(target - value) < snap) {
+  const bool reduce = ReduceAnimations();
+  const auto ease = [&moving, frames, reduce](double& value, double target, double snap,
+                                              double rate = 0.25) {
+    if (reduce || std::abs(target - value) < snap) {
       value = target;
     } else {
       value += (target - value) * (1 - std::pow(1 - rate, frames));
       moving = true;
     }
   };
-  const auto advance = [&moving, frames](double& value, double ms) {
+  const auto advance = [&moving, frames, reduce](double& value, double ms) {
     if (value >= 1) return;
+    if (reduce) {
+      value = 1;
+      return;
+    }
     value = std::min(1.0, value + frames * (1000.0 / 60) / ms);
     moving = true;
   };
@@ -502,6 +516,11 @@ void HomePage::paintEvent(QPaintEvent*) {
                 window_->Progress(item));
     }
   }
+}
+
+void HomePage::showEvent(QShowEvent* event) {
+  Page::showEvent(event);
+  if (std::exchange(library_stale_, false)) rebuild_.start();
 }
 
 }  // namespace mira_gui::bigscreen

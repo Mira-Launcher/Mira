@@ -27,25 +27,36 @@ bool JobRegistry::IsValidId(const std::string& id) {
 
 void JobRegistry::Progress::Report(int done, int total, const std::string& message,
                                    const std::string& unit) {
+  json progress = json::object();
   registry_.Update(id_, [&](json& job) {
     job["done"] = done;
     job["total"] = total;
     job["unit"] = unit;
     job["message"] = message;
+    progress = {{"kind", job["kind"]}, {"target", job["target"]}};
   });
-  registry_.events_.Publish(
-      "job.progress",
+  progress.update(
       {{"id", id_}, {"done", done}, {"total", total}, {"unit", unit}, {"message", message}});
+  registry_.events_.Publish("job.progress", std::move(progress));
 }
 
 void JobRegistry::Progress::Uncancellable() {
+  Mark("cancellable", false);
+}
+
+void JobRegistry::Progress::CancelLoses(const std::string& what) {
+  Mark("cancel_loses", what);
+}
+
+void JobRegistry::Progress::Mark(const char* key, const json& value) {
   json progress = json::object();
   registry_.Update(id_, [&](json& job) {
-    job["cancellable"] = false;
-    for (const char* key : {"done", "total", "unit", "message"}) progress[key] = job[key];
+    job[key] = value;
+    for (const char* field : {"kind", "target", "done", "total", "unit", "message"})
+      progress[field] = job[field];
   });
   progress["id"] = id_;
-  progress["cancellable"] = false;
+  progress[key] = value;
   registry_.events_.Publish("job.progress", std::move(progress));
 }
 

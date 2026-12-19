@@ -75,6 +75,9 @@ class ILibrarySource {
 
   // Whether an install stopped partway continues where it left off when run again.
   virtual bool CanPause() const { return false; }
+  // What cancelling an install or update under way loses, as a sentence for the question asked
+  // first ("What Steam downloaded so far is deleted."); empty when nothing is lost.
+  virtual std::string CancelLoses() const { return {}; }
 
   // Run before Mira's runner starts `game`. A failure never blocks the launch: the caller logs
   // it and starts the game without extras. Without `sign_in`, only what hands the started

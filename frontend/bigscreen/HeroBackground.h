@@ -10,6 +10,9 @@
 #include <QVideoFrame>
 #include <QVideoSink>
 #include <QWidget>
+#include <tuple>
+
+class QPainter;
 
 namespace mira_gui::bigscreen {
 
@@ -50,6 +53,8 @@ class HeroBackground : public QWidget {
 
  protected:
   void paintEvent(QPaintEvent* event) override;
+  // The art and its gradients, which paintEvent copies from scene_ once they've settled.
+  void PaintScene(QPainter& painter);
 
  private:
   QPixmap Blurred(const Item& item) const;
@@ -110,6 +115,8 @@ class HeroBackground : public QWidget {
   QString trailer_key_;
   bool held_ = false;
   double rows_drop_ = 0;
+  QPixmap scene_;
+  std::tuple<qint64, QSize, qreal, double, QRgb> scene_key_;
 };
 
 }  // namespace mira_gui::bigscreen

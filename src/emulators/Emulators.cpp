@@ -1307,7 +1307,7 @@ void Adopt(config::Config& config, store::GameStore& games, api::EventBus& event
     changed = true;
   }
   if (!changed) return;
-  events.Publish("sources.changed", nlohmann::json::object());
+  events.Publish("sources.changed", {{"source", emulator.id}, {"ready", true}});
   log::Info("{} is {}, added as its source", appimage.string(), emulator.name);
 }
 

@@ -147,6 +147,7 @@ class TagsPage : public QWidget {
   bool tags_loaded_ = false;
   bool fetching_steam_ = false;  // this page started the Steam fetch in g_fetching_steam
   bool settings_loaded_ = false;
+  bool settings_stale_ = false;   // a tag setting changed since they were read
   bool ready_ = false;            // Ready sent
   bool show_rare_steam_ = false;  // the Steam tags on only one game, which are many and say little
   int folder_width_ = 0;          // the Folder column's, as wide as its heading or a switch
@@ -182,6 +183,7 @@ class TagsPage : public QWidget {
   int applied_ = 0;
   void Apply(int write, const std::vector<GameSummary>& games);
   async::Latest refresh_serial_;  // so an older refresh reply never overwrites a newer one
+  async::Latest settings_serial_;
   QTimer* refresh_timer_ = nullptr;
 };
 

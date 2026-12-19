@@ -2,16 +2,16 @@
 
 #include <QGuiApplication>
 #include <QLinearGradient>
+#include <QPaintEvent>
 #include <QPainter>
 #include <QScreen>
 #include <QUrl>
 #include <QVideoFrame>
 #include <algorithm>
-#include <cmath>
-#include <numbers>
 #include <utility>
 
 #include "../client/api/Artwork.h"
+#include "../components/Motion.h"
 #include "../library/CoverArt.h"
 #include "../theme/Theme.h"
 #include "BigScreenWindow.h"
@@ -21,37 +21,12 @@ namespace mira_gui::bigscreen {
 
 namespace {
 
-// The focus color from the art's bright, saturated pixels; invalid when the art is grey.
-QColor ArtAccent(const QPixmap& art) {
-  if (art.isNull()) return {};
-  const QImage image = art.toImage().scaled(24, 24, Qt::IgnoreAspectRatio, Qt::FastTransformation);
-  double x = 0, y = 0, sat = 0, val = 0, total = 0;
-  for (int py = 0; py < image.height(); ++py) {
-    for (int px = 0; px < image.width(); ++px) {
-      const QColor c = image.pixelColor(px, py).toHsv();
-      const double v = c.valueF();
-      if (v < 0.25) continue;
-      const double s = c.saturationF();
-      const double w = s * v;
-      const double angle = std::max(0.0, static_cast<double>(c.hsvHueF())) * 2 * std::numbers::pi;
-      x += w * std::cos(angle);
-      y += w * std::sin(angle);
-      sat += w * s;
-      val += w * v;
-      total += w;
-    }
-  }
-  if (total < 1.0) return {};
-  const double hue = std::fmod(std::atan2(y, x) / (2 * std::numbers::pi) + 1, 1.0);
-  return QColor::fromHsvF(hue, std::clamp(sat / total, 0.45, 0.85),
-                          std::clamp(val / total, 0.75, 0.95));
-}
+constexpr int kTrailerFadeMs = 900;  // in from the first frame's blur, and back out
 
 }  // namespace
 
 HeroBackground::HeroBackground(BigScreenWindow* window) : QWidget(window), window_(window) {
   setAttribute(Qt::WA_TransparentForMouseEvents);
-  fade_.setDuration(500);
   fade_.setEasingCurve(QEasingCurve::OutCubic);
   fade_.setStartValue(0.0);
   fade_.setEndValue(1.0);
@@ -61,7 +36,6 @@ HeroBackground::HeroBackground(BigScreenWindow* window) : QWidget(window), windo
   load_.setInterval(150);
   connect(&load_, &QTimer::timeout, this, &HeroBackground::LoadHero);
 
-  trailer_fade_.setDuration(900);
   trailer_fade_.setStartValue(0.0);
   trailer_fade_.setEndValue(1.0);
   connect(&trailer_fade_, &QVariantAnimation::valueChanged, this, [this] { update(); });
@@ -138,7 +112,7 @@ void HeroBackground::ShowFrame(const QVideoFrame& frame) {
   frame_ = std::move(image);
   if (first) {
     trailer_fade_.setDirection(QAbstractAnimation::Forward);
-    trailer_fade_.start();
+    StartAnimation(&trailer_fade_, kTrailerFadeMs);
   }
   update();
 }
@@ -204,7 +178,7 @@ void HeroBackground::Show(const Item& item) {
   StartWaiting();
   // Picked once per game, from its cover: the art behind changes as the full hero arrives, and the
   // focus color mustn't change with it.
-  SetAccent(ArtAccent(window_->Cover(item, QSize(200, 300))));
+  SetAccent(window_->Accent(item));
 
   const auto hero = heroes_.constFind(key_);
   if (hero != heroes_.constEnd() && !logos_.contains(key_)) LoadLogo(key_);
@@ -218,7 +192,7 @@ void HeroBackground::Fade(const QPixmap& art) {
   current_ = art;
   emit ArtChanged();
   fade_.stop();
-  fade_.start();
+  StartAnimation(&fade_, 500);
 }
 
 void HeroBackground::LoadHero() {
@@ -301,7 +275,7 @@ void HeroBackground::EndTrailer() {
   // The rows come back up with the hero once the trailer is over.
   if (std::exchange(reveal_, false)) emit ShowcaseChanged();
   trailer_fade_.setDirection(QAbstractAnimation::Backward);
-  trailer_fade_.start();
+  StartAnimation(&trailer_fade_, kTrailerFadeMs);
 }
 
 // The screen's size in pixels: the widget's own size is still the default until big screen
@@ -334,8 +308,31 @@ QPixmap HeroBackground::Blurred(const Item& item) const {
   return cover.isNull() ? QPixmap() : BlurredCover(cover, QSize(1600, 900));
 }
 
-void HeroBackground::paintEvent(QPaintEvent*) {
+void HeroBackground::paintEvent(QPaintEvent* event) {
   QPainter painter(this);
+  // Settled (no fade, no trailer), the scene is drawn once and copied from: the clock or the mic
+  // pulse repainting a corner otherwise redraws the whole screen's art and both gradients.
+  const bool settled = fade_.state() != QAbstractAnimation::Running && frame_.isNull();
+  if (!settled) {
+    scene_ = QPixmap();
+    return PaintScene(painter);
+  }
+  const qreal dpr = devicePixelRatioF();
+  const auto key =
+      std::tuple(current_.cacheKey(), size(), dpr, rows_drop_, theme::Current().window.rgba());
+  if (scene_.isNull() || scene_key_ != key) {
+    scene_ = QPixmap(size() * dpr);
+    scene_.setDevicePixelRatio(dpr);
+    QPainter cached(&scene_);
+    PaintScene(cached);
+    scene_key_ = key;
+  }
+  const QRect exposed = event->rect();
+  painter.drawPixmap(exposed, scene_,
+                     QRectF(QPointF(exposed.topLeft()) * dpr, QSizeF(exposed.size()) * dpr));
+}
+
+void HeroBackground::PaintScene(QPainter& painter) {
   const QColor base = theme::Current().window;
   painter.fillRect(rect(), base);
   // Fill the screen, cropping the longer side around the center.

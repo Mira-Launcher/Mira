@@ -301,13 +301,6 @@ void GetTitleMetadataAsync(QObject* context, const std::string& source, const st
       std::move(callback));
 }
 
-void ClearGameArtThumbsAsync(QObject* context, const std::string& id) {
-  async::Run<bool>(
-      context,
-      [id] { return transport::Delete("/v1/games/" + PercentEncode(id) + "/artwork/thumbs").ok; },
-      [](bool) {});
-}
-
 void RefreshMetadataAsync(QObject* context, const std::string& id, bool announce,
                           std::function<void(MetadataRefreshResult)> callback) {
   async::Run(

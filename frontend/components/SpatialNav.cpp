@@ -274,13 +274,17 @@ QHash<QWidget*, int> ReadingRanks(QWidget* parent) {
   return ranks;
 }
 
-// Relinks `window`'s Tab chain into reading order, just before Tab uses it, so rows built after
-// the rest (a sidebar's sources, a page's cards) still fall in place. Returns the stops in order.
+// Relinks `window`'s shown Tab stops into reading order, just before Tab uses it, so rows built
+// after the rest (a sidebar's sources, a page's cards) still fall in place. Returns them in order.
 std::vector<QWidget*> OrderTabs(QWidget* window) {
   QHash<QWidget*, QHash<QWidget*, int>> ranks;  // per container
   std::vector<std::pair<std::vector<int>, QWidget*>> stops;
   for (QWidget* widget : window->findChildren<QWidget*>()) {
-    if (widget->window() != window || !(widget->focusPolicy() & Qt::TabFocus)) continue;
+    // Hidden ones (another page of a stack) can't take Tab; leaving them out spares ranking
+    // every page's rows on each press, and the shown ones still link up in order.
+    if (widget->window() != window || !(widget->focusPolicy() & Qt::TabFocus) ||
+        !widget->isVisibleTo(window))
+      continue;
     std::vector<int> path;
     for (QWidget* w = widget; w != window; w = w->parentWidget()) {
       QWidget* parent = w->parentWidget();

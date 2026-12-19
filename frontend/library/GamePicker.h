@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QWidget>
 #include <string>
 #include <vector>
@@ -89,7 +90,8 @@ class GamePicker : public QWidget {
   QWidget* content_ = nullptr;
   QVBoxLayout* sections_ = nullptr;
   QList<PickTile*> tiles_;
-  QWidget* hidden_section_ = nullptr;  // its grid; the heading is the item before it
+  QMultiHash<QString, PickTile*> tile_by_id_;  // for a cover that changed
+  QWidget* hidden_section_ = nullptr;          // its grid; the heading is the item before it
   QWidget* bar_ = nullptr;
   QHBoxLayout* bar_layout_ = nullptr;
   QPushButton* apply_ = nullptr;

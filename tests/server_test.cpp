@@ -17,6 +17,7 @@
 #include <json.hpp>
 #include <map>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <thread>
 
@@ -409,9 +410,9 @@ TEST_CASE("Editing a game by PATCH keeps what it should and refuses what it can'
     const nlohmann::json body = nlohmann::json::parse(res->body);
     CHECK(body["games"].size() == 2);
 
-    CHECK(server.games().Find("a")->tags == std::vector<std::string>{"indie", "hidden"});
-    CHECK(server.games().Find("b")->tags == std::vector<std::string>{"indie", "hidden"});
-    CHECK(server.games().Find("c")->tags == std::vector<std::string>{"indie"});
+    CHECK(server.games().Find("a")->tags == std::vector<std::string>{"Indie", "hidden"});
+    CHECK(server.games().Find("b")->tags == std::vector<std::string>{"Indie", "hidden"});
+    CHECK(server.games().Find("c")->tags == std::vector<std::string>{"Indie"});
 
     // Already in that state: nothing changes, nothing is reported.
     auto again =
@@ -2093,15 +2094,15 @@ TEST_CASE("Settings merge, mask secrets, announce changes and apply per game") {
     CHECK_FALSE(frontend.contains("tile_radius"));
     CHECK(frontend.value("theme", "") == "mira-dark");
   }
-  {  // A settings change is announced with the frontend table and the changed keys, never their
-     // values
+  {  // A settings change is announced with the changed keys, the frontend table and the new
+     // values, never a secret's
     httplib::Client client = server.Client();
     const std::int64_t before = server.events().LatestId();
 
-    auto set = client.Patch(
-        "/v1/config",
-        R"({"steamgriddb": {"api_key": "secret-key"}, "frontend": {"theme": "mira-light"}})",
-        "application/json");
+    auto set = client.Patch("/v1/config",
+                            R"({"steamgriddb": {"api_key": "secret-key"}, "launch":
+                                {"stop_timeout_s": 7}, "frontend": {"theme": "mira-light"}})",
+                            "application/json");
     REQUIRE(set != nullptr);
     REQUIRE(set->status == 200);
     auto reset = client.Post("/v1/config/reset?key=steamgriddb.api_key");
@@ -2113,8 +2114,11 @@ TEST_CASE("Settings merge, mask secrets, announce changes and apply per game") {
       if (event.type == "config.changed") changes.push_back(event.payload);
     }
     REQUIRE(changes.size() == 2);
-    CHECK(changes[0]["keys"] == nlohmann::json::array({"steamgriddb.api_key"}));
+    const std::set<std::string> keys = changes[0]["keys"];
+    CHECK(keys ==
+          std::set<std::string>{"steamgriddb.api_key", "launch.stop_timeout_s", "frontend"});
     CHECK(changes[0]["frontend"].value("theme", "") == "mira-light");
+    CHECK(changes[0]["values"]["launch.stop_timeout_s"] == 7);
     CHECK(changes[0].dump().find("secret-key") == std::string::npos);
     CHECK(changes[1]["keys"] == nlohmann::json::array({"steamgriddb.api_key"}));
   }

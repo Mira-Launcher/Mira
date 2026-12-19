@@ -48,8 +48,14 @@ std::string ParseGameId(const std::string& data);
 // What `game.saves_activity` says is being done with the game's saves; empty when it's done.
 std::string ParseSavesDoing(const std::string& data);
 
-// The settings a `config.changed` names (`{"keys": [...]}`), or none.
+// The settings a `config.changed` names (`{"keys": [...]}`, "frontend" for the GUI's own table),
+// or none.
 std::vector<std::string> ParseChangedKeys(const std::string& data);
+// Whether a `config.changed` names a setting `concerns` picks; true when it names none (an older
+// mirad), as any may have changed.
+bool ChangedAmong(const std::string& data, const std::function<bool(const std::string&)>& concerns);
+// The same for any setting of mirad's, not only the GUI's own table.
+bool SettingsChanged(const std::string& data);
 
 // Parses `games.removed`'s payload (`{"ids": [...]}`).
 std::vector<std::string> ParseRemovedIds(const std::string& data);

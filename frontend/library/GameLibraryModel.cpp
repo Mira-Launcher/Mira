@@ -6,6 +6,7 @@
 #include <iterator>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #include "../sources/Sources.h"
 #include "GamePresentation.h"
@@ -29,12 +30,15 @@ void GameLibraryModel::Replace(const std::vector<GameSummary>& games) {
   }
   Remove(gone);
   Upsert(games);
+  // The first list says the library is known, even an empty one.
+  if (!std::exchange(listed_, true)) NoteChanged();
 }
 
 void GameLibraryModel::Upsert(const std::vector<GameSummary>& games) {
   std::vector<const GameSummary*> added;
   std::unordered_map<std::string, std::size_t>
       added_at;  // an id repeated in one batch keeps its last copy
+  bool changed = false;
   for (const GameSummary& game : games) {
     const auto found = rows_.find(game.id);
     if (found == rows_.end()) {
@@ -49,6 +53,7 @@ void GameLibraryModel::Upsert(const std::vector<GameSummary>& games) {
     if (games_[found->second] == game) continue;
     if (games_[found->second].name != game.name) keys_[found->second] = MakeNameKeys(game.name);
     games_[found->second] = game;
+    changed = true;
     emit dataChanged(index(found->second, 0), index(found->second, 0));
   }
   if (!added.empty()) {
@@ -61,7 +66,8 @@ void GameLibraryModel::Upsert(const std::vector<GameSummary>& games) {
     }
     endInsertRows();
   }
-  NoteChanged();
+  // A record sent again as it was (an echo, a replay) changes nothing the views show.
+  if (changed || !added.empty()) NoteChanged();
 }
 
 void GameLibraryModel::Remove(const std::vector<std::string>& ids) {

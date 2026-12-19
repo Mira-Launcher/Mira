@@ -24,7 +24,7 @@ namespace fs = std::filesystem;
 constexpr std::string_view kLutrisRef = "lutris:";
 
 // Each step runs once, in order; append, never edit one that has shipped.
-constexpr std::array<std::string_view, 21> kMigrations = {
+constexpr std::array<std::string_view, 22> kMigrations = {
     R"sql(
 CREATE TABLE games(
   id TEXT PRIMARY KEY,
@@ -252,7 +252,23 @@ ALTER TABLE store_playtime ADD COLUMN account TEXT NOT NULL DEFAULT '';
 -- Lutris games moved into Mira and then removed, so a later Lutris import doesn't add them back.
 CREATE TABLE IF NOT EXISTS lutris_dropped(slug TEXT PRIMARY KEY) STRICT;
 )sql",
+    R"sql(
+-- One spelling per tag, as GameStore::Write keeps it from now on: the tags Mira gives a meaning
+-- lowercase, any other as most games spell it. A game's copies in other cases merge.
+CREATE TEMP TABLE tag_spelling AS
+  SELECT key, tag FROM (
+    SELECT lower(tag) AS key, tag,
+           row_number() OVER (PARTITION BY lower(tag) ORDER BY count(*) DESC, tag) AS pick
+    FROM game_tags GROUP BY tag)
+  WHERE pick = 1;
+UPDATE tag_spelling SET tag = key WHERE key IN ('favorite', 'hidden', 'app');
+UPDATE OR IGNORE game_tags SET tag = (SELECT s.tag FROM tag_spelling s WHERE s.key = lower(game_tags.tag));
+DELETE FROM game_tags WHERE tag <> (SELECT s.tag FROM tag_spelling s WHERE s.key = lower(game_tags.tag));
+DROP TABLE tag_spelling;
+)sql",
 };
+
+constexpr std::array<std::string_view, 3> kMeaningTags = {"favorite", "hidden", "app"};
 
 // The fields a removed game keeps: what the user chose, not what a store or scan finds again.
 // `source` only lists it under its source.
@@ -795,7 +811,31 @@ void GameStore::Load() {
   log::Info("loaded {} game(s) from {}", Games().size(), file_.string());
 }
 
+void GameStore::CanonicalTags(model::Game& game) const {
+  // A tag matches another in any case: the one spelling kept is lowercase for the tags Mira gives a
+  // meaning, so every exact check finds them, and for any other the library's, else Title Case.
+  const auto spelled = [&](const std::string& tag) -> std::string {
+    for (const std::string_view meaning : kMeaningTags)
+      if (strings::EqualsIgnoreCase(tag, meaning)) return std::string(meaning);
+    for (const model::Game& other : *games_) {
+      if (other.id == game.id) continue;
+      for (const std::string& known : other.tags)
+        if (strings::EqualsIgnoreCase(known, tag)) return known;
+    }
+    return strings::TitleCase(tag);
+  };
+  std::vector<std::string> tags;
+  for (const std::string& tag : game.tags) {
+    std::string kept = spelled(tag);
+    if (std::ranges::none_of(
+            tags, [&](const std::string& t) { return strings::EqualsIgnoreCase(t, kept); }))
+      tags.push_back(std::move(kept));
+  }
+  game.tags = std::move(tags);
+}
+
 Result<void> GameStore::Write(model::Game& game) {
+  CanonicalTags(game);
   if (game.status == model::GameStatus::Ready || game.status == model::GameStatus::SettingUp) {
     game.setup = model::SetupStep::None;
   } else if (game.status == model::GameStatus::NotSetUp && game.setup == model::SetupStep::None) {

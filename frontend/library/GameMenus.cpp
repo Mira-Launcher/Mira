@@ -50,17 +50,17 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
   const SourceInfo* source = FindSourceInfo(QString::fromStdString(game.source));
   const bool emulated = source != nullptr && source->kind == SourceInfo::Kind::Emulator;
 
-  QMenu menu(parent_);
+  auto* menu = new QMenu(parent_);
   // A game that isn't set up has nothing to play yet: setting it up takes Play's place.
   const bool installing = !host_.install_text(id).isEmpty();
   QAction* play = nullptr;
   QAction* setup = nullptr;
   if (status == "not_set_up" && !running) {
-    setup = menu.addAction(installing ? "Installing…" : "Set up…");
+    setup = menu->addAction(installing ? "Installing…" : "Set up…");
     setup->setEnabled(!installing);
     setup->setToolTip("Choose the program that starts or installs it");
   } else {
-    play = menu.addAction(running ? "Stop" : MenuRunVerb(game));
+    play = menu->addAction(running ? "Stop" : MenuRunVerb(game));
     play->setEnabled(CanPlayOrStop(game));
   }
   // A store's game ("<source>-<ref>") can be updated through its store.
@@ -68,17 +68,17 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
   const QString store_prefix = source_id + "-";
   if (source != nullptr && source->kind == SourceInfo::Kind::Store && source_id != "humble" &&
       QString::fromStdString(id).startsWith(store_prefix) && status == "ready" && !installing) {
-    QAction* update = menu.addAction("Update");
+    QAction* update = menu->addAction("Update");
     update->setEnabled(!running);
     connect(update, &QAction::triggered, this,
             [this, game] { actions::UpdateFromStore(parent_, game); });
   }
-  if (host_.install_actions) host_.install_actions(menu, id);
+  if (host_.install_actions) host_.install_actions(*menu, id);
   // The game's other ways to start, and its tools.
   if (!running && (status == "ready" || status == "updating")) {
     if (const std::vector<PlayChoice> choices = PlayChoices(game, /*all=*/true);
         choices.size() > 1) {
-      QMenu* with = menu.addMenu("Play with");
+      QMenu* with = menu->addMenu("Play with");
       for (const PlayChoice& choice : choices) {
         with->addAction(choice.label, this,
                         [this, id, option = choice.option] { host_.launch(id, option); });
@@ -86,13 +86,13 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
     }
   }
   for (const PlayChoice& tool : ToolChoices(game)) {
-    menu.addAction("Open " + tool.label, this,
-                   [this, id, option = tool.option] { actions::Launch(parent_, id, option, {}); });
+    menu->addAction("Open " + tool.label, this,
+                    [this, id, option = tool.option] { actions::Launch(parent_, id, option, {}); });
   }
   // Stopping a game that isn't running closes the tools it opened.
   if (!running && !game.tools.empty()) {
     const QString names = QString::fromStdString(ToolNames(game));
-    menu.addAction("Close " + names, this, [this, id, names] {
+    menu->addAction("Close " + names, this, [this, id, names] {
       api::StopGameAsync(parent_, id, [this, names](StopResult result) {
         if (!result.ok)
           notify::FailedRequest(parent_, "Could not close " + names + ".", result.error);
@@ -100,44 +100,44 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
     });
   }
 
-  menu.addSeparator();
-  QAction* properties = menu.addAction("Properties…");
+  menu->addSeparator();
+  QAction* properties = menu->addAction("Properties…");
   QAction* folder = nullptr;
-  if (!game.install_path.empty()) folder = menu.addAction("Open game folder");
+  if (!game.install_path.empty()) folder = menu->addAction("Open game folder");
   if (!game.store_url.empty()) {
     const QUrl page(QString::fromStdString(game.store_url));
-    connect(menu.addAction("Open store page"), &QAction::triggered, parent_,
+    connect(menu->addAction("Open store page"), &QAction::triggered, parent_,
             [page] { QDesktopServices::openUrl(page); });
   }
 
-  menu.addSeparator();
+  menu->addSeparator();
   const bool pinned = IsPinned(game);
-  QAction* toggle_pinned = menu.addAction(pinned ? "Unpin" : "Pin to sidebar");
+  QAction* toggle_pinned = menu->addAction(pinned ? "Unpin" : "Pin to sidebar");
   const bool hidden = IsHidden(game);
-  QAction* toggle_hidden = menu.addAction(hidden ? "Unhide" : "Hide");
+  QAction* toggle_hidden = menu->addAction(hidden ? "Unhide" : "Hide");
   toggle_hidden->setToolTip(hidden ? "Show this game in the library again"
                                    : "Keep this game out of the library until you ask for it " +
                                          shortcuts::HiddenGamesHint());
   const bool app = IsApp(game);
-  QAction* toggle_app = menu.addAction(app ? "Mark as game" : "Mark as app");
+  QAction* toggle_app = menu->addAction(app ? "Mark as game" : "Mark as app");
   toggle_app->setToolTip(
       "An app is a program rather than a game: no playtime, and kept out of Continue");
 
   // Tools for when it doesn't run right. Only a Windows game has a prefix; a program beside any
   // other runs as it is, and an emulator's game has neither.
-  menu.addSeparator();
+  menu->addSeparator();
   const bool prefix = game.platform != "native" && game.platform != "web" && !emulated;
   QAction* run_in_prefix = nullptr;
-  if (!emulated) run_in_prefix = menu.addAction(prefix ? "Run in prefix…" : "Run a program…");
-  QAction* winetricks = prefix ? menu.addAction("Winetricks…") : nullptr;
-  QAction* view_log = menu.addAction(running ? "View live log…" : "View log…");
+  if (!emulated) run_in_prefix = menu->addAction(prefix ? "Run in prefix…" : "Run a program…");
+  QAction* winetricks = prefix ? menu->addAction("Winetricks…") : nullptr;
+  QAction* view_log = menu->addAction(running ? "View live log…" : "View log…");
   // Shown once mirad says the game has a Proton log, a moment after the menu opens.
   QAction* proton_log = nullptr;
   auto proton_log_path = std::make_shared<QString>();
   if (prefix) {
-    proton_log = menu.addAction("Open Proton log");
+    proton_log = menu->addAction("Open Proton log");
     proton_log->setVisible(false);
-    api::GetGameAsync(&menu, id, [proton_log, proton_log_path](GameDetailResult result) {
+    api::GetGameAsync(menu, id, [proton_log, proton_log_path](GameDetailResult result) {
       if (!result.ok || result.game.proton_log.empty()) return;
       *proton_log_path = QString::fromStdString(result.game.proton_log);
       proton_log->setToolTip(*proton_log_path);
@@ -146,15 +146,15 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
   }
 
   // Changes to where its files are and what runs it.
-  menu.addSeparator();
+  menu->addSeparator();
   QAction* relocate = nullptr;
   if (!emulated) {
-    relocate = menu.addAction("Move to Mira's folders…");
+    relocate = menu->addAction("Move to Mira's folders…");
     relocate->setToolTip("Move this game's files and prefix into the library and prefix folders");
   }
   // An emulator's game moves to another one for its console; filled in when mirad answers.
   if (emulated) {
-    QMenu* run_with = menu.addMenu("Move to emulator");
+    QMenu* run_with = menu->addMenu("Move to emulator");
     run_with->setEnabled(false);
     api::GetGameEmulatorsAsync(
         run_with, id, [this, run_with, id, name](EmulatorChoicesResult result) {
@@ -181,45 +181,48 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
   for (const LaunchOption& option : game.launch.options) {
     const SourceInfo* manager = FindSourceInfo(QString::fromStdString(option.id));
     if (manager == nullptr || manager->kind != SourceInfo::Kind::ModManager) continue;
-    QAction* remove_manager = menu.addAction(
+    QAction* remove_manager = menu->addAction(
         "Remove " + manager->name + "…", this,
         [this, id, name, to = option.id] { actions::RemoveModManager(parent_, id, name, to); });
     remove_manager->setEnabled(!running);
   }
 
-  menu.addSeparator();
-  QAction* remove = menu.addAction(UninstallsThroughStore(game, source) ? "Uninstall…" : "Remove…");
+  menu->addSeparator();
+  QAction* remove =
+      menu->addAction(UninstallsThroughStore(game, source) ? "Uninstall…" : "Remove…");
 
-  QAction* chosen = ExecInWindow(menu, global_pos);
-  if (chosen == nullptr) return;  // dismissed; also keeps it from matching an entry left out above
-  if (chosen == play) {
-    running ? host_.toggle_running(id)
-            : host_.launch(id, {});  // the default; other choices are under Play with
-  } else if (chosen == setup) {
-    host_.offer_setup(id);
-  } else if (chosen == properties) {
-    host_.open_settings(id);
-  } else if (chosen == folder) {
-    actions::OpenFolder(parent_, game.install_path);
-  } else if (chosen == relocate) {
-    actions::Relocate(parent_, {{id, name}}, nullptr);
-  } else if (chosen == run_in_prefix) {
-    actions::RunInPrefix(parent_, id, game.install_path, name);
-  } else if (chosen == view_log) {
-    actions::ViewLog(parent_, id, name);
-  } else if (chosen == proton_log) {
-    QDesktopServices::openUrl(QUrl::fromLocalFile(*proton_log_path));
-  } else if (chosen == winetricks) {
-    actions::RunWinetricks(parent_, id, name);
-  } else if (chosen == toggle_pinned) {
-    ToggleTag(id, tags::kPinned);
-  } else if (chosen == toggle_hidden) {
-    ToggleTag(id, tags::kHidden);
-  } else if (chosen == toggle_app) {
-    ToggleTag(id, tags::kApp);
-  } else if (chosen == remove) {
-    host_.remove({id});
-  }
+  // Everything the answer needs is copied in: the library may change while the menu is open.
+  connect(menu, &QMenu::triggered, this, [=, this](QAction* chosen) {
+    if (chosen == play) {
+      running ? host_.toggle_running(id)
+              : host_.launch(id, {});  // the default; other choices are under Play with
+    } else if (chosen == setup) {
+      host_.offer_setup(id);
+    } else if (chosen == properties) {
+      host_.open_settings(id);
+    } else if (chosen == folder) {
+      actions::OpenFolder(parent_, game.install_path);
+    } else if (chosen == relocate) {
+      actions::Relocate(parent_, {{id, name}}, nullptr);
+    } else if (chosen == run_in_prefix) {
+      actions::RunInPrefix(parent_, id, game.install_path, name);
+    } else if (chosen == view_log) {
+      actions::ViewLog(parent_, id, name);
+    } else if (chosen == proton_log) {
+      QDesktopServices::openUrl(QUrl::fromLocalFile(*proton_log_path));
+    } else if (chosen == winetricks) {
+      actions::RunWinetricks(parent_, id, name);
+    } else if (chosen == toggle_pinned) {
+      ToggleTag(id, tags::kPinned);
+    } else if (chosen == toggle_hidden) {
+      ToggleTag(id, tags::kHidden);
+    } else if (chosen == toggle_app) {
+      ToggleTag(id, tags::kApp);
+    } else if (chosen == remove) {
+      host_.remove({id});
+    }
+  });
+  PopupInWindow(menu, global_pos);
 }
 
 void GameMenus::ShowBatchMenu(const std::vector<std::string>& ids, const QPoint& global_pos) {
@@ -248,47 +251,49 @@ void GameMenus::ShowBatchMenu(const std::vector<std::string>& ids, const QPoint&
   }
 
   // Each offered for the games it would change, so a mixed selection gets both.
-  QMenu menu(parent_);
-  QAction* pin =
-      pinned < count ? menu.addAction(QString("Pin to sidebar (%1)").arg(count - pinned)) : nullptr;
-  QAction* unpin = pinned > 0 ? menu.addAction(QString("Unpin (%1)").arg(pinned)) : nullptr;
+  auto* menu = new QMenu(parent_);
+  QAction* pin = pinned < count
+                     ? menu->addAction(QString("Pin to sidebar (%1)").arg(count - pinned))
+                     : nullptr;
+  QAction* unpin = pinned > 0 ? menu->addAction(QString("Unpin (%1)").arg(pinned)) : nullptr;
   QAction* hide =
-      hidden < count ? menu.addAction(QString("Hide (%1)").arg(count - hidden)) : nullptr;
+      hidden < count ? menu->addAction(QString("Hide (%1)").arg(count - hidden)) : nullptr;
   if (hide != nullptr) {
     hide->setToolTip("Keep these games out of the library until you ask for them " +
                      shortcuts::HiddenGamesHint());
   }
-  QAction* unhide = hidden > 0 ? menu.addAction(QString("Unhide (%1)").arg(hidden)) : nullptr;
+  QAction* unhide = hidden > 0 ? menu->addAction(QString("Unhide (%1)").arg(hidden)) : nullptr;
   QAction* mark_app =
-      apps < count ? menu.addAction(QString("Mark as app (%1)").arg(count - apps)) : nullptr;
-  QAction* mark_game = apps > 0 ? menu.addAction(QString("Mark as game (%1)").arg(apps)) : nullptr;
-  AddTagsMenu(menu, ids);
-  auto* desktop_menu = menu.addMenu("Application menu");
+      apps < count ? menu->addAction(QString("Mark as app (%1)").arg(count - apps)) : nullptr;
+  QAction* mark_game = apps > 0 ? menu->addAction(QString("Mark as game (%1)").arg(apps)) : nullptr;
+  AddTagsMenu(*menu, ids);
+  auto* desktop_menu = menu->addMenu("Application menu");
   QAction* add_desktop_entry = desktop_menu->addAction("Add");
   QAction* remove_desktop_entry = desktop_menu->addAction("Remove");
-  menu.addSeparator();
-  QAction* relocate = menu.addAction(QString("Move to Mira's folders… (%1)").arg(count));
-  menu.addSeparator();
-  QAction* remove = menu.addAction(
+  menu->addSeparator();
+  QAction* relocate = menu->addAction(QString("Move to Mira's folders… (%1)").arg(count));
+  menu->addSeparator();
+  QAction* remove = menu->addAction(
       QString("%1… (%2)").arg(store_games == count ? "Uninstall" : "Remove").arg(count));
 
-  QAction* chosen = ExecInWindow(menu, global_pos);
-  if (chosen == nullptr) return;  // dismissed; also keeps it from matching an action left out above
-  if (chosen == pin || chosen == unpin) {
-    SetTag(ids, tags::kPinned, chosen == pin);
-  } else if (chosen == hide || chosen == unhide) {
-    SetTag(ids, tags::kHidden, chosen == hide);
-  } else if (chosen == mark_app || chosen == mark_game) {
-    SetTag(ids, tags::kApp, chosen == mark_app);
-  } else if (chosen == add_desktop_entry) {
-    actions::BatchSetDesktopEntry(parent_, ids, /*enabled=*/true);
-  } else if (chosen == remove_desktop_entry) {
-    actions::BatchSetDesktopEntry(parent_, ids, /*enabled=*/false);
-  } else if (chosen == relocate) {
-    actions::Relocate(parent_, named, nullptr);
-  } else if (chosen == remove) {
-    host_.remove(ids);
-  }
+  connect(menu, &QMenu::triggered, this, [=, this](QAction* chosen) {
+    if (chosen == pin || chosen == unpin) {
+      SetTag(ids, tags::kPinned, chosen == pin);
+    } else if (chosen == hide || chosen == unhide) {
+      SetTag(ids, tags::kHidden, chosen == hide);
+    } else if (chosen == mark_app || chosen == mark_game) {
+      SetTag(ids, tags::kApp, chosen == mark_app);
+    } else if (chosen == add_desktop_entry) {
+      actions::BatchSetDesktopEntry(parent_, ids, /*enabled=*/true);
+    } else if (chosen == remove_desktop_entry) {
+      actions::BatchSetDesktopEntry(parent_, ids, /*enabled=*/false);
+    } else if (chosen == relocate) {
+      actions::Relocate(parent_, named, nullptr);
+    } else if (chosen == remove) {
+      host_.remove(ids);
+    }
+  });
+  PopupInWindow(menu, global_pos);
 }
 
 void GameMenus::SetTag(const std::vector<std::string>& ids, const std::string& tag, bool present) {
@@ -386,12 +391,12 @@ void GameMenus::AddTagsMenu(QMenu& menu, const std::vector<std::string>& ids) {
   auto* field_action = new QWidgetAction(submenu);
   field_action->setDefaultWidget(field);
   submenu->addAction(field_action);
-  connect(field, &QLineEdit::returnPressed, this, [this, ids, field, &menu] {
+  connect(field, &QLineEdit::returnPressed, this, [this, ids, field, menu = &menu] {
     for (const QString& part : field->text().split(',', Qt::SkipEmptyParts)) {
       const std::string tag = part.trimmed().toStdString();
       if (!tag.empty()) SetTag(ids, tag, /*present=*/true);
     }
-    menu.close();
+    menu->close();
   });
 }
 

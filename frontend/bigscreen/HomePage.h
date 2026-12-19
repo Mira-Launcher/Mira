@@ -31,9 +31,12 @@ class HomePage : public Page {
   void ShowcaseChanged() { animation_.start(); }
 
  protected:
+  // A library change while out of sight (another page, big screen hidden for a game) waits for it.
+  void showEvent(QShowEvent* event) override;
   void paintEvent(QPaintEvent* event) override;
 
  private:
+  bool library_stale_ = false;
   struct Row {
     QString label;
     QString id;  // stable key for focus and scroll memory

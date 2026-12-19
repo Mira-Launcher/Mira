@@ -200,21 +200,22 @@ void SourcesPage::OfferExistingGames(QWidget* window, const QString& id, const Q
           lines << QString("%1 (%2)").arg(QString::fromStdString(path), Counted(games, "game"));
         for (const std::string& shortcut : r.shortcuts)
           lines << QString::fromStdString(shortcut) + " (menu entry)";
-        PopupDialog dialog(window, Tone::Info, "Games " + name + " already has");
-        dialog.SetMessage("Mira found these. Move them into " + name +
-                          "'s folder, or play them from where they are?");
-        dialog.SetDetail(lines.join('\n'));
+        auto* dialog = new PopupDialog(window, Tone::Info, "Games " + name + " already has");
+        dialog->SetMessage("Mira found these. Move them into " + name +
+                           "'s folder, or play them from where they are?");
+        dialog->SetDetail(lines.join('\n'));
         enum { kSkip, kMove, kKeep };
-        dialog.AddButton("Skip", int(kSkip));
-        dialog.AddButton("Keep in place", int(kKeep));
-        dialog.AddButton("Move into Mira", int(kMove), /*default_button=*/true);
-        const int choice = dialog.exec();
-        if (choice != kMove && choice != kKeep) return;
-        api::AdoptEmulatorGamesAsync(
-            window, id.toStdString(), choice == kMove, [window, name](StoreImportResult r) {
-              if (!r.ok)
-                notify::FailedRequest(window, "Could not add " + name + "'s games.", r.error);
-            });
+        dialog->AddButton("Skip", int(kSkip));
+        dialog->AddButton("Keep in place", int(kKeep));
+        dialog->AddButton("Move into Mira", int(kMove), /*default_button=*/true);
+        dialog->Ask([=](int choice) {
+          if (choice != kMove && choice != kKeep) return;
+          api::AdoptEmulatorGamesAsync(
+              window, id.toStdString(), choice == kMove, [window, name](StoreImportResult r) {
+                if (!r.ok)
+                  notify::FailedRequest(window, "Could not add " + name + "'s games.", r.error);
+              });
+        });
       });
 }
 

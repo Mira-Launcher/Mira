@@ -43,6 +43,7 @@
 #include "../client/api/Artwork.h"
 #include "../components/Chip.h"
 #include "../components/FlowLayout.h"
+#include "../components/Motion.h"
 #include "../components/Scrolling.h"
 #include "../components/SearchField.h"
 #include "../components/TabGrid.h"
@@ -1340,8 +1341,10 @@ void ArtPickerPanel::UpdatePulse() {
   bool loading = false;
   for (int i = 0; i < grid_->count() && !loading; ++i)
     loading = grid_->item(i)->data(kStateRole).toInt() == kLoading;
-  if (loading && pulse_->state() != QAbstractAnimation::Running) pulse_->start();
-  if (!loading) pulse_->stop();
+  // Reduced animations leave the loading placeholders still.
+  if (loading && !ReduceAnimations() && pulse_->state() != QAbstractAnimation::Running)
+    pulse_->start();
+  if (!loading || ReduceAnimations()) pulse_->stop();
 }
 
 void ArtPickerPanel::ShowMessage(const QString& text, bool offer_fetch) {

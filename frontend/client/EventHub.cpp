@@ -1,6 +1,8 @@
 #include "EventHub.h"
 
 #include <QCoreApplication>
+#include <QDebug>
+#include <exception>
 
 namespace mira_gui {
 
@@ -18,9 +20,15 @@ void EventHub::Start() {
       this,
       [this](std::string type, std::string data) {
         if (type == "stream.live") live_ = true;
-        emit Received(type, data, live_);
-        if (live_ && (type == "runners.removed" || type == "runners.download.finished"))
-          emit RunnersChanged();
+        // Listeners run inside these emits. One that can't read an event (a mirad of another
+        // version) loses that event, not the app.
+        try {
+          emit Received(type, data, live_);
+          if (live_ && (type == "runners.removed" || type == "runners.download.finished"))
+            emit RunnersChanged();
+        } catch (const std::exception& e) {
+          qWarning("Dropped a %s event that failed: %s", type.c_str(), e.what());
+        }
       },
       [this](bool connected) { emit ConnectionChanged(connected); });
 }

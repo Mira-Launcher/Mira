@@ -235,6 +235,7 @@ RunnersPage::RunnersPage(DownloadTracker* downloads, RunnerUpdater* updater, QWi
   column->addStretch(1);
 
   connect(downloads_, &DownloadTracker::Changed, this, &RunnersPage::DownloadChanged);
+  connect(downloads_, &DownloadTracker::Progressed, this, &RunnersPage::DownloadChanged);
   // Removed here, from the CLI or by another window.
   connect(EventHub::Instance(), &EventHub::Received, this,
           [this](const std::string& type, const std::string&, bool live) {
@@ -427,9 +428,9 @@ void RunnersPage::RebuildInstalled() {
     if (runner.removable) {
       auto* more = new IconButton(icons::Glyph::More, "More", tile);
       connect(more, &QToolButton::clicked, this, [this, more, runner] {
-        QMenu menu(this);
-        menu.addAction("Remove…", this, [this, runner] { Remove(runner); });
-        ExecInWindow(menu, more->mapToGlobal(QPoint(0, more->height())));
+        auto* menu = new QMenu(this);
+        menu->addAction("Remove…", this, [this, runner] { Remove(runner); });
+        PopupInWindow(menu, more->mapToGlobal(QPoint(0, more->height())));
       });
       top->addWidget(more);
     }
@@ -673,17 +674,17 @@ void RunnersPage::SetDefault(const std::string& reference) {
 
 void RunnersPage::Remove(const RunnerInfo& runner) {
   const QString name = QString::fromStdString(runner.label);
-  if (!notify::Confirm(this, "Remove runner",
-                       QString("Remove %1? This deletes its files.").arg(name), "Remove",
-                       /*destructive=*/true)) {
-    return;
-  }
-  api::DeleteRunnerAsync(this, runner.kind, runner.name, [this](RunnerRemoveResult result) {
-    if (!result.ok) {
-      SetStatus("Could not remove that runner: " + error_help::Describe(result.error), true);
-    }
-    // Otherwise runners.removed refreshes the lists.
-  });
+  notify::Confirm(
+      this, "Remove runner", QString("Remove %1? This deletes its files.").arg(name), "Remove",
+      [this, kind = runner.kind, runner_name = runner.name] {
+        api::DeleteRunnerAsync(this, kind, runner_name, [this](RunnerRemoveResult result) {
+          if (!result.ok) {
+            SetStatus("Could not remove that runner: " + error_help::Describe(result.error), true);
+          }
+          // Otherwise runners.removed refreshes the lists.
+        });
+      },
+      /*destructive=*/true);
 }
 
 void RunnersPage::Download(const std::string& tag, QPushButton* button) {

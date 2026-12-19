@@ -95,6 +95,8 @@ class Services {
   Lane achievement_icons{"achievement-icons", 4};
   Lane playtime_sends{"playtime-sends", 1};  // a store's playtime, after a session
   Lane saves{"saves", 1};                    // the save-location list's updates
+  // One at a time: a sort that overlapped the last skipped the games it still held.
+  Lane folder_sorts{"folder-sorts", 1};
   library::CatalogCache catalogs;
   Lane catalog_checks{"catalog-checks", 2};  // after `catalogs`, so its tasks stop first
   downloads::Queue downloads{config, games, events};
@@ -345,11 +347,14 @@ class Services {
   // their claim first.
   void SavesAfterPlay(const std::string& id, std::function<void()> then);
 
-  // After settings changed, however (a request, a reset, a hand edit of settings.toml): syncs the
-  // menu entries, runs SortingChanged when sorting's settings are among `keys`, and publishes
-  // config.changed with the keys (names only: values can be secrets) and the frontend table, so a
-  // client applies another client's change without asking again.
+  // After settings changed (`keys`, with "frontend" for the GUI's own table): applies what mirad
+  // does with them (ApplySettings), unless only "frontend" changed, and publishes config.changed
+  // with the keys, the non-secret ones' new values and the frontend table, so a client applies
+  // another client's change without asking again.
   void SettingsChanged(const std::vector<std::string>& keys);
+  // Re-reads what mirad itself uses from the changed settings: catalogs, the log level, the stop
+  // timeout, desktop menu entries, and SortingChanged when sorting's settings are among `keys`.
+  void ApplySettings(const std::vector<std::string>& keys);
   // After the library folders, tags.folders or tags.sorted_roots changed: watches the sorting
   // folders, tells clients every record changed (sort_root, folder_tags) and moves what's out of
   // place.
