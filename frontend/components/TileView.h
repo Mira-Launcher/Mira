@@ -30,6 +30,9 @@ class TileView : public QListView {
   TileRow Row() const { return {viewport()->width() - 1, 0}; }
   // How many tiles a row holds, by the same rule as Row().
   int Columns() const { return std::max(1, Row().room / std::max(1, gridSize().width())); }
+  // A new tile size, laid out at once: QListView lays out inside the next paint, which may cover
+  // only a region queued earlier (one tile) and draw it at the new layout over the old frame.
+  void SetGridSize(QSize size);
   // Background around the tiles, as viewport margins so the scrollbar stays at the edge.
   void SetPadding(int padding);
   void SetDragSelectEnabled(bool enabled);

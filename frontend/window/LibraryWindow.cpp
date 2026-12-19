@@ -1154,12 +1154,17 @@ void LibraryWindow::Zoom(int width) {
     zoom_animation_ = new QVariantAnimation(this);
     zoom_animation_->setDuration(180);
     zoom_animation_->setEasingCurve(QEasingCurve::OutCubic);
-    connect(zoom_animation_, &QVariantAnimation::valueChanged, this,
-            [this](const QVariant& value) { ApplyTileWidth(value.toInt()); });
+    // Eased as a real number and rounded: Qt's int animation truncates, so the last pixel would
+    // wait until the very end and land as a twitch after the tiles had stopped.
+    // Only while running: setting the next step's ends sends a value at the old progress first.
+    connect(zoom_animation_, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
+      if (zoom_animation_->state() == QAbstractAnimation::Running)
+        ApplyTileWidth(qRound(value.toReal()));
+    });
   }
   zoom_animation_->stop();
-  zoom_animation_->setStartValue(ShownTileWidth());
-  zoom_animation_->setEndValue(fitted);
+  zoom_animation_->setStartValue(qreal(ShownTileWidth()));
+  zoom_animation_->setEndValue(qreal(fitted));
   zoom_animation_->start();
 }
 

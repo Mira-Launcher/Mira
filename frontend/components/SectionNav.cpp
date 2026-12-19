@@ -22,8 +22,12 @@ SectionNav::SectionNav(QScrollArea* scroll, int clearance, QObject* parent)
   connect(buttons_, &QButtonGroup::idClicked, this, &SectionNav::Select);
   glide_->setDuration(260);
   glide_->setEasingCurve(QEasingCurve::OutCubic);
-  connect(glide_, &QVariantAnimation::valueChanged, this,
-          [this](const QVariant& value) { scroll_->verticalScrollBar()->setValue(value.toInt()); });
+  // Rounded from a real number: Qt's int animation truncates, holding the last pixel to the end.
+  // Only while running: setting a new glide's ends sends a value at the old progress first.
+  connect(glide_, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
+    if (glide_->state() == QAbstractAnimation::Running)
+      scroll_->verticalScrollBar()->setValue(qRound(value.toReal()));
+  });
   connect(glide_, &QVariantAnimation::finished, this, [this] {
     // Where the jump landed, since side-by-side sections leave it unclear.
     if (jumping_to_ >= 0) Flash(sections_[jumping_to_].widget);
@@ -55,8 +59,8 @@ void SectionNav::Select(int index) {
   jumping_to_ = index;
   section.button->setChecked(true);
   glide_->stop();
-  glide_->setStartValue(bar->value());
-  glide_->setEndValue(target);
+  glide_->setStartValue(qreal(bar->value()));
+  glide_->setEndValue(qreal(target));
   glide_->start();
 }
 

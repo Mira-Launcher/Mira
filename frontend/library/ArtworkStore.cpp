@@ -714,6 +714,9 @@ void ArtworkStore::Pump() {
       if (had || thumbs_.contains(id)) {
         if (hash >= 0) {
           emit SlotArtChanged(game);
+        } else if (same_art && quick_) {
+          // A zoom's next step draws from it anyway; a repaint now would only delay that step.
+          drawn_quickly_.insert(id);  // announced once the zoom stops
         } else {
           if (!found) InvalidateRendering(id.toStdString());
           emit CoverChanged(id);

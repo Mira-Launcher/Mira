@@ -56,7 +56,7 @@ void TileGrid::paintEvent(QPaintEvent* event) {
 
 void TileGrid::SetTileSize(QSize tile) {
   static_cast<GameTileDelegate*>(itemDelegate())->SetTileSize(tile);
-  setGridSize(tile);
+  SetGridSize(tile);
   FitHeight();
   viewport()->update();
 }

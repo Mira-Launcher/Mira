@@ -385,7 +385,7 @@ void LibraryPage::SetTileWidth(int width) {
   tile_width_ = width;
   zoom_settle_->Step(GameTileDelegate::CoverWidth(width));
   delegate_->SetTileSize(TileSize());
-  grid_->setGridSize(TileSize());
+  grid_->SetGridSize(TileSize());
   outside_grid_->SetTileSize(TileSize());
   owned_grid_->SetTileSize(TileSize());
   FitGrid();

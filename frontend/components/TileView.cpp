@@ -188,6 +188,12 @@ void TileView::wheelEvent(QWheelEvent* event) {
   QListView::wheelEvent(event);
 }
 
+void TileView::SetGridSize(QSize size) {
+  if (size == gridSize()) return;
+  setGridSize(size);
+  doItemsLayout();  // repaints the whole viewport
+}
+
 void TileView::SetPadding(int padding) {
   padding_ = padding;
   setViewportMargins(padding, padding, padding, padding);
