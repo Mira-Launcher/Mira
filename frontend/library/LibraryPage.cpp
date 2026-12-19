@@ -393,12 +393,13 @@ void LibraryPage::SetTileWidth(int width) {
   SettleLayout(scroll_->widget());
 }
 
-void LibraryPage::PrefetchTileWidth(int width) {
+void LibraryPage::ZoomTowards(int width) {
   const QSize tile(width, TileHeight(width, zoom_by_rows_ ? Row() : TileRow{}));
   zoom_settle_->Prefetched(GameTileDelegate::CoverWidth(width));
-  GameTileDelegate::PrefetchShown(grid_, artwork_, tile);
-  GameTileDelegate::PrefetchShown(outside_grid_, artwork_, tile);
-  GameTileDelegate::PrefetchShown(owned_grid_, artwork_, tile);
+  for (TileView* grid : std::initializer_list<TileView*>{grid_, outside_grid_, owned_grid_}) {
+    GameTileDelegate::PrefetchShown(grid, artwork_, tile);
+    grid->ReflowTowards(tile);
+  }
 }
 
 TileRow LibraryPage::Row() const {

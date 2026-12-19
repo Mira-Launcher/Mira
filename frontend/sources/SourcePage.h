@@ -73,8 +73,9 @@ class SourcePage : public QWidget {
   // A store title's cover arrived; a game's own tile repaints from the model.
   void UpdateCover(const QString& id);
   void SetTileWidth(int width);
-  // The covers on screen drawn ahead at `width`, the size a zoom is on its way to.
-  void PrefetchTileWidth(int width);
+  // A zoom step is on its way to `width`: the covers on screen are drawn ahead at it, and tiles
+  // that change rows there move as Settings says over the step.
+  void ZoomTowards(int width);
   // The row its tiles snap to fill; room 0 when none show.
   TileRow Row() const;
   void SetDragSelectEnabled(bool enabled);

@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "../client/api/Artwork.h"
+#include "../components/Motion.h"
 #include "../library/CoverArt.h"
 #include "../theme/Theme.h"
 #include "BigScreenWindow.h"
@@ -18,9 +19,14 @@
 
 namespace mira_gui::bigscreen {
 
+namespace {
+
+constexpr int kTrailerFadeMs = 900;  // in from the first frame's blur, and back out
+
+}  // namespace
+
 HeroBackground::HeroBackground(BigScreenWindow* window) : QWidget(window), window_(window) {
   setAttribute(Qt::WA_TransparentForMouseEvents);
-  fade_.setDuration(500);
   fade_.setEasingCurve(QEasingCurve::OutCubic);
   fade_.setStartValue(0.0);
   fade_.setEndValue(1.0);
@@ -30,7 +36,6 @@ HeroBackground::HeroBackground(BigScreenWindow* window) : QWidget(window), windo
   load_.setInterval(150);
   connect(&load_, &QTimer::timeout, this, &HeroBackground::LoadHero);
 
-  trailer_fade_.setDuration(900);
   trailer_fade_.setStartValue(0.0);
   trailer_fade_.setEndValue(1.0);
   connect(&trailer_fade_, &QVariantAnimation::valueChanged, this, [this] { update(); });
@@ -107,7 +112,7 @@ void HeroBackground::ShowFrame(const QVideoFrame& frame) {
   frame_ = std::move(image);
   if (first) {
     trailer_fade_.setDirection(QAbstractAnimation::Forward);
-    trailer_fade_.start();
+    StartAnimation(&trailer_fade_, kTrailerFadeMs);
   }
   update();
 }
@@ -187,7 +192,7 @@ void HeroBackground::Fade(const QPixmap& art) {
   current_ = art;
   emit ArtChanged();
   fade_.stop();
-  fade_.start();
+  StartAnimation(&fade_, 500);
 }
 
 void HeroBackground::LoadHero() {
@@ -270,7 +275,7 @@ void HeroBackground::EndTrailer() {
   // The rows come back up with the hero once the trailer is over.
   if (std::exchange(reveal_, false)) emit ShowcaseChanged();
   trailer_fade_.setDirection(QAbstractAnimation::Backward);
-  trailer_fade_.start();
+  StartAnimation(&trailer_fade_, kTrailerFadeMs);
 }
 
 // The screen's size in pixels: the widget's own size is still the default until big screen

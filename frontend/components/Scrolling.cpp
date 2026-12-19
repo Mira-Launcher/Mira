@@ -15,6 +15,8 @@
 #include <QWheelEvent>
 #include <algorithm>
 
+#include "Motion.h"
+
 namespace mira_gui {
 namespace {
 
@@ -94,7 +96,6 @@ class Glide : public QVariantAnimation {
 
   explicit Glide(QScrollBar* bar) : QVariantAnimation(bar), bar_(bar) {
     setObjectName(kName);
-    setDuration(200);
     setEasingCurve(QEasingCurve::OutCubic);
     // Rounded from a real number: Qt's int animation truncates, holding the last pixel to the end.
     // Only while running: setting a new glide's ends sends a value at the old progress first.
@@ -116,7 +117,7 @@ class Glide : public QVariantAnimation {
     stop();
     setStartValue(qreal(bar_->value()));
     setEndValue(qreal(to));
-    start();
+    StartAnimation(this, 200);
     return true;
   }
 

@@ -25,6 +25,7 @@
 #include "../client/api/Stores.h"
 #include "../components/FocusRing.h"
 #include "../components/Format.h"
+#include "../components/Motion.h"
 #include "../components/paint/Pill.h"
 #include "../components/paint/Rail.h"
 #include "../game/RemoveGamesCard.h"
@@ -420,14 +421,13 @@ BigScreenWindow::BigScreenWindow(LibraryServices services, QWidget* parent)
   connect(hero_, &HeroBackground::ShowcaseChanged, static_cast<HomePage*>(tabs_[0]),
           &HomePage::ShowcaseChanged);
   // Home's button hints fade away while it showcases a game, and come back when focus moves.
-  hints_fade_.setDuration(500);
   hints_fade_.setStartValue(0.0);
   hints_fade_.setEndValue(1.0);
   connect(&hints_fade_, &QVariantAnimation::valueChanged, chrome_, qOverload<>(&QWidget::update));
   connect(hero_, &HeroBackground::ShowcaseChanged, this, [this] {
     hints_fade_.setDirection(hero_->Showcasing() ? QAbstractAnimation::Forward
                                                  : QAbstractAnimation::Backward);
-    if (hints_fade_.state() != QAbstractAnimation::Running) hints_fade_.start();
+    if (hints_fade_.state() != QAbstractAnimation::Running) StartAnimation(&hints_fade_, 500);
   });
   connect(hero_, &HeroBackground::ArtChanged, this, [this] {
     stack_->currentWidget()->update();
@@ -520,6 +520,7 @@ void BigScreenWindow::LoadSettings() {
 
 void BigScreenWindow::ShowPrefs(const FrontendPrefs& prefs) {
   prefs_ = prefs;
+  SetReduceAnimations(prefs.reduce_animations.value_or(false));
   prefs_loaded_ = true;
   ApplyInputOptions();
   RefreshPages();

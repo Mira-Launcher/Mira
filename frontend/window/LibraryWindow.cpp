@@ -63,6 +63,7 @@
 #include "../components/IconButton.h"
 #include "../components/Metrics.h"
 #include "../components/ModalOverlay.h"
+#include "../components/Motion.h"
 #include "../components/PopupDialog.h"
 #include "../components/Text.h"
 #include "../components/TileView.h"
@@ -631,6 +632,7 @@ void LibraryWindow::ApplySettingsPrefs(const mira_gui::FrontendPrefs& prefs) {
   double_click_play_ = prefs.double_click_play.value_or(true);
   close_to_tray_ = prefs.close_to_tray.value_or(true);
   mira_gui::system::SetCopyCommands(prefs.copy_commands.value_or(false));
+  mira_gui::SetReduceAnimations(prefs.reduce_animations.value_or(false));
   if (source_page_ != nullptr) source_page_->SetDragSelectEnabled(drag_select_);
   UpdateLibraryNavActive();  // the slider follows tile_size_synced_
   const bool rows = prefs.zoom_by_rows.value_or(false);
@@ -1146,13 +1148,13 @@ void LibraryWindow::Zoom(int width) {
   }
   if (fitted == from) return;  // already there, or no size further that way
   if (SourcePageShown()) {
-    source_page_->PrefetchTileWidth(fitted);
+    source_page_->ZoomTowards(fitted);
   } else if (GridShown()) {
-    grid_page_->PrefetchTileWidth(fitted);
+    grid_page_->ZoomTowards(fitted);
   }
   if (zoom_animation_ == nullptr) {
     zoom_animation_ = new QVariantAnimation(this);
-    zoom_animation_->setDuration(180);
+    zoom_animation_->setDuration(mira_gui::TileView::kZoomMs);
     zoom_animation_->setEasingCurve(QEasingCurve::OutCubic);
     // Eased as a real number and rounded: Qt's int animation truncates, so the last pixel would
     // wait until the very end and land as a twitch after the tiles had stopped.
@@ -1165,6 +1167,7 @@ void LibraryWindow::Zoom(int width) {
   zoom_animation_->stop();
   zoom_animation_->setStartValue(qreal(ShownTileWidth()));
   zoom_animation_->setEndValue(qreal(fitted));
+  // Reduced animations still ease the size; only the tiles sliding between rows is left out.
   zoom_animation_->start();
 }
 

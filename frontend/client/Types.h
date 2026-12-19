@@ -1194,6 +1194,9 @@ struct FrontendPrefs {
   // Off (default): installing or removing a system package asks for the password; on shows the
   // command instead.
   std::optional<bool> copy_commands;
+  // Off (default): tiles tuck between rows on zoom, scrolls glide, switches and fades move; on,
+  // tiles jump and the rest lands at once.
+  std::optional<bool> reduce_animations;
   // Shape adjustments layered over whatever the theme sets, in pixels; see
   // theme::Overrides. Unset means "leave it to the theme".
   std::optional<int> tile_spacing;

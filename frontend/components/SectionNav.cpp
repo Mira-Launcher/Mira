@@ -9,6 +9,7 @@
 #include <algorithm>
 
 #include "Flash.h"
+#include "Motion.h"
 
 namespace mira_gui {
 
@@ -20,7 +21,6 @@ SectionNav::SectionNav(QScrollArea* scroll, int clearance, QObject* parent)
       glide_(new QVariantAnimation(this)) {
   buttons_->setExclusive(true);
   connect(buttons_, &QButtonGroup::idClicked, this, &SectionNav::Select);
-  glide_->setDuration(260);
   glide_->setEasingCurve(QEasingCurve::OutCubic);
   // Rounded from a real number: Qt's int animation truncates, holding the last pixel to the end.
   // Only while running: setting a new glide's ends sends a value at the old progress first.
@@ -61,7 +61,7 @@ void SectionNav::Select(int index) {
   glide_->stop();
   glide_->setStartValue(qreal(bar->value()));
   glide_->setEndValue(qreal(target));
-  glide_->start();
+  StartAnimation(glide_, 260);
 }
 
 void SectionNav::Stop() {

@@ -6,6 +6,7 @@
 #include <QWidget>
 
 #include "../theme/Theme.h"
+#include "Motion.h"
 
 namespace mira_gui {
 
@@ -16,7 +17,6 @@ Switch::Switch(QWidget* parent) : QAbstractButton(parent) {
   setCursor(Qt::PointingHandCursor);
   setFocusPolicy(Qt::StrongFocus);
   slide_ = new QVariantAnimation(this);
-  slide_->setDuration(120);
   connect(slide_, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
     position_ = value.toReal();
     update();
@@ -30,7 +30,7 @@ Switch::Switch(QWidget* parent) : QAbstractButton(parent) {
     }
     slide_->setStartValue(position_);
     slide_->setEndValue(on ? 1.0 : 0.0);
-    slide_->start();
+    StartAnimation(slide_, 120);
   });
 }
 

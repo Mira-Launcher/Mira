@@ -1050,13 +1050,14 @@ void SourcePage::SetTileWidth(int width) {
   SettleLayout(content_);
 }
 
-void SourcePage::PrefetchTileWidth(int width) {
+void SourcePage::ZoomTowards(int width) {
   const QSize tile(width, width * 3 / 2);
   zoom_settle_->Prefetched(GameTileDelegate::CoverWidth(width));
-  GameTileDelegate::PrefetchShown(library_grid_, artwork_, tile);
-  GameTileDelegate::PrefetchShown(owned_grid_, artwork_, tile);
-  for (TileGrid* grid : {outside_library_grid_, outside_owned_grid_})
-    if (grid != nullptr) GameTileDelegate::PrefetchShown(grid, artwork_, tile);
+  for (TileGrid* grid : {library_grid_, owned_grid_, outside_library_grid_, outside_owned_grid_}) {
+    if (grid == nullptr) continue;
+    GameTileDelegate::PrefetchShown(grid, artwork_, tile);
+    grid->ReflowTowards(tile);
+  }
 }
 
 void SourcePage::UpdateCover(const QString& id) {

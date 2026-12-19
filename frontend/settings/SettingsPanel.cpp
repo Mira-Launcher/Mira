@@ -346,6 +346,12 @@ void SettingsPanel::BuildSchemaPages() {
           "When Mira needs to install or remove a system package, it shows the command to "
           "run in a terminal instead of the system's password prompt.",
           "sudo pkexec terminal package install root polkit", &FrontendPrefs::copy_commands, false);
+      AddToggle(page->AddCard("Animations"), "Reduce animations",
+                "Tiles jump to their new row when zooming instead of tucking into it, and "
+                "scrolling, switches and big screen's fades land at once. Loading spinners and "
+                "animated covers still move.",
+                "motion animation reduce accessibility fade tuck zoom scroll",
+                &FrontendPrefs::reduce_animations, false);
     }
   }
   rows_built_ = true;
