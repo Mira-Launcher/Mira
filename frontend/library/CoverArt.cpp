@@ -173,6 +173,65 @@ QColor BackdropColor(const QImage& art) {
   return QColor::fromHsvF(color.hsvHueF(), color.hsvSaturationF() * 0.7, color.valueF() * 0.85);
 }
 
+namespace {
+struct Line {
+  double mean[3] = {};
+  double spread = 0;  // the largest channel's standard deviation
+};
+
+// Row `at` of `image`, or its column when `column`.
+Line ReadLine(const QImage& image, int at, bool column) {
+  const int length = column ? image.height() : image.width();
+  double sum[3] = {}, squares[3] = {};
+  for (int i = 0; i < length; ++i) {
+    const QRgb pixel = column ? image.pixel(at, i) : image.pixel(i, at);
+    const int channels[3] = {qRed(pixel), qGreen(pixel), qBlue(pixel)};
+    for (int c = 0; c < 3; ++c) {
+      sum[c] += channels[c];
+      squares[c] += channels[c] * channels[c];
+    }
+  }
+  Line line;
+  for (int c = 0; c < 3; ++c) {
+    line.mean[c] = sum[c] / length;
+    line.spread = std::max(
+        line.spread, std::sqrt(std::max(0.0, squares[c] / length - line.mean[c] * line.mean[c])));
+  }
+  return line;
+}
+
+// How many flat lines from one edge make a frame: flat, at most `limit`, and set apart from the
+// picture inside by a clear change of color.
+int FrameDepth(const QImage& image, bool column, bool from_end) {
+  const int count = column ? image.width() : image.height();
+  const int limit = count * 3 / 100;
+  const auto line = [&](int i) { return ReadLine(image, from_end ? count - 1 - i : i, column); };
+  int depth = 0;
+  while (depth <= limit && line(depth).spread < 10) ++depth;
+  if (depth == 0 || depth > limit) return 0;
+  double band[3] = {}, inside[3] = {};
+  for (int i = 0; i < depth; ++i)
+    for (int c = 0; c < 3; ++c) band[c] += line(i).mean[c] / depth;
+  const int beyond = std::min(3, count - depth);
+  for (int i = depth; i < depth + beyond; ++i)
+    for (int c = 0; c < 3; ++c) inside[c] += line(i).mean[c] / beyond;
+  for (int c = 0; c < 3; ++c)
+    if (std::abs(band[c] - inside[c]) > 40) return depth;
+  return 0;
+}
+}  // namespace
+
+QImage TrimFrame(const QImage& art) {
+  if (art.width() < 8 || art.height() < 8) return art;
+  const QImage plain = art.convertToFormat(QImage::Format_RGB32);
+  const int top = FrameDepth(plain, false, false);
+  const int bottom = FrameDepth(plain, false, true);
+  const int left = FrameDepth(plain, true, false);
+  const int right = FrameDepth(plain, true, true);
+  if (top + bottom + left + right == 0) return art;
+  return art.copy(left, top, art.width() - left - right, art.height() - top - bottom);
+}
+
 QColor DominantColor(const QPixmap& art) {
   bool grey = false;
   const QColor mean = MainColor(art.toImage(), &grey);

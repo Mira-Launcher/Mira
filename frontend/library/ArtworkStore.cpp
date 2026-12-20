@@ -648,9 +648,13 @@ void ArtworkStore::Pump() {
       }
       if (decode != size) reader.setScaledSize(decode);
       if (!reader.read(&decoded.image)) return Decoded();
-      if (hash_slot_cover && reader.supportsAnimation() && reader.imageCount() > 1)
+      if (hash_slot_cover && reader.supportsAnimation() && reader.imageCount() > 1) {
         decoded.animated =
             QByteArray(result.bytes.data(), static_cast<qsizetype>(result.bytes.size()));
+      } else if (hash_slot_cover) {
+        // A store's frame around a still cover would show as lines along the tile's edges.
+        decoded.image = TrimFrame(decoded.image);
+      }
       decoded.thumb =
           decoded.image.scaled(kThumbArt, Qt::KeepAspectRatio, Qt::SmoothTransformation);
       for (const auto& [tile, dpr] : sizes)
