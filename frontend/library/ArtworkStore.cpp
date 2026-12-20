@@ -146,6 +146,21 @@ QPixmap FitToTile(const QPixmap& source, QSize tile, qreal device_pixel_ratio, b
   return FitAnyToTile(source, tile, device_pixel_ratio, theme::Current().radius_tile, quick);
 }
 
+// A cover fitted at one size, quickly to another while a zoom moves. Covers are a tile less its
+// inset, so their shape changes a little with the size: cropping a copy already cropped to the old
+// shape down to a wider one would cut its height and show it larger than the art fitted again once
+// the zoom stops. Stretched to a wider shape instead, as the art fitted again would show more of
+// its width, and cropped to a narrower one as that would be.
+QPixmap RefitQuickly(const QPixmap& fitted, QSize tile, qreal device_pixel_ratio) {
+  const QSize from = fitted.size();
+  const QSize target = tile * device_pixel_ratio;
+  if (qint64(from.width()) * target.height() >= qint64(target.width()) * from.height())
+    return FitToTile(fitted, tile, device_pixel_ratio, /*quick=*/true);
+  QPixmap out = fitted.scaled(target, Qt::IgnoreAspectRatio, Qt::FastTransformation);
+  out.setDevicePixelRatio(device_pixel_ratio);
+  return out;
+}
+
 constexpr const char* kSlots[] = {"hero"};
 
 QString SlotKey(const QString& id, const std::string& slot) {
@@ -313,7 +328,7 @@ QPixmap ArtworkStore::Draw(const QString& id, const QString& name, QSize tile,
   // The zoom moving: the newest copy scaled quickly, and drawn smooth once it stops.
   if (quick) {
     if (const auto last = last_drawn_.constFind(id); last != last_drawn_.constEnd())
-      return FitToTile(*last, tile, device_pixel_ratio, /*quick=*/true);
+      return RefitQuickly(*last, tile, device_pixel_ratio);
   }
   if (thumbs_.contains(id)) {
     // Fetched again for this size, the last sharp copy stretched meanwhile (a settled zoom), else

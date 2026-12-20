@@ -369,7 +369,14 @@ void TileView::PaintZoom(QPaintEvent* event) {
       QStyleOptionViewItem option = ItemOption(index, hovered);
       option.rect = rect;
       layered->PaintUnder(&painter, option, index);
-      painter.drawPixmap(layered->ArtRect(option), shot);
+      // Cropped to a narrower shape, as the art fitted there will be; stretched to a wider one.
+      const QRect art = layered->ArtRect(option);
+      QRectF from(QPointF(), shot.deviceIndependentSize());
+      const double narrower = from.width() - from.height() * art.width() / art.height();
+      if (narrower > 0) from.adjust(narrower / 2, 0, -narrower / 2, 0);
+      painter.drawPixmap(
+          QRectF(art), shot,
+          QRectF(from.topLeft() * shot.devicePixelRatio(), from.size() * shot.devicePixelRatio()));
       // Text, badges and borders crisp at their own size over the scaled art.
       layered->PaintOverlay(&painter, option, index);
     }
