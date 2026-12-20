@@ -28,7 +28,6 @@ class QSplitter;
 class QStackedLayout;
 class QStackedWidget;
 class QTimer;
-class QVariantAnimation;
 
 namespace mira_gui {
 namespace bigscreen {
@@ -335,7 +334,7 @@ class LibraryWindow : public QMainWindow,
   QElapsedTimer activity_reported_;  // see eventFilter
   QLabel* drop_overlay_ = nullptr;   // "Drop to add to Mira", shown while a drag is over the window
   QSlider* zoom_ = nullptr;
-  QVariantAnimation* zoom_animation_ = nullptr;  // eases tiles to a snapped size
+  bool zoom_connected_ = false;  // to ZoomMotion
   mira_gui::Sidebar* sidebar_ = nullptr;
   QWidget* sidebar_column_ = nullptr;  // the sidebar's color behind it and the brand above it
   QWidget* top_bar_tint_ = nullptr;

@@ -45,6 +45,84 @@ QPixmap Faded(const QPixmap& cover) {
 constexpr int kScrimHeight = 62;
 constexpr int kActionHeight = 24;
 
+// Taller under an install's two lines.
+int ScrimHeight(int tile_height, bool installing) {
+  return qMin(tile_height, installing ? kScrimHeight + 28 : kScrimHeight);
+}
+
+QLinearGradient ScrimGradient(const QRectF& scrim) {
+  QLinearGradient gradient(scrim.bottomLeft(), scrim.topLeft());
+  gradient.setColorAt(0.0, QColor(0, 0, 0, theme::Current().scrim_alpha));
+  gradient.setColorAt(1.0, QColor(0, 0, 0, 0));
+  return gradient;
+}
+
+// A cover with its scrim (and a not-set-up tile's dimming) painted onto it, within its own rounded
+// edge, made once per cover and kept like Faded. Drawn over it through the tile's clip instead, the
+// two antialiased edges stack: at a fractional scale the cover's edge row is left half darkened, a
+// light line along a bright cover's bottom.
+QPixmap Shaded(const QPixmap& cover, int scrim_height, bool not_set_up) {
+  static QCache<QString, QPixmap> shaded(64 * 1024);  // KiB
+  const QString key = QString("%1/%2/%3/%4")
+                          .arg(cover.cacheKey())
+                          .arg(scrim_height)
+                          .arg(not_set_up)
+                          .arg(theme::Current().scrim_alpha);
+  if (const QPixmap* known = shaded.object(key)) return *known;
+  auto* made = new QPixmap(cover);
+  {
+    QPainter paint(made);
+    paint.setCompositionMode(QPainter::CompositionMode_SourceAtop);  // only over the cover
+    const QSizeF size = made->deviceIndependentSize();
+    if (not_set_up) paint.fillRect(QRectF(QPointF(), size), QColor(0, 0, 0, 110));
+    const QRectF scrim(0, size.height() - scrim_height, size.width(), scrim_height);
+    paint.fillRect(scrim, ScrimGradient(scrim));
+  }
+  const QPixmap result = *made;
+  shaded.insert(key, made, std::max<qsizetype>(1, made->width() * made->height() * 4 / 1024));
+  return result;
+}
+
+// What both layers of a tile go by.
+struct TileLook {
+  TileLook(const QStyleOptionViewItem& option, const QModelIndex& index)
+      : tokens(theme::Current()),
+        selected(option.state & QStyle::State_Selected),
+        hovered(option.state & QStyle::State_MouseOver),
+        // The gap between tiles is this inset, not QListView::spacing: the grid cell stays the
+        // size the zoom slider asked for either way. On hover, the tile grows into part of that
+        // gap -- never past it, so it can't touch a neighbor -- and what's left of the gap becomes
+        // room for a soft shadow, grown outward from the un-hovered inset so neither ever crosses
+        // into the next cell.
+        inset(tokens.tile_spacing),
+        grow(hovered ? qMin(inset, 2) : 0),
+        rect(option.rect.adjusted(inset - grow, inset - grow, -(inset - grow), -(inset - grow))),
+        name(index.data(GameTileDelegate::NameRole).toString()),
+        status(index.data(GameTileDelegate::StatusRole).toString().toStdString()),
+        running(index.data(GameTileDelegate::RunningRole).toBool()),
+        progress(index.data(GameTileDelegate::ProgressRole)),
+        not_set_up(status == "not_set_up" && !running && !progress.isValid()) {
+    if (tokens.radius_tile > 0) {
+      path.addRoundedRect(rect, tokens.radius_tile, tokens.radius_tile);
+    } else {
+      path.addRect(rect);
+    }
+  }
+
+  const theme::Tokens& tokens;
+  const bool selected;
+  const bool hovered;
+  const int inset;
+  const int grow;
+  const QRect rect;
+  const QString name;
+  const std::string status;
+  const bool running;
+  const QVariant progress;
+  const bool not_set_up;
+  QPainterPath path;
+};
+
 }  // namespace
 
 void GameTileDelegate::PrefetchShown(QListView* view, ArtworkStore* artwork, QSize tile) {
@@ -123,33 +201,33 @@ QSize GameTileDelegate::sizeHint(const QStyleOptionViewItem&, const QModelIndex&
 
 void GameTileDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option,
                              const QModelIndex& index) const {
-  const theme::Tokens& tokens = theme::Current();
-  const bool selected = option.state & QStyle::State_Selected;
-  const bool hovered = option.state & QStyle::State_MouseOver;
+  PaintUnder(painter, option, index);
+  DrawArt(painter, option, index, /*shaded=*/true);
+  DrawOverlay(painter, option, index, /*scrim=*/false);
+}
 
-  // The gap between tiles is this inset, not QListView::spacing: the grid
-  // cell stays the size the zoom slider asked for either way. On hover, the
-  // tile grows into part of that gap -- never past it, so it can't touch a
-  // neighbor -- and what's left of the gap becomes room for a soft shadow
-  // (below), grown outward from the un-hovered inset so neither ever
-  // crosses into the next cell.
-  const int inset = tokens.tile_spacing;
-  const int grow = hovered ? qMin(inset, 2) : 0;
-  const QRect rect =
-      option.rect.adjusted(inset - grow, inset - grow, -(inset - grow), -(inset - grow));
-  if (rect.isEmpty()) return;
+void GameTileDelegate::PaintArt(QPainter* painter, const QStyleOptionViewItem& option,
+                                const QModelIndex& index) const {
+  DrawArt(painter, option, index, /*shaded=*/false);
+}
 
-  const QString name = index.data(NameRole).toString();
-  const std::string status = index.data(StatusRole).toString().toStdString();
-  const bool running = index.data(RunningRole).toBool();
+void GameTileDelegate::PaintOverlay(QPainter* painter, const QStyleOptionViewItem& option,
+                                    const QModelIndex& index) const {
+  DrawOverlay(painter, option, index, /*scrim=*/true);
+}
 
-  QPainterPath path;
-  if (tokens.radius_tile > 0) {
-    path.addRoundedRect(rect, tokens.radius_tile, tokens.radius_tile);
-  } else {
-    path.addRect(rect);
-  }
+QRect GameTileDelegate::ArtRect(const QStyleOptionViewItem& option) const {
+  const int inset = theme::Current().tile_spacing;
+  const int grow = option.state & QStyle::State_MouseOver ? qMin(inset, 2) : 0;
+  return option.rect.adjusted(inset - grow, inset - grow, -(inset - grow), -(inset - grow));
+}
 
+void GameTileDelegate::PaintUnder(QPainter* painter, const QStyleOptionViewItem& option,
+                                  const QModelIndex& index) const {
+  const TileLook look(option, index);
+  if (look.rect.isEmpty()) return;
+  const auto& [tokens, selected, hovered, inset, grow, rect, name, status, running, progress,
+               not_set_up, path] = look;
   if (hovered) {
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);
@@ -171,6 +249,14 @@ void GameTileDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     }
     painter->restore();
   }
+}
+
+void GameTileDelegate::DrawArt(QPainter* painter, const QStyleOptionViewItem& option,
+                               const QModelIndex& index, bool shaded) const {
+  const TileLook look(option, index);
+  if (look.rect.isEmpty()) return;
+  const auto& [tokens, selected, hovered, inset, grow, rect, name, status, running, progress,
+               not_set_up, path] = look;
 
   painter->save();
   painter->setRenderHint(QPainter::Antialiasing);
@@ -188,6 +274,13 @@ void GameTileDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
   // Not while it installs: its rail and lines are what's worth seeing.
   const bool dimmed = index.data(DimmedRole).toBool() && !hovered && !selected &&
                       !index.data(ProgressRole).isValid();
+  const int scrim_height = ScrimHeight(rect.height(), progress.isValid());
+  if (shaded && !cover.isNull() && !dimmed) {
+    // One draw with the cover's own rounded edge, so nothing stacks on it.
+    painter->restore();
+    painter->drawPixmap(rect, Shaded(cover, scrim_height, not_set_up));
+    return;
+  }
   if (cover.isNull()) {
     painter->fillRect(rect, tokens.tile_placeholder);
   } else {
@@ -203,21 +296,34 @@ void GameTileDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     }
   }
 
-  // The scrim keeps a light cover from swallowing the title, drawn
-  // regardless of the artwork underneath. +1 on the top edge:
-  // QRect::bottom() is the last pixel, so without it the scrim fell one
-  // pixel short of the tile's actual bottom edge.
-  const QVariant progress = index.data(ProgressRole);
-  const bool not_set_up = status == "not_set_up" && !running && !progress.isValid();
   if (not_set_up) painter->fillRect(rect, QColor(0, 0, 0, 110));
-  // Taller under an install's two lines.
-  const int scrim_height =
-      qMin(rect.height(), progress.isValid() ? kScrimHeight + 28 : kScrimHeight);
-  const QRect scrim(rect.left(), rect.bottom() - scrim_height + 1, rect.width(), scrim_height);
-  QLinearGradient gradient(scrim.bottomLeft(), scrim.topLeft());
-  gradient.setColorAt(0.0, QColor(0, 0, 0, tokens.scrim_alpha));
-  gradient.setColorAt(1.0, QColor(0, 0, 0, 0));
-  painter->fillRect(scrim, gradient);
+  if (shaded) {
+    const QRect scrim(rect.left(), rect.bottom() - scrim_height + 1, rect.width(), scrim_height);
+    painter->fillRect(scrim, ScrimGradient(scrim));
+  }
+  painter->restore();
+}
+
+void GameTileDelegate::DrawOverlay(QPainter* painter, const QStyleOptionViewItem& option,
+                                   const QModelIndex& index, bool scrim) const {
+  const TileLook look(option, index);
+  if (look.rect.isEmpty()) return;
+  const auto& [tokens, selected, hovered, inset, grow, rect, name, status, running, progress,
+               not_set_up, path] = look;
+
+  painter->save();
+  painter->setRenderHint(QPainter::Antialiasing);
+
+  // The scrim keeps a light cover from swallowing the title, at its own height so a zoom doesn't
+  // stretch it. Clipped to the tile's path as the cover is (see Shaded for drawing it at rest).
+  if (scrim) {
+    const int height = ScrimHeight(rect.height(), progress.isValid());
+    const QRect shade(rect.left(), rect.bottom() - height + 1, rect.width(), height);
+    painter->save();
+    painter->setClipPath(path);
+    painter->fillRect(shade, ScrimGradient(shade));
+    painter->restore();
+  }
 
   // Between the title and the status line, which says how far along it is.
   if (progress.isValid()) {
@@ -228,10 +334,6 @@ void GameTileDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
         view->KeepAnimating(rect);
     }
   }
-  painter->restore();
-
-  painter->save();
-  painter->setRenderHint(QPainter::Antialiasing);
 
   QFont title_font = theme::DesktopFont();  // not the text size: its slot is a fixed 18 px
   title_font.setWeight(QFont::DemiBold);

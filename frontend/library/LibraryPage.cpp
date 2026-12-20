@@ -398,7 +398,7 @@ void LibraryPage::ZoomTowards(int width) {
   zoom_settle_->Prefetched(GameTileDelegate::CoverWidth(width));
   for (TileView* grid : std::initializer_list<TileView*>{grid_, outside_grid_, owned_grid_}) {
     GameTileDelegate::PrefetchShown(grid, artwork_, tile);
-    grid->ReflowTowards(tile);
+    grid->ZoomTowards(tile);
   }
 }
 

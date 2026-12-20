@@ -34,7 +34,6 @@
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
-#include <QVariantAnimation>
 #include <algorithm>
 
 #include "../activity/DownloadTracker.h"
@@ -67,6 +66,7 @@
 #include "../components/PopupDialog.h"
 #include "../components/Text.h"
 #include "../components/TileView.h"
+#include "../components/ZoomMotion.h"
 #include "../dialogs/LogWindow.h"
 #include "../downloads/DownloadsPage.h"
 #include "../downloads/LinkDownloads.h"
@@ -1132,14 +1132,13 @@ void LibraryWindow::Zoom(int width) {
   // Once the slider settles, tiles grow or shrink to fill their row exactly; a resize later
   // leaves the spare on the right.
   const mira_gui::TileRow row = ShownTileRow();
+  mira_gui::ZoomMotion& motion = mira_gui::ZoomMotion::Instance();
   if (zoom_->isSliderDown() || row.room <= 0) {
-    if (zoom_animation_ != nullptr) zoom_animation_->stop();
+    motion.Stop();
     ApplyTileWidth(width);
     return;
   }
-  const bool animating =
-      zoom_animation_ != nullptr && zoom_animation_->state() == QAbstractAnimation::Running;
-  const int from = animating ? zoom_animation_->endValue().toInt() : ShownTileWidth();
+  const int from = motion.Running() ? qRound(motion.Target()) : ShownTileWidth();
   const int fitted =
       mira_gui::FitTileWidth(width, from, row, kMinTileWidth, MaxTileWidth(row.rows));
   {
@@ -1152,23 +1151,13 @@ void LibraryWindow::Zoom(int width) {
   } else if (GridShown()) {
     grid_page_->ZoomTowards(fitted);
   }
-  if (zoom_animation_ == nullptr) {
-    zoom_animation_ = new QVariantAnimation(this);
-    zoom_animation_->setDuration(mira_gui::TileView::kZoomMs);
-    zoom_animation_->setEasingCurve(QEasingCurve::OutCubic);
-    // Eased as a real number and rounded: Qt's int animation truncates, so the last pixel would
-    // wait until the very end and land as a twitch after the tiles had stopped.
-    // Only while running: setting the next step's ends sends a value at the old progress first.
-    connect(zoom_animation_, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
-      if (zoom_animation_->state() == QAbstractAnimation::Running)
-        ApplyTileWidth(qRound(value.toReal()));
-    });
+  if (!zoom_connected_) {
+    zoom_connected_ = true;
+    connect(&motion, &mira_gui::ZoomMotion::Frame, this,
+            [this, &motion] { ApplyTileWidth(qRound(motion.Width())); });
   }
-  zoom_animation_->stop();
-  zoom_animation_->setStartValue(qreal(ShownTileWidth()));
-  zoom_animation_->setEndValue(qreal(fitted));
   // Reduced animations still ease the size; only the tiles sliding between rows is left out.
-  zoom_animation_->start();
+  motion.Start(this, ShownTileWidth(), fitted);
 }
 
 void LibraryWindow::StepZoom(int steps) {
@@ -1180,7 +1169,7 @@ void LibraryWindow::StepZoom(int steps) {
 // Unlike a width zoom's spare on the right, rows that filled a taller grid leave part of a row.
 void LibraryWindow::RefitRows() {
   if (zoom_ == nullptr || !zoom_by_rows_ || !GridShown() || zoom_->isSliderDown()) return;
-  if (zoom_animation_ != nullptr && zoom_animation_->state() == QAbstractAnimation::Running) return;
+  if (mira_gui::ZoomMotion::Instance().Running()) return;
   const mira_gui::TileRow row = ShownTileRow();
   if (row.room <= 0) return;
   const int width = ShownTileWidth();

@@ -1056,7 +1056,7 @@ void SourcePage::ZoomTowards(int width) {
   for (TileGrid* grid : {library_grid_, owned_grid_, outside_library_grid_, outside_owned_grid_}) {
     if (grid == nullptr) continue;
     GameTileDelegate::PrefetchShown(grid, artwork_, tile);
-    grid->ReflowTowards(tile);
+    grid->ZoomTowards(tile);
   }
 }
 
