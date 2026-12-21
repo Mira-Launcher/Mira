@@ -4,6 +4,7 @@
 #include <QPainterPath>
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -82,19 +83,27 @@ void TagsPage::Rebuild() {
   for (const GameSummary& game : window_->services().library->Games()) {
     if (window_->Browsable(game)) games.push_back(game);
   }
+  // As SameTag compares tags.
+  const auto key_of = [](const std::string& name) {
+    return QString::fromStdString(name).toLower().toStdString();
+  };
   std::unordered_set<std::string> folders;
   for (const GameSummary& game : games) {
     for (const std::string& folder : game.folder_tags.value_or(std::vector<std::string>()))
-      folders.insert(QString::fromStdString(folder).toLower().toStdString());
+      folders.insert(key_of(folder));
+  }
+  std::unordered_map<std::string, std::vector<Item>> having;
+  for (const GameSummary& game : games) {
+    const Item item = window_->ItemFor(game);
+    for (const std::string& name : game.tags) {  // once, whatever spellings it has
+      std::vector<Item>& items = having[key_of(name)];
+      if (items.empty() || items.back().key != item.key) items.push_back(item);
+    }
   }
   tags_.clear();
   for (const std::string& name : TagOrder(games)) {
-    Tag entry{QString::fromStdString(name),
-              folders.contains(QString::fromStdString(name).toLower().toStdString())};
-    for (const GameSummary& game : games) {
-      if (std::ranges::any_of(game.tags, [&](const std::string& t) { return SameTag(t, name); }))
-        entry.items.push_back(window_->ItemFor(game));
-    }
+    Tag entry{QString::fromStdString(name), folders.contains(key_of(name))};
+    entry.items = std::move(having[key_of(name)]);
     // A folder tag no game has yet has nothing to show here.
     if (entry.items.empty()) continue;
     std::ranges::sort(entry.items, [](const Item& a, const Item& b) {
