@@ -24,6 +24,7 @@
 #include <sstream>
 
 #include "api/ErrorCodes.h"
+#include "core/Lane.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Strings.h"
@@ -410,7 +411,7 @@ void ProcessSupervisor::AdoptWatcher(const std::string& game_id, std::function<v
   }
   auto done = std::make_shared<std::atomic<bool>>(false);
   std::thread thread([body = std::move(body), done] {
-    body();
+    Guarded("a game's watcher", body);
     done->store(true);
   });
   watchers_[game_id] = Watcher{std::move(thread), std::move(done)};
@@ -607,11 +608,11 @@ Result<void> ProcessSupervisor::StartTool(const std::string& game_id, Tool tool,
     });
     tools_[unit] = {game_id, std::move(tool)};
     auto done = std::make_shared<std::atomic<bool>>(false);
-    std::thread thread(
-        [this, game_id, unit, pid = *pid, group, done, exited = std::move(exited)]() mutable {
-          WatchTool(game_id, unit, pid, group, std::move(exited));
-          done->store(true);
-        });
+    std::thread thread([this, game_id, unit, pid = *pid, group, done,
+                        exited = std::move(exited)]() mutable {
+      Guarded("a tool's watcher", [&] { WatchTool(game_id, unit, pid, group, std::move(exited)); });
+      done->store(true);
+    });
     tool_watchers_.push_back(Watcher{std::move(thread), std::move(done)});
   }
   PublishTools(game_id);

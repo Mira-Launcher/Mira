@@ -1282,7 +1282,9 @@ std::vector<std::string> UrlSchemes() {
 
 void EndPrefixSession(const std::string& prefix, bool wait) {
   if (wait) return StopPrefix(prefix);
-  std::thread([prefix] { StopPrefix(prefix); }).detach();
+  std::thread([prefix] {
+    Guarded("ending a prefix's session", [&] { StopPrefix(prefix); });
+  }).detach();
 }
 
 fs::path HostPath(const fs::path& prefix, std::string_view windows_path) {

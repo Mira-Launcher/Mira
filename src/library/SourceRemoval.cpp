@@ -436,7 +436,8 @@ Result<RemovalPlan> PlanRemoval(const config::Config& config, const store::GameS
   }
   // Deleting a launcher itself takes the games installed in its folder (Ubisoft's games/) too.
   if (launcher != nullptr && !plan.program_dir.empty()) {
-    for (const model::Game& game : *games.Snapshot()) {
+    const auto library = games.Snapshot();
+    for (const model::Game& game : *library) {
       if (game.id != launchers::GameId(*launcher) && !game.install_path.empty() &&
           paths::IsWithin(fs::path(game.install_path), {fs::path(plan.program_dir)}))
         plan.in_program_dir.push_back(game.name);

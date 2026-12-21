@@ -19,9 +19,11 @@
 #include <thread>
 
 #include "api/EventBus.h"
+#include "api/Routes.h"
 #include "api/Server.h"
 #include "api/Services.h"
 #include "config/Config.h"
+#include "core/Lane.h"
 #include "core/Log.h"
 #include "core/LogHub.h"
 #include "core/Paths.h"
@@ -140,12 +142,18 @@ int main(int argc, char** argv) {
   // before Serve() so a re-adopted still-running game is already tracked by
   // the time the very first client request arrives.
   services.ReconcileSessions();
-  // Its setup was cut short by the last mirad's end; a launcher's own install is set up again by
-  // installing it.
+  // Their setup was cut short by the last mirad's end. A launcher's needs the user, so it says so
+  // rather than reading as still installing.
   for (const mira::model::Game& game : games.All()) {
-    if (game.status == mira::model::GameStatus::SettingUp &&
-        game.platform == mira::model::Platform::Windows && !mira::launchers::ForGame(game))
+    if (game.status != mira::model::GameStatus::SettingUp) continue;
+    if (mira::launchers::ForGame(game)) {
+      (void)games.Update(game.id, [](mira::model::Game& launcher) {
+        launcher.status = mira::model::GameStatus::NotSetUp;
+        launcher.last_error = "Mira closed before it finished installing.";
+      });
+    } else if (game.platform == mira::model::Platform::Windows) {
       services.ProvisionLater(game);
+    }
   }
   services.ResumeInstalls();
   // Left over if the last GUI never got to clear them (killed, or crashed).
@@ -184,10 +192,12 @@ int main(int argc, char** argv) {
   mira::library::CreateMissingRoots(config);
   std::thread startup_scan_thread([&] {
     // A client's scan asked for meanwhile waits for this one rather than scanning again.
-    const mira::library::ScanSummary summary = services.Scan();
-    mira::log::Info("startup scan: added {}, missing {}, restored {}, moved {}", summary.added,
-                    summary.missing, summary.restored, summary.moved);
-    services.SortAllByTags();  // in case the folder tags changed while mirad was off
+    mira::Guarded("the startup scan", [&] {
+      const mira::library::ScanSummary summary = services.Scan();
+      mira::log::Info("startup scan: added {}, missing {}, restored {}, moved {}", summary.added,
+                      summary.missing, summary.restored, summary.moved);
+      services.SortAllByTags();  // in case the folder tags changed while mirad was off
+    });
     // On a lane, so shutdown stops a download instead of waiting for it.
     services.operations.Post([&services] { services.EnsureWindowsRunner(); });
     services.operations.Post([&services] { services.EnsureEosOverlay(); });
@@ -198,6 +208,7 @@ int main(int argc, char** argv) {
   });
 
   services.downloads.Start();
+  mira::api::ResumeStoreInstalls(services);
   mira::library::Watcher watcher(config, games, events);
   watcher.UseMetadataQueue(services.fetches);
   watcher.UseInstallLane(services.installs);
@@ -214,7 +225,7 @@ int main(int argc, char** argv) {
   watcher.UseRunningCheck(
       [&services](const std::string& id) { return services.supervisor.IsRunning(id); });
   services.on_roots_changed = [&watcher] { watcher.ReloadRoots(); };
-  std::thread watcher_thread([&] { watcher.Run(); });
+  std::thread watcher_thread([&] { mira::Guarded("the folder watcher", [&] { watcher.Run(); }); });
   // Games Steam installed or removed while Mira wasn't running. A Steam found and never removed
   // as a source is added by the import.
   mira::steam::RecoverSteamRestart(config);

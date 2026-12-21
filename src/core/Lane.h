@@ -8,6 +8,7 @@
 #include <mutex>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -50,6 +51,10 @@ class Lane {
   bool stopped_ = false;
   std::list<Worker> workers_;
 };
+
+// Runs `body`, logging what it throws under `what` instead of letting it end mirad: the outermost
+// call of every thread, and of each pass of a thread that loops. False when it threw.
+bool Guarded(std::string_view what, const std::function<void()>& body);
 
 // The stop token of the Lane task running on this thread, or one that never stops elsewhere.
 std::stop_token ThisTaskStop();

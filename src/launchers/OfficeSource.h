@@ -9,6 +9,8 @@ namespace mira::launchers {
 class OfficeSource : public library::ILibrarySource {
  public:
   std::string Name() const override { return "office"; }
+  // Its setup opens windows, so not unasked at login.
+  AfterRestart OnRestart() const override { return AfterRestart::Ask; }
 
   Result<std::vector<library::CatalogEntry>> Catalog(const config::Config& config,
                                                      const store::GameStore& games) const override;

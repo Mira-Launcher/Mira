@@ -396,11 +396,13 @@ A missing tool or login fails the install with `library.install.failed`, whose `
 
 Installing a title again while it's paused resumes it: the store tool continues from the files it left.
 
+An install or update is noted until it finishes, fails or is cancelled. One cut short by mirad stopping or crashing is taken up again at its next start, as a new job with its own `library.install.started`. Steam goes on with its own.
+
 ### `POST /v1/library/install/pause`
 Same body. Stops a running Epic, GOG or Amazon install or update and keeps its files: legendary, gogdl and nile get SIGTERM, then SIGKILL after 3s. Answers `{"status": "pausing", "job": "<id>"}`; the job ends as `cancelled` and `library.install.paused {source, ref, update}` follows. Other stores return `409 pause_unsupported`, and a title with no install running `409 not_running`.
 
 ### `GET /v1/library/install/paused`
-The paused installs, `[{"source", "ref", "update"}]`. Kept in memory: after mirad restarts the list is empty, but installing the title again still resumes it.
+The paused installs, `[{"source", "ref", "update"}]`. Kept over a restart. It also lists installs a mirad's end cut short that need the user: Microsoft 365's, one that failed when it was taken up again, and one that was under way at three starts in a row.
 
 ### `DELETE /v1/library/install/paused?source=&ref=`
 Forgets a paused install, publishing `library.install.failed` with code `cancelled`. Its files stay, as with a cancelled install. `404 not_paused` if it isn't paused.

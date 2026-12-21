@@ -7,6 +7,8 @@
 #include <mutex>
 
 #include "api/EventBus.h"
+#include "api/Routes.h"
+#include "api/Services.h"
 #include "config/Config.h"
 #include "epic/EpicImporter.h"
 #include "epic/Legendary.h"
@@ -543,6 +545,53 @@ TEST_CASE("Epic's store through the API: sign-in, stored list, install, hiding a
   REQUIRE(await("library.install.finished"));
   CHECK(server.games().Find("epic-abc"));
   CHECK(nlohmann::json::parse(client.Get("/v1/library/install/paused")->body).empty());
+}
+
+TEST_CASE("A store install cut short by mirad's end is taken up again at its next start") {
+  test::TestEnv env("epic-resume");
+  const fs::path game_dir = env.dir / "Games" / "AGame";
+  test::Touch(game_dir / "A.exe");
+  WriteFakeLegendary(env.dir / "legendary", kNoise, kLoggedIn, "[]", "[]",
+                     R"([{"app_name": "abc", "title": "A Game", "install_path": ")" +
+                         game_dir.string() + R"(", "executable": "A.exe"}])");
+  // Stalls the first time it installs.
+  const fs::path slow = env.dir / "legendary-slow";
+  std::ofstream(slow) << "#!/bin/sh\n"
+                      << "if [ \"$1\" = install ] && [ ! -f \"$0.started\" ]; then\n"
+                      << "  touch \"$0.started\"\n  sleep 30 & wait\nfi\n"
+                      << "exec \"" << (env.dir / "legendary").string() << "\" \"$@\"\n";
+  fs::permissions(slow, fs::perms::owner_all);
+  REQUIRE(env.config.Set("epic.legendary_bin", slow.string()));
+  {
+    api::Services services(env.config, env.games, env.events);
+    httplib::Response res;
+    api::StartLibraryInstall(services, httplib::Request{}, res, *library::FindSource("epic"),
+                             "epic", "abc", /*is_update=*/false);
+    CHECK(res.status == 202);
+    REQUIRE(test::WaitUntil([&] { return fs::exists(slow.string() + ".started"); }));
+  }
+  CHECK_FALSE(env.games.Contains("epic-abc"));
+  {
+    api::Services services(env.config, env.games, env.events);
+    REQUIRE(services.store_installs.Unfinished().size() == 1);
+    api::ResumeStoreInstalls(services);
+    REQUIRE(test::WaitForEvent(env.events, "library.install.finished"));
+    CHECK(env.games.Contains("epic-abc"));
+    CHECK(services.store_installs.Unfinished().empty());
+  }
+
+  // One that was under way each time mirad went down waits for the user instead.
+  REQUIRE(env.games.SetSecret("installs.paused", nlohmann::json{{"epic-abc",
+                                                                 {{"source", "epic"},
+                                                                  {"ref", "abc"},
+                                                                  {"update", false},
+                                                                  {"running", true},
+                                                                  {"tries", 2}}}}
+                                                     .dump()));
+  api::Services services(env.config, env.games, env.events);
+  api::ResumeStoreInstalls(services);
+  CHECK(services.store_installs.IsPaused("epic-abc"));
+  CHECK(services.jobs.RunningCount() == 0);
 }
 
 TEST_CASE("ParseProgressLine reads legendary and gogdl download lines") {

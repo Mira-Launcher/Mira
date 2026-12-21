@@ -72,6 +72,8 @@ void RegisterVoiceRoutes(Router& http, Services& s);
 void StartLibraryInstall(Services& s, const httplib::Request& req, httplib::Response& res,
                          library::ILibrarySource& src, const std::string& source,
                          const std::string& ref, bool is_update);
+// Takes up the store installs the last mirad left unfinished.
+void ResumeStoreInstalls(Services& s);
 
 // Serves one cached art slot for `id`, or 404s.
 void SendCachedArtwork(const store::MetadataStore& cache, const std::string& id,

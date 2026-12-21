@@ -845,7 +845,8 @@ Others OthersGames(const config::Config& config, const store::GameStore& games,
                    const Emulator& emulator) {
   Others others;
   std::map<std::string, std::vector<fs::path>> roots;  // by emulator
-  for (const model::Game& game : *games.Snapshot()) {
+  const auto library = games.Snapshot();
+  for (const model::Game& game : *library) {
     const Emulator* other = game.source == emulator.id ? nullptr : Find(game.source);
     if (other == nullptr) continue;
     const fs::path folder = Normal(game.install_path);
@@ -1402,7 +1403,8 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
     return Normal(emulator.folders && !is_root(folder) ? folder : folder / file);
   };
   std::map<fs::path, model::Game> by_file;
-  for (const model::Game& game : *games.Snapshot()) {
+  const auto library = games.Snapshot();
+  for (const model::Game& game : *library) {
     if (game.source == emulator.id) by_file.emplace(key(game.install_path, game.exe_path), game);
   }
 
@@ -1456,7 +1458,8 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
 
   const bool remove_missing = config.GetBool("library.remove_missing");
   std::map<fs::path, bool> root_listed;  // whether a ROM folder holds anything, asked once
-  for (const model::Game& game : *games.Snapshot()) {
+  const auto imported = games.Snapshot();
+  for (const model::Game& game : *imported) {
     if (game.source != emulator.id || game.status == model::GameStatus::Missing) continue;
     // Still there but no longer a game of its own (a homebrew's module, once its folder became one
     // game).

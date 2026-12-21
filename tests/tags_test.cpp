@@ -291,6 +291,20 @@ TEST_CASE("Fetching Steam tags fills in the games whose metadata has none") {
   CHECK(name_lists == 1);
 }
 
+TEST_CASE("Steam's tags are read while other games' metadata is written") {
+  test::TestEnv env("tags-while-writing");
+  auto& cache = env.games.Metadata();
+  for (int i = 0; i < 50; ++i)
+    WriteMetadata(cache, "game-" + std::to_string(i), std::vector<std::string>{"RPG", "Indie"});
+  std::atomic<bool> reading{true};
+  std::thread writer([&] {  // each write drops the cached field the reader walks
+    for (int i = 0; reading; ++i) WriteMetadata(cache, "other", std::nullopt);
+  });
+  for (int i = 0; i < 200; ++i) CHECK(metadata::StoredSteamTags(cache).size() >= 50);
+  reading = false;
+  writer.join();
+}
+
 TEST_CASE("The preview says which games a folder change would move, counting unsaved tags") {
   LiveServer server(TempDir("tags-preview-state"));
   const fs::path root = TempDir("tags-preview-games");

@@ -171,8 +171,10 @@ Found WalkForExecutables(const fs::path& folder, const DetectorSettings& setting
       return LooksLikeInstaller(path.filename().string(), settings);
     };
     std::error_code ec;
-    for (const auto& entry :
-         fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
+    std::error_code list_ec;  // a listing that fails part way (a drive pulled out) ends there
+    fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, list_ec);
+    for (; !list_ec && it != fs::directory_iterator(); it.increment(list_ec)) {
+      const fs::directory_entry& entry = *it;
       // Lexical: fs::relative resolves symlinks, turning a linked subfolder into "../..".
       const fs::path rel = entry.path().lexically_relative(folder);
       if (MatchesAny(settings.ignore_globs, rel.generic_string())) continue;

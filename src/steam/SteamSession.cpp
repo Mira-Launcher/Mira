@@ -11,6 +11,7 @@
 
 #include "core/Command.h"
 #include "core/Files.h"
+#include "core/Lane.h"
 #include "core/Log.h"
 #include "runner/Exec.h"
 #include "steam/SteamDetector.h"
@@ -496,7 +497,9 @@ void StartAgain(const std::vector<std::string>& steam, const fs::path& pid_file,
   Spawn(steam, args);
 #ifdef MIRA_HAVE_XCB
   if ((window || session.friends) && !session.big_picture)
-    std::thread(Restore, steam, session, pid_file).detach();
+    std::thread([steam, session, pid_file] {
+      Guarded("restoring Steam", [&] { Restore(steam, session, pid_file); });
+    }).detach();
 #endif
 }
 

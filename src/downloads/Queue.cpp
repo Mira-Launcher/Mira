@@ -320,7 +320,7 @@ void Queue::Run(std::stop_token stop) {
     });
   };
   while (!stop.stop_requested()) {
-    Tick();
+    Guarded("the download queue", [this] { Tick(); });
     std::unique_lock lock(mutex_);
     if (busy()) {
       changed_.wait_for(lock, stop, std::chrono::seconds(1), [] { return false; });

@@ -10,7 +10,9 @@
 #include <optional>
 #include <sstream>
 
+#include "core/AtomicFile.h"
 #include "core/Json.h"
+#include "core/Log.h"
 #include "core/Paths.h"
 #include "runner/BrowserRunner.h"
 #include "runner/Exec.h"
@@ -389,7 +391,8 @@ void RecordOffered(const std::filesystem::path& file, std::string_view feature,
   if (!changed) return;
   std::error_code ec;
   std::filesystem::create_directories(file.parent_path(), ec);
-  std::ofstream(file) << all.dump(2);
+  if (auto written = WriteFileAtomic(file, all.dump(2), "write_failed"); !written)
+    log::Warn("couldn't save the offered packages: {}", written.error().message);
 }
 
 std::vector<std::string> InstalledPackages(std::string_view feature,
