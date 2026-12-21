@@ -6,9 +6,11 @@
 #include <QProcess>
 #include <QThread>
 #include <QTimer>
+#include <algorithm>
 #include <csignal>
 #include <utility>
 
+#include "../client/EventHub.h"
 #include "../client/api/Config.h"
 #include "../client/api/Library.h"
 
@@ -25,6 +27,9 @@ namespace {
 constexpr int kPollIntervalMs = 150;
 constexpr int kPollAttempts = 200;  // ~30s: an older mirad may still be stopping, and the first
                                     // start after an update migrates
+constexpr int kMaxRestarts = 3;
+constexpr int kRestartWindowS = 5 * 60;
+DaemonSupervisor* instance = nullptr;
 constexpr const char* kHandOffVariable = "MIRA_DAEMON_PID";  // set by display::Restart
 }  // namespace
 
@@ -37,12 +42,58 @@ bool SameBuild(const HealthStatus& health, const std::string& version, const std
   return health.version == version && health.commit == commit;
 }
 
+bool MayRestart(const std::vector<QDateTime>& restarts, const QDateTime& now) {
+  return std::ranges::count_if(restarts, [&now](const QDateTime& at) {
+           return at.secsTo(now) < kRestartWindowS;
+         }) < kMaxRestarts;
+}
+
+DaemonSupervisor* DaemonSupervisor::Instance() {
+  return instance;
+}
+
 DaemonSupervisor::DaemonSupervisor(QObject* parent) : QObject(parent) {
+  instance = this;
+  // The event stream is open for as long as mirad runs, so its drop is the first sign of a crash.
+  connect(EventHub::Instance(), &EventHub::ConnectionChanged, this, [this](bool connected) {
+    if (!connected) Restart();
+  });
   connect(qApp, &QCoreApplication::aboutToQuit, this, &DaemonSupervisor::StopIfSelfStarted);
 }
 
 DaemonSupervisor::~DaemonSupervisor() {
+  if (instance == this) instance = nullptr;
   StopIfSelfStarted();
+}
+
+void DaemonSupervisor::Restart() {
+  if (!was_ready_ || starting_ || expect_stop_) return;
+  const QDateTime now = QDateTime::currentDateTimeUtc();
+  if (!MayRestart(restarts_, now)) {
+    emit Lost("It stopped several times in a few minutes, so it wasn't started again");
+    return;
+  }
+  restarts_.push_back(now);
+  qWarning("mirad went away; starting it again");
+  EnsureRunning();
+}
+
+void DaemonSupervisor::SetReady() {
+  starting_ = false;
+  if (std::exchange(was_ready_, true)) {
+    emit Restarted();
+  } else {
+    emit Ready();
+  }
+}
+
+void DaemonSupervisor::Fail(const QString& error) {
+  starting_ = false;
+  if (was_ready_) {
+    emit Lost(error);
+  } else {
+    emit Failed(error);
+  }
 }
 
 void DaemonSupervisor::EnsureRunning() {
@@ -56,8 +107,7 @@ void DaemonSupervisor::EnsureRunning() {
         qunsetenv(kHandOffVariable);
       }
       if (status.api == kExpectedApiVersion && SameBuild(status, MIRA_VERSION, MIRA_COMMIT)) {
-        starting_ = false;
-        emit Ready();
+        SetReady();
         return;
       }
       // Games keep running and are adopted by the new one.
@@ -82,12 +132,10 @@ void DaemonSupervisor::AwaitStopped(int attempts_left, int api) {
                          [this, attempts_left, api] { AwaitStopped(attempts_left - 1, api); });
       return;
     }
-    starting_ = false;
     // Another build of the same API still works; another API doesn't.
-    if (api == kExpectedApiVersion)
-      emit Ready();
-    else
-      emit Outdated(api);
+    if (api == kExpectedApiVersion) return SetReady();
+    starting_ = false;
+    emit Outdated(api);
   });
 }
 
@@ -100,8 +148,7 @@ void DaemonSupervisor::Start() {
   process.setArguments({"--socket", QString::fromStdString(api::ResolveSocketPath())});
   qint64 pid = 0;
   if (!process.startDetached(&pid)) {
-    starting_ = false;
-    emit Failed(QString("could not start %1 (%2)").arg(mirad_path, process.errorString()));
+    Fail(QString("could not start %1 (%2)").arg(mirad_path, process.errorString()));
     return;
   }
   pid_ = pid;
@@ -111,13 +158,11 @@ void DaemonSupervisor::Start() {
 void DaemonSupervisor::PollHealth(int attempts_left) {
   api::CheckHealthAsync(this, [this, attempts_left](HealthStatus status) {
     if (status.reachable) {
-      starting_ = false;
-      emit Ready();
+      SetReady();
       return;
     }
     if (attempts_left <= 0) {
-      starting_ = false;
-      emit Failed("mirad did not become reachable after starting it");
+      Fail("mirad did not become reachable after starting it");
       return;
     }
     QTimer::singleShot(kPollIntervalMs, this,

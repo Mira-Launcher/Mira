@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "../activity/DownloadTracker.h"
+#include "../app/DaemonSupervisor.h"
 #include "../app/Display.h"
 #include "../app/ErrorHelp.h"
 #include "../app/Notify.h"
@@ -169,6 +170,7 @@ void MiraUpdater::WaitForGames(int games_left, int saves_left) {
 
 void MiraUpdater::Restart() {
   SetState(State::Restarting);
+  if (auto* supervisor = DaemonSupervisor::Instance()) supervisor->ExpectStop();
   api::ShutdownDaemonAsync(this, [this] { WaitForDaemon(kDaemonAttempts); });
 }
 

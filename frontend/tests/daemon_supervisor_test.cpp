@@ -29,3 +29,11 @@ TEST_CASE("Only a mirad of this very build is kept; an older one or another comm
   CHECK_FALSE(SameBuild(health, "0.22.0", "def"));  // a dev build of a later commit
   CHECK_FALSE(SameBuild(health, "0.23.0", "abc"));
 }
+
+TEST_CASE("A mirad that went down is started again, unless it keeps going down") {
+  const QDateTime now = QDateTime::currentDateTimeUtc();
+  CHECK(MayRestart({}, now));
+  CHECK(MayRestart({now.addSecs(-60), now.addSecs(-10)}, now));
+  CHECK_FALSE(MayRestart({now.addSecs(-60), now.addSecs(-30), now.addSecs(-10)}, now));
+  CHECK(MayRestart({now.addSecs(-3600), now.addSecs(-30), now.addSecs(-10)}, now));
+}
