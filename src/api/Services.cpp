@@ -190,7 +190,7 @@ Services::~Services() {
   // Their tasks report to `jobs`, which is destroyed before the lanes are.
   for (Lane* lane :
        {&tricks, &artwork_selects, &artwork_thumbs, &operations, &steam_installs, &installs,
-        &achievements, &achievement_icons, &playtime_sends, &saves, &catalog_checks})
+        &achievements, &achievement_icons, &playtime_sends, &saves, &folder_sorts, &catalog_checks})
     lane->Stop();
 }
 

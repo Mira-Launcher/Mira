@@ -126,6 +126,19 @@ TEST_CASE("The source tree keeps Mira's code rules") {
   for (const std::string& f : found) report += f + "\n";
   CHECK_MESSAGE(found.empty(), report);
 
+  // A lane whose tasks outlive Services' `jobs` ends them on freed memory.
+  const std::string services = Read(root / "src/api/Services.cpp");
+  const std::size_t body = services.find("Services::~Services() {");
+  REQUIRE(body != std::string::npos);
+  const std::string destructor = services.substr(body, services.find("\n}", body) - body);
+  const std::string header = Read(root / "src/api/Services.h");
+  const std::regex lane(R"(\n  Lane (\w+)\{)");
+  std::sregex_iterator at(header.begin(), header.end(), lane);
+  CHECK(at != std::sregex_iterator());
+  for (; at != std::sregex_iterator(); ++at)
+    CHECK_MESSAGE(destructor.contains("&" + (*at)[1].str()),
+                  "~Services doesn't stop the lane " << (*at)[1].str());
+
   // The version moves in all three places together.
   const std::string cmake =
       Version(Read(root / "CMakeLists.txt"), std::regex(R"(project\(mira\b[^)]*VERSION ([\d.]+))"));
