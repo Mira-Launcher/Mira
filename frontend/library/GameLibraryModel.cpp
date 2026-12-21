@@ -349,22 +349,23 @@ bool AnyTagStartsWith(const GameSummary& game, const QString& prefix) {
 
 }  // namespace
 
+// Equal for the tags SameTag calls the same, so a large library isn't compared tag by tag.
+static std::string TagKey(std::string tag) {
+  for (char& c : tag)
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  return tag;
+}
+
 std::vector<std::string> TagOrder(const std::vector<GameSummary>& games) {
   struct Tally {
     std::string name;
     int count = 0;
   };
-  // Keyed as SameTag compares them, so a large library isn't compared tag by tag.
-  const auto key = [](std::string tag) {
-    for (char& c : tag)
-      if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    return tag;
-  };
   std::vector<std::string> folders;
   std::unordered_set<std::string> folder_keys;
   for (const GameSummary& game : games) {
     for (const std::string& folder : game.folder_tags.value_or(std::vector<std::string>())) {
-      if (folder_keys.insert(key(folder)).second) folders.push_back(folder);
+      if (folder_keys.insert(TagKey(folder)).second) folders.push_back(folder);
     }
   }
   std::vector<Tally> others;
@@ -372,7 +373,7 @@ std::vector<std::string> TagOrder(const std::vector<GameSummary>& games) {
   for (const GameSummary& game : games) {
     for (const std::string& tag : game.tags) {
       if (IsMeaningTag(tag)) continue;
-      std::string k = key(tag);
+      std::string k = TagKey(tag);
       if (folder_keys.contains(k)) continue;
       const auto [at, added] = other_at.try_emplace(std::move(k), others.size());
       if (added) others.push_back({tag, 0});
@@ -389,25 +390,23 @@ std::vector<std::string> TagOrder(const std::vector<GameSummary>& games) {
 
 std::vector<LibraryTag> TagsUnder(const std::vector<GameSummary>& games, const QString& key,
                                   AppsIn apps, bool hidden) {
-  std::vector<std::string> folder_tags;
+  std::unordered_set<std::string> folder_tags;
   for (const GameSummary& game : games)
-    if (game.folder_tags) std::ranges::copy(*game.folder_tags, std::back_inserter(folder_tags));
-  std::ranges::sort(folder_tags);
-  folder_tags.erase(std::ranges::unique(folder_tags).begin(), folder_tags.end());
-  const std::vector<std::string> order = TagOrder(games);
+    if (game.folder_tags)
+      for (const std::string& tag : *game.folder_tags) folder_tags.insert(TagKey(tag));
   std::vector<LibraryTag> tags;
-  for (const std::string& tag : order) {
-    const bool folder =
-        std::ranges::any_of(folder_tags, [&](const std::string& f) { return SameTag(f, tag); });
-    tags.push_back({QString::fromStdString(tag), 0, folder});
+  std::unordered_map<std::string, std::size_t> at;
+  for (const std::string& tag : TagOrder(games)) {
+    std::string tag_key = TagKey(tag);
+    tags.push_back({QString::fromStdString(tag), 0, folder_tags.contains(tag_key)});
+    at.emplace(std::move(tag_key), tags.size() - 1);
   }
   for (const GameSummary& game : games) {
     if (IsHidden(game) != hidden || !GameFilterProxy::MatchesKey(game, key, apps)) continue;
-    for (std::size_t i = 0; i < order.size(); ++i) {
-      if (std::ranges::any_of(game.tags,
-                              [&](const std::string& t) { return SameTag(t, order[i]); }))
-        ++tags[i].count;
-    }
+    std::set<std::size_t> had;  // a game with a tag twice over counts once
+    for (const std::string& tag : game.tags)
+      if (const auto found = at.find(TagKey(tag)); found != at.end()) had.insert(found->second);
+    for (const std::size_t i : had) ++tags[i].count;
   }
   // A tag no game under the filter has is left out, unless it's a folder tag.
   std::erase_if(tags, [](const LibraryTag& t) { return t.count == 0 && !t.folder; });
