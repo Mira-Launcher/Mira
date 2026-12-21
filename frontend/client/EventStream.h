@@ -26,9 +26,11 @@ class EventStream {
   // each event's type and raw JSON data. On drop, reconnects with fixed backoff
   // since mirad may restart independently, replaying via Last-Event-ID so a
   // reconnect doesn't miss events still in mirad's 500-event buffer. Stream stops
-  // on destruction. `on_connection` hears each connect (true) and drop (false).
+  // on destruction. `on_connection` hears each connect (true) and drop (false),
+  // `on_unreachable` each drop and each try that fails until it's back.
   void Start(QObject* context, std::function<void(std::string type, std::string data)> on_event,
-             std::function<void(bool connected)> on_connection = nullptr);
+             std::function<void(bool connected)> on_connection = nullptr,
+             std::function<void()> on_unreachable = nullptr);
 
  private:
   // Shared with the background thread rather than owned by it, so that

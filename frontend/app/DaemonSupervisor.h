@@ -39,8 +39,8 @@ class DaemonSupervisor : public QObject {
   static DaemonSupervisor* Instance();
 
   void EnsureRunning();
-  // mirad is about to be stopped on purpose, so it isn't started again.
-  void ExpectStop() { expect_stop_ = true; }
+  // While set, mirad is being stopped on purpose, so it isn't started again.
+  void ExpectStop(bool expect) { expect_stop_ = expect; }
   // A mirad this frontend started, or 0.
   qint64 Pid() const { return pid_; }
   // Leaves that mirad running, for the mira-gui that replaces this one to stop.
@@ -66,6 +66,7 @@ class DaemonSupervisor : public QObject {
   bool starting_ = false;  // EnsureRunning has not answered yet
   bool was_ready_ = false;
   bool expect_stop_ = false;
+  bool lost_ = false;  // Lost was said: not started again until the user asks, or it's back
   std::vector<QDateTime> restarts_;
   qint64 pid_ = 0;  // a mirad this frontend started, or was handed
 };

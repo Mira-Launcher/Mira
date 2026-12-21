@@ -168,9 +168,13 @@ void MiraUpdater::WaitForGames(int games_left, int saves_left) {
                      [this, games_left, saves_left] { WaitForGames(games_left, saves_left); });
 }
 
+static void ExpectStop(bool expect) {
+  if (auto* supervisor = DaemonSupervisor::Instance()) supervisor->ExpectStop(expect);
+}
+
 void MiraUpdater::Restart() {
   SetState(State::Restarting);
-  if (auto* supervisor = DaemonSupervisor::Instance()) supervisor->ExpectStop();
+  ExpectStop(true);
   api::ShutdownDaemonAsync(this, [this] { WaitForDaemon(kDaemonAttempts); });
 }
 
@@ -183,6 +187,7 @@ void MiraUpdater::WaitForDaemon(int attempts_left) {
     }
     // The new build would attach to the old mirad, which saves settings by its older schema.
     if (status.reachable) {
+      ExpectStop(false);
       SetState(State::Failed,
                "Mira is updated, but its background service didn't stop. Close Mira and open it "
                "again.");
@@ -190,8 +195,10 @@ void MiraUpdater::WaitForDaemon(int attempts_left) {
     }
     // Nothing to hand over: the new build starts its own mirad.
     display::SetDaemon({}, {});
-    if (!display::Restart(more_steps_ ? QStringList{"--continue-update"} : QStringList{}))
+    if (!display::Restart(more_steps_ ? QStringList{"--continue-update"} : QStringList{})) {
+      ExpectStop(false);
       SetState(State::Failed, "Mira is updated, but couldn't restart. Close it and open it again.");
+    }
   });
 }
 
