@@ -364,7 +364,12 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
   top_bar_ = new mira_gui::TopBar(kMinTileWidth, max_width, tile_width, chrome);
   zoom_ = top_bar_->zoom();
   connect(zoom_, &QSlider::valueChanged, this, &LibraryWindow::Zoom);
-  connect(zoom_, &QSlider::sliderReleased, this, [this] { Zoom(zoom_->value()); });
+  // The handle lands on the size the tiles are easing to.
+  connect(zoom_, &QSlider::sliderReleased, this, [this] {
+    const mira_gui::ZoomMotion& motion = mira_gui::ZoomMotion::Instance();
+    const QSignalBlocker block(zoom_);
+    zoom_->setValue(motion.Running() ? qRound(motion.Target()) : ShownTileWidth());
+  });
   connect(top_bar_, &mira_gui::TopBar::ActivityClicked, this,
           [this] { downloads_panel_->ShowBelow(top_bar_->activity_button()); });
   connect(top_bar_, &mira_gui::TopBar::UpdatesClicked, this,
@@ -1129,19 +1134,21 @@ mira_gui::LibraryPage* LibraryWindow::BuildLibraryPage(const mira_gui::FrontendP
 
 void LibraryWindow::Zoom(int width) {
   ScheduleSavePrefs();
-  // Once the slider settles, tiles grow or shrink to fill their row exactly; a resize later
-  // leaves the spare on the right.
+  // Tiles grow or shrink to fill their row exactly; a resize later leaves the spare on the right.
   const mira_gui::TileRow row = ShownTileRow();
   mira_gui::ZoomMotion& motion = mira_gui::ZoomMotion::Instance();
-  if (zoom_->isSliderDown() || row.room <= 0) {
+  if (row.room <= 0) {
     motion.Stop();
     ApplyTileWidth(width);
     return;
   }
   const int from = motion.Running() ? qRound(motion.Target()) : ShownTileWidth();
-  const int fitted =
-      mira_gui::FitTileWidth(width, from, row, kMinTileWidth, MaxTileWidth(row.rows));
-  {
+  // A drag eases to the fit nearest the handle, which stays under the pointer; a step to the next
+  // fit that way.
+  const bool dragged = zoom_->isSliderDown();
+  const int fitted = mira_gui::FitTileWidth(width, dragged ? width : from, row, kMinTileWidth,
+                                            MaxTileWidth(row.rows));
+  if (!dragged) {
     const QSignalBlocker block(zoom_);
     zoom_->setValue(fitted);
   }
