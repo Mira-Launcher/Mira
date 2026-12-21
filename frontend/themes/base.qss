@@ -633,8 +633,7 @@ QSlider::sub-page:horizontal {
 QSlider::handle:horizontal {
   background: @text;
   width: 12px;
-  height: 12px;
-  margin: -5px 0;
+  margin: -4px 0; /* its height: the groove's 4 px and these, so 12 like its width */
   border-radius: 6px;
 }
 
