@@ -17,6 +17,7 @@
 
 #include "../app/Notify.h"
 #include "../client/EventHub.h"
+#include "../client/Events.h"
 #include "../client/Jobs.h"
 #include "../client/api/Config.h"
 #include "../client/api/Games.h"
@@ -24,11 +25,13 @@
 #include "../client/api/Stores.h"
 #include "../components/FocusRing.h"
 #include "../components/Format.h"
+#include "../components/Motion.h"
 #include "../components/paint/Pill.h"
 #include "../components/paint/Rail.h"
 #include "../game/RemoveGamesCard.h"
 #include "../game/SavesText.h"
 #include "../library/ArtworkStore.h"
+#include "../library/CoverArt.h"
 #include "../library/GameActions.h"
 #include "../library/GameLibraryModel.h"
 #include "../library/GameMenus.h"
@@ -418,23 +421,24 @@ BigScreenWindow::BigScreenWindow(LibraryServices services, QWidget* parent)
   connect(hero_, &HeroBackground::ShowcaseChanged, static_cast<HomePage*>(tabs_[0]),
           &HomePage::ShowcaseChanged);
   // Home's button hints fade away while it showcases a game, and come back when focus moves.
-  hints_fade_.setDuration(500);
   hints_fade_.setStartValue(0.0);
   hints_fade_.setEndValue(1.0);
   connect(&hints_fade_, &QVariantAnimation::valueChanged, chrome_, qOverload<>(&QWidget::update));
   connect(hero_, &HeroBackground::ShowcaseChanged, this, [this] {
     hints_fade_.setDirection(hero_->Showcasing() ? QAbstractAnimation::Forward
                                                  : QAbstractAnimation::Backward);
-    if (hints_fade_.state() != QAbstractAnimation::Running) hints_fade_.start();
+    if (hints_fade_.state() != QAbstractAnimation::Running) StartAnimation(&hints_fade_, 500);
   });
   connect(hero_, &HeroBackground::ArtChanged, this, [this] {
     stack_->currentWidget()->update();
     chrome_->update();
   });
   connect(services_.downloads, &DownloadTracker::Changed, this, &BigScreenWindow::FollowDownloads);
-  blanking_cookie_ = InhibitScreenBlanking();
+  InhibitScreenBlanking(this, [this](unsigned cookie) { blanking_cookie_ = cookie; });
   connect(input_, &GamepadInput::PadChanged, chrome_, qOverload<>(&QWidget::update));
   connect(services_.downloads, &DownloadTracker::Changed, chrome_, qOverload<>(&QWidget::update));
+  connect(services_.downloads, &DownloadTracker::Progressed, chrome_,
+          qOverload<>(&QWidget::update));
   toast_timer_.setSingleShot(true);
   toast_timer_.setInterval(2600);
   connect(&toast_timer_, &QTimer::timeout, this, [this] {
@@ -471,8 +475,19 @@ BigScreenWindow::BigScreenWindow(LibraryServices services, QWidget* parent)
   LoadPrefs();
   // Settings changed in the desktop window (or anywhere else) show here too.
   connect(EventHub::Instance(), &EventHub::Received, this,
-          [this](const std::string& type, const std::string&, bool live) {
-            if (live && (type == "config.changed" || type == "stream.gap")) LoadPrefs();
+          [this](const std::string& type, const std::string& data, bool live) {
+            if (!live) return;
+            if (type == "stream.gap") return LoadPrefs();
+            if (type != "config.changed") return;
+            if (events::SettingsChanged(data)) LoadSettings();
+            // The GUI's own table comes with the event; a window's layout saved changes none of
+            // what big screen shows.
+            if (const auto changed = api::ParseChangedPrefs(data);
+                changed && changed->fingerprint != prefs_fingerprint_) {
+              prefs_fingerprint_ = changed->fingerprint;
+              prefs_applied_ = ++prefs_request_;  // an older reply in flight is stale now
+              ShowPrefs(changed->prefs);
+            }
           });
   services_.owned_titles->RefreshIfStale();
   SelectTab(0);
@@ -486,22 +501,31 @@ BigScreenWindow::~BigScreenWindow() {
 }
 
 void BigScreenWindow::LoadPrefs() {
+  LoadSettings();
+  const int request = ++prefs_request_;  // an older reply never replaces a newer one
+  api::GetFrontendPrefsAsync(this, [this, request](FrontendPrefsResult result) {
+    if (!result.ok || request < prefs_applied_) return;
+    prefs_applied_ = request;
+    ShowPrefs(result.prefs);
+  });
+}
+
+void BigScreenWindow::LoadSettings() {
   api::GetConfigAsync(this, [this](ConfigResult result) {
     if (!result.ok) return;
     settings_ = std::move(result.values);
     RefreshPages();
   });
-  const int request = ++prefs_request_;  // an older reply never replaces a newer one
-  api::GetFrontendPrefsAsync(this, [this, request](FrontendPrefsResult result) {
-    if (!result.ok || request < prefs_applied_) return;
-    prefs_applied_ = request;
-    prefs_ = result.prefs;
-    prefs_loaded_ = true;
-    ApplyInputOptions();
-    RefreshPages();
-    hero_->update();
-    chrome_->update();
-  });
+}
+
+void BigScreenWindow::ShowPrefs(const FrontendPrefs& prefs) {
+  prefs_ = prefs;
+  SetReduceAnimations(prefs.reduce_animations.value_or(false));
+  prefs_loaded_ = true;
+  ApplyInputOptions();
+  RefreshPages();
+  hero_->update();
+  chrome_->update();
 }
 
 QString BigScreenWindow::Setting(const std::string& key, const QString& fallback) const {
@@ -643,6 +667,11 @@ QPixmap BigScreenWindow::Cover(const Item& item, QSize size) const {
   if (!item.game && !item.ref.isEmpty())
     cover = services_.artwork->TitleCover(item.source, item.ref, item.name, size, dpr);
   return cover;
+}
+
+QColor BigScreenWindow::Accent(const Item& item) const {
+  if (item.game) return services_.artwork->CoverColor(QString::fromStdString(item.game->id));
+  return DominantColor(Cover(item, QSize(200, 300)));  // a store title, not in the library
 }
 
 const DownloadTracker::Entry* BigScreenWindow::Download(const Item& item) const {
@@ -837,10 +866,17 @@ void BigScreenWindow::CancelInstall(const Item& item) {
   if (entry->state == DownloadTracker::State::Paused) {
     api::DiscardPausedInstallAsync(this, entry->source.toStdString(), entry->ref.toStdString(),
                                    [](StoreActionResult) {});
+    Toast("Canceled " + name);
   } else if (const QString job = services_.downloads->JobFor(*entry); !job.isEmpty()) {
-    jobs::Cancel(this, job.toStdString(), [](ApiError) {});
+    const auto cancel = [this, name, job = job.toStdString()] {
+      jobs::Cancel(this, job, [](ApiError) {});
+      Toast("Canceled " + name);
+    };
+    // As the desktop asks: mirad says when a cancel deletes what was downloaded.
+    if (const QString loses = services_.downloads->CancelLoses(*entry); !loses.isEmpty())
+      return Confirm("Cancel " + name + "?", loses, "Cancel", cancel);
+    cancel();
   }
-  Toast("Canceled " + name);
 }
 
 void BigScreenWindow::Uninstall(const Item& item) {
@@ -1164,13 +1200,9 @@ void BigScreenWindow::SelectTab(int index) {
   ShowPage(tabs_[index]);
 }
 
-// The page in front goes last, so the hero is its focused game and not another tab's.
 void BigScreenWindow::RefreshPages() {
-  auto* front = qobject_cast<Page*>(stack_->currentWidget());
-  for (Page* page : tabs_) {
-    if (page != front) page->PrefsChanged();
-  }
-  if (front != nullptr) front->PrefsChanged();
+  // The others pick the change up as they're shown (ShowPage calls Shown).
+  if (auto* front = qobject_cast<Page*>(stack_->currentWidget())) front->PrefsChanged();
 }
 
 void BigScreenWindow::ShowPage(Page* page) {

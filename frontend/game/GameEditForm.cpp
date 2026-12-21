@@ -560,15 +560,25 @@ void GameEditForm::Arrange(const mira_gui::GameDetail& game) {
 void GameEditForm::Reload() {
   if (IsDirty()) {
     stale_ = true;
-  } else {
-    Load();
+    return;
   }
+  // A save, a tool starting or a scan sends several updates at once: one load once they settle.
+  // The runner list has its own event (RunnersChanged).
+  if (reload_ == nullptr) {
+    reload_ = new QTimer(this);
+    reload_->setSingleShot(true);
+    reload_->setInterval(150);
+    connect(reload_, &QTimer::timeout, this, [this] { Load(/*runners=*/false); });
+  }
+  reload_->start();
 }
 
-void GameEditForm::Load() {
+void GameEditForm::Load(bool runners) {
   stale_ = false;
-  mira_gui::api::ListRunnersAsync(
-      this, [this](mira_gui::RunnersResult result) { PopulateRunnerCombo(result); });
+  if (runners) {
+    mira_gui::api::ListRunnersAsync(
+        this, [this](mira_gui::RunnersResult result) { PopulateRunnerCombo(result); });
+  }
   mira_gui::api::GetGameAsync(this, id_, [this](mira_gui::GameDetailResult result) {
     if (!result.ok) {
       emit LoadFailed(error_help::Describe(result.error), !loaded_);
@@ -1054,7 +1064,7 @@ mira_gui::GamesPatch GameEditForm::TagsPatch(
   return tags;
 }
 
-bool GameEditForm::Save() {
+void GameEditForm::Save() {
   const mira_gui::GamePatch current = CurrentPatch();
   const std::vector<mira_gui::GameConfigEdit> override_edits = overrides_->PendingEdits();
 
@@ -1143,19 +1153,29 @@ bool GameEditForm::Save() {
     const QString suffix = QFileInfo(QString::fromStdString(*patch.exe_path)).suffix().toLower();
     const bool native = !QStringList{"exe", "msi", "bat", "cmd", "html", "htm"}.contains(suffix);
     if (native) {
-      if (!notify::Confirm(this, "Delete the game's prefix?",
-                           "This program runs without Wine or Proton, so its prefix isn't needed "
-                           "any more. Its saves there are backed up first.",
-                           "Delete the prefix", /*destructive=*/true))
-        return false;
       patch.drop_prefix = true;
+      notify::Confirm(
+          this, "Delete the game's prefix?",
+          "This program runs without Wine or Proton, so its prefix isn't needed any more. Its "
+          "saves there are backed up first.",
+          "Delete the prefix",
+          [this, patch, fields_changed, save_tags, fail] {
+            Send(patch, fields_changed, save_tags, fail);
+          },
+          /*destructive=*/true, [this] { emit SaveCancelled(); });
+      return;
     }
   }
+  Send(patch, fields_changed, save_tags, fail);
+}
 
+void GameEditForm::Send(const GamePatch& patch, bool fields_changed,
+                        const std::function<void()>& save_tags,
+                        const std::function<void(const std::string&)>& fail) {
   setEnabled(false);
   if (!fields_changed) {
     save_tags();
-    return true;
+    return;
   }
   mira_gui::api::PatchGameAsync(this, id_, patch,
                                 [fail, save_tags](mira_gui::PatchGameResult result) {
@@ -1165,7 +1185,6 @@ bool GameEditForm::Save() {
                                   }
                                   save_tags();
                                 });
-  return true;
 }
 
 }  // namespace mira_gui

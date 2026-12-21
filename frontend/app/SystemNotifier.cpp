@@ -4,6 +4,8 @@
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDBusReply>
 #include <QFileInfo>
 #include <QObject>
@@ -98,9 +100,13 @@ bool Available() {
   return available;
 }
 
-bool Send(Urgency urgency, const QString& summary, const QString& body, const QString& action_label,
-          std::function<void()> on_action, std::function<void()> on_closed) {
-  if (!Available()) return false;
+void Send(Urgency urgency, const QString& summary, const QString& body, const QString& action_label,
+          std::function<void()> on_action, std::function<void()> on_closed,
+          std::function<void()> undelivered) {
+  if (!Available()) {
+    if (undelivered) undelivered();
+    return;
+  }
 
   const bool persistent = urgency == Urgency::Persistent;
   QVariantMap hints;
@@ -119,12 +125,21 @@ bool Send(Urgency urgency, const QString& summary, const QString& body, const QS
   QDBusMessage notify = QDBusMessage::createMethodCall(kService, kPath, kService, "Notify");
   notify << QString("Mira") << 0U << QString(kDesktopEntry) << summary << body << actions << hints
          << (persistent ? 0 : -1);
-  const QDBusReply<uint> reply =
-      QDBusConnection::sessionBus().call(notify, QDBus::Block, kTimeoutMs);
-  if (!reply.isValid()) return false;
-  if (has_action)
-    ActionRouter::Instance().Track(reply.value(), std::move(on_action), std::move(on_closed));
-  return true;
+  // Answered later: a busy notification service mustn't hold up the window.
+  auto* watcher = new QDBusPendingCallWatcher(
+      QDBusConnection::sessionBus().asyncCall(notify, kTimeoutMs), qApp);
+  QObject::connect(watcher, &QDBusPendingCallWatcher::finished, qApp,
+                   [has_action, on_action = std::move(on_action), on_closed = std::move(on_closed),
+                    undelivered = std::move(undelivered)](QDBusPendingCallWatcher* call) {
+                     call->deleteLater();
+                     const QDBusPendingReply<uint> reply = *call;
+                     if (reply.isError()) {
+                       if (undelivered) undelivered();
+                       return;
+                     }
+                     if (has_action)
+                       ActionRouter::Instance().Track(reply.value(), on_action, on_closed);
+                   });
 }
 
 }  // namespace mira_gui::notify::system_notifier

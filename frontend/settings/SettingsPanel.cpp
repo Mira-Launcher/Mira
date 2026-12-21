@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QScopedValueRollback>
 #include <QSlider>
@@ -29,6 +30,7 @@
 #include "../app/KeyBindings.h"
 #include "../app/Notify.h"
 #include "../bigscreen/Session.h"
+#include "../client/Async.h"
 #include "../client/EventHub.h"
 #include "../client/Events.h"
 #include "../client/JsonMapping.h"
@@ -96,7 +98,10 @@ void SettingsPanel::LoadFrontendPrefs() {
 
   const int request = ++prefs_request_;
   api::GetFrontendPrefsAsync(this, [this, request](FrontendPrefsResult result) {
-    // Else the defaults (or a newer reply) are already shown.
+    // With nothing loaded, the defaults on screen would read as saved and a Save would apply them
+    // to the window: as for a failed schema load, Settings doesn't open. A failed refetch keeps
+    // what was loaded.
+    if (!result.ok && !shown_prefs_) return FailLoad(error_help::Describe(result.error));
     if (result.ok && request >= prefs_applied_) {
       prefs_applied_ = request;
       ShowFrontendPrefs(result.prefs);
@@ -150,11 +155,19 @@ void SettingsPanel::FollowConfigChanges() {
             if (!live || (type != "config.changed" && type != "stream.gap")) return;
             // A gap may have hidden any change; an older mirad names no keys.
             const std::vector<std::string> keys = events::ParseChangedKeys(data);
-            const auto frontend = [](const std::string& key) {
-              return key.starts_with("frontend.");
-            };
+            const auto frontend = [](const std::string& key) { return key == "frontend"; };
             if (keys.empty() || !std::ranges::all_of(keys, frontend)) ReloadValues();
-            if (keys.empty() || std::ranges::any_of(keys, frontend)) {
+            // The table comes with the event; the window's layout saved changes nothing shown.
+            if (auto changed = api::ParseChangedPrefs(data);
+                changed && std::ranges::any_of(keys, frontend)) {
+              if (std::exchange(prefs_fingerprint_, changed->fingerprint) == changed->fingerprint)
+                return;
+              prefs_applied_ = ++prefs_request_;  // a reply still out is older
+              if (PrefsDirty())
+                shown_prefs_ = changed->prefs;
+              else
+                ShowFrontendPrefs(changed->prefs);
+            } else if (keys.empty() || std::ranges::any_of(keys, frontend)) {
               const int request = ++prefs_request_;  // an older reply never replaces a newer one
               api::GetFrontendPrefsAsync(this, [this, request](FrontendPrefsResult result) {
                 if (!result.ok || request < prefs_applied_) return;
@@ -190,6 +203,11 @@ void SettingsPanel::ReloadValues() {
   }));
 }
 
+void SettingsPanel::FailLoad(const QString& error) {
+  // Once: the schema, config and prefs loads can each fail.
+  if (!std::exchange(load_failed_, true)) emit LoadFailed(error);
+}
+
 void SettingsPanel::LoadDone() {
   if (--loads_pending_ == 0) emit Ready();
 }
@@ -199,7 +217,7 @@ void SettingsPanel::LoadDone() {
 void SettingsPanel::Load() {
   api::GetConfigSchemaAsync(this, [this](ConfigSchemaResult schema) {
     if (!schema.ok) {
-      emit LoadFailed(error_help::Describe(schema.error));
+      FailLoad(error_help::Describe(schema.error));
       return;
     }
     for (ConfigSchemaEntry& entry : schema.entries) {
@@ -219,7 +237,7 @@ void SettingsPanel::Load() {
 
     api::GetConfigAsync(this, [this](ConfigResult config) {
       if (!config.ok) {
-        emit LoadFailed(error_help::Describe(config.error));
+        FailLoad(error_help::Describe(config.error));
         return;
       }
       ShowMiraFolders(config);
@@ -328,6 +346,12 @@ void SettingsPanel::BuildSchemaPages() {
           "When Mira needs to install or remove a system package, it shows the command to "
           "run in a terminal instead of the system's password prompt.",
           "sudo pkexec terminal package install root polkit", &FrontendPrefs::copy_commands, false);
+      AddToggle(page->AddCard("Animations"), "Reduce animations",
+                "Tiles jump to their new row when zooming instead of tucking into it, and "
+                "scrolling, switches and big screen's fades land at once. Loading spinners and "
+                "animated covers still move.",
+                "motion animation reduce accessibility fade tuck zoom scroll",
+                &FrontendPrefs::reduce_animations, false);
     }
   }
   rows_built_ = true;
@@ -352,11 +376,12 @@ void SettingsPanel::DescribeSourceItems() {
     for (const SourceState& source : result.sources) {
       if (source.added) added.insert(QString::fromStdString(source.id));
     }
+    QList<std::pair<QWidget*, bool>> gates;
     for (const auto& [key, expander] : items_) {
       if (key.first != "Sources") continue;
-      for (QWidget* row : expander->Rows())
-        nav_->SetRowGateVisible(row, added.contains(key.second));
+      for (QWidget* row : expander->Rows()) gates.append({row, added.contains(key.second)});
     }
+    nav_->SetRowsGateVisible(gates);
   });
 }
 
@@ -710,10 +735,9 @@ void SettingsPanel::FinishSave(bool ok, const QString& error) {
   Refresh();
   emit SaveFinished(ok, error);
   // Once everything is saved: display settings take a restart.
-  if (std::exchange(restart_prompt_, false) && ok &&
-      notify::Confirm(this, "Restart Mira?", "Mira applies this the next time it opens",
-                      "Restart now")) {
-    display::Restart({"--desktop"});
+  if (std::exchange(restart_prompt_, false) && ok) {
+    notify::Confirm(this, "Restart Mira?", "Mira applies this the next time it opens",
+                    "Restart now", [] { display::Restart({"--desktop"}); });
   }
 }
 
@@ -806,11 +830,9 @@ void SettingsPanel::ShowMiraFolders(const ConfigResult& config) {
   auto* items_layout = new QVBoxLayout(items);
   items_layout->setContentsMargins(0, 0, 0, 0);
   items_layout->setSpacing(0);
+  // Each disk's space is asked off the GUI thread: a sleeping or network disk can take seconds.
+  QList<QPointer<QLabel>> spaces;
   for (const QString& folder : folders) {
-    const QStorageInfo drive(ExpandHome(folder));
-    const QString space = drive.isValid()
-                              ? QString("%1 GB free").arg(drive.bytesAvailable() / 1'000'000'000)
-                              : QString("Not there: its disk isn't mounted");
     auto* row = new QWidget(items);
     QHBoxLayout* line = ListItemRow(row, /*button_last=*/folders.size() > 1);
     auto* icon = new QLabel(row);
@@ -819,24 +841,42 @@ void SettingsPanel::ShowMiraFolders(const ConfigResult& config) {
     auto* path = new QLabel(HomeRelative(ExpandHome(folder)), row);
     path->setMinimumHeight(kControlHeight);
     line->addWidget(path, /*stretch=*/1);
-    auto* free = new QLabel(space, row);
+    auto* free = new QLabel(row);
     SetTextStyle(free, text::kSubtle);
     line->addWidget(free);
+    spaces << free;
     items_layout->addWidget(row);
     if (folders.size() > 1) {
       QToolButton* remove = NewRemoveButton(row);
       line->addWidget(remove);
       connect(remove, &QToolButton::clicked, this, [this, folder] {
-        if (!notify::Confirm(this, "Remove this Mira folder?",
-                             "Its games and apps leave the library. Nothing is deleted from the "
-                             "disk, and adding the folder again brings them back.",
-                             "Remove")) {
-          return;
-        }
-        EditMiraFolders([folder](QStringList& folders) { folders.removeAll(folder); });
+        notify::Confirm(
+            this, "Remove this Mira folder?",
+            "Its games and apps leave the library. Nothing is deleted from the "
+            "disk, and adding the folder again brings them back.",
+            "Remove", [this, folder] {
+              EditMiraFolders([folder](QStringList& folders) { folders.removeAll(folder); });
+            });
       });
     }
   }
+  async::Run(
+      this,
+      [folders] {
+        QStringList texts;
+        for (const QString& folder : folders) {
+          const QStorageInfo drive(ExpandHome(folder));
+          texts << (drive.isValid()
+                        ? QString("%1 GB free").arg(drive.bytesAvailable() / 1'000'000'000)
+                        : QString("Not there: its disk isn't mounted"));
+        }
+        return texts;
+      },
+      std::function<void(QStringList)>([spaces](const QStringList& texts) {
+        for (qsizetype i = 0; i < spaces.size() && i < texts.size(); ++i)
+          if (spaces[i]) spaces[i]->setText(texts[i]);
+      }),
+      async::Lane::Slow);
   add_row->SetBelowFlush(items);
   auto* add = new QPushButton("Add folder…", add_row);
   connect(add, &QPushButton::clicked, this, [this] {

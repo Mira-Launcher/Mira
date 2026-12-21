@@ -1,6 +1,7 @@
 #include <doctest.h>
 
 #include <QAbstractItemModelTester>
+#include <QCoreApplication>
 #include <QPersistentModelIndex>
 #include <set>
 #include <string>
@@ -46,6 +47,28 @@ TEST_CASE("A relist keeps the rows it still lists, so a view's selection survive
   CHECK(beta.data(GameTileDelegate::NameRole).toString() == "Beta Remastered");
   CHECK(library.Find("c") == nullptr);
   CHECK(library.Games().size() == 2);
+}
+
+TEST_CASE("The library says it changed only when a game did, and once it's first listed") {
+  GameLibraryModel library;
+  int changes = 0;
+  QObject::connect(&library, &GameLibraryModel::Changed, [&changes] { ++changes; });
+  const auto settle = [] { QCoreApplication::sendPostedEvents(); };
+
+  library.Replace({});  // an empty library is known too
+  settle();
+  CHECK(changes == 1);
+  library.Upsert({Game("a", "Celeste"), Game("b", "Balatro")});
+  settle();
+  CHECK(changes == 2);
+  // The same records again (an echo of the GUI's own edit, a replay) change nothing shown.
+  library.Upsert({Game("a", "Celeste")});
+  library.Replace({Game("a", "Celeste"), Game("b", "Balatro")});
+  settle();
+  CHECK(changes == 2);
+  library.Upsert({Game("b", "Balatro", {"Roguelike"})});
+  settle();
+  CHECK(changes == 3);
 }
 
 TEST_CASE("Removing scattered games, a source, or everything keeps each row where views expect") {

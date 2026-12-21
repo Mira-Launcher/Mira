@@ -2,15 +2,24 @@
 
 #include <QAbstractScrollArea>
 #include <QApplication>
+#include <QCursor>
+#include <QHoverEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QPaintEvent>
+#include <QPainter>
 #include <QRubberBand>
 #include <QScrollBar>
 #include <QTimer>
 #include <QToolTip>
 #include <algorithm>
+#include <cmath>
+#include <utility>
 
 #include "../theme/Theme.h"
+#include "LayeredTileDelegate.h"
+#include "Motion.h"
+#include "ZoomMotion.h"
 
 namespace mira_gui {
 
@@ -28,12 +37,15 @@ void TileView::SetDragSelectEnabled(bool enabled) {
   if (!enabled) EndDrag();
 }
 
-void TileView::KeepAnimating() {
+void TileView::KeepAnimating(const QRect& tile) {
+  // Only the tiles that move repaint, not the whole grid.
+  animating_ |= tile;
   if (animation_timer_ == nullptr) {
     animation_timer_ = new QTimer(this);
     animation_timer_->setSingleShot(true);
     animation_timer_->setInterval(33);
-    connect(animation_timer_, &QTimer::timeout, viewport(), qOverload<>(&QWidget::update));
+    connect(animation_timer_, &QTimer::timeout, this,
+            [this] { viewport()->update(std::exchange(animating_, QRect())); });
   }
   if (!animation_timer_->isActive()) animation_timer_->start();
 }
@@ -182,6 +194,220 @@ void TileView::changeEvent(QEvent* event) {
 void TileView::wheelEvent(QWheelEvent* event) {
   hover_.Track(QModelIndex());
   QListView::wheelEvent(event);
+}
+
+void TileView::SetGridSize(QSize size) {
+  if (size == gridSize()) return;
+  setGridSize(size);
+  doItemsLayout();  // repaints the whole viewport
+}
+
+void TileView::ZoomTowards(QSize size) {
+  if (model() == nullptr || size.width() <= 0 || !isVisible()) return;
+  const int to = std::max(1, Row().room / size.width());
+  if (ZoomPainting()) {
+    // A step taken while one moves carries on from where its tiles are drawn now.
+    reflow_from_ = PaintedColumns();
+    reflow_to_ = to;
+    // A drag can go far: past a sixth of the size they were drawn at, they're drawn again.
+    if (std::abs(gridSize().width() - snapshot_width_) * 6 > snapshot_width_) {
+      snapshots_.clear();
+      snapshot_width_ = gridSize().width();
+    }
+    return;
+  }
+  reflow_from_ = Columns();
+  reflow_to_ = to;
+  zoom_model_rows_ = model()->rowCount(rootIndex());
+  zoom_rows_.clear();
+  for (int row = 0; row < zoom_model_rows_; ++row)
+    if (!isRowHidden(row)) zoom_rows_.push_back(row);
+  snapshots_.clear();
+  snapshot_width_ = gridSize().width();
+  zooming_ = true;
+  // It fills its own background meanwhile: see-through, every frame would repaint each layer of
+  // the window under it first.
+  viewport()->setAttribute(Qt::WA_OpaquePaintEvent);
+  if (!zoom_connected_) {
+    zoom_connected_ = true;
+    ZoomMotion& motion = ZoomMotion::Instance();
+    connect(&motion, &ZoomMotion::Frame, this, [this] {
+      if (zooming_) viewport()->update();
+    });
+    connect(&motion, &ZoomMotion::Finished, this, &TileView::EndZoom);
+  }
+  // The tiles on screen, drawn now while their covers are ready at this size: each frame of the
+  // step only moves and scales these pictures.
+  const QRect shown = viewport()->visibleRegion().boundingRect();
+  for (const int row : zoom_rows_) {
+    if (visualRect(model()->index(row, modelColumn(), rootIndex())).intersects(shown))
+      Snapshot(row, false, false);
+  }
+}
+
+void TileView::EndZoom() {
+  if (!zooming_) return;
+  zooming_ = false;
+  snapshots_.clear();
+  zoom_rows_.clear();
+  viewport()->setAttribute(Qt::WA_OpaquePaintEvent, false);
+  // Qt keeps the tile hovered before the zoom until the pointer moves: the one under it now.
+  if (viewport()->underMouse() && !hover_quiet_) {
+    const QPointF global = QCursor::pos();
+    const QPointF pos = viewport()->mapFromGlobal(global);
+    QHoverEvent move(QEvent::HoverMove, pos, global, pos);
+    QListView::viewportEvent(&move);
+  }
+  viewport()->update();
+}
+
+double TileView::PaintedColumns() const {
+  if (ReduceAnimations()) return Columns();  // no tucking: rows change at once
+  return reflow_from_ + (reflow_to_ - reflow_from_) * ZoomMotion::Instance().StepProgress();
+}
+
+bool TileView::ZoomPainting() const {
+  return zooming_ && model() != nullptr && zoom_model_rows_ == model()->rowCount(rootIndex()) &&
+         !zoom_rows_.empty() && !isRowHidden(zoom_rows_.front());
+}
+
+QStyleOptionViewItem TileView::ItemOption(const QModelIndex& index, bool hovered) const {
+  QStyleOptionViewItem option;
+  initViewItemOption(&option);
+  if (selectionModel() != nullptr && selectionModel()->isSelected(index))
+    option.state |= QStyle::State_Selected;
+  if (!(model()->flags(index) & Qt::ItemIsEnabled)) option.state &= ~QStyle::State_Enabled;
+  if ((hasFocus() || viewport()->hasFocus()) && index == currentIndex())
+    option.state |= QStyle::State_HasFocus;
+  option.state.setFlag(QStyle::State_MouseOver, hovered);
+  return option;
+}
+
+const QPixmap& TileView::Snapshot(int row, bool hovered, bool whole) {
+  QPixmap& shot = snapshots_[row * 4 + (whole ? 2 : 0) + (hovered ? 1 : 0)];
+  if (!shot.isNull()) return shot;
+  const QModelIndex index = model()->index(row, modelColumn(), rootIndex());
+  // At its place in the grid, as what the tile asks of the view (a busy tile's repaints) goes by
+  // its rect.
+  QRect rect = visualRect(index);
+  if (rect.isEmpty()) rect = QRect(QPoint(), gridSize());
+  QStyleOptionViewItem option = ItemOption(index, hovered);
+  option.rect = rect;
+  QAbstractItemDelegate* delegate = itemDelegateForIndex(index);
+  const auto* layered = whole ? nullptr : dynamic_cast<const LayeredTileDelegate*>(delegate);
+  // A layered tile's art alone, edge to edge.
+  const QRect area = layered != nullptr ? layered->ArtRect(option) : rect;
+  if (area.isEmpty()) return shot;
+  const qreal ratio = viewport()->devicePixelRatioF();
+  shot = QPixmap(area.size() * ratio);
+  shot.setDevicePixelRatio(ratio);
+  shot.fill(Qt::transparent);
+  QPainter painter(&shot);
+  painter.setFont(viewport()->font());
+  painter.translate(-area.topLeft());
+  if (layered != nullptr) {
+    layered->PaintArt(&painter, option, index);
+  } else {
+    delegate->paint(&painter, option, index);
+  }
+  return shot;
+}
+
+void TileView::dataChanged(const QModelIndex& top_left, const QModelIndex& bottom_right,
+                           const QList<int>& roles) {
+  if (zooming_) {
+    for (int row = top_left.row(); row <= bottom_right.row(); ++row)
+      for (int variant = 0; variant < 4; ++variant) snapshots_.erase(row * 4 + variant);
+  }
+  QListView::dataChanged(top_left, bottom_right, roles);
+}
+
+void TileView::paintEvent(QPaintEvent* event) {
+  if (ZoomPainting()) {
+    PaintZoom(event);
+  } else {
+    QListView::paintEvent(event);
+  }
+}
+
+void TileView::PaintZoom(QPaintEvent* event) {
+  QPainter painter(viewport());
+  // Opaque while zooming: what would show through it.
+  painter.fillRect(event->rect(), theme::Page(theme::Current()));
+  // The first cell, wherever the layout puts it.
+  const QRect origin = visualRect(model()->index(zoom_rows_.front(), modelColumn(), rootIndex()));
+  const QRect area = event->rect() & viewport()->visibleRegion().boundingRect();
+  if (area.isEmpty() || origin.isEmpty()) return;
+  // The layout rounds the motion's width; cells drawn at the exact width move the far columns as
+  // evenly as the first.
+  const double width = ZoomMotion::Instance().Width();
+  const double scale = width > 0 ? width / std::max(1L, std::lround(width)) : 1.0;
+  const QSizeF cell(gridSize().width() * scale, gridSize().height() * scale);
+  const QSizeF tile(origin.width() * scale, origin.height() * scale);
+  if (cell.isEmpty()) return;
+  const double columns = PaintedColumns();
+  const int count = static_cast<int>(zoom_rows_.size());
+  const int top = std::max(0, static_cast<int>((area.top() - origin.top()) / cell.height()));
+  const int bottom = std::max(0, static_cast<int>((area.bottom() - origin.top()) / cell.height()));
+  const QPoint cursor = viewport()->underMouse() && !hover_quiet_
+                            ? viewport()->mapFromGlobal(QCursor::pos())
+                            : QPoint(-1, -1);
+  painter.setRenderHint(QPainter::SmoothPixmapTransform);
+  for (int row = top; row <= bottom; ++row) {
+    for (const TuckPiece& piece : TuckRow(row, columns, count)) {
+      // Each edge rounded on its own, so neighbours meet without a gap.
+      const double left = origin.left() + piece.column * cell.width();
+      const double y = origin.top() + row * cell.height();
+      const QRect rect(
+          QPoint(qRound(left), qRound(y)),
+          QPoint(qRound(left + piece.width * tile.width()) - 1, qRound(y + tile.height()) - 1));
+      if (rect.width() <= 0 || !rect.intersects(area)) continue;
+      const int row_index = zoom_rows_[piece.index];
+      const bool hovered = rect.contains(cursor);
+      // A tile leaving a row is squeezed whole from its left edge into what's left of its cell.
+      const bool whole = piece.width < 1;
+      const QPixmap& shot = Snapshot(row_index, hovered, whole);
+      const QModelIndex index = model()->index(row_index, modelColumn(), rootIndex());
+      const auto* layered = dynamic_cast<const LayeredTileDelegate*>(itemDelegateForIndex(index));
+      if (whole || layered == nullptr) {
+        painter.drawPixmap(rect, shot);
+        continue;
+      }
+      QStyleOptionViewItem option = ItemOption(index, hovered);
+      option.rect = rect;
+      layered->PaintUnder(&painter, option, index);
+      // Cropped to a narrower shape, as the art fitted there will be; stretched to a wider one.
+      // On whole screen pixels, as the delegate puts the cover and its edges at rest.
+      const QTransform to_device = painter.deviceTransform();
+      const QRectF device = to_device.mapRect(QRectF(layered->ArtRect(option)));
+      const QRectF art = to_device.inverted().mapRect(
+          QRectF(std::round(device.left()), std::round(device.top()), std::round(device.width()),
+                 std::round(device.height())));
+      QRectF from(QPointF(), shot.deviceIndependentSize());
+      const double narrower = from.width() - from.height() * art.width() / art.height();
+      if (narrower > 0) from.adjust(narrower / 2, 0, -narrower / 2, 0);
+      // The scaled art and its shading at its own size, put together apart and drawn once.
+      const qreal ratio = viewport()->devicePixelRatioF();
+      const QSize pixels(std::lround(art.width() * ratio), std::lround(art.height() * ratio));
+      if (composed_.size() != pixels)
+        composed_ = QImage(pixels, QImage::Format_ARGB32_Premultiplied);
+      composed_.setDevicePixelRatio(ratio);
+      composed_.fill(Qt::transparent);
+      {
+        QPainter into(&composed_);
+        into.setRenderHint(QPainter::SmoothPixmapTransform);
+        into.drawPixmap(QRectF(QPointF(), art.size()), shot,
+                        QRectF(from.topLeft() * shot.devicePixelRatio(),
+                               from.size() * shot.devicePixelRatio()));
+        into.setCompositionMode(QPainter::CompositionMode_SourceAtop);
+        into.translate(-art.topLeft());
+        layered->PaintShading(&into, option, index);
+      }
+      painter.drawImage(art.topLeft(), composed_);
+      // Text, badges and borders crisp at their own size over the scaled art.
+      layered->PaintOverlay(&painter, option, index);
+    }
+  }
 }
 
 void TileView::SetPadding(int padding) {

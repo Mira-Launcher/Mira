@@ -73,7 +73,7 @@ void GameCard::Build(const GameSummary* title) {
   if (game != nullptr) ShowGame(*game);
 
   // The first covers' previews, so Change art opens on pictures rather than placeholders.
-  // Dropped when the card closes.
+  // Kept until quit.
   api::GetMetadataAsync(this, id_, [this](GameMetadataResult result) {
     if (!result.ok || result.missing) return;
     std::vector<std::int64_t> ids;
@@ -103,7 +103,7 @@ void GameCard::Build(const GameSummary* title) {
 
   // Close at the top right, as every other card has it.
   close_ = new IconButton(icons::Glyph::Close, "Close", this);
-  connect(close_, &QToolButton::clicked, this, &GameCard::RequestClose);
+  connect(close_, &QToolButton::clicked, this, [this] { RequestClose(); });
 
   title_ = panel_->Title();
   status_ = panel_->Status();
@@ -144,42 +144,43 @@ void GameCard::Build(const GameSummary* title) {
   connect(library_, &QAbstractItemModel::modelReset, this, &GameCard::UpdatePlay);
   connect(library_, &QAbstractItemModel::dataChanged, this, &GameCard::UpdateIdentity);
   connect(library_, &QAbstractItemModel::modelReset, this, &GameCard::UpdateIdentity);
-  connect(EventHub::Instance(), &EventHub::Received, this,
-          [this](const std::string& type, const std::string& data, bool live) {
-            if (live && form_ != nullptr && ChangesThisGame(type, data)) {
-              form_->Reload();
-              LoadSaves();  // its saves settings may be what changed
-            }
-            // Settings' values show in the rows the game takes from Settings.
-            // After a gap, what the game's updates said may have been missed.
-            if (live && form_ != nullptr && (type == "config.changed" || type == "stream.gap"))
-              form_->Reload();
-            if (live && form_ != nullptr &&
-                ((type == "game.saves_changed" && events::ParseGameId(data) == id_) ||
-                 type == "saves.manifest_changed"))
-              LoadSaves();
-            // Its store info is fetched again when what it's found by changes.
-            if (live && store_info_ != nullptr && type == "game.metadata_ready" &&
-                events::ParseGameId(data) == id_)
-              store_info_->Load();
-            if (live && saves_page_ != nullptr && type == "game.saves_activity" &&
-                events::ParseGameId(data) == id_)
-              saves_page_->SetDoing(events::ParseSavesDoing(data));
-            if (live && form_ != nullptr && type == "config.changed" &&
-                std::ranges::any_of(events::ParseChangedKeys(data), [](const std::string& key) {
-                  return key.starts_with("saves.");
-                }))
-              LoadSaves();
-            // After a session, or a refresh asked for elsewhere.
-            if (live && form_ != nullptr && type == "game.achievements_ready" &&
-                events::ParseGameId(data) == id_)
-              LoadAchievements(/*refresh=*/false);
-            if (live && form_ != nullptr && type == "config.changed" &&
-                std::ranges::any_of(events::ParseChangedKeys(data), [](const std::string& key) {
-                  return key == "achievements.enabled" || key == "steam.steamid64";
-                }))
-              LoadAchievements(/*refresh=*/true);
-          });
+  connect(
+      EventHub::Instance(), &EventHub::Received, this,
+      [this](const std::string& type, const std::string& data, bool live) {
+        if (live && form_ != nullptr && ChangesThisGame(type, data)) {
+          form_->Reload();
+          LoadSaves();  // its saves settings may be what changed
+        }
+        // Settings' values show in the rows the game takes from Settings.
+        // After a gap, what the game's updates said may have been missed.
+        if (live && form_ != nullptr &&
+            ((type == "config.changed" && events::SettingsChanged(data)) || type == "stream.gap"))
+          form_->Reload();
+        if (live && form_ != nullptr &&
+            ((type == "game.saves_changed" && events::ParseGameId(data) == id_) ||
+             type == "saves.manifest_changed"))
+          LoadSaves();
+        // Its store info is fetched again when what it's found by changes.
+        if (live && store_info_ != nullptr && type == "game.metadata_ready" &&
+            events::ParseGameId(data) == id_)
+          store_info_->Load();
+        if (live && saves_page_ != nullptr && type == "game.saves_activity" &&
+            events::ParseGameId(data) == id_)
+          saves_page_->SetDoing(events::ParseSavesDoing(data));
+        if (live && form_ != nullptr && type == "config.changed" &&
+            std::ranges::any_of(events::ParseChangedKeys(data),
+                                [](const std::string& key) { return key.starts_with("saves."); }))
+          LoadSaves();
+        // After a session, or a refresh asked for elsewhere.
+        if (live && form_ != nullptr && type == "game.achievements_ready" &&
+            events::ParseGameId(data) == id_)
+          LoadAchievements(/*refresh=*/false);
+        if (live && form_ != nullptr && type == "config.changed" &&
+            std::ranges::any_of(events::ParseChangedKeys(data), [](const std::string& key) {
+              return key == "achievements.enabled" || key == "steam.steamid64";
+            }))
+          LoadAchievements(/*refresh=*/true);
+      });
 
   bar_ = new ChangeBar(nullptr, /*docked=*/true);
   panel_->SetChangeBar(bar_);
@@ -223,8 +224,14 @@ void GameCard::Build(const GameSummary* title) {
     notify::Failed(window(), QString("Could not load this %1").arg(Noun()), error);
     if (first) emit CloseRequested();
   });
+  connect(form_, &GameEditForm::SaveCancelled, this, [this] {
+    saving_ = close_after_save_ = false;
+    after_close_ = nullptr;
+    bar_->SetBusy(false);
+  });
   connect(form_, &GameEditForm::SaveFinished, this, [this](bool ok, QString error) {
     const bool close = std::exchange(close_after_save_, false);
+    const std::function<void()> then = std::exchange(after_close_, nullptr);
     saving_ = false;
     bar_->SetBusy(false);
     if (!ok) {
@@ -233,7 +240,9 @@ void GameCard::Build(const GameSummary* title) {
     }
     // The change bar going away is the feedback; no notice for a save the user just made.
     emit Saved();
-    if (close) emit CloseRequested();
+    if (!close) return;
+    emit CloseRequested();
+    if (then) then();
   });
 }
 
@@ -246,15 +255,16 @@ void GameCard::Save() {
   if (saving_ || form_ == nullptr) return;
   if (picker_ != nullptr && !picker_->PendingSlots().empty()) picker_->Apply();
   if (!form_->IsDirty()) {  // only art picks: Apply sent them
-    if (std::exchange(close_after_save_, false)) emit CloseRequested();
+    const std::function<void()> then = std::exchange(after_close_, nullptr);
+    if (std::exchange(close_after_save_, false)) {
+      emit CloseRequested();
+      if (then) then();
+    }
     return;
   }
   saving_ = true;
   bar_->SetBusy(true);
-  if (!form_->Save()) {  // called off: nothing is coming back
-    saving_ = close_after_save_ = false;
-    bar_->SetBusy(false);
-  }
+  form_->Save();
 }
 
 void GameCard::Back() {
@@ -273,19 +283,25 @@ void GameCard::Back() {
   }
 }
 
-void GameCard::RequestClose() {
+void GameCard::RequestClose(std::function<void()> then) {
   // Mid-save it closes once the save is in, rather than tear down what's still being written.
   if (saving_) {
     close_after_save_ = true;
     return;
   }
-  if (!IsDirty() ||
-      notify::LeaveUnsaved(window(), QString("This %1's edits aren't saved").arg(Noun()), [this] {
+  if (!IsDirty()) return emit CloseRequested();
+  // Asked from the card, so the answer is dropped if the card goes meanwhile.
+  notify::LeaveUnsaved(
+      this, QString("This %1's edits aren't saved").arg(Noun()),
+      [this, then] {
         close_after_save_ = true;
+        after_close_ = then;
         Save();
-      })) {
-    emit CloseRequested();
-  }
+      },
+      [this, then] {
+        emit CloseRequested();
+        if (then) then();
+      });
 }
 
 void GameCard::SetLayout(int panel_width, int column_width, bool cover, bool compact) {

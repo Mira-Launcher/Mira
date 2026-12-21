@@ -73,8 +73,9 @@ class SourcePage : public QWidget {
   // A store title's cover arrived; a game's own tile repaints from the model.
   void UpdateCover(const QString& id);
   void SetTileWidth(int width);
-  // The covers on screen drawn ahead at `width`, the size a zoom is on its way to.
-  void PrefetchTileWidth(int width);
+  // A zoom step is on its way to `width`: the covers on screen are drawn ahead at it, and tiles
+  // that change rows there move as Settings says over the step.
+  void ZoomTowards(int width);
   // The row its tiles snap to fill; room 0 when none show.
   TileRow Row() const;
   void SetDragSelectEnabled(bool enabled);
@@ -296,6 +297,7 @@ class SourcePage : public QWidget {
   // What the account owns and isn't installed, under the hidden mode, by ref, with its title.
   std::vector<std::pair<QString, QString>> owned_;
   QSet<QString> not_owned_;              // refs listed from a collection but not bought
+  QSet<QString> details_asked_;          // refs whose details were asked since the list came in
   QHash<QString, QString> tiers_;        // ref -> ProtonDB tier
   QHash<QString, QString> store_urls_;   // ref -> its store page
   QHash<QString, QString> hosts_;        // ref -> the site it comes from (StoreTitle::host)

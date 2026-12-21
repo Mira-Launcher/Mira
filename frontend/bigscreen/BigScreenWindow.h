@@ -77,6 +77,8 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
   Item ItemFor(const GameSummary& game) const;
   Item ItemFor(const StoreTitle& title) const;
   QPixmap Cover(const Item& item, QSize size) const;
+  // The game's color, the same one the desktop's card and sidebar take from its cover.
+  QColor Accent(const Item& item) const;
   // The game's logo, when it has one and it's loaded (fetched along with its hero).
   QPixmap Logo(const Item& item) const;
   // The item's install in the downloads list, if there is one running or paused.
@@ -140,7 +142,10 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
   void resizeEvent(QResizeEvent* event) override;
 
  private:
+  // Settings and the GUI's own table, fetched again.
   void LoadPrefs();
+  void LoadSettings();
+  void ShowPrefs(const FrontendPrefs& prefs);
   friend class Chrome;
   // The store title whose key ("<source>-<ref>") this is, or null.
   const StoreTitle* FindTitle(const QString& key) const;
@@ -218,6 +223,7 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
   bool prefs_loaded_ = false;
   int prefs_request_ = 0;
   int prefs_applied_ = 0;
+  std::string prefs_fingerprint_;  // the last config.changed table applied, layout keys left out
   GamepadInput* input_ = nullptr;
   HeroBackground* hero_ = nullptr;
   QStackedWidget* stack_ = nullptr;

@@ -134,11 +134,25 @@ FrontendPrefsResult GetFrontendPrefsSync() {
                                         Shape::Object, FillFrontendPrefs);
 }
 
+// What the window keeps as it's used, not settings: a change to one re-applies nothing (it would
+// reset the library's filter, scrolling it to the top).
+std::string PrefsFingerprint(json table) {
+  for (const char* key :
+       {"window_width", "window_height", "window_maximized", "tile_width", "sidebar_width",
+        "details_width", "library_filter", "sort_by", "sort_descending", "not_installed_sort",
+        "achievements_order", "source_tile_widths", "page_tile_widths", "source_imported_at"}) {
+    table.erase(key);
+  }
+  return table.dump();
+}
+
 void FillFrontendPrefs(FrontendPrefsResult& result, const json& body) {
   // Frontend falls back to defaults rather than refusing to start on absense
   // or wrong kind after a hand-edit.
-  const json table = body.value("frontend", json::object());
+  const auto found = body.find("frontend");
+  const json table = found != body.end() ? *found : json::object();
   if (!table.is_object()) return;
+  result.fingerprint = PrefsFingerprint(table);
 
   const auto read_int = [&table](const char* key, std::optional<int>& out) {
     if (table.contains(key) && table[key].is_number_integer()) out = table[key].get<int>();
@@ -163,6 +177,7 @@ void FillFrontendPrefs(FrontendPrefsResult& result, const json& body) {
   read_bool("drag_select", result.prefs.drag_select);
   read_bool("double_click_play", result.prefs.double_click_play);
   read_bool("copy_commands", result.prefs.copy_commands);
+  read_bool("reduce_animations", result.prefs.reduce_animations);
   read_int("tile_spacing", result.prefs.tile_spacing);
   read_int("grid_margin", result.prefs.grid_margin);
   read_int("tile_radius", result.prefs.tile_radius);
@@ -258,6 +273,7 @@ PatchConfigResult SaveFrontendPrefsSync(const FrontendPrefs& prefs) {
   if (prefs.drag_select) table["drag_select"] = *prefs.drag_select;
   if (prefs.double_click_play) table["double_click_play"] = *prefs.double_click_play;
   if (prefs.copy_commands) table["copy_commands"] = *prefs.copy_commands;
+  if (prefs.reduce_animations) table["reduce_animations"] = *prefs.reduce_animations;
   if (prefs.tile_spacing) table["tile_spacing"] = *prefs.tile_spacing;
   if (prefs.grid_margin) table["grid_margin"] = *prefs.grid_margin;
   if (prefs.tile_radius) table["tile_radius"] = *prefs.tile_radius;
@@ -372,16 +388,7 @@ std::optional<ChangedPrefs> ParseChangedPrefs(const std::string& payload) {
     return std::nullopt;
   FrontendPrefsResult result;
   FillFrontendPrefs(result, body);
-  json table = body["frontend"];
-  // What the window keeps as it's used, not settings: a change to one re-applies nothing (it
-  // would reset the library's filter, scrolling it to the top).
-  for (const char* key :
-       {"window_width", "window_height", "window_maximized", "tile_width", "sidebar_width",
-        "details_width", "library_filter", "sort_by", "sort_descending", "not_installed_sort",
-        "achievements_order", "source_tile_widths", "page_tile_widths", "source_imported_at"}) {
-    table.erase(key);
-  }
-  return ChangedPrefs{std::move(result.prefs), table.dump()};
+  return ChangedPrefs{std::move(result.prefs), std::move(result.fingerprint)};
 }
 
 std::string ResolveSocketPath() {

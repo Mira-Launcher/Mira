@@ -81,8 +81,8 @@ void RemoveSource(QWidget* parent, const SourceInfo& source, std::function<void(
         lines << name + " goes back to Add source, to set up again any time.";
         // Worded as the menu that asked: a launcher is uninstalled.
         const QString verb = launcher ? "Uninstall" : "Remove";
-        PopupDialog dialog(parent, Tone::Warning, verb + " " + name + "?");
-        dialog.SetMessage(lines.join("\n"));
+        auto* dialog = new PopupDialog(parent, Tone::Warning, verb + " " + name + "?");
+        dialog->SetMessage(lines.join("\n"));
         // Its settings and saves stay unless asked: they're the one thing here that can't be had
         // again.
         Switch* delete_data = nullptr;
@@ -96,26 +96,26 @@ void RemoveSource(QWidget* parent, const SourceInfo& source, std::function<void(
           if (with_program)
             folders << "  • " + HomeRelative(QString::fromStdString(plan.program_dir)) + " (" +
                            name + " itself" + InProgramDir(plan) + ")";
-          delete_data = dialog.AddSwitch(
+          delete_data = dialog->AddSwitch(
               "Delete " + name +
               (with_program ? " itself, its settings and saves" : "'s settings and saves"));
-          dialog.SetDetail(
+          dialog->SetDetail(
               "Your saves for its games are in these folders, and can't be recovered once "
               "deleted:\n" +
               folders.join("\n"));
         }
         if (delete_data == nullptr && launcher && !plan.program_dir.empty()) {
-          delete_data = dialog.AddSwitch("Delete " + name + " itself");
-          dialog.SetDetail("Its program folder:\n  • " +
-                           HomeRelative(QString::fromStdString(plan.program_dir)) +
-                           InProgramDir(plan));
+          delete_data = dialog->AddSwitch("Delete " + name + " itself");
+          dialog->SetDetail("Its program folder:\n  • " +
+                            HomeRelative(QString::fromStdString(plan.program_dir)) +
+                            InProgramDir(plan));
         }
         // Its games in Mira's folders: kept, deleted with its whole ROM folder, or moved to another
         // emulator that plays them. With none, the folder alone can go.
         QComboBox* roms = nullptr;
         Switch* rom_folder = nullptr;
         if (plan.roms > 0) {
-          roms = new QComboBox(&dialog);
+          roms = new QComboBox(dialog);
           roms->setAccessibleName("Its games");
           roms->addItem("Keep " + Counted(plan.roms, item) + " in Mira's folder", QString());
           roms->addItem(plan.rom_folder.empty()
@@ -127,42 +127,45 @@ void RemoveSource(QWidget* parent, const SourceInfo& source, std::function<void(
                               SourceName(QString::fromStdString(to)),
                           QString::fromStdString(to));
           }
-          dialog.AddWidget(roms);
+          dialog->AddWidget(roms);
         } else if (!plan.rom_folder.empty()) {
-          rom_folder = dialog.AddSwitch("Delete its ROM folder");
+          rom_folder = dialog->AddSwitch("Delete its ROM folder");
         }
         if (!plan.rom_folder.empty()) {
-          auto* path = new QLabel(HomeRelative(QString::fromStdString(plan.rom_folder)), &dialog);
+          auto* path = new QLabel(HomeRelative(QString::fromStdString(plan.rom_folder)), dialog);
           path->setWordWrap(true);
           SetTextStyle(path, text::kDetail);
-          dialog.AddWidget(path);
+          dialog->AddWidget(path);
         }
-        dialog.AddButton(verb, /*accept=*/true)->SetKind(ButtonKind::Danger);
-        dialog.AddButton("Cancel", /*accept=*/false, /*default_button=*/true);
-        if (dialog.exec() != QDialog::Accepted) return;
-        const std::vector<std::string> uninstall = plan.uninstall;
-        const QString rom_choice = roms != nullptr ? roms->currentData().toString() : QString();
-        api::RemoveSourceAsync(
-            parent, id, delete_data != nullptr && delete_data->isChecked(), rom_choice == "delete",
-            rom_choice == "delete" ? std::string() : rom_choice.toStdString(),
-            rom_choice == "delete" || (rom_folder != nullptr && rom_folder->isChecked()),
-            [parent, name, uninstall, on_removed](RemoveSourceResult r) {
-              if (!r.ok) {
-                notify::FailedRequest(parent, "Could not remove " + name + ".", r.error);
-                return;
-              }
-              if (!r.problems.empty()) {
-                QStringList problems;
-                for (const std::string& problem : r.problems)
-                  problems << QString::fromStdString(problem);
-                notify::Failed(parent, name + " was removed, but some steps failed.",
-                               problems.join("\n"));
-              }
-              // Over the window: on_removed can close the page.
-              if (!uninstall.empty())
-                system::UninstallPackages(parent->window(), uninstall, name, [](bool) {});
-              on_removed();
-            });
+        dialog->AddButton(verb, /*accept=*/true)->SetKind(ButtonKind::Danger);
+        dialog->AddButton("Cancel", /*accept=*/false, /*default_button=*/true);
+        dialog->Ask([=](int answer) {
+          if (answer != QDialog::Accepted) return;
+          const std::vector<std::string> uninstall = plan.uninstall;
+          const QString rom_choice = roms != nullptr ? roms->currentData().toString() : QString();
+          api::RemoveSourceAsync(
+              parent, id, delete_data != nullptr && delete_data->isChecked(),
+              rom_choice == "delete",
+              rom_choice == "delete" ? std::string() : rom_choice.toStdString(),
+              rom_choice == "delete" || (rom_folder != nullptr && rom_folder->isChecked()),
+              [parent, name, uninstall, on_removed](RemoveSourceResult r) {
+                if (!r.ok) {
+                  notify::FailedRequest(parent, "Could not remove " + name + ".", r.error);
+                  return;
+                }
+                if (!r.problems.empty()) {
+                  QStringList problems;
+                  for (const std::string& problem : r.problems)
+                    problems << QString::fromStdString(problem);
+                  notify::Failed(parent, name + " was removed, but some steps failed.",
+                                 problems.join("\n"));
+                }
+                // Over the window: on_removed can close the page.
+                if (!uninstall.empty())
+                  system::UninstallPackages(parent->window(), uninstall, name, [](bool) {});
+                on_removed();
+              });
+        });
       });
 }
 

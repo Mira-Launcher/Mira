@@ -5,6 +5,7 @@
 #include <optional>
 
 #include "../activity/DownloadTracker.h"
+#include "../components/LayeredTileDelegate.h"
 
 class QAbstractItemView;
 class QListView;
@@ -20,7 +21,7 @@ class ArtworkStore;
 // Everything it draws comes from the index's roles, plus the cover: an
 // index's own DecorationRole if it has one, else the artwork store's cover
 // for its TitleCoverRole or IdRole at this delegate's tile size.
-class GameTileDelegate : public QStyledItemDelegate {
+class GameTileDelegate : public QStyledItemDelegate, public LayeredTileDelegate {
  public:
   // The roles the grid sets on each item and this delegate reads.
   enum Role {
@@ -93,8 +94,21 @@ class GameTileDelegate : public QStyledItemDelegate {
   QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override;
   void paint(QPainter* painter, const QStyleOptionViewItem& option,
              const QModelIndex& index) const override;
+  void PaintUnder(QPainter* painter, const QStyleOptionViewItem& option,
+                  const QModelIndex& index) const override;
+  void PaintArt(QPainter* painter, const QStyleOptionViewItem& option,
+                const QModelIndex& index) const override;
+  void PaintOverlay(QPainter* painter, const QStyleOptionViewItem& option,
+                    const QModelIndex& index) const override;
+  void PaintShading(QPainter* painter, const QStyleOptionViewItem& option,
+                    const QModelIndex& index) const override;
+  QRect ArtRect(const QStyleOptionViewItem& option) const override;
 
  private:
+  // The art, with its scrim when `shaded`.
+  void DrawArt(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index,
+               bool shaded) const;
+
   QSize tile_;
   bool show_status_ = true;
   bool show_source_ = true;

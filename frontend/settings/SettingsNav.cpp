@@ -318,10 +318,19 @@ void SettingsNavWidget::UnregisterRow(QWidget* row_widget) {
 }
 
 void SettingsNavWidget::SetRowGateVisible(QWidget* row_widget, bool visible) {
-  const auto it = row_index_by_widget_.constFind(row_widget);
-  if (it == row_index_by_widget_.constEnd()) return;
-  rows_[it.value()].gate_visible = visible;
-  ApplyFilter();
+  SetRowsGateVisible({{row_widget, visible}});
+}
+
+void SettingsNavWidget::SetRowsGateVisible(const QList<std::pair<QWidget*, bool>>& rows) {
+  bool changed = false;
+  for (const auto& [row_widget, visible] : rows) {
+    const auto it = row_index_by_widget_.constFind(row_widget);
+    if (it == row_index_by_widget_.constEnd()) continue;
+    bool& gate = rows_[it.value()].gate_visible;
+    changed = changed || gate != visible;
+    gate = visible;
+  }
+  if (changed) ApplyFilter();  // once for the lot: it lays every row out again
 }
 
 void SettingsNavWidget::ApplyFilter() {

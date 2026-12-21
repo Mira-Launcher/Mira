@@ -59,7 +59,7 @@ void RegisterModManagerRoutes(Router& http, Services& s) {
                  if (auto installed = modmanagers::Install(*manager); !installed)
                    return std::unexpected(installed.error());
                  s.games.MarkSourceAdded(manager->id, false);
-                 s.events.Publish("sources.changed", json::object());
+                 s.events.Publish("sources.changed", {{"source", manager->id}, {"ready", true}});
                  return ToJson(s, *manager);
                });
   });

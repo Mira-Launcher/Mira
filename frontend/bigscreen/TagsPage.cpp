@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <unordered_set>
+#include <utility>
 
 #include "../components/Format.h"
 #include "../components/paint/Pill.h"
@@ -55,7 +56,12 @@ double Share(size_t games, size_t most) {
 
 TagsPage::TagsPage(BigScreenWindow* window) : Page(window) {
   const LibraryServices& services = window->services();
-  connect(services.library, &GameLibraryModel::Changed, this, &TagsPage::Rebuild);
+  connect(services.library, &GameLibraryModel::Changed, this, [this] {
+    if (isVisible())
+      Rebuild();
+    else
+      library_stale_ = true;
+  });
   connect(services.artwork, &ArtworkStore::CoverChanged, this, qOverload<>(&QWidget::update));
   connect(services.artwork, &ArtworkStore::RequestsDropped, this, qOverload<>(&QWidget::update));
 }
@@ -320,6 +326,11 @@ void TagsPage::paintEvent(QPaintEvent*) {
     DrawCover(painter, box, window_->Cover(item, grid.Tile()), u, focus, !item.installed(),
               window_->Progress(item));
   }
+}
+
+void TagsPage::showEvent(QShowEvent* event) {
+  Page::showEvent(event);
+  if (std::exchange(library_stale_, false)) Rebuild();
 }
 
 }  // namespace mira_gui::bigscreen

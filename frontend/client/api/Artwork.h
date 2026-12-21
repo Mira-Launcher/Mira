@@ -34,9 +34,6 @@ void GetMetadataAsync(QObject* context, const std::string& id,
 void GetTitleMetadataAsync(QObject* context, const std::string& source, const std::string& ref,
                            std::function<void(GameMetadataResult)> callback);
 
-// DELETE /v1/games/{id}/artwork/thumbs, as a game's settings close.
-void ClearGameArtThumbsAsync(QObject* context, const std::string& id);
-
 // POST /v1/games/{id}/metadata/refresh. Returns 202 immediately; watch for
 // game.metadata_ready/.metadata_failed. `announce` marks this as
 // user-initiated so mirad reports the outcome as a `notification` event.

@@ -54,6 +54,7 @@ QWidget* HostWindow(QWidget* parent) {
 
 PopupDialog::PopupDialog(QWidget* parent, Tone tone, const QString& title)
     : QDialog(HostWindow(parent) != nullptr ? HostWindow(parent) : parent) {
+  asker_ = parent;
   QWidget* host = HostWindow(parent);
   overlay_ = host != nullptr;
   setModal(true);
@@ -178,6 +179,23 @@ Button* PopupDialog::AddButton(const QString& text, int result, bool default_but
   if (default_button) default_ = button;
   if (default_button && result != QDialog::Rejected) last_ = button;
   return button;
+}
+
+void PopupDialog::Ask(std::function<void(int)> answered) {
+  setAttribute(Qt::WA_DeleteOnClose);
+  QObject* context = asker_ != nullptr ? static_cast<QObject*>(asker_.data()) : this;
+  connect(this, &QDialog::finished, context, [answered = std::move(answered)](int result) {
+    if (answered) answered(result);
+  });
+  // Over its window its parent is that window, which may outlive the asker.
+  if (asker_ != nullptr && asker_ != parentWidget()) {
+    connect(asker_, &QObject::destroyed, this, [this] {
+      disconnect(this, &QDialog::finished, nullptr, nullptr);
+      hide();
+      deleteLater();
+    });
+  }
+  open();
 }
 
 void PopupDialog::showEvent(QShowEvent* event) {

@@ -8,6 +8,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include "../app/ErrorHelp.h"
 #include "../client/api/Emulators.h"
 #include "../client/api/Library.h"
 #include "../client/api/Stores.h"
@@ -203,23 +204,23 @@ void AddedSources::ShowMenu(const QString& id) {
   if (!tiles_.contains(id)) return;
   const Tile& tile = tiles_[id];
   const SourceEntry entry = tile.entry;
-  QMenu menu(this);
-  menu.setToolTipsVisible(true);
+  auto* menu = new QMenu(this);
+  menu->setToolTipsVisible(true);
   if (id != "humble" && id != "local" && entry.source.kind != SourceInfo::Kind::ModManager) {
     const QString item = CopyFor(id.toStdString()).item;
-    QAction* import = menu.addAction("Import " + item + "s now", this, [this, id] { Import(id); });
+    QAction* import = menu->addAction("Import " + item + "s now", this, [this, id] { Import(id); });
     import->setEnabled(!tile.importing);
   }
   // Local is where games from no source go, so it can't be removed.
   if (id != "local") {
-    if (!menu.isEmpty()) menu.addSeparator();
-    QAction* remove = menu.addAction("Remove " + entry.source.name + "…", this, [this, entry] {
+    if (!menu->isEmpty()) menu->addSeparator();
+    QAction* remove = menu->addAction("Remove " + entry.source.name + "…", this, [this, entry] {
       RemoveSource(this, entry.source, [this, id = entry.source.id] { emit Removed(id); });
     });
     remove->setToolTip("Undo its setup. It goes back to Add source.");
   }
-  if (menu.isEmpty()) return;
-  ExecInWindow(menu, tile.more->mapToGlobal(QPoint(0, tile.more->height())));
+  if (menu->isEmpty()) return;
+  PopupInWindow(menu, tile.more->mapToGlobal(QPoint(0, tile.more->height())));
 }
 
 void AddedSources::Import(const QString& id) {
@@ -227,12 +228,12 @@ void AddedSources::Import(const QString& id) {
   Tile& tile = tiles_[id];
   tile.importing = true;
   tile.tile->Line()->setText("Importing…");
-  const auto done = [this, id](bool ok, const std::string& error, int added, int updated) {
+  const auto done = [this, id](bool ok, const ApiError& error, int added, int updated) {
     if (!tiles_.contains(id)) return;
     Tile& tile = tiles_[id];
     tile.importing = false;
     tile.note = ok ? QString("Imported: %1 added, %2 updated").arg(added).arg(updated)
-                   : "Could not import: " + QString::fromStdString(error);
+                   : "Could not import: " + error_help::Describe(error);
     tile.note_status = Status(tile.entry);
     tile.tile->Line()->setText(tile.note);
     if (ok) emit Imported(id);

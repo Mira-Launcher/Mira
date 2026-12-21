@@ -10,6 +10,7 @@
 #include <algorithm>
 
 #include "../theme/Theme.h"
+#include "Motion.h"
 
 namespace mira_gui {
 namespace {
@@ -20,6 +21,7 @@ constexpr int kReach = 12;      // how far in from the edge the thumb can be gra
 constexpr int kEndGap = 2;      // between the thumb's travel and the area's ends
 constexpr int kMinLength = 32;  // the shortest a thumb gets on a long page
 constexpr int kLingerMs = 1000;
+constexpr int kFadeMs = 150;
 constexpr const char* kAttached = "overlay_scroll_bar";
 
 }  // namespace
@@ -37,7 +39,6 @@ OverlayScrollBar::OverlayScrollBar(QAbstractScrollArea* area, QScrollBar* bar)
   linger_->setSingleShot(true);
   linger_->setInterval(kLingerMs);
   connect(linger_, &QTimer::timeout, this, &OverlayScrollBar::FadeOut);
-  fade_->setDuration(150);
   connect(fade_, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
     opacity_ = value.toReal();
     update();
@@ -120,7 +121,7 @@ void OverlayScrollBar::Reveal() {
     fade_->stop();
     fade_->setStartValue(opacity_);
     fade_->setEndValue(1.0);
-    fade_->start();
+    StartAnimation(fade_, kFadeMs);
   }
   if (!hovered_ && drag_offset_ < 0) linger_->start();
 }
@@ -130,7 +131,7 @@ void OverlayScrollBar::FadeOut() {
   fade_->stop();
   fade_->setStartValue(opacity_);
   fade_->setEndValue(0.0);
-  fade_->start();
+  StartAnimation(fade_, kFadeMs);
 }
 
 void OverlayScrollBar::paintEvent(QPaintEvent*) {

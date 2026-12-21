@@ -2,6 +2,7 @@
 
 #include <doctest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -131,4 +132,36 @@ TEST_CASE("A job that throws still fails, and a running job outlives the cap on 
     }
   }
   CHECK(failed);
+}
+
+TEST_CASE("A job says what cancelling it loses, in its record and its progress, which names it") {
+  api::EventBus events;
+  api::JobRegistry jobs(events);
+  std::atomic<bool> release = false;
+  const std::string loses = "What Steam downloaded so far is deleted.";
+  const std::string id =
+      jobs.Start("install", "steam-20", "Installing", [&](api::JobRegistry::Progress& progress) {
+        progress.CancelLoses(loses);
+        while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return Result<nlohmann::json>{};
+      });
+  const std::string plain = jobs.Start("install", "epic-a", "Installing",
+                                       [](api::JobRegistry::Progress&) -> Result<nlohmann::json> {
+                                         return nlohmann::json::object();
+                                       });
+
+  // A client that connects late reads it from the record; one listening, from job.progress.
+  REQUIRE(test::WaitUntil([&] { return jobs.Find(id)->contains("cancel_loses"); }));
+  CHECK(jobs.Find(id)->value("cancel_loses", "") == loses);
+  CHECK(std::ranges::any_of(events.Since(0), [&](const model::Event& event) {
+    // Named too, for a client that connected after job.started.
+    return event.type == "job.progress" && event.payload.value("id", "") == id &&
+           event.payload.value("kind", "") == "install" &&
+           event.payload.value("target", "") == "steam-20" &&
+           event.payload.value("cancel_loses", "") == loses;
+  }));
+  CHECK(test::WaitUntil([&] { return jobs.Find(plain)->value("state", "") == "finished"; }));
+  CHECK_FALSE(jobs.Find(plain)->contains("cancel_loses"));
+  release = true;
+  CHECK(test::WaitUntil([&] { return jobs.Find(id)->value("state", "") == "finished"; }));
 }

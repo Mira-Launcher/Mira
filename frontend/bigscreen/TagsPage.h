@@ -19,9 +19,12 @@ class TagsPage : public Page {
   void Shown() override;
 
  protected:
+  // A library change while out of sight (another page, big screen hidden for a game) waits for it.
+  void showEvent(QShowEvent* event) override;
   void paintEvent(QPaintEvent* event) override;
 
  private:
+  bool library_stale_ = false;
   struct Tag {
     QString name;
     bool folder = false;

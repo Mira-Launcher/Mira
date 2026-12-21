@@ -46,30 +46,30 @@ ApiError ToApiError(const json& error) {
 
 GameSummary ToGameSummary(const json& entry) {
   GameSummary game;
-  game.id = entry.value("id", std::string());
-  game.name = entry.value("name", std::string());
-  game.status = entry.value("status", std::string());
-  game.platform = entry.value("platform", std::string());
-  game.runner_ref = entry.value("runner_ref", std::string());
-  game.last_error = entry.value("last_error", std::string());
-  game.install_path = entry.value("install_path", std::string());
-  game.setup = entry.value("setup", std::string());
+  game.id = mapping::Str(entry, "id");
+  game.name = mapping::Str(entry, "name");
+  game.status = mapping::Str(entry, "status");
+  game.platform = mapping::Str(entry, "platform");
+  game.runner_ref = mapping::Str(entry, "runner_ref");
+  game.last_error = mapping::Str(entry, "last_error");
+  game.install_path = mapping::Str(entry, "install_path");
+  game.setup = mapping::Str(entry, "setup");
   if (entry.contains("last_played_at") && entry["last_played_at"].is_number()) {
     game.last_played_at = entry["last_played_at"].get<std::int64_t>();
   }
-  game.play_seconds = entry.value("play_seconds", std::int64_t{0});
+  game.play_seconds = mapping::Int64(entry, "play_seconds");
   game.tags = ReadTags(entry);
-  game.source = entry.value("source", std::string("scan"));
-  game.source_ref = entry.value("source_ref", std::string());
-  game.store_url = entry.value("store_url", std::string());
-  game.owned_by_other_account = entry.value("owned_by_other_account", false);
-  game.store_update = entry.value("store_update", std::string());
-  game.update_waiting = entry.value("update_waiting", false);
-  game.play_updates = entry.value("play_updates", false);
-  game.running = entry.value("running", false);
+  game.source = mapping::Str(entry, "source", "scan");
+  game.source_ref = mapping::Str(entry, "source_ref");
+  game.store_url = mapping::Str(entry, "store_url");
+  game.owned_by_other_account = mapping::Bool(entry, "owned_by_other_account");
+  game.store_update = mapping::Str(entry, "store_update");
+  game.update_waiting = mapping::Bool(entry, "update_waiting");
+  game.play_updates = mapping::Bool(entry, "play_updates");
+  game.running = mapping::Bool(entry, "running");
   if (const auto tools = entry.find("tools"); tools != entry.end() && tools->is_array()) {
     for (const json& tool : *tools) {
-      if (tool.is_object()) game.tools.push_back(tool.value("name", std::string()));
+      if (tool.is_object()) game.tools.push_back(mapping::Str(tool, "name"));
     }
   }
   game.art = ToArtVersions(entry);
@@ -82,17 +82,17 @@ GameLaunch ToGameLaunch(const json& entry) {
   GameLaunch launch;
   const json object = entry.is_object() ? entry.value("launch", json::object()) : json::object();
   if (!object.is_object()) return launch;
-  launch.default_id = object.value("default", std::string());
-  launch.only = object.value("only", false);
+  launch.default_id = mapping::Str(object, "default");
+  launch.only = mapping::Bool(object, "only");
   for (const json& option : object.value("options", json::array())) {
     if (!option.is_object()) continue;
     LaunchOption& added =
-        launch.options.emplace_back(LaunchOption{.id = option.value("id", std::string()),
-                                                 .name = option.value("name", std::string()),
-                                                 .mode = option.value("mode", std::string("play")),
-                                                 .exe = option.value("exe", std::string()),
-                                                 .args = option.value("args", std::string()),
-                                                 .native = option.value("native", false)});
+        launch.options.emplace_back(LaunchOption{.id = mapping::Str(option, "id"),
+                                                 .name = mapping::Str(option, "name"),
+                                                 .mode = mapping::Str(option, "mode", "play"),
+                                                 .exe = mapping::Str(option, "exe"),
+                                                 .args = mapping::Str(option, "args"),
+                                                 .native = mapping::Bool(option, "native")});
     if (const auto sign_in = option.find("sign_in");
         sign_in != option.end() && sign_in->is_boolean())
       added.sign_in = sign_in->get<bool>();
@@ -116,24 +116,23 @@ json ToJson(const GameLaunch& launch) {
 
 UnclearMove ToUnclearMove(const json& entry) {
   UnclearMove move;
-  move.folder = entry.value("folder", std::string());
+  move.folder = mapping::Str(entry, "folder");
   for (const json& game : entry.value("games", json::array())) {
-    move.games.emplace_back(game.value("id", std::string()), game.value("name", std::string()));
+    move.games.emplace_back(mapping::Str(game, "id"), mapping::Str(game, "name"));
   }
   return move;
 }
 
 InstallerInfoResult ToInstallerInfo(const json& entry) {
   InstallerInfoResult info;
-  info.path = entry.value("path", std::string());
-  info.size_bytes = entry.value("size_bytes", std::int64_t{0});
-  info.estimated_install_bytes = entry.value("estimated_install_bytes", std::int64_t{-1});
-  info.format = entry.value("format", std::string("unknown"));
-  info.silent = entry.value("silent", false);
+  info.path = mapping::Str(entry, "path");
+  info.size_bytes = mapping::Int64(entry, "size_bytes");
+  info.estimated_install_bytes = mapping::Int64(entry, "estimated_install_bytes", -1);
+  info.format = mapping::Str(entry, "format", "unknown");
+  info.silent = mapping::Bool(entry, "silent");
   for (const json& target : entry.value("targets", json::array())) {
     if (!target.is_object()) continue;
-    info.targets.push_back(
-        {target.value("path", std::string()), target.value("free_bytes", std::int64_t{0})});
+    info.targets.push_back({mapping::Str(target, "path"), mapping::Int64(target, "free_bytes")});
   }
   return info;
 }
@@ -144,7 +143,7 @@ SavesResult ToSaves(const json& entry) {
     return it != object.end() && it->is_number() ? it->get<std::int64_t>() : std::int64_t{0};
   };
   SavesResult saves;
-  saves.enabled = entry.value("enabled", false);
+  saves.enabled = mapping::Bool(entry, "enabled");
   saves.status = Str(entry, "status");
   saves.entry = Str(entry, "entry");  // null when no entry matched
   saves.match = Str(entry, "match");
@@ -155,7 +154,7 @@ SavesResult ToSaves(const json& entry) {
                                .problem = Str(item, "problem"),
                                .files = Int(item, "files"),
                                .bytes = int64(item, "bytes"),
-                               .extra = item.value("extra", false)});
+                               .extra = mapping::Bool(item, "extra")});
   }
   for (const json& item : entry.value("snapshots", json::array())) {
     if (!item.is_object()) continue;
@@ -164,7 +163,7 @@ SavesResult ToSaves(const json& entry) {
                                .reason = Str(item, "reason"),
                                .files = Int(item, "files"),
                                .bytes = int64(item, "bytes"),
-                               .pinned = item.value("pinned", false)});
+                               .pinned = mapping::Bool(item, "pinned")});
   }
   saves.doing = Str(entry, "doing");
   if (entry.contains("folders") && entry["folders"].is_object()) {
@@ -193,12 +192,11 @@ SavesResult ToSaves(const json& entry) {
 
 UnclearDrop ToUnclearDrop(const json& entry) {
   UnclearDrop drop;
-  drop.path = entry.value("path", std::string());
-  drop.name = entry.value("name", std::string());
-  drop.reason = entry.value("reason", std::string());
+  drop.path = mapping::Str(entry, "path");
+  drop.name = mapping::Str(entry, "name");
+  drop.reason = mapping::Str(entry, "reason");
   for (const json& choice : entry.value("choices", json::array())) {
-    drop.choices.emplace_back(choice.value("id", std::string()),
-                              choice.value("label", std::string()));
+    drop.choices.emplace_back(mapping::Str(choice, "id"), mapping::Str(choice, "label"));
   }
   return drop;
 }
@@ -206,7 +204,7 @@ UnclearDrop ToUnclearDrop(const json& entry) {
 FoundArchive ToFoundArchive(const json& entry) {
   return {.path = Str(entry, "path"),
           .name = Str(entry, "name"),
-          .bytes = entry.value("bytes", std::int64_t{0}),
+          .bytes = mapping::Int64(entry, "bytes"),
           .volumes = Int(entry, "volumes"),
           .taken_by = Str(entry, "taken_by")};
 }
@@ -233,27 +231,27 @@ std::optional<ArtVersions> ToArtVersions(const json& entry) {
 
 GameDetail ToGameDetail(const json& entry) {
   GameDetail game;
-  game.id = entry.value("id", std::string());
-  game.name = entry.value("name", std::string());
-  game.status = entry.value("status", std::string());
-  game.platform = entry.value("platform", std::string());
-  game.source = entry.value("source", std::string("scan"));
-  game.install_path = entry.value("install_path", std::string());
-  game.exe_path = entry.value("exe_path", std::string());
-  game.args = entry.value("args", std::string());
-  game.working_dir = entry.value("working_dir", std::string());
-  game.runner_ref = entry.value("runner_ref", std::string());
-  game.data_dir = entry.value("data_dir", std::string());
-  game.last_error = entry.value("last_error", std::string());
-  game.setup = entry.value("setup", std::string());
+  game.id = mapping::Str(entry, "id");
+  game.name = mapping::Str(entry, "name");
+  game.status = mapping::Str(entry, "status");
+  game.platform = mapping::Str(entry, "platform");
+  game.source = mapping::Str(entry, "source", "scan");
+  game.install_path = mapping::Str(entry, "install_path");
+  game.exe_path = mapping::Str(entry, "exe_path");
+  game.args = mapping::Str(entry, "args");
+  game.working_dir = mapping::Str(entry, "working_dir");
+  game.runner_ref = mapping::Str(entry, "runner_ref");
+  game.data_dir = mapping::Str(entry, "data_dir");
+  game.last_error = mapping::Str(entry, "last_error");
+  game.setup = mapping::Str(entry, "setup");
   if (entry.contains("last_played_at") && entry["last_played_at"].is_number()) {
     game.last_played_at = entry["last_played_at"].get<std::int64_t>();
   }
-  game.play_seconds = entry.value("play_seconds", std::int64_t{0});
+  game.play_seconds = mapping::Int64(entry, "play_seconds");
   game.runner_config_json = entry.value("runner_config", json::object()).dump(2);
   game.env_json = entry.value("env", json::object()).dump(2);
-  game.default_runner = entry.value("default_runner", std::string());
-  game.files_kept_by = entry.value("files_kept_by", std::string());
+  game.default_runner = mapping::Str(entry, "default_runner");
+  game.files_kept_by = mapping::Str(entry, "files_kept_by");
   if (const auto identity = entry.find("identity");
       identity != entry.end() && identity->is_object()) {
     game.identity.store = identity->value("store", std::string());
@@ -268,17 +266,17 @@ GameDetail ToGameDetail(const json& entry) {
     game.protonfix_applies = fix->value("applies", false);
     game.protonfix_fixed_in = fix->value("fixed_in", std::string());
   }
-  game.proton_log = entry.value("proton_log", std::string());
+  game.proton_log = mapping::Str(entry, "proton_log");
   game.tags = ReadTags(entry);
   ReadSorting(entry, game.sort_root, game.folder_tags, game.folder_tag);
 
   for (const json& candidate : entry.value("candidates", json::array())) {
     GameDetail::Candidate c;
-    c.rel_path = candidate.value("rel_path", std::string());
-    c.kind = candidate.value("kind", std::string());
-    c.score = candidate.value("score", 0.0);
-    c.chosen = candidate.value("chosen", false);
-    c.is_installer = candidate.value("is_installer", false);
+    c.rel_path = mapping::Str(candidate, "rel_path");
+    c.kind = mapping::Str(candidate, "kind");
+    c.score = mapping::Double(candidate, "score", 0.0);
+    c.chosen = mapping::Bool(candidate, "chosen");
+    c.is_installer = mapping::Bool(candidate, "is_installer");
     game.candidates.push_back(std::move(c));
   }
   game.launch = ToGameLaunch(entry);
@@ -392,12 +390,12 @@ void AssignDottedKey(json& document, const std::string& dotted_key, const json& 
 ArtCandidate ToArtCandidate(const json& item) {
   ArtCandidate candidate;
   if (!item.is_object()) return candidate;
-  candidate.id = item.value("id", std::int64_t{0});
-  candidate.width = item.value("width", 0);
-  candidate.height = item.value("height", 0);
-  candidate.style = item.value("style", std::string());
-  candidate.source = item.value("source", std::string("steamgriddb"));
-  candidate.nsfw = item.value("nsfw", false);
+  candidate.id = mapping::Int64(item, "id");
+  candidate.width = mapping::Int(item, "width");
+  candidate.height = mapping::Int(item, "height");
+  candidate.style = mapping::Str(item, "style");
+  candidate.source = mapping::Str(item, "source", "steamgriddb");
+  candidate.nsfw = mapping::Bool(item, "nsfw");
   return candidate;
 }
 
@@ -406,8 +404,7 @@ std::vector<GameFailure> ToGameFailures(const json& reply, const char* key) {
   if (!reply.is_object() || !reply.contains(key) || !reply[key].is_array()) return out;
   for (const json& entry : reply[key]) {
     if (!entry.is_object()) continue;
-    out.push_back(
-        {entry.value("id", std::string()), ToApiError(entry.value("error", json::object()))});
+    out.push_back({mapping::Str(entry, "id"), ToApiError(entry.value("error", json::object()))});
   }
   return out;
 }

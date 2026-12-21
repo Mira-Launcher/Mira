@@ -3,10 +3,12 @@
 #include <QEvent>
 #include <QLabel>
 #include <QPainter>
+#include <QTimer>
 #include <QVariantAnimation>
 #include <QWidget>
 
 #include "../theme/Theme.h"
+#include "Motion.h"
 
 namespace mira_gui {
 namespace {
@@ -26,7 +28,6 @@ class FlashBand : public QWidget {
     setFocusPolicy(Qt::NoFocus);
     heading->installEventFilter(this);
     // In quickly once the glide ends, then out over most of a second.
-    animation_->setDuration(1300);
     animation_->setKeyValueAt(0.0, 0.0);
     animation_->setKeyValueAt(0.08, 1.0);
     animation_->setKeyValueAt(0.3, 1.0);
@@ -44,7 +45,14 @@ class FlashBand : public QWidget {
     stackUnder(heading_);
     show();
     animation_->stop();
-    animation_->start();
+    if (ReduceAnimations()) {
+      // Shown whole for as long, with no fade in or out.
+      strength_ = 1;
+      update();
+      QTimer::singleShot(1300, this, &QObject::deleteLater);
+      return;
+    }
+    StartAnimation(animation_, 1300);
   }
 
  protected:

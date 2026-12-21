@@ -129,6 +129,8 @@ class DownloadTracker : public QObject {
   static QString GameIdFor(const Entry& entry);
   // The mirad job a running entry's work runs as, for cancelling it; empty if none is known.
   QString JobFor(const Entry& entry) const;
+  // What cancelling that job loses, as mirad words it; empty when nothing is lost.
+  QString CancelLoses(const Entry& entry) const;
 
   // Set by the owner: a tracked game's name, or empty.
   std::function<QString(const std::string& id)> game_name;
@@ -137,10 +139,15 @@ class DownloadTracker : public QObject {
 
  signals:
   // One entry was added or changed; empty when several were (ClearFinished).
-  void Changed(const QString& key);
+  void Changed(QString key);  // a copy: slots may change the entries it came from
+  // A running entry moved along (progress, speed, message) and nothing else changed: views that
+  // show progress update in place, and lists and pages that only show which entries there are
+  // don't rebuild.
+  void Progressed(QString key);
 
  private:
-  Entry& Upsert(Kind kind, const QString& source, const QString& ref);
+  // Found or added; `raise` moves it to the top, as news.
+  Entry& Upsert(Kind kind, const QString& source, const QString& ref, bool raise = true);
   // A cancelled entry's row goes away rather than reading as a failure. True if it was one.
   bool DropIfCancelled(const Entry& entry);
   bool HandleJobEvent(const std::string& type, const std::string& data);
@@ -154,6 +161,7 @@ class DownloadTracker : public QObject {
   QHash<QString, QString> titles_;            // "<source>:<ref>" -> title
   QSet<QString> asked_sources_;               // title lists already fetched to name entries
   std::map<QString, QString> job_by_target_;  // running jobs with their own rows: target -> job id
+  std::map<QString, QString> cancel_loses_;   // job id -> its cancel_loses, while it runs
   QTimer* poll_ = nullptr;
 };
 

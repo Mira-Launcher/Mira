@@ -105,6 +105,7 @@ class GameLibraryModel : public QAbstractListModel {
   std::vector<NameKeys> keys_;                 // parallel to games_
   std::unordered_map<std::string, int> rows_;  // id -> row
   bool change_pending_ = false;
+  bool listed_ = false;  // a list has been applied
   bool showing_hidden_ = false;
   std::set<std::string> sources_off_library_;
   std::unordered_map<std::string, qint64> launching_;         // id -> when it was launched, in ms

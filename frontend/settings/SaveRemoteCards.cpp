@@ -9,6 +9,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -18,6 +19,7 @@
 #include "../app/Notify.h"
 #include "../client/EventHub.h"
 #include "../client/Jobs.h"
+#include "../client/JsonMapping.h"
 #include "../components/Button.h"
 #include "../components/CopyField.h"
 #include "../components/Labels.h"
@@ -105,8 +107,8 @@ ConnectRemoteCard::ConnectRemoteCard(const std::string& slot, QWidget* parent)
           [this](const std::string& type, const std::string& data, bool live) {
             if (!live || job_.empty() || type != "saves.remote_sign_in") return;
             const auto event = nlohmann::json::parse(data, nullptr, false);
-            if (!event.is_object() || event.value("slot", std::string()) != slot_) return;
-            const QUrl url(QString::fromStdString(event.value("url", std::string())));
+            if (!event.is_object() || mapping::Str(event, "slot") != slot_) return;
+            const QUrl url(QString::fromStdString(mapping::Str(event, "url")));
             // Only rclone's own page on this computer.
             if (url.scheme() != "http" || url.host() != "127.0.0.1") return;
             SetWorking("Sign in in your browser…");
@@ -272,9 +274,15 @@ void ConnectRemoteCard::Connect(const std::string& host_keys) {
 }
 
 SaveRemoteCard::SaveRemoteCard(QWidget* parent) : Card("Save sync", parent) {
+  // Sync all changes every game's saves in turn: one reload once they've settled, not one each.
+  auto* reload = new QTimer(this);
+  reload->setSingleShot(true);
+  reload->setInterval(300);
+  connect(reload, &QTimer::timeout, this, &SaveRemoteCard::Load);
   connect(EventHub::Instance(), &EventHub::Received, this,
-          [this](const std::string& type, const std::string&, bool live) {
-            if (live && (type == "saves.remote_changed" || type == "game.saves_changed")) Load();
+          [reload](const std::string& type, const std::string&, bool live) {
+            if (live && (type == "saves.remote_changed" || type == "game.saves_changed"))
+              reload->start();
           });
   Load();
 }
@@ -354,16 +362,17 @@ void SaveRemoteCard::Show(const api::SaveRemoteState& state) {
 }
 
 void SaveRemoteCard::Disconnect(const std::string& slot, const QString& name) {
-  if (!notify::Confirm(this, "Disconnect " + name + "?",
-                       "Mira forgets how to sign in. Saves already there and the ones on this "
-                       "computer stay as they are.",
-                       "Disconnect"))
-    return;
-  api::DisconnectSaveRemoteAsync(this, slot, [this](api::SaveRemoteState state) {
-    if (!state.ok) return notify::FailedRequest(this, "Could not disconnect", state.error);
-    loads_.Skip();
-    Show(state);
-  });
+  notify::Confirm(this, "Disconnect " + name + "?",
+                  "Mira forgets how to sign in. Saves already there and the ones on this "
+                  "computer stay as they are.",
+                  "Disconnect", [this, slot] {
+                    api::DisconnectSaveRemoteAsync(this, slot, [this](api::SaveRemoteState state) {
+                      if (!state.ok)
+                        return notify::FailedRequest(this, "Could not disconnect", state.error);
+                      loads_.Skip();
+                      Show(state);
+                    });
+                  });
 }
 
 void SaveRemoteCard::OpenConnect(const std::string& slot) {

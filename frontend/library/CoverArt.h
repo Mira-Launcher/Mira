@@ -45,6 +45,11 @@ QColor BackdropColor(const QImage& art);
 // The size BackdropColor reads the art at; a caller may hand it art already scaled to it.
 inline constexpr QSize kBackdropSample(96, 64);
 
+// `art` without a flat frame of one color along its edges (a store's border or a thin line), each
+// side at most 3% of the art: a band that wide or wider is taken for part of the picture. Safe off
+// the GUI thread.
+QImage TrimFrame(const QImage& art);
+
 // MainColor clamped so it reads on both light and dark themes; invalid for none.
 QColor DominantColor(const QPixmap& art);
 

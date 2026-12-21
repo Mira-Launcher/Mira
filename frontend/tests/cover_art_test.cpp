@@ -42,3 +42,22 @@ TEST_CASE("A wide cover's backdrop is the color around its edges, quietened when
   CHECK(mixed.hsvSaturationF() < from->hsvSaturationF() * 0.9);
   CHECK(mixed.valueF() < from->valueF() * 0.95);
 }
+
+TEST_CASE("A cover's flat frame is trimmed, but not a flat band of the picture") {
+  QImage framed(600, 900, QImage::Format_RGB32);
+  framed.fill(Qt::white);
+  {
+    QPainter painter(&framed);
+    QLinearGradient gradient(0, 0, 600, 900);
+    gradient.setColorAt(0, QColor(200, 30, 30));
+    gradient.setColorAt(1, QColor(30, 30, 200));
+    painter.fillRect(QRect(17, 20, 600 - 34, 900 - 38), gradient);
+  }
+  CHECK(TrimFrame(framed).size() == QSize(600 - 34, 900 - 38));
+
+  // A sky 10% of the height, flat but part of the art.
+  QImage sky(600, 900, QImage::Format_RGB32);
+  sky.fill(QColor(40, 90, 200));
+  QPainter(&sky).fillRect(QRect(0, 90, 600, 810), QColor(30, 140, 40));
+  CHECK(TrimFrame(sky).size() == sky.size());
+}

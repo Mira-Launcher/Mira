@@ -152,28 +152,28 @@ void TagEdit::Rebuild() {
 }
 
 void TagEdit::ShowMenu(const std::string& tag, const QPoint& global) {
-  QMenu menu(this);
+  auto* menu = new QMenu(this);
   const QString name = QString::fromStdString(tag);
-  menu.addAction(QString("Show games tagged %1").arg(name), this,
-                 [this, name] { emit TagClicked(name); });
+  menu->addAction(QString("Show games tagged %1").arg(name), this,
+                  [this, name] { emit TagClicked(name); });
   const bool is_folder = tag == FolderTag();
   if (IsFolderTag(tag) && !is_folder) {
-    menu.addAction(icons::For(icons::Glyph::Folder), "Use as this game's folder", this,
-                   [this, tag] {
-                     PickFolder(tag);
-                     Rebuild();
-                     emit Changed();
-                   });
+    menu->addAction(icons::For(icons::Glyph::Folder), "Use as this game's folder", this,
+                    [this, tag] {
+                      PickFolder(tag);
+                      Rebuild();
+                      emit Changed();
+                    });
   } else if (is_folder && !pick_.empty()) {
-    menu.addAction("Follow the folder tags' order", this, [this] {
+    menu->addAction("Follow the folder tags' order", this, [this] {
       pick_.clear();
       Rebuild();
       emit Changed();
     });
   }
-  menu.addSeparator();
-  menu.addAction(QString("Remove %1").arg(name), this, [this, tag] { Remove(tag); });
-  ExecInWindow(menu, global);
+  menu->addSeparator();
+  menu->addAction(QString("Remove %1").arg(name), this, [this, tag] { Remove(tag); });
+  PopupInWindow(menu, global);
 }
 
 void TagEdit::StartAdding() {

@@ -16,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <tuple>
+#include <vector>
 
 #include "../client/Types.h"
 
@@ -216,7 +217,12 @@ class ArtworkStore : public QObject {
     QByteArray bytes;
     std::unique_ptr<QBuffer> buffer;
     std::unique_ptr<QMovie> movie;
-    QList<std::pair<QSize, qreal>> sizes;
+    struct Size {
+      QSize tile;
+      qreal device_pixel_ratio = 1;
+      qint64 drawn_at = 0;
+    };
+    std::vector<Size> sizes;  // each size drawn, with when it last was
     qint64 drawn_at = 0;
   };
   std::map<QString, std::unique_ptr<Animation>> animations_;

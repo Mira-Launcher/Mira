@@ -9,6 +9,7 @@
 #include "../app/Notify.h"
 #include "../client/EventHub.h"
 #include "../client/Events.h"
+#include "../client/JsonMapping.h"
 #include "../client/api/Config.h"
 #include "../client/api/Library.h"
 #include "../client/api/Runners.h"
@@ -268,7 +269,7 @@ void SetupWork::HandleEvent(const std::string& type, const std::string& data) {
   // A failed download sends no RunnersChanged; the downloads panel says why.
   if (type == "runners.download.failed" && proton_running_) {
     const nlohmann::json failed = nlohmann::json::parse(data, nullptr, false);
-    if (!failed.is_object() || failed.value("kind", "") != "proton") return;
+    if (!failed.is_object() || mapping::Str(failed, "kind") != "proton") return;
     proton_running_ = false;
     return emit Changed();
   }
@@ -300,7 +301,8 @@ void SetupWork::HandleEvent(const std::string& type, const std::string& data) {
   // The install job ends after the apps picked meanwhile are added, and so does adding more.
   if (type != "job.finished" && type != "job.failed") return;
   const nlohmann::json job = nlohmann::json::parse(data, nullptr, false);
-  if (!job.is_object() || job.value("kind", "") != "install" || job.value("target", "") != "office")
+  if (!job.is_object() || mapping::Str(job, "kind") != "install" ||
+      mapping::Str(job, "target") != "office")
     return;
   office_running_ = false;
   if (type == "job.failed") office_failed_ = true;

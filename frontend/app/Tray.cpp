@@ -5,6 +5,7 @@
 #include <QIcon>
 #include <QMainWindow>
 #include <QMenu>
+#include <QPointer>
 #include <QSystemTrayIcon>
 #include <algorithm>
 
@@ -12,7 +13,7 @@ namespace mira_gui::tray {
 namespace {
 
 QSystemTrayIcon* g_icon = nullptr;
-QMainWindow* g_window = nullptr;
+QPointer<QMainWindow> g_window;
 bool g_quitting = false;
 
 void Restore() {
@@ -38,6 +39,12 @@ bool Quitting() {
 
 void RequestQuit() {
   g_quitting = true;
+  // closeAllWindows() skips hidden windows, and the managed one is hidden in the tray or behind
+  // big screen; its closeEvent is the quit's questions and saves, so it's closed first, by hand.
+  if (g_window != nullptr && !g_window->close()) {
+    g_quitting = false;
+    return;
+  }
   QApplication::closeAllWindows();
   // A window that refused to close (cancelled, or saving first) keeps the app alive.
   const QWidgetList windows = QApplication::topLevelWidgets();

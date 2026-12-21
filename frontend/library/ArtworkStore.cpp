@@ -146,6 +146,21 @@ QPixmap FitToTile(const QPixmap& source, QSize tile, qreal device_pixel_ratio, b
   return FitAnyToTile(source, tile, device_pixel_ratio, theme::Current().radius_tile, quick);
 }
 
+// A cover fitted at one size, quickly to another while a zoom moves. Covers are a tile less its
+// inset, so their shape changes a little with the size: cropping a copy already cropped to the old
+// shape down to a wider one would cut its height and show it larger than the art fitted again once
+// the zoom stops. Stretched to a wider shape instead, as the art fitted again would show more of
+// its width, and cropped to a narrower one as that would be.
+QPixmap RefitQuickly(const QPixmap& fitted, QSize tile, qreal device_pixel_ratio) {
+  const QSize from = fitted.size();
+  const QSize target = tile * device_pixel_ratio;
+  if (qint64(from.width()) * target.height() >= qint64(target.width()) * from.height())
+    return FitToTile(fitted, tile, device_pixel_ratio, /*quick=*/true);
+  QPixmap out = fitted.scaled(target, Qt::IgnoreAspectRatio, Qt::FastTransformation);
+  out.setDevicePixelRatio(device_pixel_ratio);
+  return out;
+}
+
 constexpr const char* kSlots[] = {"hero"};
 
 QString SlotKey(const QString& id, const std::string& slot) {
@@ -280,8 +295,13 @@ QPixmap ArtworkStore::Draw(const QString& id, const QString& name, QSize tile,
   if (const auto playing = animations_.find(id); playing != animations_.end()) {
     Animation& animation = *playing->second;
     animation.drawn_at = clock_.elapsed();
-    if (!animation.sizes.contains(std::pair{tile, device_pixel_ratio}))
-      animation.sizes.append({tile, device_pixel_ratio});
+    const auto size = std::ranges::find_if(animation.sizes, [&](const Animation::Size& s) {
+      return s.tile == tile && s.device_pixel_ratio == device_pixel_ratio;
+    });
+    if (size != animation.sizes.end())
+      size->drawn_at = animation.drawn_at;
+    else
+      animation.sizes.push_back({tile, device_pixel_ratio, animation.drawn_at});
     if (animation.movie->state() != QMovie::Running) animation.movie->setPaused(false);
   }
   // Only what zooms is drawn quickly. The sidebar's covers keep their size and are drawn when
@@ -308,7 +328,7 @@ QPixmap ArtworkStore::Draw(const QString& id, const QString& name, QSize tile,
   // The zoom moving: the newest copy scaled quickly, and drawn smooth once it stops.
   if (quick) {
     if (const auto last = last_drawn_.constFind(id); last != last_drawn_.constEnd())
-      return FitToTile(*last, tile, device_pixel_ratio);
+      return RefitQuickly(*last, tile, device_pixel_ratio);
   }
   if (thumbs_.contains(id)) {
     // Fetched again for this size, the last sharp copy stretched meanwhile (a settled zoom), else
@@ -643,9 +663,13 @@ void ArtworkStore::Pump() {
       }
       if (decode != size) reader.setScaledSize(decode);
       if (!reader.read(&decoded.image)) return Decoded();
-      if (hash_slot_cover && reader.supportsAnimation() && reader.imageCount() > 1)
+      if (hash_slot_cover && reader.supportsAnimation() && reader.imageCount() > 1) {
         decoded.animated =
             QByteArray(result.bytes.data(), static_cast<qsizetype>(result.bytes.size()));
+      } else if (hash_slot_cover) {
+        // A store's frame around a still cover would show as lines along the tile's edges.
+        decoded.image = TrimFrame(decoded.image);
+      }
       decoded.thumb =
           decoded.image.scaled(kThumbArt, Qt::KeepAspectRatio, Qt::SmoothTransformation);
       for (const auto& [tile, dpr] : sizes)
@@ -709,6 +733,9 @@ void ArtworkStore::Pump() {
       if (had || thumbs_.contains(id)) {
         if (hash >= 0) {
           emit SlotArtChanged(game);
+        } else if (same_art && quick_) {
+          // A zoom's next step draws from it anyway; a repaint now would only delay that step.
+          drawn_quickly_.insert(id);  // announced once the zoom stops
         } else {
           if (!found) InvalidateRendering(id.toStdString());
           emit CoverChanged(id);
@@ -753,8 +780,15 @@ void ArtworkStore::NextFrame(const QString& id) {
   }
   const QPixmap frame = animation.movie->currentPixmap();
   if (frame.isNull()) return;
-  for (const auto& [tile, dpr] : animation.sizes)
-    KeepScaled(ScaledKey(id, tile, dpr), FitToTile(frame, tile, dpr));
+  // Only the sizes still drawn: a zoom passes through dozens, each of which would otherwise be
+  // rendered again every frame from then on.
+  const qint64 now = clock_.elapsed();
+  std::erase_if(animation.sizes,
+                [now](const Animation::Size& size) { return now - size.drawn_at > 1000; });
+  for (const Animation::Size& size : animation.sizes) {
+    KeepScaled(ScaledKey(id, size.tile, size.device_pixel_ratio),
+               FitToTile(frame, size.tile, size.device_pixel_ratio, quick_));
+  }
   emit CoverFrame(id);
 }
 

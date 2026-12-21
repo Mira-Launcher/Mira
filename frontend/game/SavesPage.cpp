@@ -526,16 +526,18 @@ void SavesPage::Restore(const SaveSnapshot& snapshot) {
 }
 
 void SavesPage::Delete(const SaveSnapshot& snapshot) {
-  if (!notify::Confirm(this, "Delete this backup?",
-                       "The saves from " +
-                           saves_text::When(snapshot.taken_at, QDateTime::currentDateTime(), true) +
-                           " can't be restored once it's gone.",
-                       "Delete", /*destructive=*/true))
-    return;
-  if (restored_ && restored_->undo == snapshot.id) restored_.reset();
-  api::DeleteSaveBackupAsync(this, id_, snapshot.id, [this](GameActionResult result) {
-    if (!result.ok) notify::FailedRequest(this, "Could not delete the backup", result.error);
-  });
+  notify::Confirm(
+      this, "Delete this backup?",
+      "The saves from " + saves_text::When(snapshot.taken_at, QDateTime::currentDateTime(), true) +
+          " can't be restored once it's gone.",
+      "Delete",
+      [this, backup = snapshot.id] {
+        if (restored_ && restored_->undo == backup) restored_.reset();
+        api::DeleteSaveBackupAsync(this, id_, backup, [this](GameActionResult result) {
+          if (!result.ok) notify::FailedRequest(this, "Could not delete the backup", result.error);
+        });
+      },
+      /*destructive=*/true);
 }
 
 void SavesPage::Sync(const std::string& action) {

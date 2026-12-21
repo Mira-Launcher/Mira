@@ -286,6 +286,8 @@ class GameStore {
   void PruneDownloadOrigins();
   Result<void> Open();
   Result<void> Write(model::Game& game);
+  // One spelling per tag (see Write), merging copies in other cases.
+  void CanonicalTags(model::Game& game) const;
   Result<void> Delete(const std::string& id);
   // A new game with a removed game's id (a store game added again) takes its play totals and what
   // the user set on it back.

@@ -13,8 +13,10 @@ bool ApplyStartOnLogin(bool on);
 // password. `done(false)` when logind refused.
 void Power(QObject* context, const char* action, std::function<void(bool)> done);
 
-// Keeps the screen from blanking (org.freedesktop.ScreenSaver) until released; 0 when unavailable.
-unsigned InhibitScreenBlanking();
+// Keeps the screen from blanking (org.freedesktop.ScreenSaver) until released, without waiting on
+// the service: `done` gets the cookie while `context` lives (0 when unavailable), and one that
+// lands after `context` is gone is released at once.
+void InhibitScreenBlanking(QObject* context, std::function<void(unsigned)> done);
 void ReleaseScreenBlanking(unsigned cookie);
 
 // Tells when the computer wakes from suspend (logind's PrepareForSleep).

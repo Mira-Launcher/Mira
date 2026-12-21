@@ -93,7 +93,7 @@ TEST_CASE(
   Answer(client, "POST", "/v1/library/hidden",
          {{"source", "steam"}, {"refs", {"99"}}, {"hidden", false}}, 404);
   Answer(client, "POST", "/v1/tags/set", {{"name", "shared"}, {"ids", json::array()}});
-  CHECK(server.games().Find("secret")->tags == std::vector<std::string>{"shared", "hidden"});
+  CHECK(server.games().Find("secret")->tags == std::vector<std::string>{"Shared", "hidden"});
   CHECK(server.games().HiddenTitles().contains("steam-99"));
   CHECK(server.games().Find("seen")->tags.empty());
 

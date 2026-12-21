@@ -124,14 +124,11 @@ void EmulatorPanel::SendFirmware(const std::string& firmware_id,
       this, emulator_.id, firmware_id, paths, replace,
       [this, firmware_id, paths](StoreActionResult result) {
         if (!result.ok && result.error.code == mira::codes::kAlreadyThere) {
-          const QPointer<EmulatorPanel> self(
-              this);  // the panel can be rebuilt while the prompt is up
-          if (notify::Confirm(this, "Replace firmware",
-                              QString::fromStdString(result.error.message) + ". Replace it?",
-                              "Replace", /*destructive=*/true) &&
-              self) {
-            SendFirmware(firmware_id, paths, true);
-          }
+          notify::Confirm(
+              this, "Replace firmware",
+              QString::fromStdString(result.error.message) + ". Replace it?", "Replace",
+              [this, firmware_id, paths] { SendFirmware(firmware_id, paths, true); },
+              /*destructive=*/true);
           return;
         }
         if (!result.ok) return ShowFailure("Could not add that", result.error);

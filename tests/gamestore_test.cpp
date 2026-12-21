@@ -369,6 +369,13 @@ TEST_CASE("an older library is brought up to date: not-set-up statuses, tag casi
     REQUIRE(db.Exec("UPDATE games SET status = CASE id WHEN 'bad' THEN 'broken' WHEN 'waiting' "
                     "THEN 'needs_install' WHEN 'gone' THEN 'missing' ELSE 'ready' END")
                 .has_value());
+    // Tags as older writes left them: one game's in several cases, another's spelled otherwise.
+    REQUIRE(db.Exec("DELETE FROM game_tags").has_value());
+    REQUIRE(db.Exec("INSERT INTO game_tags(game_id, position, tag) VALUES ('celeste', 0, 'rpg'), "
+                    "('celeste', 1, 'Rpg'), ('celeste', 2, 'open world'), ('celeste', 3, "
+                    "'eSports'), ('celeste', 4, 'favorite'), ('fine', 0, 'RPG'), ('fine', 1, "
+                    "'Hidden')")
+                .has_value());
   }
   store::GameStore store(file);
   store.Load();
@@ -377,9 +384,12 @@ TEST_CASE("an older library is brought up to date: not-set-up statuses, tag casi
   CHECK(store.Find("fine")->status == model::GameStatus::Ready);
   CHECK(store.Find("gone")->status == model::GameStatus::Missing);
 
-  // Tags are cased as Steam's, merging those that only differed in case.
+  // Tags are cased as Steam's, then spelled one way across the library (on a tie, as sorted
+  // first), merging those that only differed in case; a meaning tag is lowercase whatever its case.
   CHECK(store.Find("celeste")->tags ==
-        std::vector<std::string>{"Rpg", "Open World", "eSports", "favorite"});
+        std::vector<std::string>{"RPG", "Open World", "eSports", "favorite"});
+  CHECK(store.Find("fine")->tags == std::vector<std::string>{"RPG", "hidden"});
+  CHECK(store::IsHidden(*store.Find("fine")));
 
   // Only the chosen program of a confirmed game's candidates is kept.
   REQUIRE(store.Find("sure")->candidates.size() == 1);
@@ -448,7 +458,7 @@ TEST_CASE("a merge keeps what changed meanwhile and applies only the importer's 
   store::GameStore store(TempFile("games-merge.db"));
   store.Load();
   model::Game game = MakeGame("celeste", "Celeste");
-  game.tags = {"keep", "drop"};
+  game.tags = {"Keep", "Drop"};
   REQUIRE(store.Upsert(game).has_value());
   const model::Game base = *store.Find("celeste");
 
@@ -457,21 +467,21 @@ TEST_CASE("a merge keeps what changed meanwhile and applies only the importer's 
               .Update("celeste",
                       [](model::Game& live) {
                         live.name = "Renamed";
-                        live.tags.push_back("live-tag");
+                        live.tags.push_back("Live Tag");
                       })
               .has_value());
 
   // The importer: changes the exe, adds one tag, removes another.
   model::Game edited = base;
   edited.exe_path = "/games/celeste/new.exe";
-  edited.tags = {"keep", "import-tag"};
+  edited.tags = {"Keep", "Import Tag"};
   REQUIRE(store.Merge(base, edited).has_value());
 
   const model::Game stored = *store.Find("celeste");
   CHECK(stored.name == "Renamed");
   CHECK(stored.exe_path == "/games/celeste/new.exe");
   const std::set<std::string> tags(stored.tags.begin(), stored.tags.end());
-  CHECK(tags == std::set<std::string>{"keep", "live-tag", "import-tag"});
+  CHECK(tags == std::set<std::string>{"Keep", "Live Tag", "Import Tag"});
   CHECK(edited.name == "Renamed");
 }
 

@@ -39,6 +39,8 @@ class MiraUpdater : public QObject {
   void Progress();  // more downloaded
 
  private:
+  // Starts the update once nothing more needs asking.
+  void Download();
   void SetState(State state, const QString& error = {});
   void Install(const std::vector<std::string>& command);
   void CloseGames();

@@ -6,6 +6,7 @@
 #include <QPainterPath>
 #include <QRadialGradient>
 #include <QResizeEvent>
+#include <QScreen>
 #include <QTimer>
 #include <algorithm>
 
@@ -68,13 +69,20 @@ void HeroBackdrop::RefreshHero(const std::string& id) {
 void HeroBackdrop::LoadHero() {
   const std::string id = game_.id;
   // A game with no hero is a 404 here, when its record didn't already say so.
-  api::GetArtworkImageAsync(this, id, "hero", [this, id](QImage image) {
-    if (game_.id != id || image.isNull()) return;
-    hero_ = QPixmap::fromImage(std::move(image));
-    hero_preview_ = QPixmap();
-    rendered_ = QPixmap();
-    update();
-  });
+  // No wider than the screen: the card never is, and a 4K hero would hold ~19 MB.
+  const QScreen* screen = this->screen();
+  const int widest =
+      screen != nullptr ? qRound(screen->geometry().width() * devicePixelRatioF()) : 1920;
+  api::GetArtworkImageAsync(
+      this, id, "hero",
+      [this, id](QImage image) {
+        if (game_.id != id || image.isNull()) return;
+        hero_ = QPixmap::fromImage(std::move(image));
+        hero_preview_ = QPixmap();
+        rendered_ = QPixmap();
+        update();
+      },
+      QSize(widest, widest));
 }
 
 QPixmap HeroBackdrop::Source() const {

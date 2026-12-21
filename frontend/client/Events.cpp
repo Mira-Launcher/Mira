@@ -36,9 +36,9 @@ bool ParseGameSummaries(const std::string& data, std::vector<GameSummary>* out) 
 bool ParseGameState(const std::string& data, GameStateEvent* out) {
   const json entry = json::parse(data, nullptr, false);
   if (entry.is_discarded() || !entry.is_object()) return false;
-  out->id = entry.value("id", std::string());
-  out->state = entry.value("state", std::string());
-  out->played_seconds = entry.value("played_seconds", std::int64_t{0});
+  out->id = mapping::Str(entry, "id");
+  out->state = mapping::Str(entry, "state");
+  out->played_seconds = mapping::Int64(entry, "played_seconds");
   out->error = mapping::ToApiError(entry);
   return !out->id.empty();
 }
@@ -46,9 +46,9 @@ bool ParseGameState(const std::string& data, GameStateEvent* out) {
 bool ParseGameLaunched(const std::string& data, GameLaunchedEvent* out) {
   const json entry = json::parse(data, nullptr, false);
   if (entry.is_discarded() || !entry.is_object()) return false;
-  out->id = entry.value("id", std::string());
+  out->id = mapping::Str(entry, "id");
   if (out->id.empty()) return false;
-  out->tracked = entry.value("tracked", false);
+  out->tracked = mapping::Bool(entry, "tracked");
   return true;
 }
 
@@ -62,7 +62,7 @@ bool ParseUnclearMove(const std::string& data, UnclearMove* out) {
 std::string ParseSettledFolder(const std::string& data) {
   const json entry = json::parse(data, nullptr, false);
   if (entry.is_discarded() || !entry.is_object()) return {};
-  return entry.value("folder", std::string());
+  return mapping::Str(entry, "folder");
 }
 
 bool ParseUnclearDrop(const std::string& data, UnclearDrop* out) {
@@ -75,24 +75,34 @@ bool ParseUnclearDrop(const std::string& data, UnclearDrop* out) {
 std::string ParseSettledPath(const std::string& data) {
   const json entry = json::parse(data, nullptr, false);
   if (entry.is_discarded() || !entry.is_object()) return {};
-  return entry.value("path", std::string());
+  return mapping::Str(entry, "path");
 }
 
 std::string ParseGameId(const std::string& data) {
   const json entry = json::parse(data, nullptr, false);
   if (entry.is_discarded() || !entry.is_object()) return {};
-  return entry.value("id", std::string());
+  return mapping::Str(entry, "id");
 }
 
 std::string ParseSavesDoing(const std::string& data) {
   const json entry = json::parse(data, nullptr, false);
   if (entry.is_discarded() || !entry.is_object()) return {};
-  return entry.value("doing", std::string());
+  return mapping::Str(entry, "doing");
 }
 
 std::vector<std::string> ParseChangedKeys(const std::string& data) {
   const json entry = json::parse(data, nullptr, false);
   return mapping::Strings(entry, "keys");
+}
+
+bool ChangedAmong(const std::string& data,
+                  const std::function<bool(const std::string&)>& concerns) {
+  const std::vector<std::string> keys = ParseChangedKeys(data);
+  return keys.empty() || std::ranges::any_of(keys, concerns);
+}
+
+bool SettingsChanged(const std::string& data) {
+  return ChangedAmong(data, [](const std::string& key) { return key != "frontend"; });
 }
 
 std::vector<std::string> ParseRemovedIds(const std::string& data) {
@@ -110,10 +120,10 @@ std::vector<std::string> ParseRemovedIds(const std::string& data) {
 bool ParseMetadataEvent(const std::string& data, MetadataEvent* out) {
   const json payload = json::parse(data, nullptr, false);
   if (!payload.is_object()) return false;
-  const std::string id = payload.value("id", std::string());
+  const std::string id = mapping::Str(payload, "id");
   if (id.empty()) return false;
   out->id = id;
-  out->code = payload.value("code", std::string());
+  out->code = mapping::Str(payload, "code");
   out->error = mapping::ToApiError(payload);
   out->art = mapping::ToArtVersions(payload);
   return true;
@@ -122,10 +132,10 @@ bool ParseMetadataEvent(const std::string& data, MetadataEvent* out) {
 bool ParseArtworkSelectEvent(const std::string& data, ArtworkSelectEvent* out) {
   const json payload = json::parse(data, nullptr, false);
   if (!payload.is_object()) return false;
-  const std::string id = payload.value("id", std::string());
+  const std::string id = mapping::Str(payload, "id");
   if (id.empty()) return false;
   out->id = id;
-  out->slot = payload.value("type", std::string());
+  out->slot = mapping::Str(payload, "type");
   out->error = mapping::ToApiError(payload);
   out->art = mapping::ToArtVersions(payload);
   return true;
@@ -134,13 +144,13 @@ bool ParseArtworkSelectEvent(const std::string& data, ArtworkSelectEvent* out) {
 bool ParseArtCandidatesEvent(const std::string& data, ArtCandidatesEvent* out) {
   const json payload = json::parse(data, nullptr, false);
   if (!payload.is_object()) return false;
-  out->id = payload.value("id", std::string());
+  out->id = mapping::Str(payload, "id");
   if (out->id.empty()) return false;
-  out->slot = payload.value("type", std::string());
-  out->page = payload.value("page", 0);
-  out->request = payload.value("request", std::string());
-  out->total = payload.value("total", 0);
-  out->code = payload.value("code", std::string());
+  out->slot = mapping::Str(payload, "type");
+  out->page = mapping::Int(payload, "page");
+  out->request = mapping::Str(payload, "request");
+  out->total = mapping::Int(payload, "total");
+  out->code = mapping::Str(payload, "code");
   out->error = mapping::ToApiError(payload);
   out->candidates.clear();
   if (payload.contains("candidates") && payload["candidates"].is_array()) {
@@ -154,16 +164,16 @@ bool ParseArtCandidatesEvent(const std::string& data, ArtCandidatesEvent* out) {
       if (count.is_number_integer()) out->styles->emplace_back(style, count.get<int>());
     }
   }
-  out->adult = payload.value("adult", 0);
+  out->adult = mapping::Int(payload, "adult");
   return true;
 }
 
 bool ParseArtThumbsEvent(const std::string& data, ArtThumbsEvent* out) {
   const json payload = json::parse(data, nullptr, false);
   if (!payload.is_object()) return false;
-  out->id = payload.value("id", std::string());
+  out->id = mapping::Str(payload, "id");
   if (out->id.empty()) return false;
-  out->slot = payload.value("type", std::string());
+  out->slot = mapping::Str(payload, "type");
   out->error = mapping::ToApiError(payload);
   const auto ids = [&](const char* key) {
     std::vector<std::int64_t> list;
@@ -181,12 +191,12 @@ bool ParseArtThumbsEvent(const std::string& data, ArtThumbsEvent* out) {
 bool ParseNotification(const std::string& data, NotificationEvent* out) {
   const json payload = json::parse(data, nullptr, false);
   if (payload.is_discarded() || !payload.is_object()) return false;
-  out->message = payload.value("message", std::string());
+  out->message = mapping::Str(payload, "message");
   if (out->message.empty()) return false;
-  out->level = payload.value("level", std::string("info"));
-  out->persistent = payload.value("persistent", false);
-  out->quiet = payload.value("quiet", false);
-  out->id = payload.value("id", std::string());
+  out->level = mapping::Str(payload, "level", "info");
+  out->persistent = mapping::Bool(payload, "persistent");
+  out->quiet = mapping::Bool(payload, "quiet");
+  out->id = mapping::Str(payload, "id");
   out->error = payload.contains("code") ? mapping::ToApiError(payload) : ApiError();
   return true;
 }
@@ -199,8 +209,8 @@ bool ParseTitleArtworkEvent(const std::string& event_type, const std::string& da
   if (entry.is_discarded() || !entry.is_object()) return false;
   out->kind = "artwork";
   out->state = event_type.substr(kPrefix.size());  // "ready" | "failed"
-  out->source = entry.value("source", std::string());
-  out->ref = entry.value("ref", std::string());
+  out->source = mapping::Str(entry, "source");
+  out->ref = mapping::Str(entry, "ref");
   out->error = mapping::ToApiError(entry);
   return !out->ref.empty();
 }
@@ -214,28 +224,27 @@ bool ParseFoundArchive(const std::string& data, FoundArchive* out) {
 
 bool ParseAutoInstall(const std::string& data) {
   const json entry = json::parse(data, nullptr, false);
-  return entry.is_object() && entry.value("auto_install", false);
+  return entry.is_object() && mapping::Bool(entry, "auto_install");
 }
 
 bool ParseInstallerLeftover(const std::string& data, InstallerLeftoverEvent* out) {
   const json entry = json::parse(data, nullptr, false);
   if (!entry.is_object()) return false;
-  out->id = entry.value("id", std::string());
-  out->installer_dir = entry.value("installer_dir", std::string());
-  out->bytes = entry.value("bytes", std::int64_t{0});
+  out->id = mapping::Str(entry, "id");
+  out->installer_dir = mapping::Str(entry, "installer_dir");
+  out->bytes = mapping::Int64(entry, "bytes");
   return !out->id.empty() && !out->installer_dir.empty();
 }
 
 bool ParseProgramsFound(const std::string& data, ProgramsFoundEvent* out) {
   const json entry = json::parse(data, nullptr, false);
   if (!entry.is_object()) return false;
-  out->id = entry.value("id", std::string());
-  out->by = entry.value("by", std::string());
+  out->id = mapping::Str(entry, "id");
+  out->by = mapping::Str(entry, "by");
   out->programs.clear();
   for (const json& program : entry.value("programs", json::array())) {
     if (!program.is_object()) continue;
-    ProgramsFoundEvent::Program found{program.value("name", std::string()),
-                                      program.value("exe", std::string())};
+    ProgramsFoundEvent::Program found{mapping::Str(program, "name"), mapping::Str(program, "exe")};
     if (!found.exe.empty()) out->programs.push_back(std::move(found));
   }
   return !out->id.empty() && !out->programs.empty();
@@ -247,21 +256,16 @@ bool ParseInstallEvent(const std::string& event_type, const std::string& data, I
   const json entry = json::parse(data, nullptr, false);
   if (entry.is_discarded() || !entry.is_object()) return false;
   out->state = event_type.substr(kPrefix.size());
-  out->id = entry.value("id", std::string());
+  out->id = mapping::Str(entry, "id");
   out->error = mapping::ToApiError(entry);
   return !out->id.empty();
 }
 
 bool ParseStoreEvent(const std::string& event_type, const std::string& data, StoreEvent* out) {
   // Each runner tool's setup event has its own prefix. (A store's setup is a job.)
-  static const std::pair<std::string_view, std::string_view> kSetupPrefixes[] = {
-      {"umu.setup.", "umu"},
-      {"winetricks.setup.", "winetricks"},
-      {"rclone.setup.", "rclone"},
-      {"whisper.setup.", "whisper"},
-  };
   std::string_view state;
-  for (const auto& [prefix, source] : kSetupPrefixes) {
+  for (const std::string_view source : kRunnerTools) {
+    const std::string prefix = std::string(source) + ".setup.";
     if (event_type.starts_with(prefix)) {
       out->source = source;
       out->kind = "setup";
@@ -283,19 +287,19 @@ bool ParseStoreEvent(const std::string& event_type, const std::string& data, Sto
   if (entry.is_discarded() || !entry.is_object()) return false;
   out->state = std::string(state);
   if (out->kind == "install") {
-    out->source = entry.value("source", std::string());
-    out->ref = entry.value("ref", std::string());
-    out->update = entry.value("update", false);
+    out->source = mapping::Str(entry, "source");
+    out->ref = mapping::Str(entry, "ref");
+    out->update = mapping::Bool(entry, "update");
     if (out->state == "progress") {
-      out->progress = entry.value("progress", 0.0);
-      out->eta_seconds = static_cast<std::int64_t>(entry.value("eta", -1.0));
-      out->bytes_per_second = entry.value("bps", -1.0);
-      out->downloaded_bytes = entry.value("downloaded", std::int64_t{-1});
-      out->total_bytes = entry.value("total", std::int64_t{-1});
+      out->progress = mapping::Double(entry, "progress", 0.0);
+      out->eta_seconds = static_cast<std::int64_t>(mapping::Double(entry, "eta", -1.0));
+      out->bytes_per_second = mapping::Double(entry, "bps", -1.0);
+      out->downloaded_bytes = mapping::Int64(entry, "downloaded", -1);
+      out->total_bytes = mapping::Int64(entry, "total", -1);
     }
   } else if (event_type.starts_with(kLauncher)) {
-    out->source = entry.value("id", std::string());
-    if (out->state == "progress") out->progress = entry.value("progress", 0.0);
+    out->source = mapping::Str(entry, "id");
+    if (out->state == "progress") out->progress = mapping::Double(entry, "progress", 0.0);
   }
   out->error = mapping::ToApiError(entry);
   return true;
@@ -307,9 +311,9 @@ bool ParseCatalogCheck(const std::string& event_type, const std::string& data,
     return false;
   const json entry = json::parse(data, nullptr, false);
   if (entry.is_discarded() || !entry.is_object()) return false;
-  out->source = entry.value("source", std::string());
+  out->source = mapping::Str(entry, "source");
   out->checking = event_type == "library.catalog_checking";
-  out->changed = entry.value("changed", false);
+  out->changed = mapping::Bool(entry, "changed");
   out->error = entry.contains("code") ? mapping::ToApiError(entry) : ApiError();
   return !out->source.empty();
 }
@@ -319,7 +323,7 @@ bool ParseHiddenChanged(const std::string& event_type, const std::string& data,
   if (event_type != "library.hidden_changed") return false;
   const json entry = json::parse(data, nullptr, false);
   if (entry.is_discarded() || !entry.is_object()) return false;
-  *source = entry.value("source", std::string());
+  *source = mapping::Str(entry, "source");
   return !source->empty();
 }
 
@@ -328,8 +332,8 @@ bool ParseHiddenState(const std::string& event_type, const std::string& data,
   if (event_type != "hidden.changed") return false;
   const json entry = json::parse(data, nullptr, false);
   if (entry.is_discarded() || !entry.is_object()) return false;
-  out->password = entry.value("password", false);
-  out->locked = entry.value("locked", false);
+  out->password = mapping::Bool(entry, "password");
+  out->locked = mapping::Bool(entry, "locked");
   return true;
 }
 
@@ -341,13 +345,13 @@ bool ParseRunnerDownload(const std::string& event_type, const std::string& data,
   const json entry = json::parse(data, nullptr, false);
   if (entry.is_discarded() || !entry.is_object()) return false;
   out->state = event_type.substr(kPrefix.size());
-  out->kind = entry.value("kind", std::string());
-  out->tag = entry.value("tag", std::string());
-  out->name = entry.value("name", std::string());
-  out->label = entry.value("label", out->name);
-  out->source = entry.value("source", std::string());
-  out->replaced = entry.value("replaced", std::string());
-  out->progress = entry.value("progress", -1.0);
+  out->kind = mapping::Str(entry, "kind");
+  out->tag = mapping::Str(entry, "tag");
+  out->name = mapping::Str(entry, "name");
+  out->label = mapping::Str(entry, "label", out->name);
+  out->source = mapping::Str(entry, "source");
+  out->replaced = mapping::Str(entry, "replaced");
+  out->progress = mapping::Double(entry, "progress", -1.0);
   out->error = mapping::ToApiError(entry);
   return true;
 }
@@ -359,8 +363,8 @@ bool ParseTricksEvent(const std::string& event_type, const std::string& data, Tr
   const json entry = json::parse(data, nullptr, false);
   if (entry.is_discarded() || !entry.is_object()) return false;
   out->state = event_type.substr(kPrefix.size());
-  out->id = entry.value("id", std::string());
-  out->verb = entry.value("verb", std::string());
+  out->id = mapping::Str(entry, "id");
+  out->verb = mapping::Str(entry, "verb");
   out->error = mapping::ToApiError(entry);
   return true;
 }

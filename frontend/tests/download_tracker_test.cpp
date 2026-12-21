@@ -140,6 +140,35 @@ TEST_CASE("DownloadTracker keeps the newest activity first and tells kinds apart
   CHECK(tracker.Find("launcher:battlenet") == nullptr);
 }
 
+TEST_CASE("Downloads keep their places as they tick, and a tick tells only progress views") {
+  DownloadTracker tracker;
+  tracker.NoteTitle("gog", "1", "Celeste");
+  tracker.NoteTitle("gog", "2", "Hollow Knight");
+  int changes = 0;
+  QStringList ticks;
+  QObject::connect(&tracker, &DownloadTracker::Changed, [&changes] { ++changes; });
+  QObject::connect(&tracker, &DownloadTracker::Progressed,
+                   [&ticks](const QString& key) { ticks << key; });
+  tracker.HandleEvent("library.install.started", R"({"source": "gog", "ref": "1"})");
+  tracker.HandleEvent("library.install.started", R"({"source": "gog", "ref": "2"})");
+  REQUIRE(tracker.Entries()[0].key.toStdString() == "gog:2");
+  changes = 0;
+
+  tracker.HandleEvent("library.install.progress",
+                      R"({"source": "gog", "ref": "2", "progress": 0.1})");
+  tracker.HandleEvent("library.install.progress",
+                      R"({"source": "gog", "ref": "1", "progress": 0.3})");
+  CHECK(tracker.Entries()[0].key.toStdString() == "gog:2");
+  CHECK(tracker.Entries()[1].progress == doctest::Approx(0.3));
+  CHECK(changes == 0);
+  CHECK(ticks == QStringList{"gog:2", "gog:1"});
+
+  // Finishing is news: it moves up, and lists rebuild.
+  tracker.HandleEvent("library.install.finished", R"({"source": "gog", "ref": "1"})");
+  CHECK(tracker.Entries()[0].key.toStdString() == "gog:1");
+  CHECK(changes == 1);
+}
+
 TEST_CASE("DownloadTracker keeps a repeated notice as one row, newest first, until cleared") {
   DownloadTracker tracker;
   ApiError cause;

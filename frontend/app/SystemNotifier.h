@@ -21,11 +21,11 @@ bool DesktopEntryInstalled();
 bool Available();
 
 // With `action_label`, a button (or a click on the notification) runs
-// `on_action`; `on_closed` runs if it's dismissed or expires instead. False if not delivered,
-// so the caller can fall back in-window.
-bool Send(Urgency urgency, const QString& summary, const QString& body,
+// `on_action`; `on_closed` runs if it's dismissed or expires instead. Never waits on the service:
+// `undelivered` runs once it's clear nothing took it, so the caller can fall back in-window.
+void Send(Urgency urgency, const QString& summary, const QString& body,
           const QString& action_label = QString(), std::function<void()> on_action = {},
-          std::function<void()> on_closed = {});
+          std::function<void()> on_closed = {}, std::function<void()> undelivered = {});
 
 }  // namespace system_notifier
 }  // namespace mira_gui::notify
