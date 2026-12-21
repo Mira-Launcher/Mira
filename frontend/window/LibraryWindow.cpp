@@ -364,11 +364,17 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
   top_bar_ = new mira_gui::TopBar(kMinTileWidth, max_width, tile_width, chrome);
   zoom_ = top_bar_->zoom();
   connect(zoom_, &QSlider::valueChanged, this, &LibraryWindow::Zoom);
-  // The handle lands on the size the tiles are easing to.
+  // Let go, a drag settles on the fit nearest the handle.
   connect(zoom_, &QSlider::sliderReleased, this, [this] {
-    const mira_gui::ZoomMotion& motion = mira_gui::ZoomMotion::Instance();
-    const QSignalBlocker block(zoom_);
-    zoom_->setValue(motion.Running() ? qRound(motion.Target()) : ShownTileWidth());
+    const mira_gui::TileRow row = ShownTileRow();
+    if (row.room <= 0) return;
+    const int fitted = mira_gui::FitTileWidth(zoom_->value(), zoom_->value(), row, kMinTileWidth,
+                                              MaxTileWidth(row.rows));
+    {
+      const QSignalBlocker block(zoom_);
+      zoom_->setValue(fitted);
+    }
+    EaseTileWidth(fitted, mira_gui::ZoomMotion::kStepMs);
   });
   connect(top_bar_, &mira_gui::TopBar::ActivityClicked, this,
           [this] { downloads_panel_->ShowBelow(top_bar_->activity_button()); });
@@ -1142,21 +1148,28 @@ void LibraryWindow::Zoom(int width) {
     ApplyTileWidth(width);
     return;
   }
+  // A drag follows the handle at any size, eased just enough to smooth the pointer's jumps.
+  if (zoom_->isSliderDown()) {
+    EaseTileWidth(width, mira_gui::ZoomMotion::kDragMs);
+    return;
+  }
   const int from = motion.Running() ? qRound(motion.Target()) : ShownTileWidth();
-  // A drag eases to the fit nearest the handle, which stays under the pointer; a step to the next
-  // fit that way.
-  const bool dragged = zoom_->isSliderDown();
-  const int fitted = mira_gui::FitTileWidth(width, dragged ? width : from, row, kMinTileWidth,
-                                            MaxTileWidth(row.rows));
-  if (!dragged) {
+  const int fitted =
+      mira_gui::FitTileWidth(width, from, row, kMinTileWidth, MaxTileWidth(row.rows));
+  {
     const QSignalBlocker block(zoom_);
     zoom_->setValue(fitted);
   }
-  if (fitted == from) return;  // already there, or no size further that way
+  if (fitted != from) EaseTileWidth(fitted, mira_gui::ZoomMotion::kStepMs);
+}
+
+void LibraryWindow::EaseTileWidth(int width, int ms) {
+  mira_gui::ZoomMotion& motion = mira_gui::ZoomMotion::Instance();
+  if (width == (motion.Running() ? qRound(motion.Target()) : ShownTileWidth())) return;
   if (SourcePageShown()) {
-    source_page_->ZoomTowards(fitted);
+    source_page_->ZoomTowards(width);
   } else if (GridShown()) {
-    grid_page_->ZoomTowards(fitted);
+    grid_page_->ZoomTowards(width);
   }
   if (!zoom_connected_) {
     zoom_connected_ = true;
@@ -1164,7 +1177,7 @@ void LibraryWindow::Zoom(int width) {
             [this, &motion] { ApplyTileWidth(qRound(motion.Width())); });
   }
   // Reduced animations still ease the size; only the tiles sliding between rows is left out.
-  motion.Start(this, ShownTileWidth(), fitted);
+  motion.Start(this, ShownTileWidth(), width, ms);
 }
 
 void LibraryWindow::StepZoom(int steps) {

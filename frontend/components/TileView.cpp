@@ -209,6 +209,11 @@ void TileView::ZoomTowards(QSize size) {
     // A step taken while one moves carries on from where its tiles are drawn now.
     reflow_from_ = PaintedColumns();
     reflow_to_ = to;
+    // A drag can go far: past a sixth of the size they were drawn at, they're drawn again.
+    if (std::abs(gridSize().width() - snapshot_width_) * 6 > snapshot_width_) {
+      snapshots_.clear();
+      snapshot_width_ = gridSize().width();
+    }
     return;
   }
   reflow_from_ = Columns();
@@ -218,6 +223,7 @@ void TileView::ZoomTowards(QSize size) {
   for (int row = 0; row < zoom_model_rows_; ++row)
     if (!isRowHidden(row)) zoom_rows_.push_back(row);
   snapshots_.clear();
+  snapshot_width_ = gridSize().width();
   zooming_ = true;
   // It fills its own background meanwhile: see-through, every frame would repaint each layer of
   // the window under it first.

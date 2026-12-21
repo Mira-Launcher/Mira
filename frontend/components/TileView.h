@@ -140,6 +140,7 @@ class TileView : public QListView {
   int zoom_model_rows_ = 0;     // and how many rows the model had
   std::unordered_map<int, QPixmap> snapshots_;  // by row * 4 + whole * 2 + hovered
   QImage composed_;                             // a tile's art and shading for one frame of a zoom
+  int snapshot_width_ = 0;                      // the cell width snapshots_ were drawn at
   double reflow_from_ = 1;  // tiles a row as the step began, part of one mid-tuck
   int reflow_to_ = 1;       // and after
   HoverDwell hover_{[this](const QModelIndex& index) {

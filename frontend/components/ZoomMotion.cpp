@@ -21,23 +21,24 @@ ZoomMotion::ZoomMotion() : fallback_(new QTimer(this)) {
 }
 
 double ZoomMotion::At(double ms) const {
-  const double s = std::clamp(ms / kStepMs, 0.0, 1.0);
-  return from_ + (to_ - from_) * (3 - 2 * s) * s * s + speed_ * kStepMs * (1 - s) * (1 - s) * s;
+  const double s = std::clamp(ms / step_ms_, 0.0, 1.0);
+  return from_ + (to_ - from_) * (3 - 2 * s) * s * s + speed_ * step_ms_ * (1 - s) * (1 - s) * s;
 }
 
 double ZoomMotion::SpeedAt(double ms) const {
-  const double s = std::clamp(ms / kStepMs, 0.0, 1.0);
-  return (to_ - from_) * 6 * s * (1 - s) / kStepMs + speed_ * (1 - s) * (1 - 3 * s);
+  const double s = std::clamp(ms / step_ms_, 0.0, 1.0);
+  return (to_ - from_) * 6 * s * (1 - s) / step_ms_ + speed_ * (1 - s) * (1 - 3 * s);
 }
 
-void ZoomMotion::Start(QWidget* window, double from, double to) {
+void ZoomMotion::Start(QWidget* window, double from, double to, int ms) {
   const double elapsed = clock_.isValid() ? clock_.nsecsElapsed() / 1e6 : 0;
   const double speed = running_ ? SpeedAt(elapsed) : 0;
   from_ = running_ ? At(elapsed) : from;
   to_ = to;
+  step_ms_ = ms;
   // Going the new way, up to what eases out from here; turning back starts from rest.
   const double distance = to_ - from_;
-  const double fresh = 3 * distance / kStepMs;
+  const double fresh = 3 * distance / step_ms_;
   speed_ = !running_              ? fresh
            : distance * speed > 0 ? (std::abs(speed) < std::abs(fresh) ? speed : fresh)
                                   : 0;
@@ -84,10 +85,10 @@ bool ZoomMotion::eventFilter(QObject* watched, QEvent* event) {
 
 void ZoomMotion::Tick() {
   if (running_) ticked_at_ = clock_.nsecsElapsed();
-  const double ms = running_ ? clock_.nsecsElapsed() / 1e6 : kStepMs;
+  const double ms = running_ ? clock_.nsecsElapsed() / 1e6 : step_ms_;
   width_ = At(ms);
   progress_ = to_ != from_ ? std::clamp((width_ - from_) / (to_ - from_), 0.0, 1.0) : 1.0;
-  const bool done = ms >= kStepMs;
+  const bool done = ms >= step_ms_;
   if (done) {
     running_ = false;
     fallback_->stop();

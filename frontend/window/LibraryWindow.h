@@ -173,6 +173,8 @@ class LibraryWindow : public QMainWindow,
 
   // The slider moved: resizes whichever page is showing.
   void Zoom(int width);
+  // Eases the tiles to `width` over `ms`, tucking any that change rows.
+  void EaseTileWidth(int width, int ms);
   // Ctrl+plus/minus and Ctrl+wheel: `steps` slider page steps, positive to grow.
   void StepZoom(int steps);
   // Zooming by rows, the grid's height changed: its tiles snap to the nearest whole-row fit again.

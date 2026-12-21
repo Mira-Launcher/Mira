@@ -19,14 +19,16 @@ class ZoomMotion : public QObject {
 
  public:
   static constexpr int kStepMs = 180;
+  // A slider drag's: just enough to smooth the pointer's jumps.
+  static constexpr int kDragMs = 90;
 
   static ZoomMotion& Instance();
 
   // Moves the width to `to` over a step, from `from` when still. While moving (Ctrl+wheel notches
   // come faster than a step), it starts at the speed it was going rather than a new step's: each
   // notch restarting the ease-out surges then brakes.
-  // `window` (a top-level widget) paces the frames.
-  void Start(QWidget* window, double from, double to);
+  // `window` (a top-level widget) paces the frames; `ms` is how long the move takes.
+  void Start(QWidget* window, double from, double to, int ms = kStepMs);
   // Leaves the width where it is.
   void Stop();
   bool Running() const { return running_; }
@@ -54,9 +56,10 @@ class ZoomMotion : public QObject {
   QElapsedTimer clock_;         // since the step started
   qint64 ticked_at_ = -1;       // clock_ nanoseconds, so one frame moves it once
   // A cubic from `from_` at `speed_` (width per ms) to `to_` at rest: eased out from rest
-  // (speed 3 * distance / kStepMs), never past `to_`.
+  // (speed 3 * distance / step_ms_), never past `to_`.
   double At(double ms) const;
   double SpeedAt(double ms) const;
+  double step_ms_ = kStepMs;
   double from_ = 0;
   double to_ = 0;
   double speed_ = 0;
