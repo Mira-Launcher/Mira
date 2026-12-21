@@ -33,9 +33,10 @@ class MetadataStore {
   nlohmann::json Read(const std::string& id) const;
   bool Has(const std::string& id) const;
   using FieldValues = std::unordered_map<std::string, nlohmann::json>;
-  // Every cached id's top-level `key` from its info, null where it has none: for a listing over the
-  // whole library. Kept until the next write, so repeated listings don't query again.
-  std::shared_ptr<const FieldValues> Field(const std::string& key) const;
+  // Every cached id's Steam tags or reviews from its info, null where it has none: for a listing
+  // over the whole library. Read from the metadata_fields index, not from each info.
+  FieldValues SteamTags() const { return Field("steam_tags"); }
+  FieldValues SteamReviews() const { return Field("steam_reviews"); }
 
   // Something fetched for the whole library rather than one id (Steam's tag names), by name; null
   // when none is cached.
@@ -141,8 +142,8 @@ class MetadataStore {
   std::unordered_map<std::string, nlohmann::json> versions_;  // guarded by mutex_
   std::unordered_map<std::string, std::string> tiers_;        // guarded by mutex_
   std::unordered_map<std::string, std::string> matches_;      // guarded by mutex_
-  // Field's answers by key, cleared by every write. Guarded by mutex_.
-  mutable std::unordered_map<std::string, std::shared_ptr<const FieldValues>> fields_;
+  // `key` must be one metadata_fields has.
+  FieldValues Field(std::string_view key) const;
   // The save index's rows reads use; a rebuild writes the next one. Guarded by mutex_.
   std::int64_t save_generation_ = 0;
   std::int64_t save_count_ = 0;

@@ -16,7 +16,7 @@ namespace {
 using nlohmann::json;
 namespace fs = std::filesystem;
 
-constexpr std::array<std::string_view, 10> kMigrations = {
+constexpr std::array<std::string_view, 11> kMigrations = {
     R"sql(
 CREATE TABLE metadata(
   id TEXT PRIMARY KEY,
@@ -108,6 +108,9 @@ ALTER TABLE catalog ADD COLUMN version TEXT NOT NULL DEFAULT '';
 )sql",
     // Art saved before downloads were shrunk has all been fitted.
     "DROP TABLE fit_pending;",
+    // What a listing over the whole library shows, kept as columns of their own by SQLite.
+    "CREATE INDEX metadata_fields ON metadata(id, info -> '$.steam_tags', info -> "
+    "'$.steam_reviews');",
 };
 
 constexpr std::string_view kSaveIndexList = "save_entries";
@@ -180,7 +183,6 @@ Result<void> MetadataStore::Open() {
 void MetadataStore::Load() {
   std::lock_guard lock(mutex_);
   versions_.clear();
-  fields_.clear();
   if (auto opened = Open(); !opened) {
     log::Error("could not open the metadata cache: {}", opened.error().message);
     db_.Close();
@@ -250,24 +252,19 @@ bool MetadataStore::Has(const std::string& id) const {
   return row && *row;
 }
 
-std::shared_ptr<const MetadataStore::FieldValues> MetadataStore::Field(
-    const std::string& key) const {
+MetadataStore::FieldValues MetadataStore::Field(std::string_view key) const {
   std::lock_guard lock(mutex_);
-  if (const auto found = fields_.find(key); found != fields_.end()) return found->second;
-  auto values = std::make_shared<FieldValues>();
-  FieldValues& out = *values;
-  if (!db_.IsOpen()) return values;
-  // `->` gives JSON text for any value (json_extract would give a string unquoted); json_quote
-  // matches the key as written whatever it contains.
-  auto select = db_.Prepare("SELECT id, info -> ('$.' || json_quote(?)) FROM metadata");
-  if (!select) return values;
-  select->Bind(1, key);
+  FieldValues out;
+  if (!db_.IsOpen()) return out;
+  // Written as the index has it, or SQLite reads every info instead.
+  auto select = db_.Prepare(
+      std::format("SELECT id, info -> '$.{}' FROM metadata INDEXED BY metadata_fields", key));
+  if (!select) return out;
   for (auto row = select->Step(); row && *row; row = select->Step()) {
     out[select->Text(0)] =
         select->IsNull(1) ? json() : json::parse(select->Text(1), nullptr, false);
   }
-  fields_[key] = values;
-  return values;
+  return out;
 }
 
 json MetadataStore::ReadList(const std::string& name) const {
@@ -622,7 +619,6 @@ void MetadataStore::StaleCatalog(const std::string& source) {
 }
 
 Result<void> MetadataStore::WriteLocked(const std::string& id, const json& info) {
-  fields_.clear();
   auto upsert = db_.Cached(
       "INSERT INTO metadata(id, info, updated_at) VALUES(?, ?, ?) "
       "ON CONFLICT(id) DO UPDATE SET info = excluded.info, updated_at = excluded.updated_at");
@@ -699,7 +695,6 @@ void MetadataStore::Remove(const std::string& id) {
     versions_.erase(id);
     tiers_.erase(id);
     matches_.erase(id);
-    fields_.clear();
     DropGameRowsLocked(id);
     if (db_.IsOpen()) {
       if (auto remove = db_.Prepare("DELETE FROM metadata WHERE id = ?")) {
