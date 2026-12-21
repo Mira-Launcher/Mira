@@ -10,7 +10,9 @@
 #include <QPixmap>
 #include <QStandardItem>
 #include <QTimer>
+#include <QTransform>
 #include <algorithm>
+#include <cmath>
 
 #include "../components/Badge.h"
 #include "../components/TileView.h"
@@ -40,6 +42,16 @@ QPixmap Faded(const QPixmap& cover) {
   faded.insert(cover.cacheKey(), made,
                std::max<qsizetype>(1, made->width() * made->height() * 4 / 1024));
   return result;
+}
+
+// `rect` moved by under a screen pixel so it starts on one. Text drawn between pixels is drawn
+// differently at each offset: as a zoom moves a tile through them, its lines shimmer.
+QRectF OnPixel(const QPainter* painter, const QRectF& rect) {
+  const QTransform to_device = painter->deviceTransform();
+  const QPointF at = to_device.map(rect.topLeft());
+  const QPointF snapped(std::round(at.x()), std::round(at.y()));
+  const QTransform from_device = to_device.inverted();
+  return rect.translated(from_device.map(snapped) - from_device.map(at));
 }
 
 constexpr int kScrimHeight = 62;
@@ -344,7 +356,7 @@ void GameTileDelegate::DrawOverlay(QPainter* painter, const QStyleOptionViewItem
                                           : not_set_up       ? 25
                                                              : 36),
                          rect.width() - 16, 18);
-  painter->drawText(title_rect, Qt::AlignLeft | Qt::AlignVCenter,
+  painter->drawText(OnPixel(painter, title_rect), Qt::AlignLeft | Qt::AlignVCenter,
                     QFontMetrics(title_font).elidedText(name, Qt::ElideRight, title_rect.width()));
 
   QFont small_font = option.font;
@@ -355,12 +367,12 @@ void GameTileDelegate::DrawOverlay(QPainter* painter, const QStyleOptionViewItem
     const QFontMetrics metrics(small_font);
     const QRect status_rect(rect.left() + 8, rect.bottom() - 34, rect.width() - 16, 15);
     painter->setPen(QColor(255, 255, 255, 235));
-    painter->drawText(status_rect, Qt::AlignLeft | Qt::AlignVCenter,
+    painter->drawText(OnPixel(painter, status_rect), Qt::AlignLeft | Qt::AlignVCenter,
                       metrics.elidedText(index.data(StatusTextRole).toString(), Qt::ElideRight,
                                          status_rect.width()));
     const QRect detail_rect(rect.left() + 8, rect.bottom() - 19, rect.width() - 16, 15);
     painter->setPen(QColor(255, 255, 255, 160));
-    painter->drawText(detail_rect, Qt::AlignLeft | Qt::AlignVCenter,
+    painter->drawText(OnPixel(painter, detail_rect), Qt::AlignLeft | Qt::AlignVCenter,
                       metrics.elidedText(index.data(ProgressDetailRole).toString(), Qt::ElideRight,
                                          detail_rect.width()));
   }
@@ -393,7 +405,7 @@ void GameTileDelegate::DrawOverlay(QPainter* painter, const QStyleOptionViewItem
     };
     paint::Pill(*painter, badge, 10, over_black(0.24), over_black(0.45));
     painter->setPen(color.lighter(115));
-    painter->drawText(badge, Qt::AlignCenter,
+    painter->drawText(OnPixel(painter, badge), Qt::AlignCenter,
                       QFontMetrics(badge_font).elidedText(label, Qt::ElideRight, width - 8));
   } else if (!progress.isValid() && show_status_ &&
              (running || !tools.isEmpty() || status != "ready" || !status_text.isEmpty())) {
@@ -410,7 +422,7 @@ void GameTileDelegate::DrawOverlay(QPainter* painter, const QStyleOptionViewItem
                                       : StatusLabel(status);
     if (source != nullptr) line += " · " + source->name;
     const QRect text_rect = status_rect.adjusted(12, 0, 0, 0);
-    painter->drawText(text_rect, Qt::AlignLeft | Qt::AlignVCenter,
+    painter->drawText(OnPixel(painter, text_rect), Qt::AlignLeft | Qt::AlignVCenter,
                       small_metrics.elidedText(line, Qt::ElideRight, text_rect.width()));
   } else if (const QVariant review = index.data(ReviewRole);
              !progress.isValid() && (source != nullptr || review.isValid() || !host.isEmpty())) {
@@ -422,7 +434,7 @@ void GameTileDelegate::DrawOverlay(QPainter* painter, const QStyleOptionViewItem
       if (text.isEmpty() || rest.width() <= 0) return;
       const QString shown = small_metrics.elidedText(text, Qt::ElideRight, rest.width());
       painter->setPen(color);
-      painter->drawText(rest, Qt::AlignLeft | Qt::AlignVCenter, shown);
+      painter->drawText(OnPixel(painter, rest), Qt::AlignLeft | Qt::AlignVCenter, shown);
       rest.setLeft(rest.left() + small_metrics.horizontalAdvance(shown));
     };
     QStringList names;
