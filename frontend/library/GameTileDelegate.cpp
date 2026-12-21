@@ -54,6 +54,16 @@ QRectF OnPixel(const QPainter* painter, const QRectF& rect) {
   return rect.translated(from_device.map(snapped) - from_device.map(at));
 }
 
+// `rect` covering whole screen pixels: its corner rounded to one, its size to whole ones, as a
+// pixmap fitted to it is.
+QRectF OnPixels(const QPainter* painter, const QRect& rect) {
+  const QTransform to_device = painter->deviceTransform();
+  const QRectF device = to_device.mapRect(QRectF(rect));
+  const QRectF snapped(std::round(device.left()), std::round(device.top()),
+                       std::round(device.width()), std::round(device.height()));
+  return to_device.inverted().mapRect(snapped);
+}
+
 constexpr int kScrimHeight = 62;
 constexpr int kActionHeight = 24;
 
@@ -97,7 +107,7 @@ QPixmap Shaded(const QPixmap& cover, int scrim_height, bool not_set_up) {
 
 // What both layers of a tile go by.
 struct TileLook {
-  TileLook(const QStyleOptionViewItem& option, const QModelIndex& index)
+  TileLook(const QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index)
       : tokens(theme::Current()),
         selected(option.state & QStyle::State_Selected),
         hovered(option.state & QStyle::State_MouseOver),
@@ -113,11 +123,12 @@ struct TileLook {
         status(index.data(GameTileDelegate::StatusRole).toString().toStdString()),
         running(index.data(GameTileDelegate::RunningRole).toBool()),
         progress(index.data(GameTileDelegate::ProgressRole)),
-        not_set_up(status == "not_set_up" && !running && !progress.isValid()) {
+        not_set_up(status == "not_set_up" && !running && !progress.isValid()),
+        art(OnPixels(painter, rect)) {
     if (tokens.radius_tile > 0) {
-      path.addRoundedRect(rect, tokens.radius_tile, tokens.radius_tile);
+      path.addRoundedRect(art, tokens.radius_tile, tokens.radius_tile);
     } else {
-      path.addRect(rect);
+      path.addRect(art);
     }
   }
 
@@ -132,6 +143,9 @@ struct TileLook {
   const bool running;
   const QVariant progress;
   const bool not_set_up;
+  // `rect` as drawn: on whole screen pixels, so its cover is drawn 1:1 and its edges alike in every
+  // frame of a zoom.
+  const QRectF art;
   QPainterPath path;
 };
 
@@ -236,10 +250,10 @@ QRect GameTileDelegate::ArtRect(const QStyleOptionViewItem& option) const {
 
 void GameTileDelegate::PaintUnder(QPainter* painter, const QStyleOptionViewItem& option,
                                   const QModelIndex& index) const {
-  const TileLook look(option, index);
+  const TileLook look(painter, option, index);
   if (look.rect.isEmpty()) return;
   const auto& [tokens, selected, hovered, inset, grow, rect, name, status, running, progress,
-               not_set_up, path] = look;
+               not_set_up, art, path] = look;
   if (hovered) {
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);
@@ -252,7 +266,7 @@ void GameTileDelegate::PaintUnder(QPainter* painter, const QStyleOptionViewItem&
     const int shadow_budget = qMax(1, inset - grow);
     for (int i = shadow_budget; i >= 1; --i) {
       painter->setBrush(QColor(0, 0, 0, 8 + (shadow_budget - i) * 6));
-      const QRect ring = rect.adjusted(-i, -i, i, i);
+      const QRectF ring = art.adjusted(-i, -i, i, i);
       if (tokens.radius_tile > 0) {
         painter->drawRoundedRect(ring, tokens.radius_tile + i, tokens.radius_tile + i);
       } else {
@@ -265,10 +279,10 @@ void GameTileDelegate::PaintUnder(QPainter* painter, const QStyleOptionViewItem&
 
 void GameTileDelegate::DrawArt(QPainter* painter, const QStyleOptionViewItem& option,
                                const QModelIndex& index, bool shaded) const {
-  const TileLook look(option, index);
+  const TileLook look(painter, option, index);
   if (look.rect.isEmpty()) return;
   const auto& [tokens, selected, hovered, inset, grow, rect, name, status, running, progress,
-               not_set_up, path] = look;
+               not_set_up, art, path] = look;
 
   painter->save();
   painter->setRenderHint(QPainter::Antialiasing);
@@ -290,25 +304,27 @@ void GameTileDelegate::DrawArt(QPainter* painter, const QStyleOptionViewItem& op
   if (shaded && !cover.isNull() && !dimmed) {
     // One draw with the cover's own rounded edge, so nothing stacks on it.
     painter->restore();
-    painter->drawPixmap(rect, Shaded(cover, scrim_height, not_set_up));
+    const QPixmap shaded_cover = Shaded(cover, scrim_height, not_set_up);
+    painter->drawPixmap(art, shaded_cover, shaded_cover.rect());
     return;
   }
   if (cover.isNull()) {
-    painter->fillRect(rect, tokens.tile_placeholder);
+    painter->fillRect(art, tokens.tile_placeholder);
   } else {
     if (dimmed) {
-      painter->fillRect(rect, theme::Page(tokens));
+      painter->fillRect(art, theme::Page(tokens));
       painter->setOpacity(0.75);
       // Mid-zoom each frame's cover is a new copy: only see-through until it settles.
       const bool zooming = artwork_ != nullptr && artwork_->QuickScaling();
-      painter->drawPixmap(rect, zooming ? cover : Faded(cover));
+      const QPixmap shown = zooming ? cover : Faded(cover);
+      painter->drawPixmap(art, shown, shown.rect());
       painter->setOpacity(1.0);
     } else {
-      painter->drawPixmap(rect, cover);
+      painter->drawPixmap(art, cover, cover.rect());
     }
   }
 
-  if (not_set_up) painter->fillRect(rect, QColor(0, 0, 0, 110));
+  if (not_set_up) painter->fillRect(art, QColor(0, 0, 0, 110));
   if (shaded) {
     const QRect scrim(rect.left(), rect.bottom() - scrim_height + 1, rect.width(), scrim_height);
     painter->fillRect(scrim, ScrimGradient(scrim));
@@ -318,10 +334,10 @@ void GameTileDelegate::DrawArt(QPainter* painter, const QStyleOptionViewItem& op
 
 void GameTileDelegate::DrawOverlay(QPainter* painter, const QStyleOptionViewItem& option,
                                    const QModelIndex& index, bool scrim) const {
-  const TileLook look(option, index);
+  const TileLook look(painter, option, index);
   if (look.rect.isEmpty()) return;
   const auto& [tokens, selected, hovered, inset, grow, rect, name, status, running, progress,
-               not_set_up, path] = look;
+               not_set_up, art, path] = look;
 
   painter->save();
   painter->setRenderHint(QPainter::Antialiasing);
@@ -339,7 +355,8 @@ void GameTileDelegate::DrawOverlay(QPainter* painter, const QStyleOptionViewItem
 
   // Between the title and the status line, which says how far along it is.
   if (progress.isValid()) {
-    paint::Rail(*painter, QRectF(rect.left() + 8, rect.bottom() - 40, rect.width() - 16, 4),
+    paint::Rail(*painter,
+                OnPixel(painter, QRectF(rect.left() + 8, rect.bottom() - 40, rect.width() - 16, 4)),
                 progress.toDouble(), tokens.accent, QColor(255, 255, 255, 40));
     if (progress.toDouble() < 0) {
       if (auto* view = dynamic_cast<TileView*>(const_cast<QWidget*>(option.widget)))
@@ -403,7 +420,7 @@ void GameTileDelegate::DrawOverlay(QPainter* painter, const QStyleOptionViewItem
     const auto over_black = [&](qreal part) {
       return QColor::fromRgbF(color.redF() * part, color.greenF() * part, color.blueF() * part);
     };
-    paint::Pill(*painter, badge, 10, over_black(0.24), over_black(0.45));
+    paint::Pill(*painter, OnPixel(painter, badge), 10, over_black(0.24), over_black(0.45));
     painter->setPen(color.lighter(115));
     painter->drawText(OnPixel(painter, badge), Qt::AlignCenter,
                       QFontMetrics(badge_font).elidedText(label, Qt::ElideRight, width - 8));
@@ -414,7 +431,8 @@ void GameTileDelegate::DrawOverlay(QPainter* painter, const QStyleOptionViewItem
     if (status_text.isEmpty() && !tools.isEmpty()) dot = tokens.running;
     painter->setPen(Qt::NoPen);
     painter->setBrush(dot.lighter(160));
-    painter->drawEllipse(QPoint(status_rect.left() + 3, status_rect.center().y()), 3, 3);
+    painter->drawEllipse(
+        OnPixel(painter, QRectF(status_rect.left(), status_rect.center().y() - 3, 6, 6)));
     painter->setPen(QColor(255, 255, 255, 170));
     QString line = !status_text.isEmpty() ? status_text
                    : running ? QString(index.data(AppRole).toBool() ? "Running" : "Playing")
@@ -453,7 +471,8 @@ void GameTileDelegate::DrawOverlay(QPainter* painter, const QStyleOptionViewItem
       !ProtonDbFilterTier(tier).empty()) {
     const QString label = ProtonDbTierName(ProtonDbFilterTier(tier));
     const QRect badge(rect.topLeft() + QPoint(6, 6), FilledBadgeSize(option.font, label));
-    PaintFilledBadge(*painter, badge, option.font, label, ProtonDbTierColor(tier));
+    PaintFilledBadge(*painter, OnPixel(painter, badge), option.font, label,
+                     ProtonDbTierColor(tier));
   }
 
   if (const QRect pill = ActionRect(option.rect, index); !pill.isNull()) {
@@ -461,17 +480,20 @@ void GameTileDelegate::DrawOverlay(QPainter* painter, const QStyleOptionViewItem
     const QColor ink = enabled ? tokens.on_accent : QColor(255, 255, 255, 200);
     painter->setPen(Qt::NoPen);
     painter->setBrush(enabled ? tokens.accent : QColor(0, 0, 0, 150));
-    painter->drawEllipse(pill);
+    painter->drawEllipse(OnPixel(painter, pill));
     constexpr int kGlyph = 14;
     const qreal dpr = painter->device() != nullptr ? painter->device()->devicePixelRatioF() : 1.0;
     QRect glyph(0, 0, kGlyph, kGlyph);
     glyph.moveCenter(pill.center());
-    painter->drawPixmap(
-        glyph, icons::For(index.data(ActionGlyphRole).isValid()
-                              ? static_cast<icons::Glyph>(index.data(ActionGlyphRole).toInt())
-                              : icons::Glyph::Download,
-                          ink)
-                   .pixmap(QSize(kGlyph, kGlyph), dpr));
+    const QPixmap icon =
+        icons::For(index.data(ActionGlyphRole).isValid()
+                       ? static_cast<icons::Glyph>(index.data(ActionGlyphRole).toInt())
+                       : icons::Glyph::Download,
+                   ink)
+            .pixmap(QSize(kGlyph, kGlyph), dpr);
+    // 1:1, on a screen pixel.
+    painter->drawPixmap(QRectF(OnPixel(painter, glyph).topLeft(), icon.deviceIndependentSize()),
+                        icon, icon.rect());
   }
 
   if (!note_.isEmpty() && index.data(IdRole).toString() == note_id_) {
@@ -487,9 +509,9 @@ void GameTileDelegate::DrawOverlay(QPainter* painter, const QStyleOptionViewItem
                      text.height() + 12);
     painter->setPen(Qt::NoPen);
     painter->setBrush(QColor(0, 0, 0, 200));
-    painter->drawRoundedRect(pill, 12, 12);
+    painter->drawRoundedRect(OnPixel(painter, pill), 12, 12);
     painter->setPen(QColor(255, 255, 255, 240));
-    painter->drawText(pill, Qt::AlignCenter | Qt::TextWordWrap, note_);
+    painter->drawText(OnPixel(painter, pill), Qt::AlignCenter | Qt::TextWordWrap, note_);
   }
 
   // Border last, so selection reads on top of the artwork.

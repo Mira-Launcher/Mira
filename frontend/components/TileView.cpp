@@ -13,6 +13,7 @@
 #include <QTimer>
 #include <QToolTip>
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "../theme/Theme.h"
@@ -370,12 +371,17 @@ void TileView::PaintZoom(QPaintEvent* event) {
       option.rect = rect;
       layered->PaintUnder(&painter, option, index);
       // Cropped to a narrower shape, as the art fitted there will be; stretched to a wider one.
-      const QRect art = layered->ArtRect(option);
+      // On whole screen pixels, as the delegate puts the cover and its edges at rest.
+      const QTransform to_device = painter.deviceTransform();
+      const QRectF device = to_device.mapRect(QRectF(layered->ArtRect(option)));
+      const QRectF art = to_device.inverted().mapRect(
+          QRectF(std::round(device.left()), std::round(device.top()), std::round(device.width()),
+                 std::round(device.height())));
       QRectF from(QPointF(), shot.deviceIndependentSize());
       const double narrower = from.width() - from.height() * art.width() / art.height();
       if (narrower > 0) from.adjust(narrower / 2, 0, -narrower / 2, 0);
       painter.drawPixmap(
-          QRectF(art), shot,
+          art, shot,
           QRectF(from.topLeft() * shot.devicePixelRatio(), from.size() * shot.devicePixelRatio()));
       // Text, badges and borders crisp at their own size over the scaled art.
       layered->PaintOverlay(&painter, option, index);
