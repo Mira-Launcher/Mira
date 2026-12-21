@@ -374,7 +374,9 @@ void Services::ApplySettings(const std::vector<std::string>& keys) {
     supervisor.SetStopTimeout(config.GetInt("launch.stop_timeout_s"));
   if (std::ranges::contains(keys, std::string("epic.eos_overlay")))
     operations.Post([this] { EnsureEosOverlay(); });
-  SyncDesktopEntries();
+  if (std::ranges::any_of(
+          keys, [](const std::string& key) { return key.starts_with("desktop_entries."); }))
+    SyncDesktopEntries();
   // Sorting folders are watched like the roots, and games move to match the new folders.
   if (std::ranges::any_of(keys, [](const std::string& key) {
         return key == "other_folders" || key == "mira_folders" || key == "tags.folders" ||
@@ -687,11 +689,15 @@ void Services::QueueMetadata(const std::vector<model::Game>& games) {
 
 library::ScanSummary Services::Scan() {
   std::unique_lock lock(scan_mutex_);
-  if (scan_.valid()) {
+  while (scan_.valid()) {
     const std::shared_future<library::ScanSummary> running = scan_;
+    const bool current = scan_settings_ == config.Revision();
     lock.unlock();
-    return running.get();
+    if (current) return running.get();
+    running.wait();  // it began with other library folders, so it doesn't answer this one
+    lock.lock();
   }
+  scan_settings_ = config.Revision();
   std::promise<library::ScanSummary> done;
   scan_ = done.get_future().share();
   lock.unlock();
@@ -812,7 +818,7 @@ Result<json> Services::ScanSteam() {
         others.insert("steam-" + appid);
       std::set<std::string> updating;
       std::set<std::string> waiting;
-      for (const steam::SteamApp& app : steam::ListApps(*root)) {
+      for (const steam::SteamApp& app : scanner.Apps()) {
         if (app.updating) updating.insert("steam-" + app.appid);
         if (app.update_waiting) waiting.insert("steam-" + app.appid);
       }
@@ -1745,9 +1751,10 @@ json Services::RemoteState() {
   for (const model::Game& game : games.All()) {
     if (Conceals(game)) continue;
     for (const char* name : {"primary", "mirror"}) {
-      const auto row = games.RemoteSyncOf(game.id, name);
       const auto& info = remotes.at(name);
-      if (!row || !info || row->remote_id != info->id) continue;
+      if (!info) continue;
+      const auto row = games.RemoteSyncOf(game.id, name);
+      if (!row || row->remote_id != info->id) continue;
       synced_at = std::max(synced_at, row->synced_at);
       if (row->pending || row->state == saves::kConflict || row->error == "saves_too_large")
         pending.push_back({{"id", game.id},

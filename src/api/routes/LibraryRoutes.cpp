@@ -818,6 +818,9 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                  auto removed = library::RemoveSource(s.config, s.games, s.events, source,
                                                       delete_data, roms, claimed);
                  if (!removed) return std::unexpected(removed.error());
+                 for (const StoreInstalls::Install& paused : s.store_installs.Paused())
+                   if (paused.source == source)
+                     s.store_installs.TakePaused(StoreInstalls::Target(paused));
                  s.SyncDesktopEntries();
                  s.events.Publish("sources.changed", {{"source", source}, {"ready", true}});
                  return json{{"removed", removed->removed}, {"problems", removed->problems}};
@@ -1003,8 +1006,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
       return SendError(res, unknown ? 400 : StatusFor(entries.error(), 502), entries.error());
     }
     const auto steam_tags = metadata::StoredSteamTags(s.games.Metadata());
-    const auto reviews_field = s.games.Metadata().Field("steam_reviews");
-    const auto& reviews = *reviews_field;
+    const auto reviews = s.games.Metadata().SteamReviews();
     const std::set<std::string> hidden_keys = s.games.HiddenKeys();
     json out = json::array();
     const bool locked = s.hidden.Locked();

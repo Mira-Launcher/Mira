@@ -410,8 +410,21 @@ void ProcessSupervisor::AdoptWatcher(const std::string& game_id, std::function<v
     watchers_.erase(stale);
   }
   auto done = std::make_shared<std::atomic<bool>>(false);
-  std::thread thread([body = std::move(body), done] {
-    Guarded("a game's watcher", body);
+  std::thread thread([this, game_id, body = std::move(body), done] {
+    if (!Guarded("a game's watcher", body)) {
+      // Unless it got as far as ending the session, the game would read as running for good.
+      std::unique_lock lock(mutex_);
+      const auto own = watchers_.find(game_id);
+      const bool open =
+          running_.contains(game_id) && own != watchers_.end() && own->second.done == done;
+      lock.unlock();
+      if (open) {
+        Guarded("ending a session", [&] {
+          Forget(game_id);
+          EndUnrecorded(game_id, "Mira lost track of the game.");
+        });
+      }
+    }
     done->store(true);
   });
   watchers_[game_id] = Watcher{std::move(thread), std::move(done)};
@@ -608,11 +621,15 @@ Result<void> ProcessSupervisor::StartTool(const std::string& game_id, Tool tool,
     });
     tools_[unit] = {game_id, std::move(tool)};
     auto done = std::make_shared<std::atomic<bool>>(false);
-    std::thread thread([this, game_id, unit, pid = *pid, group, done,
-                        exited = std::move(exited)]() mutable {
-      Guarded("a tool's watcher", [&] { WatchTool(game_id, unit, pid, group, std::move(exited)); });
-      done->store(true);
-    });
+    std::thread thread(
+        [this, game_id, unit, pid = *pid, group, done, exited = std::move(exited)]() mutable {
+          if (!Guarded("a tool's watcher",
+                       [&] { WatchTool(game_id, unit, pid, group, std::move(exited)); })) {
+            std::lock_guard lock(mutex_);
+            tools_.erase(unit);
+          }
+          done->store(true);
+        });
     tool_watchers_.push_back(Watcher{std::move(thread), std::move(done)});
   }
   PublishTools(game_id);
@@ -888,6 +905,7 @@ void ProcessSupervisor::Reconcile() {
     if (record.finished) {
       // mira-run had already finished and written the final record, but
       // the mirad that was supposed to notice and count it died first.
+      StopUnits(CompanionPrefix(record.game_id, record.started_at) + "*");
       FinalizeWrappedSession(record.game_id, record, /*requested_stop=*/false);
       continue;
     }
@@ -914,6 +932,7 @@ void ProcessSupervisor::Reconcile() {
           record.game_id, record.wrapper_pid);
       record.incomplete = true;
       CloseOutUnfinished(record);
+      StopUnits(CompanionPrefix(record.game_id, record.started_at) + "*");
       FinalizeWrappedSession(record.game_id, record, /*requested_stop=*/false);
     }
   }

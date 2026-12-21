@@ -27,6 +27,7 @@
 #include "emulators/Emulators.h"
 #include "library/ArchiveExtractor.h"
 #include "library/FolderTags.h"
+#include "library/SafeFs.h"
 #include "library/Scanner.h"
 #include "steam/SteamDetector.h"
 
@@ -157,19 +158,24 @@ void CreateMissingRoots(const config::Config& config) {
 
 namespace {
 
-// What a mirad that stopped part way through extracting left.
-void RemoveUnfinishedExtractions(const config::Config& config) {
+// What a mirad that stopped part way through extracting or moving left. A move's source is only
+// renamed once its copy is whole, so neither leftover is the only one.
+void RemoveLeftovers(const config::Config& config) {
   std::vector<fs::path> roots = config::LibraryRoots(config);
   std::ranges::move(config.GetPathArray("mira_folders"), std::back_inserter(roots));
+  // Listed before any is removed, which can take a while: one a new move makes meanwhile stays.
+  std::vector<fs::path> leftovers;
   for (const fs::path& root : roots) {
     for (const fs::path& entry : paths::ListDir(root)) {
-      std::error_code ec;
-      if (!entry.filename().string().starts_with(kExtractingPrefix) ||
-          !fs::is_directory(fs::symlink_status(entry, ec)))
-        continue;
-      log::Info("removing {}, left by an extraction that didn't finish", entry.string());
-      fs::remove_all(entry, ec);
+      if (entry.filename().string().starts_with(kExtractingPrefix) || safefs::IsLeftover(entry))
+        leftovers.push_back(entry);
     }
+  }
+  for (const fs::path& entry : leftovers) {
+    std::error_code ec;
+    if (!fs::is_directory(fs::symlink_status(entry, ec))) continue;
+    log::Info("removing {}, left by an extraction or move that didn't finish", entry.string());
+    fs::remove_all(entry, ec);
   }
 }
 
@@ -183,7 +189,7 @@ void Watcher::WatchRoots() {
   parent_wds_.clear();
   // An archive another app has is still followed.
   std::erase_if(pending_, [](const auto& pending) { return !pending.second.is_archive; });
-  if (roots_watched_ == 0) RemoveUnfinishedExtractions(config_);
+  if (roots_watched_ == 0) RemoveLeftovers(config_);
   CreateMissingRoots(config_);
 
   missing_roots_.clear();

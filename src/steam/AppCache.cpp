@@ -174,33 +174,22 @@ bool OwnedInAppCache(const fs::path& steam_root, const std::string& appid) {
          OwnedAppIds(steam_root).contains(wanted);
 }
 
-std::set<std::string> NotPlayableInAppCache(const fs::path& steam_root,
-                                            const std::set<std::string>& appids) {
-  std::set<std::string> others;
-  if (appids.empty()) return others;
+CachedKinds KindsInAppCache(const fs::path& steam_root, const std::set<std::string>& appids) {
+  CachedKinds kinds;
+  if (appids.empty()) return kinds;
   ForEachApp(
       steam_root, [&appids](std::uint32_t id) { return appids.contains(std::to_string(id)); },
-      [&others](std::uint32_t id, Node& app) {
-        const std::string type = strings::ToLower(Text(app.Child("common"), "type"));
+      [&kinds](std::uint32_t id, Node& app) {
+        Node* common = app.Child("common");
+        const std::string type = strings::ToLower(Text(common, "type"));
         if (!type.empty() && type != "game" && type != "application" && type != "demo" &&
             type != "mod")
-          others.insert(std::to_string(id));
+          kinds.not_playable.insert(std::to_string(id));
+        const std::string oslist = strings::ToLower(Text(common, "oslist"));
+        if (!oslist.empty() && !oslist.contains("linux"))
+          kinds.windows_only.insert(std::to_string(id));
       });
-  return others;
-}
-
-std::set<std::string> WindowsOnlyInAppCache(const fs::path& steam_root,
-                                            const std::set<std::string>& appids) {
-  std::set<std::string> windows_only;
-  if (appids.empty()) return windows_only;
-  ForEachApp(
-      steam_root, [&appids](std::uint32_t id) { return appids.contains(std::to_string(id)); },
-      [&windows_only](std::uint32_t id, Node& app) {
-        const std::string oslist = strings::ToLower(Text(app.Child("common"), "oslist"));
-        if (!oslist.empty() && oslist.find("linux") == std::string::npos)
-          windows_only.insert(std::to_string(id));
-      });
-  return windows_only;
+  return kinds;
 }
 
 void SortLikeSteam(std::vector<OwnedGame>& games, const std::optional<fs::path>& steam_root) {

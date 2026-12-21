@@ -43,16 +43,19 @@ std::optional<AppInstallInfo> InstallInfoFromAppCache(const std::filesystem::pat
 // Whether the app cache lists `appid` in a package of the account's.
 bool OwnedInAppCache(const std::filesystem::path& steam_root, const std::string& appid);
 
-// Those of `appids` the app cache types as something other than a game, application, demo or
-// mod (a tool, a config, DLC, a soundtrack). Ones it doesn't list aren't among them.
-std::set<std::string> NotPlayableInAppCache(const std::filesystem::path& steam_root,
-                                            const std::set<std::string>& appids);
+struct CachedKinds {
+  // Typed as something other than a game, application, demo or mod (a tool, a config, DLC, a
+  // soundtrack).
+  std::set<std::string> not_playable;
+  // Listing the platforms they run on (common/oslist) without Linux: games with only a Windows
+  // build, which Steam runs through Proton even before it makes them a prefix.
+  std::set<std::string> windows_only;
+};
 
-// Those of `appids` whose app cache entry lists the platforms they run on (common/oslist) without
-// Linux: games with only a Windows build, which Steam runs through Proton even before it makes them
-// a prefix.
-std::set<std::string> WindowsOnlyInAppCache(const std::filesystem::path& steam_root,
-                                            const std::set<std::string>& appids);
+// What the app cache says of `appids`, read in one pass: the file runs to hundreds of MB on a big
+// account. Ones it doesn't list are in neither.
+CachedKinds KindsInAppCache(const std::filesystem::path& steam_root,
+                            const std::set<std::string>& appids);
 
 // The folder of the Proton Valve's Steam Play config picks for `appid` (app 891390's
 // app_mappings), when that Proton is installed in one of Steam's libraries.

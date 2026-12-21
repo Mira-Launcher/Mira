@@ -52,6 +52,7 @@ using nlohmann::json;
 constexpr const char* kQueueKey = "downloads.queue";
 constexpr const char* kPasswordsKey = "downloads.passwords";
 constexpr const char* kPlaced = ".placed";  // in a work folder whose game is in place
+constexpr std::string_view kFinishedSuffix = ".finished";  // a work folder being removed
 
 std::string NewId() {
   std::random_device random;
@@ -287,6 +288,10 @@ void Queue::Start() {
         if (download.state == "extracting") {
           std::error_code ec;
           const fs::path work = WorkDir(download);
+          work_.Post([left = work.string() + std::string(kFinishedSuffix)] {
+            std::error_code ignored;
+            fs::remove_all(left, ignored);
+          });
           if (fs::exists(work, ec)) {
             extract_again.push_back(download.id);
           } else if (fs::is_directory(work.parent_path().parent_path(), ec)) {
@@ -1077,7 +1082,11 @@ void Queue::Finish(const std::string& id) {
     if (extracted.error().code == "extract_failed" && !verified) fs::remove_all(dir, ec);
     return SetState(*download, "failed", extracted.error());
   }
-  fs::remove_all(dir, ec);
+  // Renamed first: with no work folder left, a restart knows it's done, however much of it is
+  // still to remove.
+  const fs::path finished = dir.string() + std::string(kFinishedSuffix);
+  fs::rename(dir, finished, ec);
+  fs::remove_all(ec ? dir : finished, ec);
   download->password.clear();
   // Listed still, as what it got.
   for (QueuedFile& file : download->files) {

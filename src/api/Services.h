@@ -82,6 +82,7 @@ class Services {
  private:
   std::mutex scan_mutex_;
   std::shared_future<library::ScanSummary> scan_;  // the running scan's, guarded by scan_mutex_
+  std::uint64_t scan_settings_ = 0;                // config.Revision() as scan_ began
 
  public:
   proc::ProcessSupervisor supervisor;

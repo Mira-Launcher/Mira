@@ -26,6 +26,7 @@
 #include "library/GameSetup.h"
 #include "library/PrefixNaming.h"
 #include "library/Relocate.h"
+#include "library/SafeFs.h"
 #include "library/WinePrefix.h"
 #include "runner/BrowserRunner.h"
 #include "runner/RunnerRegistry.h"
@@ -536,8 +537,11 @@ ScanSummary Scanner::ScanRoot(const fs::path& root) {
       }
       if (!entry.is_directory(ec)) continue;
       const fs::path& dir = entry.path();
-      if (dir.filename().string().starts_with(kExtractingPrefix))
-        continue;  // an archive mid-extraction
+      // An archive mid-extraction, a move's copy, or a free game's download.
+      if (const std::string name = dir.filename().string(); name.starts_with(kExtractingPrefix) ||
+                                                            name.ends_with(".mira-partial") ||
+                                                            safefs::IsLeftover(dir))
+        continue;
 
       if (const auto id = file_id(dir); id && excluded_ids.contains(*id)) continue;
 

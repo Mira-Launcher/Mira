@@ -2,6 +2,7 @@
 
 #include "core/Paths.h"
 #include "library/SafeFs.h"
+#include "library/Scanner.h"
 #include "support/TestEnv.h"
 
 using namespace mira;
@@ -61,5 +62,16 @@ TEST_CASE("safefs moves never overwrite, and across disks copy and check before 
     CHECK(fs::file_size(across / "x" / "one") == 4);
     CHECK(fs::file_size(across / "two") == 2);
     CHECK_FALSE(fs::exists(across.string() + ".mira-moving"));
+    CHECK_FALSE(fs::exists(to.string() + ".mira-moved"));
   }
+}
+
+TEST_CASE("What a move cut short leaves is never imported as a game") {
+  test::TestEnv env("safe-fs-leftovers");
+  const fs::path root = env.dir / "Games";
+  for (const char* name : {"Whole", "Half.mira-moving", "Old.mira-moved"})
+    test::Touch(root / name / "game.exe");
+  REQUIRE(env.config.Set("other_folders", nlohmann::json::array({root.string()})));
+  library::Scanner scanner(env.config, env.games, env.events);
+  CHECK(scanner.ScanRoot(root).added == 1);
 }
