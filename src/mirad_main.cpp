@@ -133,6 +133,8 @@ int main(int argc, char** argv) {
   mira::api::EventBus events;
   mira::loghub::SetJournalDirectory(mira::paths::UserDir() / "logs");
   mira::log::SetFile(mira::paths::UserDir() / "logs" / "mirad.log");
+  // Before `services`, whose last jobs may still ask it to reload the folders.
+  mira::library::Watcher watcher(config, games, events);
   mira::api::Services services(config, games, events);
   mira::api::Server server(services);
 
@@ -209,7 +211,6 @@ int main(int argc, char** argv) {
 
   services.downloads.Start();
   mira::api::ResumeStoreInstalls(services);
-  mira::library::Watcher watcher(config, games, events);
   watcher.UseMetadataQueue(services.fetches);
   watcher.UseInstallLane(services.installs);
   watcher.OnSettingsSaved([&services] { services.ReloadSettings(); });

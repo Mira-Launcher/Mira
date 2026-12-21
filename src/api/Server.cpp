@@ -107,7 +107,7 @@ Result<void> Server::Serve(const std::filesystem::path& socket_path,
   if (on_listening) on_listening();
   if (s_.stopping) return {};  // Stop() came before listening, where it would have done nothing
   s_.StartExternalWatch();
-  if (!http_->listen_after_bind()) {
+  if (!http_->listen_after_bind() && !s_.stopping) {
     return Err("socket_listen_failed", "httplib server exited unexpectedly");
   }
   return {};
@@ -115,6 +115,7 @@ Result<void> Server::Serve(const std::filesystem::path& socket_path,
 
 void Server::Stop() {
   s_.BeginStopping();
+  http_->decommission();  // stop() does nothing to one that isn't listening yet
   http_->stop();
 }
 

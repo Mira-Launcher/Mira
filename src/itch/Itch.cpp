@@ -121,6 +121,7 @@ Result<void> CheckReady(const config::Config& config) {
 std::optional<std::string> FindKey(std::string_view text) {
   static const std::regex key(R"(^\s*([A-Za-z0-9]{32,64})\s*$)");
   std::match_results<std::string_view::const_iterator> match;
+  if (text.size() > 512) return std::nullopt;  // std::regex recurses for each character
   if (!std::regex_match(text.begin(), text.end(), match, key)) return std::nullopt;
   return match[1].str();
 }
@@ -313,6 +314,7 @@ std::optional<std::int64_t> ParseCollectionLink(std::string_view link) {
   static const std::regex kLink(
       R"(^\s*(?:(?:https?://)?(?:www\.)?itch\.io/c/)?(\d{1,18})(?:[/?#].*)?\s*$)");
   std::cmatch match;
+  if (link.size() > 2048) return std::nullopt;  // std::regex recurses for each character
   if (!std::regex_match(link.data(), link.data() + link.size(), match, kLink)) return std::nullopt;
   const std::int64_t id = std::stoll(match[1].str());
   return id > 0 ? std::optional(id) : std::nullopt;

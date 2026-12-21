@@ -7,6 +7,7 @@
 #include <set>
 #include <utility>
 
+#include "core/Json.h"
 #include "core/Log.h"
 #include "model/Types.h"
 
@@ -350,7 +351,7 @@ Result<void> MetadataStore::WriteCloudSaves(const std::string& id, const json& v
       "INSERT INTO cloud_saves(id, fetched_at, json) VALUES(?, ?, ?) "
       "ON CONFLICT(id) DO UPDATE SET fetched_at = excluded.fetched_at, json = excluded.json");
   if (!upsert) return std::unexpected(upsert.error());
-  return upsert->Bind(1, id).Bind(2, model::NowSeconds()).Bind(3, value.dump()).Run();
+  return upsert->Bind(1, id).Bind(2, model::NowSeconds()).Bind(3, core::Dump(value)).Run();
 }
 
 Result<void> MetadataStore::ReplaceSaveEntries(std::span<const SaveEntry> entries) {
