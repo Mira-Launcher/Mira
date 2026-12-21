@@ -380,9 +380,24 @@ void TileView::PaintZoom(QPaintEvent* event) {
       QRectF from(QPointF(), shot.deviceIndependentSize());
       const double narrower = from.width() - from.height() * art.width() / art.height();
       if (narrower > 0) from.adjust(narrower / 2, 0, -narrower / 2, 0);
-      painter.drawPixmap(
-          art, shot,
-          QRectF(from.topLeft() * shot.devicePixelRatio(), from.size() * shot.devicePixelRatio()));
+      // The scaled art and its shading at its own size, put together apart and drawn once.
+      const qreal ratio = viewport()->devicePixelRatioF();
+      const QSize pixels(std::lround(art.width() * ratio), std::lround(art.height() * ratio));
+      if (composed_.size() != pixels)
+        composed_ = QImage(pixels, QImage::Format_ARGB32_Premultiplied);
+      composed_.setDevicePixelRatio(ratio);
+      composed_.fill(Qt::transparent);
+      {
+        QPainter into(&composed_);
+        into.setRenderHint(QPainter::SmoothPixmapTransform);
+        into.drawPixmap(QRectF(QPointF(), art.size()), shot,
+                        QRectF(from.topLeft() * shot.devicePixelRatio(),
+                               from.size() * shot.devicePixelRatio()));
+        into.setCompositionMode(QPainter::CompositionMode_SourceAtop);
+        into.translate(-art.topLeft());
+        layered->PaintShading(&into, option, index);
+      }
+      painter.drawImage(art.topLeft(), composed_);
       // Text, badges and borders crisp at their own size over the scaled art.
       layered->PaintOverlay(&painter, option, index);
     }

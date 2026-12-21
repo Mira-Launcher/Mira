@@ -100,14 +100,14 @@ class GameTileDelegate : public QStyledItemDelegate, public LayeredTileDelegate 
                 const QModelIndex& index) const override;
   void PaintOverlay(QPainter* painter, const QStyleOptionViewItem& option,
                     const QModelIndex& index) const override;
+  void PaintShading(QPainter* painter, const QStyleOptionViewItem& option,
+                    const QModelIndex& index) const override;
   QRect ArtRect(const QStyleOptionViewItem& option) const override;
 
  private:
-  // The art, with the scrim when `shaded` (as at rest); and the overlay, with it when `scrim`.
+  // The art, with its scrim when `shaded`.
   void DrawArt(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index,
                bool shaded) const;
-  void DrawOverlay(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index,
-                   bool scrim) const;
 
   QSize tile_;
   bool show_status_ = true;

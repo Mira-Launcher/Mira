@@ -19,6 +19,10 @@ class LayeredTileDelegate {
   // What scales with the tile, within ArtRect: the cover.
   virtual void PaintArt(QPainter* painter, const QStyleOptionViewItem& option,
                         const QModelIndex& index) const = 0;
+  // What darkens the art at its own size, painted onto it alone (CompositionMode_SourceAtop) so
+  // the two share one edge: drawn over it on screen, two antialiased edges stack into a light line.
+  virtual void PaintShading(QPainter* painter, const QStyleOptionViewItem& option,
+                            const QModelIndex& index) const = 0;
   // Where the art goes within option.rect.
   virtual QRect ArtRect(const QStyleOptionViewItem& option) const = 0;
   // What keeps its size: text, badges, buttons, borders.

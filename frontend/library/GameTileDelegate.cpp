@@ -229,7 +229,7 @@ void GameTileDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
                              const QModelIndex& index) const {
   PaintUnder(painter, option, index);
   DrawArt(painter, option, index, /*shaded=*/true);
-  DrawOverlay(painter, option, index, /*scrim=*/false);
+  PaintOverlay(painter, option, index);
 }
 
 void GameTileDelegate::PaintArt(QPainter* painter, const QStyleOptionViewItem& option,
@@ -237,9 +237,13 @@ void GameTileDelegate::PaintArt(QPainter* painter, const QStyleOptionViewItem& o
   DrawArt(painter, option, index, /*shaded=*/false);
 }
 
-void GameTileDelegate::PaintOverlay(QPainter* painter, const QStyleOptionViewItem& option,
+void GameTileDelegate::PaintShading(QPainter* painter, const QStyleOptionViewItem& option,
                                     const QModelIndex& index) const {
-  DrawOverlay(painter, option, index, /*scrim=*/true);
+  const TileLook look(painter, option, index);
+  if (look.rect.isEmpty()) return;
+  const int height = ScrimHeight(look.rect.height(), look.progress.isValid());
+  const QRect scrim(look.rect.left(), look.rect.bottom() - height + 1, look.rect.width(), height);
+  painter->fillRect(scrim, ScrimGradient(scrim));
 }
 
 QRect GameTileDelegate::ArtRect(const QStyleOptionViewItem& option) const {
@@ -301,6 +305,7 @@ void GameTileDelegate::DrawArt(QPainter* painter, const QStyleOptionViewItem& op
   const bool dimmed = index.data(DimmedRole).toBool() && !hovered && !selected &&
                       !index.data(ProgressRole).isValid();
   const int scrim_height = ScrimHeight(rect.height(), progress.isValid());
+  // The scrim keeps a light cover from swallowing the title.
   if (shaded && !cover.isNull() && !dimmed) {
     // One draw with the cover's own rounded edge, so nothing stacks on it.
     painter->restore();
@@ -332,8 +337,8 @@ void GameTileDelegate::DrawArt(QPainter* painter, const QStyleOptionViewItem& op
   painter->restore();
 }
 
-void GameTileDelegate::DrawOverlay(QPainter* painter, const QStyleOptionViewItem& option,
-                                   const QModelIndex& index, bool scrim) const {
+void GameTileDelegate::PaintOverlay(QPainter* painter, const QStyleOptionViewItem& option,
+                                    const QModelIndex& index) const {
   const TileLook look(painter, option, index);
   if (look.rect.isEmpty()) return;
   const auto& [tokens, selected, hovered, inset, grow, rect, name, status, running, progress,
@@ -341,17 +346,6 @@ void GameTileDelegate::DrawOverlay(QPainter* painter, const QStyleOptionViewItem
 
   painter->save();
   painter->setRenderHint(QPainter::Antialiasing);
-
-  // The scrim keeps a light cover from swallowing the title, at its own height so a zoom doesn't
-  // stretch it. Clipped to the tile's path as the cover is (see Shaded for drawing it at rest).
-  if (scrim) {
-    const int height = ScrimHeight(rect.height(), progress.isValid());
-    const QRect shade(rect.left(), rect.bottom() - height + 1, rect.width(), height);
-    painter->save();
-    painter->setClipPath(path);
-    painter->fillRect(shade, ScrimGradient(shade));
-    painter->restore();
-  }
 
   // Between the title and the status line, which says how far along it is.
   if (progress.isValid()) {
