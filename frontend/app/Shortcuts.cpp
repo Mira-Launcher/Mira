@@ -7,14 +7,27 @@
 #include <QLabel>
 #include <QMainWindow>
 #include <QPushButton>
+#include <QSignalBlocker>
+#include <QTimer>
 #include <QVBoxLayout>
 
+#include "../client/Types.h"
+#include "../client/api/Config.h"
+#include "../components/Card.h"
+#include "../components/ColumnGrid.h"
+#include "../components/FlatCombo.h"
 #include "../components/Metrics.h"
+#include "../components/SearchField.h"
+#include "../components/SettingRow.h"
 #include "../components/SheetCard.h"
+#include "../components/ShortcutEdit.h"
+#include "../components/SubWindow.h"
 #include "../components/Text.h"
-#include "../components/WindowCards.h"
 #include "../game/CardParts.h"
+#include "../theme/Theme.h"
 #include "KeyBindings.h"
+#include "Notify.h"
+#include "PageShortcuts.h"
 #include "Tray.h"
 
 namespace mira_gui::shortcuts {
@@ -68,75 +81,265 @@ QWidget* Keycaps(const QString& text, QWidget* parent) {
   return caps;
 }
 
-// Every key a window answers to, its groups in two columns, each group's rows in order.
-class ReferenceCard : public SheetCard {
+constexpr char kShortcutsWindow[] = "shortcuts_window";
+
+// Saves every override as it stands, so a key changed here holds without a Save of its own; the
+// ids in `cleared` were put back to their defaults, which a merge only drops when told.
+void SaveOverrides(QObject* context, const std::vector<std::string>& cleared = {}) {
+  FrontendPrefs prefs;
+  prefs.shortcut_overrides = keybindings::Current();
+  prefs.cleared_shortcuts = cleared;
+  api::SaveFrontendPrefsAsync(context, prefs, [](const PatchConfigResult& result) {
+    if (!result.ok)
+      notify::Warn(nullptr, "Could not save the shortcut: " + QString::fromStdString(result.error));
+  });
+}
+
+// Every key a window answers to, a card per group in two columns (one in a narrow window): a key
+// that can change is a ShortcutEdit (click it and press the new keys), the rest keycaps. A search
+// in the header narrows it down. Changes apply and save as they're made.
+class ShortcutsWindow : public SubWindow {
  public:
-  ReferenceCard(const QList<Entry>& entries, const std::function<void()>& change) : SheetCard() {
-    SetProminentTitle();
-    SetHeading("Keyboard shortcuts");
-    SetClose("Close", [this] { cards::Close(this); });
-    if (change) {
-      auto* edit = new QPushButton("Change…", this);
-      edit->setFlat(true);
-      edit->setToolTip("Settings › Shortcuts");
-      connect(edit, &QPushButton::clicked, this, [this, change] {
-        cards::Close(this);
-        change();
-      });
-      AddHeaderWidget(edit);
+  ShortcutsWindow(QWidget* from, const QList<Entry>& entries, const PageChoicesFn& page_choices)
+      : SubWindow(from, "Keyboard shortcuts", {}, CardWidth::Wide) {
+    setObjectName(kShortcutsWindow);
+    auto* host = new QWidget(Card());
+    grid_ = new ColumnGrid(host, 2);
+    grid_->SetReorder(true);
+    grid_->SetColumnWidth(ColumnPx());
+    grid_->SetMinColumnWidth(std::max(300, theme::TextPx(300)));
+    Card()->AddRow(host);
+    FitWidth();
+    search_ = new SearchField("Search shortcuts", this);
+    search_->setMinimumWidth(theme::TextPx(200));
+    AddHeaderWidget(search_);
+    connect(search_, &QLineEdit::textChanged, this, [this] { Filter(); });
+    QTimer::singleShot(0, search_, [this] { search_->setFocus(); });  // typing searches at once
+
+    const QList<keybindings::Binding> bindings = keybindings::All();
+    const auto binding_of = [&](const QString& id) -> const keybindings::Binding* {
+      const auto it = std::ranges::find(bindings, id, &keybindings::Binding::id);
+      return it == bindings.end() ? nullptr : &*it;
+    };
+    QList<Entry> all = entries;
+    // A key registered by another window or a page, listed nowhere else.
+    for (const keybindings::Binding& binding : bindings) {
+      if (std::ranges::none_of(all, [&](const Entry& e) { return e.id == binding.id; }))
+        all << Entry{binding.default_keys.toString(QKeySequence::NativeText), binding.label,
+                     binding.id, "More"};
     }
 
     std::vector<std::pair<QString, QList<Entry>>> groups;
-    for (const Entry& entry : entries) {
-      const QString text =
-          entry.id.isEmpty() ? entry.keys : keybindings::KeysText(entry.id, entry.keys);
-      if (text.isEmpty()) continue;  // unbound
-      Entry shown = entry;
-      shown.keys = text;
+    for (const Entry& entry : all) {
       auto it = std::ranges::find(groups, entry.group, &std::pair<QString, QList<Entry>>::first);
       if (it == groups.end()) it = groups.insert(groups.end(), {entry.group, {}});
-      it->second << shown;
+      it->second << entry;
     }
-
-    auto* body = new QWidget(this);
-    auto* columns = new QHBoxLayout(body);
-    columns->setContentsMargins(kRowPaddingX, 4, kRowPaddingX, 12);
-    columns->setSpacing(28);
-    QVBoxLayout* column[2] = {new QVBoxLayout(), new QVBoxLayout()};
-    for (QVBoxLayout* layout : column) layout->setSpacing(0);
-    int rows[2] = {0, 0};
     for (const auto& [group, list] : groups) {
-      // Into the shorter column, so the two come out about as long.
-      const int at = rows[1] < rows[0] ? 1 : 0;
-      rows[at] += static_cast<int>(list.size()) + 1;
-      auto* heading = new QLabel(group.toUpper(), body);
-      SetTextStyle(heading, text::kGroup);
-      heading->setContentsMargins(0, 10, 0, 4);
-      column[at]->addWidget(heading);
+      auto* group_card = new mira_gui::Card(group, host);
+      grid_->addWidget(group_card);
+      Heading shown{group_card, {}};
       for (const Entry& entry : list) {
-        auto* line = new QHBoxLayout();
-        line->setContentsMargins(0, 5, 0, 5);
-        auto* what = new QLabel(entry.description, body);
-        line->addWidget(what, 1);
-        line->addSpacing(16);
-        line->addWidget(Keycaps(entry.keys, body), 0, Qt::AlignVCenter);
-        column[at]->addLayout(line);
+        auto* row = new SettingRow(entry.description, {});
+        if (const keybindings::Binding* binding = binding_of(entry.id)) {
+          if (!binding->extra_aliases.isEmpty()) {
+            QStringList aliases;
+            for (const QKeySequence& alias : binding->extra_aliases)
+              aliases << alias.toString(QKeySequence::NativeText);
+            auto* also = new QLabel("also " + aliases.join(", "), row);
+            SetTextStyle(also, text::kSubtle);
+            also->setToolTip("Always works too and can't be changed");
+            row->AddControl(also);
+          }
+          auto* edit = new ShortcutEdit(
+              keybindings::Override(entry.id).value_or(binding->default_keys), row);
+          edit->setAccessibleName(entry.description);
+          edit->accept = [this, edit, id = entry.id](const QKeySequence& keys) {
+            return Free(id, keys);
+          };
+          connect(
+              edit, &ShortcutEdit::Changed, this,
+              [this, id = entry.id, defaults = binding->default_keys](const QKeySequence& keys) {
+                if (keys == defaults) {
+                  keybindings::ResetOverride(id);
+                  SaveOverrides(this, {id.toStdString()});
+                } else {
+                  keybindings::SetOverride(id, keys);
+                  SaveOverrides(this);
+                }
+              });
+          edits_.push_back({entry.id, edit, binding->default_keys});
+          row->AddControl(edit);
+        } else {
+          const QString keys =
+              entry.id.isEmpty() ? entry.keys : keybindings::KeysText(entry.id, entry.keys);
+          if (keys.isEmpty()) {
+            delete row;
+            continue;
+          }
+          row->AddControl(Keycaps(keys, row));
+        }
+        group_card->AddRow(row);
+        shown.rows.push_back({row, (entry.description + ' ' + entry.keys + ' ' + group).toLower()});
+      }
+      headings_.push_back(shown);
+    }
+    if (page_choices) AddPageCard(host, page_choices());
+
+    auto* reset = new QPushButton("Reset all", Card());
+    connect(reset, &QPushButton::clicked, this, [this] {
+      notify::Confirm(this, "Reset every shortcut?", "Every key goes back to Mira's own.", "Reset",
+                      [this] { ResetAll(); });
+    });
+    ButtonRow()->insertWidget(0, reset);
+  }
+
+ private:
+  struct Edit {
+    QString id;
+    ShortcutEdit* edit = nullptr;
+    QKeySequence defaults;
+  };
+  struct Heading {
+    QWidget* label = nullptr;                        // the group's card
+    std::vector<std::pair<QWidget*, QString>> rows;  // with what a search matches
+  };
+
+  // Ctrl+1 to Ctrl+9, a dropdown each of the pages it can open; a pick applies and saves at once.
+  void AddPageCard(
+      QWidget* host,
+      std::pair<std::vector<page_shortcuts::Target>, std::vector<std::string>> choices) {
+    namespace pages = page_shortcuts;
+    defaults_ = std::move(choices.second);
+    auto* card = new mira_gui::Card("Jump to a page", host);
+    grid_->addWidget(card);
+    Heading shown{card, {}};
+    for (int digit = 0; digit < pages::kCount; ++digit) {
+      const QString keys = pages::Keys(digit).toString(QKeySequence::NativeText);
+      auto* row = new SettingRow(keys, {});
+      auto* combo = new FlatCombo(row);
+      combo->setAccessibleName(keys);
+      for (const pages::Target& target : choices.first)
+        combo->addItem(target.label, QString::fromStdString(target.id));
+      combo->addItem("Nothing", QString());
+      // A pick that's gone since (a source taken out, a tag no game has) still shows what it was.
+      const QString current = QString::fromStdString(pages::For(digit, defaults_));
+      if (combo->findData(current) < 0) combo->addItem(current, current);
+      combo->setCurrentIndex(combo->findData(current));
+      connect(combo, &QComboBox::currentIndexChanged, this, [this] { SavePages(); });
+      row->AddControl(combo);
+      card->AddRow(row);
+      shown.rows.push_back({row, (keys + " jump to a page " + combo->currentText()).toLower()});
+      page_combos_.push_back(combo);
+    }
+    headings_.push_back(shown);
+  }
+
+  // The picks as FrontendPrefs::page_shortcuts keeps them: "" for the default, so it follows the
+  // sidebar's sources as they change.
+  void SavePages() {
+    std::vector<std::string> picks;
+    for (int digit = 0; digit < static_cast<int>(page_combos_.size()); ++digit) {
+      const std::string pick = page_combos_[digit]->currentData().toString().toStdString();
+      picks.push_back(pick == page_shortcuts::Default(digit, defaults_) ? std::string()
+                      : pick.empty() ? std::string(page_shortcuts::kNothing)
+                                     : pick);
+    }
+    page_shortcuts::Load(picks);
+    FrontendPrefs prefs;
+    prefs.page_shortcuts = std::move(picks);
+    api::SaveFrontendPrefsAsync(this, prefs, [](const PatchConfigResult& result) {
+      if (!result.ok)
+        notify::Warn(nullptr,
+                     "Could not save the shortcut: " + QString::fromStdString(result.error));
+    });
+  }
+
+  void ResetAll() {
+    std::vector<std::string> cleared;
+    for (const Edit& edit : edits_) {
+      keybindings::ResetOverride(edit.id);
+      edit.edit->SetKeys(edit.defaults);
+      cleared.push_back(edit.id.toStdString());
+    }
+    SaveOverrides(this, cleared);
+    ResetPages();
+  }
+
+  void ResetPages() {
+    if (page_combos_.empty()) return;
+    for (int digit = 0; digit < static_cast<int>(page_combos_.size()); ++digit) {
+      QComboBox* combo = page_combos_[digit];
+      const QSignalBlocker quiet(combo);
+      combo->setCurrentIndex(
+          combo->findData(QString::fromStdString(page_shortcuts::Default(digit, defaults_))));
+    }
+    SavePages();
+  }
+
+  // Two actions on one key would leave both dead: refused, naming the one that has it.
+  bool Free(const QString& id, const QKeySequence& keys) {
+    if (keys.isEmpty()) return true;
+    for (int digit = 0; digit < page_shortcuts::kCount; ++digit) {
+      if (page_shortcuts::Keys(digit) != keys) continue;
+      notify::Notice(this, keys.toString(QKeySequence::NativeText) + " jumps to a page.",
+                     notify::Level::Warning);
+      return false;
+    }
+    for (const keybindings::Binding& other : keybindings::All()) {
+      if (other.id == id) continue;
+      const QKeySequence current = keybindings::Override(other.id).value_or(other.default_keys);
+      if (current == keys || other.extra_aliases.contains(keys)) {
+        notify::Notice(this,
+                       keys.toString(QKeySequence::NativeText) + " is already the shortcut for " +
+                           other.label + ".",
+                       notify::Level::Warning);
+        return false;
       }
     }
-    for (QVBoxLayout* layout : column) {
-      layout->addStretch(1);
-      columns->addLayout(layout, 1);
-    }
-    AddRow(body);
-    // As wide as the longest line, so no description wraps.
-    setFixedWidth(sizeHint().width());
+    return true;
   }
+
+  void Filter() {
+    const QString query = search_->text().trimmed().toLower();
+    for (const Heading& heading : headings_) {
+      bool any = false;
+      for (const auto& [row, text] : heading.rows) {
+        const bool match = query.isEmpty() || text.contains(query);
+        row->setVisible(match);
+        any = any || match;
+      }
+      heading.label->setVisible(any);
+    }
+    FitHeight();
+  }
+
+  // Two columns of cards, as wide as the window allows.
+  static int ColumnPx() { return std::max(380, theme::TextPx(380)); }
+  void FitWidth() {
+    const int want = ColumnsWidth(2, ColumnPx()) + 2 * kRowPaddingX;
+    const QWidget* over = parentWidget();
+    const int room = over != nullptr ? over->width() - 48 : want;
+    Card()->setFixedWidth(std::max(CardWidthPx(CardWidth::Narrow), std::min(want, room)));
+  }
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    const bool done = SubWindow::eventFilter(watched, event);
+    if (watched == parentWidget() && event->type() == QEvent::Resize) FitWidth();
+    return done;
+  }
+
+  ColumnGrid* grid_ = nullptr;
+  SearchField* search_ = nullptr;
+  std::vector<Edit> edits_;
+  std::vector<Heading> headings_;
+  std::vector<QComboBox*> page_combos_;
+  std::vector<std::string> defaults_;  // what each Ctrl+digit opens until picked
 };
 
 }  // namespace
 
 Common Install(QMainWindow* window, const QList<Entry>& window_specific,
-               std::function<void()> open_settings) {
+               PageChoicesFn page_choices) {
   Common common;
 
   common.quit = new QAction("&Quit", window);
@@ -154,11 +357,12 @@ Common Install(QMainWindow* window, const QList<Entry>& window_specific,
   QObject::connect(common.close_window, &QAction::triggered, window, [window] { window->close(); });
 
   common.reference = new QAction("&Keyboard shortcuts", window);
+  common.reference->setObjectName(kReferenceAction);
   common.reference->setShortcut(keybindings::Register(
       common.reference, "shortcuts_reference", "Show this list", QKeySequence::HelpContents));
   QObject::connect(common.reference, &QAction::triggered, window,
-                   [window, window_specific, open_settings] {
-                     ShowReference(window, window_specific, open_settings);
+                   [window, window_specific, page_choices] {
+                     ShowReference(window, window_specific, page_choices);
                    });
 
   window->addAction(common.quit);
@@ -168,9 +372,12 @@ Common Install(QMainWindow* window, const QList<Entry>& window_specific,
 }
 
 void ShowReference(QWidget* parent, const QList<Entry>& window_specific,
-                   const std::function<void()>& open_settings) {
+                   const PageChoicesFn& page_choices) {
+  // Its key works while it's open too: one is enough.
+  for (const QWidget* open : parent->window()->findChildren<QWidget*>(kShortcutsWindow))
+    if (open->isVisible()) return;
   // This window's own keys first, since that is what the reader came for.
-  cards::Show(parent, new ReferenceCard(window_specific + CommonEntries(), open_settings));
+  (new ShortcutsWindow(parent, window_specific + CommonEntries(), page_choices))->Open();
 }
 
 QString HiddenGamesHint() {

@@ -3,6 +3,11 @@
 #include <QList>
 #include <QString>
 #include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "PageShortcuts.h"
 
 class QAction;
 class QMainWindow;
@@ -17,6 +22,10 @@ struct Entry {
   QString id = {};     // the keybindings id, so a rebound key shows as rebound
   QString group = {};  // the heading it's listed under ("Library", "View")
 };
+
+// What Ctrl+1 to Ctrl+9 can open, and what each opens by default (app/PageShortcuts.h).
+using PageChoicesFn =
+    std::function<std::pair<std::vector<page_shortcuts::Target>, std::vector<std::string>>()>;
 
 // The actions every top-level window carries, whether or not it has a menu
 // bar to put them in.
@@ -34,14 +43,18 @@ struct Common {
 // same QAction in two places is the normal Qt arrangement.
 //
 // `window_specific` is the rest of this window's keys, listed in the
-// reference ahead of the common ones. `open_settings` opens Settings on its Shortcuts page,
-// for the reference's Change… button (none without it).
+// reference ahead of the common ones. `page_choices` gives what Ctrl+1 to Ctrl+9 can open and
+// their defaults, for the window's Jump to a page card (none without it).
 Common Install(QMainWindow* window, const QList<Entry>& window_specific = {},
-               std::function<void()> open_settings = {});
+               PageChoicesFn page_choices = {});
 
-// Every key this window responds to, in one read-only card over it.
+// The object name of Common::reference, so a page can find and trigger it.
+inline constexpr char kReferenceAction[] = "shortcuts_reference";
+
+// Every key this window responds to, in a window inside it, where the keys that can change are
+// changed (and saved) in place.
 void ShowReference(QWidget* parent, const QList<Entry>& window_specific,
-                   const std::function<void()>& open_settings);
+                   const PageChoicesFn& page_choices);
 
 // "(Ctrl+H shows hidden games)", with whatever key that is bound to now.
 QString HiddenGamesHint();

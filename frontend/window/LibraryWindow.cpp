@@ -486,7 +486,6 @@ void LibraryWindow::BuildShortcuts() {
       {
           {"Ctrl+F", "Focus the search box", "focus_search", "Library"},
           {"Esc", "Clear the search, then the selection", "clear_or_deselect", "Library"},
-          {"Ctrl+1…9", "Jump to a page", {}, "Library"},
           {"Ctrl+H", "Show only hidden games, or leave hidden mode", "toggle_hidden", "Library"},
           {"Enter", "Play the selected game, or stop it while it runs", "play_stop", "Library"},
           {"Alt+Enter", "Game settings", "details_settings", "Library"},
@@ -497,7 +496,7 @@ void LibraryWindow::BuildShortcuts() {
           {"F5, Ctrl+R", "Refresh the library", "refresh", "View"},
           {"Ctrl+,", "Settings", "settings", "Everywhere"},
       },
-      [this] { OpenSettings(mira_gui::SettingsPanel::kShortcutsKey); });
+      [this] { return PageChoices(); });
 
   // Each of these registers with ui/KeyBindings so Settings' Shortcuts
   // category can list and edit it; Ctrl+1…9's per-filter loop below is the
@@ -585,8 +584,8 @@ void LibraryWindow::BuildShortcuts() {
                                                             : kDefaultTileWidth);
   });
 
-  // Ctrl+1 to Ctrl+9 open a page each, picked in Settings › Shortcuts (app/PageShortcuts.h); the
-  // keys themselves stay.
+  // Ctrl+1 to Ctrl+9 open a page each, picked in the keyboard shortcuts window
+  // (app/PageShortcuts.h); the keys themselves stay.
   for (int digit = 0; digit < mira_gui::page_shortcuts::kCount; ++digit) {
     auto* action = new QAction(this);
     action->setShortcut(mira_gui::page_shortcuts::Keys(digit));
@@ -2090,7 +2089,6 @@ QWidget* LibraryWindow::BuildSettingsPage() {
     previews.pinned.push_back(*game);
   for (const mira_gui::GameSummary* game : library_->RecentlyPlayed(10))
     previews.recent.push_back(*game);
-  std::tie(previews.page_targets, previews.page_defaults) = PageChoices();
   settings_panel_ = new mira_gui::SettingsPanel(std::move(previews), page);
   close_settings_after_save_ = false;
   connect(settings_panel_, &mira_gui::SettingsPanel::LoadFailed, this, [this](QString error) {

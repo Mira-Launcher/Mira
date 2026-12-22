@@ -259,7 +259,7 @@ class LibraryWindow : public QMainWindow,
   // Closes the pages over the library, after asking about a dirty card; false when it was kept,
   // and `retry` runs once it has closed.
   bool LeaveForLibrary(std::function<void()> retry = {});
-  // Ctrl+(digit + 1): the page Settings › Shortcuts picked for it, else its default.
+  // Ctrl+(digit + 1): the page the keyboard shortcuts window picked for it, else its default.
   void JumpToPage(int digit);
   // What a Ctrl+digit can open now, and what each opens by default.
   std::pair<std::vector<mira_gui::page_shortcuts::Target>, std::vector<std::string>> PageChoices()
