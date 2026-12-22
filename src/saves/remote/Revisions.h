@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <json.hpp>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -64,6 +65,13 @@ Result<std::vector<Revision>> ListRevisions(const config::Config& config, const 
                                             std::string_view key,
                                             const std::filesystem::path& known = {});
 
+// Every game's revision ids on the remote by its key, in one listing, unfinished uploads too.
+Result<std::map<std::string, std::vector<std::string>>> ListGames(const config::Config& config,
+                                                                  const Remote& remote);
+
+// The revisions whose manifests ListRevisions kept in `known`: the remote's as of its last listing.
+std::vector<Revision> ReadKnown(const std::filesystem::path& known);
+
 // Uploads `staged` (holding files/<root>/<path>) as `revision`, its manifest last.
 Result<void> UploadRevision(const config::Config& config, const Remote& remote,
                             std::string_view key, const Revision& revision,
@@ -73,6 +81,8 @@ Result<void> UploadRevision(const config::Config& config, const Remote& remote,
 Result<void> DownloadRevision(const config::Config& config, const Remote& remote,
                               std::string_view key, const Revision& revision,
                               const std::filesystem::path& staged);
+// Checks the files of a downloaded `revision` in `staged`: remote_damaged when one is wrong.
+Result<void> CheckRevision(const Revision& revision, const std::filesystem::path& staged);
 
 Result<void> DeleteRevision(const config::Config& config, const Remote& remote,
                             std::string_view key, std::string_view id);

@@ -1806,7 +1806,9 @@ Schema::Schema() {
          .default_value = true,
          .scope = Scope::PerGame,
          .doc = "Before a game starts, look in its store's cloud or your remote for saves made "
-                "on another computer and download them. Off, games start straight away with the "
+                "on another computer and download them. Your remote is also checked every 15 "
+                "minutes, so they're here when you play without a network. Off, games start "
+                "straight away with the "
                 "saves on this computer, for when it's the only one you play on; they're still "
                 "uploaded after you play, and saves changed elsewhere meanwhile are kept as a "
                 "conflict, never overwritten.",

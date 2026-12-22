@@ -283,6 +283,11 @@ class Services {
   // The connected remotes and the uploads they're owed, without hidden games while those are
   // locked: {primary, mirror, rclone, pending}.
   nlohmann::json RemoteState();
+  // Lists the remote once and syncs the games with a revision not read yet, so their saves are here
+  // before the next launch, also one without a network. A conflict's other side is only kept
+  // (KeepConflict): the next launch asks. Left out: games in use, not ready or not checked before
+  // playing (saves.sync_before_play).
+  void PullRemoteSaves();
   // Syncs every game RemoteSyncs, reporting each: {synced, failed}. A game in use is left out.
   Result<nlohmann::json> SyncAllRemote(JobRegistry::Progress& progress);
   // Everything under way, as shared progress records (core/Operation.h): running jobs, installs,
@@ -352,11 +357,12 @@ class Services {
   // saves::RunCloud, or RunRemote when RemoteEligible, with a before_cloud_download snapshot before
   // anything local is overwritten, once `before_download` agreed. Publishes game.saves_changed when
   // done. `uploading` runs as a remote upload starts, from then on reading nothing of the game's,
-  // so a caller can let go of its claim there. `leaf` is a remote revision id for a Download.
+  // so a caller can let go of its claim there. `leaf` is a remote revision id for a Download, and
+  // `offline` settles a remote conflict from its kept copy (saves::remote::RunRemote).
   Result<nlohmann::json> SyncCloud(const model::Game& game, saves::CloudAction action,
                                    const std::function<Result<void>()>& before_download,
                                    const std::function<void()>& uploading = {},
-                                   std::string_view leaf = {});
+                                   std::string_view leaf = {}, bool offline = false);
   // Whether `game`'s saves are synced with its store's cloud, as far as is known without asking.
   bool CloudSyncs(const model::Game& game) const;
   // Copies the game's saves to the mirror, on the saves lane.
@@ -371,8 +377,15 @@ class Services {
   // Says once per outage that saves wait to be uploaded: quietly at first, then on the desktop
   // once it has lasted a day.
   void NoteRemote(const model::Game& game, const Result<nlohmann::json>& synced);
-  // Every 15 minutes, and first at startup: tries the uploads still owed, on the saves lane.
+  // Every 15 minutes, and first at startup: tries the uploads still owed, then pulls what other
+  // computers uploaded, on the saves lane.
   void RetryRemoteSyncs();
+  // saves::remote::KeepConflict, a failure only logged.
+  void KeepConflict(const model::Game& game);
+  // Whether the game's saves may be pulled without a launch.
+  bool PullsSaves(const model::Game& game) const;
+  // Pulls the last of pulls_, then posts itself for the rest.
+  void PullNext();
   // SavesBeforeLaunch's sync, stopped after saves.cloud_timeout_s unless it's downloading.
   Result<void> SyncBeforeLaunch(const model::Game& game, std::string_view choice,
                                 std::string_view leaf);
@@ -422,6 +435,10 @@ class Services {
   std::int64_t remote_failing_since_ = 0;  // unix seconds; 0 while uploads work
   int remote_told_ = 0;  // 1 once Activity was told of the outage, 2 once the desktop was
   std::chrono::steady_clock::time_point remote_retry_at_{};
+  // Both only touched on the saves lane. Games to pull, and whether to sync or only keep a
+  // conflict.
+  std::vector<std::pair<std::string, bool>> pulls_;
+  std::map<std::string, int> pull_tries_;  // by "<game>/<revision>", or game for a damaged conflict
   std::mutex exit_files_mutex_;
   std::map<std::string, std::vector<std::filesystem::path>> exit_files_;
 

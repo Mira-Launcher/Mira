@@ -2,7 +2,9 @@
 
 #include <functional>
 #include <json.hpp>
+#include <map>
 #include <string>
+#include <vector>
 
 #include "config/Config.h"
 #include "model/Types.h"
@@ -29,13 +31,28 @@ std::string KeyFor(const model::Game& game, const std::string& entry_name);
 // on nothing here is read or written. The state is stored. {state, revision, moved?, other:
 // {device, at, files, bytes}?, leaves: [{id, device, at}]}. `leaf`, for Download, names
 // the device's revision to take instead of the newest. Errs remote_none, saves_conflict (Sync, with
-// nothing moved), saves_too_large, Apply's and rclone's errors.
+// nothing moved), saves_too_large, Apply's and rclone's errors. `offline` settles a conflict that
+// ConflictKept without asking the remote: a Download takes the kept copy, and an Upload notes the
+// choice, so the next sync sends the saves here instead of asking again.
 Result<nlohmann::json> RunRemote(const config::Config& config, const store::MetadataStore& cache,
                                  store::GameStore& games, const model::Game& game,
                                  const Device& device, CloudAction action,
                                  const std::function<Result<void>()>& before_download,
                                  const std::function<void()>& uploading = {},
-                                 std::string_view leaf = {});
+                                 std::string_view leaf = {}, bool offline = false);
+
+// The game's revisions on the remote, `listed` by ListGames, that this computer hasn't read.
+std::vector<std::string> Unread(const config::Config& config, const store::MetadataStore& cache,
+                                const store::GameStore& games, const model::Game& game,
+                                const std::map<std::string, std::vector<std::string>>& listed);
+
+// Downloads the other side of the game's conflict and keeps it beside its backups, so it can be
+// settled offline. The saves here aren't touched. Nothing without a conflict, or once it's kept.
+Result<void> KeepConflict(const config::Config& config, const store::GameStore& games,
+                          const model::Game& game);
+// Whether the game is in a conflict whose other side KeepConflict has downloaded.
+bool ConflictKept(const config::Config& config, const store::GameStore& games,
+                  const model::Game& game);
 
 // Copies the revision the game is in sync with to the mirror, which is only ever written to.
 // Nothing when there's no mirror, it has the revision already, or the saves changed since.

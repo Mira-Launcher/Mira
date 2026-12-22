@@ -292,6 +292,38 @@ Result<std::vector<Revision>> ListRevisions(const config::Config& config, const 
   return revisions;
 }
 
+Result<std::map<std::string, std::vector<std::string>>> ListGames(const config::Config& config,
+                                                                  const Remote& remote) {
+  std::map<std::string, std::vector<std::string>> games;
+  std::string root = GameFolder(remote, "");
+  root.pop_back();
+  const auto listing =
+      RunRclone(config, remote, {"lsf", root, "--dirs-only", "--recursive", "--max-depth", "2"});
+  if (!listing) {
+    if (listing.error().code == "remote_not_found") return games;  // nothing uploaded yet
+    return std::unexpected(listing.error());
+  }
+  for (std::string_view line : strings::Split(*listing, '\n')) {
+    if (line.ends_with('/')) line.remove_suffix(1);
+    const std::size_t slash = line.find('/');
+    if (slash == std::string_view::npos) continue;
+    const std::string_view key = line.substr(0, slash);
+    const std::string_view id = line.substr(slash + 1);
+    if (SafeName(key) && SafeName(id)) games[std::string(key)].emplace_back(id);
+  }
+  return games;
+}
+
+std::vector<Revision> ReadKnown(const fs::path& known) {
+  std::vector<Revision> revisions;
+  for (const fs::path& file : paths::ListDir(known)) {
+    const auto text = files::ReadFile(file);
+    if (auto revision = text ? ParseManifest(*text, file.stem().string()) : std::nullopt)
+      revisions.push_back(std::move(*revision));
+  }
+  return revisions;
+}
+
 Result<void> UploadRevision(const config::Config& config, const Remote& remote,
                             std::string_view key, const Revision& revision,
                             const fs::path& staged) {
@@ -337,7 +369,11 @@ Result<void> DownloadRevision(const config::Config& config, const Remote& remote
            std::format("{}B", revision.Bytes() + kSlack), "--cutoff-mode", "hard"});
       !copied)
     return std::unexpected(copied.error());
+  return CheckRevision(revision, staged);
+}
 
+Result<void> CheckRevision(const Revision& revision, const fs::path& staged) {
+  if (revision.files.empty()) return {};
   const Error damaged{.code = "remote_damaged",
                       .message = "The saves on the remote don't match their checksums.",
                       .hint = {}};
