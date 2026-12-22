@@ -94,11 +94,7 @@ void AskDisplay(const ConfigSchemaEntry& entry, SettingRow* row, Switch* toggle,
   api::GetDisplayAsync(row, [row, toggle, combo, key = entry.key](DisplayResult display) {
     QString note;
     QString why;  // the note at length, as its tooltip
-    if (key != "display.hdr") {
-    } else if (!display.ok || !display.supported) {
-      note = "Needs Plasma on Wayland";
-      why = "HDR is switched through Plasma's display settings, on Wayland.";
-    } else if (!display.hdr) {
+    if (key == "display.hdr" && display.ok && display.supported && !display.hdr) {
       note = "No HDR monitor";
       why = QString("%1, your main monitor, can't do HDR")
                 .arg(QString::fromStdString(display.output));

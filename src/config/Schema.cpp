@@ -467,9 +467,10 @@ Schema::Schema() {
          .type = Type::Bool,
          .default_value = false,
          .scope = Scope::PerGame,
-         .doc = "Turns HDR on for the primary monitor while the game runs and off again after, "
-                "and has Proton pass the game's HDR through. Needs Plasma on Wayland and an HDR "
-                "monitor, and the game's own HDR option turned on.",
+         .doc =
+             "Has Proton pass the game's HDR through. Needs an HDR monitor, a Wayland desktop "
+             "and the game's own HDR option turned on. Plasma turns the primary monitor's HDR on "
+             "while the game runs and off again after; on another desktop, turn it on yourself.",
          .keywords = "high dynamic range display monitor"});
 
   s.Add({.key = "gamescope.enabled",
