@@ -496,6 +496,9 @@ void GameFilterProxy::SetOutsideOf(const GameFilterProxy* filtered) {
 }
 
 bool GameFilterProxy::filterAcceptsRow(int source_row, const QModelIndex&) const {
+  // The list this one is the outside of hears of a reset first, and asks before this one's own
+  // rows are up to date.
+  if (source_row >= static_cast<int>(library_->Games().size())) return false;
   const GameSummary& game = library_->Games()[source_row];
   if (outside_of_ == nullptr) return Accepts(game);
   return !search_.isEmpty() && Accepts(game) && !outside_of_->Accepts(game);

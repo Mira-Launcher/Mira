@@ -157,6 +157,19 @@ TEST_CASE("A search lists its matches outside the page's filters apart, within t
   CHECK(Shown(itch_outside) == std::vector<std::string>{"cs"});
 }
 
+TEST_CASE("The matches outside the filters survive the library emptying at once") {
+  GameLibraryModel library;
+  GameFilterProxy page(&library);
+  GameFilterProxy outside(&library);
+  outside.SetOutsideOf(&page);
+  library.Replace({Game("a", "Alpha"), Game("b", "Beta")});
+  CHECK(Shown(page).size() == 2);
+  CHECK(Shown(outside).empty());
+  library.Remove({"a", "b"});
+  CHECK(Shown(page).empty());
+  CHECK(Shown(outside).empty());
+}
+
 TEST_CASE("A source kept off the library page still shows its games on its own page") {
   GameLibraryModel library;
   library.Replace({Game("a", "Alpha"), Game("steam-1", "Celeste", {}, "steam")});
