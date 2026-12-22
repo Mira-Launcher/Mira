@@ -90,6 +90,7 @@ set(MIRA_GUI_SHARED_SOURCES ${MIRA_GUI_API_SOURCES}
   library/PlayChoices.cpp
   library/TitleRatings.cpp
   library/ZoomSettle.cpp
+  settings/SettingsNav.cpp
   settings/SettingsSearch.cpp
   setup/SetupFlow.cpp
   sources/Sources.cpp

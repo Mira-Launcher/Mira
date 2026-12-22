@@ -2,6 +2,7 @@
 
 #include <QAction>
 #include <QEvent>
+#include <QFocusEvent>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -17,6 +18,7 @@
 #include "../components/Card.h"
 #include "../components/Metrics.h"
 #include "../components/NavRow.h"
+#include "../components/PageRows.h"
 #include "../components/Scrolling.h"
 #include "../components/SearchField.h"
 #include "../components/SectionNav.h"
@@ -29,10 +31,14 @@
 namespace mira_gui {
 
 QString CategoryNavGroup(const QString& category) {
-  static const QStringList kLookAndFeel = {"Interface", "Big screen", "Shortcuts"};
-  static const QStringList kSystem = {"Scanning", "Application menu", "Advanced"};
-  if (kLookAndFeel.contains(category)) return "Look and feel";
-  if (kSystem.contains(category)) return "System";
+  static const QList<std::pair<QString, QStringList>> kGroups = {
+      {"Look and feel", {"Interface", "Big screen"}},
+      {"Sources", {"Emulators", "Sources", "Downloads and installers"}},
+      {"Game data", {"Saves", "Art and store info", "Application menu"}},
+      {"Advanced", {"Scanning", "Advanced"}},
+  };
+  for (const auto& [group, categories] : kGroups)
+    if (categories.contains(category)) return group;
   return "Games";
 }
 
@@ -61,7 +67,7 @@ namespace {
 
 constexpr int kPagePadX = 32;
 constexpr int kPagePadBottom = 22;
-// Space above a page's title once scrolled to it; the sticky title's top padding matches.
+// Space above a page's title once scrolled to it.
 constexpr int kTitleClearance = 14;
 
 template <typename T>
@@ -104,6 +110,18 @@ SettingsNavWidget::SettingsNavWidget(QWidget* parent) : QWidget(parent) {
     scroll_->verticalScrollBar()->setValue(0);
   });
   left_layout_->addWidget(search_);
+  search_button_ = new QPushButton(left_);
+  search_button_->setFlat(true);
+  search_button_->setToolTip("Search settings");
+  search_button_->setIcon(icons::For(icons::Glyph::Search, theme::Current().text_muted));
+  search_button_->hide();
+  connect(search_button_, &QPushButton::clicked, this, [this] {
+    searching_in_rail_ = true;
+    SetRail(false);
+    search_->setFocus();
+  });
+  search_->installEventFilter(this);
+  left_layout_->addWidget(search_button_);
 
   auto* scroll = new QScrollArea(left_);
   scroll->setWidgetResizable(true);
@@ -125,10 +143,9 @@ SettingsNavWidget::SettingsNavWidget(QWidget* parent) : QWidget(parent) {
   scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   canvas_ = new QWidget(scroll_);
   canvas_->setObjectName("settings_canvas");
-  sections_ = new QVBoxLayout(canvas_);
+  sections_ = new PageRows(canvas_);
   sections_->setContentsMargins(kPagePadX, kTitleClearance, kPagePadX, kPagePadBottom);
   sections_->setSpacing(36);
-  sections_->addStretch(1);
   scroll_->setWidget(canvas_);
   SetUpScrolling(scroll_, this);  // the nav column and search box beside it page the settings too
   canvas_->installEventFilter(this);
@@ -136,21 +153,7 @@ SettingsNavWidget::SettingsNavWidget(QWidget* parent) : QWidget(parent) {
   connect(scroll_->verticalScrollBar(), &QScrollBar::valueChanged, this,
           &SettingsNavWidget::SyncToScroll);
   sections_nav_ = new SectionNav(scroll_, kTitleClearance, this);
-
-  sticky_ = new QWidget(scroll_->viewport());
-  sticky_->setObjectName("settings_sticky");
-  sticky_->setAttribute(Qt::WA_StyledBackground);
-  auto* sticky_layout = new QVBoxLayout(sticky_);
-  // Top matches kTitleClearance, so the title doesn't move as it sticks.
-  sticky_layout->setContentsMargins(0, kTitleClearance, 0, 20);
-  sticky_layout->setSpacing(kTitleGap);
-  sticky_group_ = new QLabel(sticky_);
-  SetTextStyle(sticky_group_, text::kGroup);
-  sticky_title_ = new QLabel(sticky_);
-  SetTextStyle(sticky_title_, text::kHeading);
-  sticky_layout->addWidget(sticky_group_);
-  sticky_layout->addWidget(sticky_title_);
-  sticky_->hide();
+  sections_nav_->SetHighlight(false);
 
   empty_state_ = new QLabel("No settings match your search", this);
   empty_state_->setAlignment(Qt::AlignCenter);
@@ -166,6 +169,19 @@ SettingsNavWidget::SettingsNavWidget(QWidget* parent) : QWidget(parent) {
 }
 
 bool SettingsNavWidget::eventFilter(QObject* watched, QEvent* event) {
+  // Back to the rail once the search is left empty; its own menu or another window isn't leaving.
+  if (watched == search_ && event->type() == QEvent::FocusOut && searching_in_rail_) {
+    const Qt::FocusReason reason = static_cast<QFocusEvent*>(event)->reason();
+    if (reason != Qt::PopupFocusReason && reason != Qt::ActiveWindowFocusReason) {
+      QTimer::singleShot(0, this, [this] {
+        if (search_->hasFocus()) return;
+        searching_in_rail_ = false;
+        FitRail();
+      });
+    }
+  }
+  if (watched == scroll_->viewport() && event->type() == QEvent::Resize)
+    sections_->SetViewHeight(scroll_->viewport()->height() - kTitleClearance);
   if ((watched == canvas_ || watched == scroll_->viewport()) && event->type() == QEvent::Resize)
     SyncToScroll();
   return QWidget::eventFilter(watched, event);
@@ -181,10 +197,11 @@ void SettingsNavWidget::SetBottomRoom(int height) {
 }
 
 void SettingsNavWidget::SyncToScroll() {
-  const int value = scroll_->verticalScrollBar()->value();
-  const Category* last = nullptr;
+  const Category* last = nullptr;  // the page that ends lowest
   for (const Category& category : categories_) {
-    if (!category.page->isHidden()) last = &category;
+    if (category.page->isHidden()) continue;
+    if (last == nullptr || category.page->geometry().bottom() > last->page->geometry().bottom())
+      last = &category;
   }
 
   // Enough room under the last page for a jump to bring its title to the top.
@@ -197,42 +214,54 @@ void SettingsNavWidget::SyncToScroll() {
     }
   }
 
-  // The heading and title of the page the view is in, once its own have started under the
-  // top, pushed up by the next page as that one arrives.
-  const Category* in = nullptr;
-  const Category* next = nullptr;
-  for (const Category& category : categories_) {
-    if (category.page->isHidden()) continue;
-    if (category.page->y() - kTitleClearance < value) {
-      in = &category;
-    } else if (next == nullptr && in != nullptr) {
-      next = &category;
-    }
-  }
-  if (in == nullptr) {
-    sticky_->hide();
-  } else {
-    sticky_title_->setText(in->page->Title());
-    sticky_group_->setText(in->group_heading != nullptr ? in->group_heading->text() : QString());
-    sticky_group_->setVisible(!sticky_group_->text().isEmpty());
-    // Over the page's cards, as wide as they span.
-    const int left = in->page->mapTo(scroll_->viewport(), QPoint(0, 0)).x() + in->page->GridLeft();
-    sticky_->resize(in->page->GridWidth(), sticky_->sizeHint().height());
-    int y = 0;
-    if (next != nullptr)
-      y = std::min(0, next->page->y() - kTitleClearance - value - sticky_->height());
-    sticky_->move(left, y);
-    // Its line marks the cards scrolling under it; while pushed off, it would float on its own.
-    theme::SetStyleProperty(sticky_, "pushed", y < 0 ? "true" : "false");
-    sticky_->setVisible(y > -sticky_->height());
-    sticky_->raise();
-  }
-
   sections_nav_->Sync();
 }
 
 void SettingsNavWidget::SetNavWidth(int width) {
-  left_->setFixedWidth(width);
+  nav_width_ = width;
+  if (!rail_) left_->setFixedWidth(width);
+  FitRail();
+}
+
+void SettingsNavWidget::resizeEvent(QResizeEvent* event) {
+  QWidget::resizeEvent(event);
+  FitRail();
+}
+
+void SettingsNavWidget::FitRail() {
+  const int needs = nav_width_ + 2 * kPagePadX + CardColumnMinWidth();
+  // Never over a search, whose box would be out of sight while it still filters.
+  SetRail(width() > 0 && width() < needs && !searching_in_rail_ && search_->text().isEmpty());
+}
+
+void SettingsNavWidget::SetRail(bool rail) {
+  if (rail == rail_) return;
+  rail_ = rail;
+  constexpr int kRailWidth = 56;
+  left_->setFixedWidth(rail ? kRailWidth : nav_width_);
+  search_->setVisible(!rail);
+  search_button_->setVisible(rail);
+  if (header_widget_ != nullptr) {
+    // The back arrow stays; the title beside it doesn't fit.
+    for (QLabel* label : header_widget_->findChildren<QLabel*>()) label->setVisible(!rail);
+  }
+  for (const Category& category : categories_) FitToRail(category);
+  if (!categories_.empty()) ApplyFilter();  // which headings show
+}
+
+void SettingsNavWidget::FitToRail(const Category& category) {
+  const QString title = category.page->Title();
+  category.button->setText(rail_ ? QString() : title);
+  category.button->setToolTip(rail_ ? title : QString());
+  category.count->setVisible(!rail_);
+  if (category.group_heading != nullptr) category.group_heading->setVisible(!rail_);
+}
+
+void SettingsNavWidget::FocusSearch() {
+  if (search_->isVisible())
+    search_->setFocus(Qt::OtherFocusReason);
+  else
+    search_button_->setFocus(Qt::OtherFocusReason);  // the rail's
 }
 
 QWidget* SettingsNavWidget::ContentArea() const {
@@ -253,9 +282,9 @@ SettingsPage* SettingsNavWidget::AddCategory(const QString& title, icons::Glyph 
   }
 
   auto* page = new SettingsPage(title, canvas_);
-  // On every page, so a page reads the same reached by a click or a scroll, as the sticky shows it.
+  // On every page, so a page reads the same reached by a click or a scroll.
   if (current_heading_ != nullptr) page->SetGroupHeading(current_group_);
-  sections_->insertWidget(sections_->count() - 1, page);
+  sections_->AddPage(page);
 
   auto* button = new NavRow(title, nav_);
   button->setCheckable(true);
@@ -270,6 +299,7 @@ SettingsPage* SettingsNavWidget::AddCategory(const QString& title, icons::Glyph 
   category.page = page;
   category.glyph = glyph;
   categories_.push_back(category);
+  FitToRail(category);
   sections_nav_->AddSection(button, page);
   connect(button, &QPushButton::toggled, this, [this] { RefreshIcons(); });
   RefreshIcons();
@@ -298,6 +328,9 @@ void SettingsNavWidget::RegisterRow(QWidget* row_widget, const QString& searchab
   row.category_index = static_cast<int>(category - categories_.begin());
   rows_.push_back(row);
   row_index_by_widget_.insert(row_widget, static_cast<int>(rows_.size()) - 1);
+  if (row.expander != nullptr)
+    connect(row.expander, &ExpanderRow::Opening, this, &SettingsNavWidget::ShowWhole,
+            Qt::UniqueConnection);
   category->total_rows++;
   // A row rebuilt later (Card::ClearRows) leaves the search with it.
   connect(row_widget, &QObject::destroyed, this, [this, row_widget] { UnregisterRow(row_widget); });
@@ -402,7 +435,7 @@ void SettingsNavWidget::ApplyFilter() {
     any_visible = any_visible || show;
   }
   for (auto it = heading_visible.cbegin(); it != heading_visible.cend(); ++it)
-    it.key()->setVisible(it.value());
+    it.key()->setVisible(it.value() && !rail_);
 
   content_stack_->setCurrentWidget(searching && !any_visible ? static_cast<QWidget*>(empty_state_)
                                                              : scroll_);
@@ -410,7 +443,15 @@ void SettingsNavWidget::ApplyFilter() {
   SyncToScroll();
 }
 
-void SettingsNavWidget::RevealRow(QWidget* row_widget) {
+void SettingsNavWidget::ShowWhole(ExpanderRow* expander) {
+  if (search_->text().isEmpty()) return;
+  search_->clear();
+  SettleLayout(canvas_);
+  scroll_->verticalScrollBar()->setValue(expander->mapTo(canvas_, QPoint(0, 0)).y() -
+                                         kTitleClearance);
+}
+
+void SettingsNavWidget::RevealRow(QWidget* row_widget, QWidget* focus) {
   const auto it = row_index_by_widget_.constFind(row_widget);
   if (it == row_index_by_widget_.constEnd()) return;
   const RowEntry& row = rows_[it.value()];
@@ -418,14 +459,28 @@ void SettingsNavWidget::RevealRow(QWidget* row_widget) {
   if (!search_->text().isEmpty()) search_->clear();  // triggers ApplyFilter via textChanged
 
   if (row.card != nullptr && row.card->Collapsible()) row.card->SetExpanded(true);
+  if (row.expander != nullptr && row.expander->OpensWindow()) {
+    // Its row's window opens on it, over the page scrolled to the item.
+    QTimer::singleShot(
+        0, this,
+        [this, expander = QPointer<ExpanderRow>(row.expander),
+         row_widget = QPointer<QWidget>(row_widget), focus = QPointer<QWidget>(focus)] {
+          if (expander == nullptr) return;
+          SettleLayout(canvas_);
+          const int top = expander->mapTo(canvas_, QPoint(0, 0)).y();
+          scroll_->verticalScrollBar()->setValue(top - kTitleClearance);
+          expander->OpenWindow(row_widget, focus);
+        });
+    return;
+  }
   if (row.expander != nullptr) row.expander->SetExpanded(true);
-  // After the unfolded card has its size, at the top just clear of the sticky title: scrolling
+  // After the unfolded card has its size, at the top: scrolling
   // only until it's in view leaves it at the bottom, under the rows above it.
   QTimer::singleShot(0, this, [this, row_widget = QPointer<QWidget>(row_widget)] {
     if (row_widget == nullptr) return;
     SettleLayout(canvas_);
     const int top = row_widget->mapTo(canvas_, QPoint(0, 0)).y();
-    scroll_->verticalScrollBar()->setValue(top - sticky_->sizeHint().height() - 4);
+    scroll_->verticalScrollBar()->setValue(top - kTitleClearance);
   });
 }
 

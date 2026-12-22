@@ -679,17 +679,6 @@ QWidget#settings_canvas {
   background: @page;
 }
 
-/* The current page's group and title, held at the top of the scroll over the column
- * (settings/SettingsNav.cpp). */
-QWidget#settings_sticky {
-  background: @page;
-  border-bottom: 1px solid @border;
-}
-
-QWidget#settings_sticky[pushed="true"] {
-  border-bottom: 1px solid transparent;
-}
-
 /* A card, and an achievement on the same raised surface. */
 mira_gui--Card,
 mira_gui--AchievementTile {

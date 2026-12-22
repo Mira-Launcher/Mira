@@ -42,11 +42,18 @@ void SectionNav::AddSection(QAbstractButton* button, QWidget* section) {
   sections_.push_back({button, section});
   const int index = static_cast<int>(sections_.size()) - 1;
   buttons_->addButton(button, index);
-  if (index == 0) button->setChecked(true);
+  if (index == 0) button->setChecked(highlight_);
 }
 
 int SectionNav::TopOf(const QWidget* widget) const {
   return widget->mapTo(scroll_->widget(), QPoint(0, 0)).y();
+}
+
+void SectionNav::SetHighlight(bool highlight) {
+  highlight_ = highlight;
+  buttons_->setExclusive(highlight);
+  for (const Section& section : sections_) section.button->setChecked(false);
+  Sync();
 }
 
 void SectionNav::Select(int index) {
@@ -57,7 +64,7 @@ void SectionNav::Select(int index) {
   QScrollBar* bar = scroll_->verticalScrollBar();
   const int target = std::clamp(TopOf(section.widget) - clearance_, 0, bar->maximum());
   jumping_to_ = index;
-  section.button->setChecked(true);
+  section.button->setChecked(highlight_);
   glide_->stop();
   glide_->setStartValue(qreal(bar->value()));
   glide_->setEndValue(qreal(target));
@@ -86,6 +93,7 @@ int SectionNav::CurrentIndex() const {
 }
 
 void SectionNav::Sync() {
+  if (!highlight_) return;
   const int current = jumping_to_ >= 0 ? jumping_to_ : CurrentIndex();
   if (current >= 0 && !sections_[current].button->isChecked())
     sections_[current].button->setChecked(true);
