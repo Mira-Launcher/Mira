@@ -85,6 +85,18 @@ TEST_CASE("A tool a game opens is an error without a systemd scope, else open un
     return events.empty() ? std::int64_t{0} : events.back().id;
   };
 
+  // One that fails at once did start: never taken for a missing systemd session.
+  test::Touch(dir / "quick" / "launch.sh", "#!/bin/sh\nexit 3\n", /*executable=*/true);
+  set_options(
+      json::array({tool("manager", "Manager"), tool("check", "Check"), tool("quick", "Quick")}));
+  for (int i = 0; i < 5; ++i) {
+    const auto quick =
+        client.Post("/v1/games/fir/launch", R"({"option": "quick"})", "application/json");
+    REQUIRE(quick != nullptr);
+    CHECK(json::parse(quick->body)["status"] == "opened");
+  }
+  REQUIRE(test::WaitUntil([&] { return Record(client, "fir")["tools"].empty(); }));
+
   const std::int64_t before_open = last_id();
   const auto opened =
       client.Post("/v1/games/fir/launch", R"({"option": "manager"})", "application/json");
