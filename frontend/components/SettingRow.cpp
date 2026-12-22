@@ -7,7 +7,10 @@
 #include <QHelpEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPointer>
+#include <QPushButton>
 #include <QResizeEvent>
+#include <QScrollArea>
 #include <QStyle>
 #include <QStyleOptionFrame>
 #include <QTimer>
@@ -15,13 +18,19 @@
 #include <QVBoxLayout>
 #include <QWidget>
 #include <algorithm>
+#include <memory>
 
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
 #include "DividedRows.h"
 #include "Fold.h"
+#include "IconButton.h"
 #include "Labels.h"
 #include "Metrics.h"
+#include "SearchField.h"
+#include "SheetCard.h"
+#include "SubWindow.h"
+#include "ToolTip.h"
 
 namespace mira_gui {
 
@@ -320,6 +329,7 @@ ExpanderRow::ExpanderRow(const QString& label, QWidget* parent) : QWidget(parent
   chevron_ = fold::NewChevron(
       head_, this, [this] { return Expanded(); }, [this](bool on) { SetExpanded(on); });
   chevron_->setAccessibleName(label);
+  head_end_ = head_layout_->count();
   head_layout_->addWidget(chevron_);
   head_->installEventFilter(this);
   layout->addWidget(head_);
@@ -335,6 +345,13 @@ ExpanderRow::ExpanderRow(const QString& label, QWidget* parent) : QWidget(parent
 }
 
 void ExpanderRow::AddRow(QWidget* row) {
+  if (window_ != nullptr) {  // rebuilt while open
+    window_->Card()->AddRow(row);
+    row->show();
+    rows_.append(row);
+    QTimer::singleShot(0, window_, &SubWindow::FitHeight);
+    return;
+  }
   row->setParent(body_);
   if (auto* setting = qobject_cast<SettingRow*>(row)) setting->SetIndent(16);
   body_layout_->addWidget(row);
@@ -342,6 +359,11 @@ void ExpanderRow::AddRow(QWidget* row) {
 }
 
 void ExpanderRow::ClearRows() {
+  if (window_ != nullptr) {
+    window_->Card()->ClearRows();  // the rows are its own while it's open
+    rows_.clear();
+    return;
+  }
   for (QWidget* row : rows_) {
     body_layout_->removeWidget(row);
     row->hide();
@@ -375,9 +397,112 @@ bool ExpanderRow::Expanded() const {
   return body_->isVisibleTo(this);
 }
 
+void ExpanderRow::SetOpensWindow(bool opens) {
+  opens_window_ = opens;
+  if (opens && gear_ == nullptr) {
+    gear_ = new IconButton(icons::Glyph::Settings, label_->text() + " settings", head_);
+    connect(gear_, &QToolButton::clicked, this, [this] { OpenWindow(); });
+    head_layout_->insertWidget(head_end_, gear_);
+    // Statuses start at one line down a list, so the buttons after them do too.
+    summary_->setMinimumWidth(theme::TextPx(150));
+  }
+  if (gear_ != nullptr) gear_->setVisible(opens);
+  chevron_->setVisible(!opens);
+}
+
+void ExpanderRow::AddHeadButton(QWidget* button) {
+  button->setParent(head_);
+  head_layout_->insertWidget(head_end_++, button);
+}
+
+void ExpanderRow::OpenWindow(QWidget* row, QWidget* focus) {
+  if (window_ != nullptr) return;
+  emit Opening(this);
+  SetExpanded(false);
+  auto* window = new SubWindow(this, label_->text(), meta_->text(), CardWidth::Wide);
+  window_ = window;
+  // The rows move into the window while it's open, and back as it closes, so every change in it
+  // is the settings screen's own: marked, counted and saved with the rest.
+  for (QWidget* each : rows_) {
+    const bool shown = each->isVisibleTo(body_);
+    body_layout_->removeWidget(each);
+    if (auto* setting = qobject_cast<SettingRow*>(each)) setting->SetIndent(0);
+    window->Card()->AddRow(each);
+    each->setVisible(shown);
+  }
+  connect(window, &SubWindow::Closing, this, [this, window] {
+    window_ = nullptr;
+    for (QWidget* each : rows_) {
+      const bool shown = each->isVisibleTo(window->Card());
+      each->setParent(body_);
+      if (auto* setting = qobject_cast<SettingRow*>(each)) {
+        setting->SetIndent(16);
+        tooltip::AlignLeftWith(setting->Label(), nullptr);  // the window's card goes with it
+      }
+      body_layout_->addWidget(each);
+      each->setVisible(shown);
+    }
+  });
+  // The page it's on closed: its rows have nothing left to change.
+  connect(this, &QObject::destroyed, window, [window] {
+    window->hide();
+    window->deleteLater();
+  });
+  if (reset_) {
+    auto* reset = new QPushButton("Reset to defaults", window);
+    connect(reset, &QPushButton::clicked, this, [this] { reset_(); });
+    window->ButtonRow()->insertWidget(0, reset);
+  }
+  // A long list gets a search in the header, as the keyboard shortcuts window has.
+  if (rows_.size() >= kSearchFrom) {
+    auto* search = new SearchField("Search", window);
+    search->setMinimumWidth(theme::TextPx(200));
+    window->AddHeaderWidget(search);
+    // Rows the search hides come back as it closes, before the rows go back to the page.
+    auto hidden = std::make_shared<std::vector<QPointer<QWidget>>>();
+    const auto filter = [this, window, search, hidden] {
+      for (const QPointer<QWidget>& each : *hidden)
+        if (each != nullptr) each->show();
+      hidden->clear();
+      const QString query = search->text().trimmed().toLower();
+      for (QWidget* each : rows_) {
+        if (query.isEmpty() || each->isHidden()) continue;
+        QStringList words;
+        for (const QLabel* label : each->findChildren<QLabel*>()) words << label->text();
+        if (words.join(' ').toLower().contains(query)) continue;
+        each->hide();
+        hidden->push_back(each);
+      }
+      window->FitHeight();
+    };
+    connect(search, &QLineEdit::textChanged, this, filter);
+    // Typing goes straight to it, unless the window opens on a row.
+    if (row == nullptr) QTimer::singleShot(0, search, [search] { search->setFocus(); });
+    connect(window, &SubWindow::Closing, search, [search] { search->clear(); });
+  }
+  window->Open();
+  if (row != nullptr) {
+    QTimer::singleShot(0, window,
+                       [window, row = QPointer<QWidget>(row),
+                        focus = QPointer<QWidget>(focus != nullptr ? focus : row)] {
+                         if (row != nullptr && window->Card()->Scroll() != nullptr)
+                           window->Card()->Scroll()->ensureWidgetVisible(row);
+                         if (focus != nullptr) focus->setFocus(Qt::OtherFocusReason);
+                         if (auto* line = qobject_cast<QLineEdit*>(focus.data())) line->selectAll();
+                       });
+  }
+}
+
+void ExpanderRow::CloseWindow() {
+  if (window_ != nullptr) window_->Close();
+}
+
 bool ExpanderRow::eventFilter(QObject* watched, QEvent* event) {
   if (watched == head_ && fold::FoldClick(head_, event)) {
-    SetExpanded(!Expanded());
+    if (opens_window_)
+      OpenWindow();
+    else
+      SetExpanded(!Expanded());
     return true;
   }
   return QWidget::eventFilter(watched, event);
