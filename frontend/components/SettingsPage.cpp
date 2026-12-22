@@ -13,6 +13,8 @@ namespace mira_gui {
 SettingsPage::SettingsPage(const QString& title, QWidget* parent) : QWidget(parent) {
   setObjectName("settings_section");
   grid_ = new ColumnGrid(this);
+  grid_->SetMaxColumnWidth(-1);
+  grid_->SetReorder(true);
   title_ = new QLabel(title, this);
   title_->setProperty(kFlashHeading, kFlashPage);
   title_->setObjectName("settings_title");
@@ -43,18 +45,31 @@ void SettingsPage::Rearrange() {
 }
 
 void SettingsPage::SetGroupHeading(const QString& text) {
+  group_ = text;
   auto* heading = new QLabel(text.toUpper(), this);
   heading->setObjectName("settings_title");
   SetTextStyle(heading, text::kGroup);
   grid_->InsertHeader(0, heading);
 }
 
-int SettingsPage::GridLeft() const {
-  return grid_->GridLeft(width());
+int SettingsPage::WantedColumns() const {
+  return grid_->WantedColumns();
 }
 
-int SettingsPage::GridWidth() const {
-  return grid_->GridWidth(width());
+int SettingsPage::FrameColumns(int width) const {
+  return grid_->FrameColumns(width);
+}
+
+int SettingsPage::FrameColumnWidth(int width) const {
+  return grid_->FrameColumnWidth(width);
+}
+
+int SettingsPage::HeightFor(int width, int cap) const {
+  return grid_->HeightFor(width, cap);
+}
+
+void SettingsPage::SetColumnsCap(int columns) {
+  grid_->SetColumnsCap(columns);
 }
 
 }  // namespace mira_gui
