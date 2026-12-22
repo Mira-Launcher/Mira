@@ -44,6 +44,9 @@ int CardColumnWidth();
 // these on a Settings page), at the current text size.
 constexpr int kCardColumnMin = 480;
 int CardColumnMinWidth();
+// How wide a Settings column may grow to take up a wide window before the rest is left as margin.
+constexpr int kCardColumnMax = 660;
+int CardColumnMaxWidth();
 // The widths of a card that stands alone (SheetCard), at the tuned text size: Narrow for a question
 // or a short form, Medium for most, Wide for one with long paths or several choices side by side.
 enum class CardWidth { Narrow, Medium, Wide };

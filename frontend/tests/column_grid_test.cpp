@@ -2,6 +2,7 @@
 
 #include <QWidget>
 #include <algorithm>
+#include <map>
 #include <vector>
 
 #include "NavWindow.h"
@@ -49,6 +50,38 @@ TEST_CASE("Cards flow down one column and on into the next, balanced, in their o
   CHECK(FlowColumns({}, 3, 16).empty());
 }
 
+TEST_CASE("Cards go in the shortest column when that ends the columns closer than flowing them") {
+  // A tall card second: flowing in order must cut after it (510 against 320), while the short
+  // cards around it can all share the other column (430 against 400).
+  CHECK(BalanceColumns({100, 400, 100, 100, 100}, 2, 10) == std::vector<int>{0, 1, 0, 0, 0});
+  // Where flowing in order already does best, it stays.
+  CHECK(BalanceColumns({400, 100, 100, 100, 100}, 2, 10) == std::vector<int>{0, 1, 1, 1, 1});
+  // Already even: the flowed split, read down one column then the next.
+  CHECK(BalanceColumns({100, 100, 100, 100}, 2, 10) == std::vector<int>{0, 0, 1, 1});
+  CHECK(BalanceColumns({100}, 3, 10) == std::vector<int>{0});
+}
+
+TEST_CASE("PackColumns reorders cards to even out the columns") {
+  // In order no split beats 500 against 300; out of order it's 400 and 400.
+  CHECK(PackColumns({300, 100, 100, 200, 100}, 2, 0) == std::vector<int>{0, 1, 0, 1, 1});
+  // Every column gets a card, and they go tallest first.
+  const std::vector<int> three = PackColumns({50, 400, 50, 50}, 3, 0);
+  CHECK(three[1] == 0);
+  CHECK(std::ranges::count(three, 1) == 2);
+  CHECK(std::ranges::count(three, 2) == 1);
+  CHECK(PackColumns({100}, 3, 0) == std::vector<int>{0});
+}
+
+TEST_CASE("Columns grow toward their maximum to take up a wider layout") {
+  nav_test::App();
+  Grid grid({100, 100});
+  grid.grid->SetMaxColumnWidth(600);
+  grid.Lay(Width(2) + 100);
+  CHECK(grid.cards[0]->width() == (Width(2) + 100 - kColumnGap) / 2);
+  grid.Lay(2 * 600 + kColumnGap + 300);  // past the maximum: the rest is margin
+  CHECK(grid.cards[0]->width() == 600);
+}
+
 TEST_CASE("A column grid fits as many columns as the width allows and never stretches a card") {
   nav_test::App();
   Grid grid({120, 340, 80, 200, 60});
@@ -63,15 +96,15 @@ TEST_CASE("A column grid fits as many columns as the width allows and never stre
     CHECK(card->width() == kCardWidth);
     CHECK(card->height() == card->minimumHeight());
   }
-  // Top-aligned, and read top to bottom then left to right.
-  int previous_x = -1;
-  int previous_bottom = 0;
+  // Top-aligned: each column starts at the top, its cards stacked in their order without overlap.
+  std::map<int, int> bottom_of_column;  // x -> the bottom so far
   for (QWidget* card : grid.cards) {
-    if (card->x() == previous_x) CHECK(card->y() > previous_bottom);
-    if (card->x() != previous_x) CHECK(card->y() == 0);
-    CHECK(card->x() >= previous_x);
-    previous_x = card->x();
-    previous_bottom = card->geometry().bottom();
+    const auto it = bottom_of_column.find(card->x());
+    if (it == bottom_of_column.end())
+      CHECK(card->y() == 0);
+    else
+      CHECK(card->y() > it->second);
+    bottom_of_column[card->x()] = card->geometry().bottom();
   }
 
   // One column narrower than a card takes the room there is.
