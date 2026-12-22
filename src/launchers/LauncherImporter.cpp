@@ -219,7 +219,8 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
                            !existing->source_ref.empty() && existing->source_ref != item.ref;
     if (existing && (existing->source != launcher.id || other_ref) && !adopted) {
       existing.reset();
-      for (const model::Game& known : *games.Snapshot()) {
+      const auto library = games.Snapshot();
+      for (const model::Game& known : *library) {
         if (known.source == launcher.id && known.source_ref == item.ref &&
             known.id.starts_with(id + "-"))
           existing = known;

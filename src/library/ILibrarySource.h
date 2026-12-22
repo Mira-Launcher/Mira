@@ -79,6 +79,12 @@ class ILibrarySource {
   // first ("What Steam downloaded so far is deleted."); empty when nothing is lost.
   virtual std::string CancelLoses() const { return {}; }
 
+  // What becomes of an install mirad's end cut short, at its next start: run again (which
+  // continues it where the store's tool can), shown as paused for the user to resume, or left to
+  // the store's own client.
+  enum class AfterRestart { Resume, Ask, Leave };
+  virtual AfterRestart OnRestart() const { return AfterRestart::Resume; }
+
   // Run before Mira's runner starts `game`. A failure never blocks the launch: the caller logs
   // it and starts the game without extras. Without `sign_in`, only what hands the started
   // program no credential (GOG's comet). Default: nothing to add.

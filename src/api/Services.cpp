@@ -149,7 +149,8 @@ void Services::TagFromSteam(const std::string& id) {
   if (!steam.is_array() || steam.empty()) return;
   // The user's tags as the library spells them: the other games' and the folder tags.
   std::vector<std::string> mine = config.GetStringArray("tags.folders");
-  for (const model::Game& game : *games.Snapshot()) {
+  const auto library = games.Snapshot();
+  for (const model::Game& game : *library) {
     if (game.id == id) continue;
     for (const std::string& tag : game.tags) {
       if (library::SameTag(tag, "favorite") || library::SameTag(tag, "hidden") ||
@@ -187,8 +188,9 @@ Services::~Services() {
   if (external_watch_.joinable()) external_watch_.join();
   supervisor.Stop();  // a tool's exit callback uses members destroyed before it
   // Their tasks report to `jobs`, which is destroyed before the lanes are.
-  for (Lane* lane : {&tricks, &artwork_selects, &artwork_thumbs, &operations, &installs,
-                     &achievements, &achievement_icons, &saves})
+  for (Lane* lane :
+       {&tricks, &artwork_selects, &artwork_thumbs, &operations, &steam_installs, &installs,
+        &achievements, &achievement_icons, &playtime_sends, &saves, &folder_sorts, &catalog_checks})
     lane->Stop();
 }
 
@@ -305,6 +307,7 @@ void Services::BeginStopping() {
   {
     const std::lock_guard lock(saves_doing_mutex_);  // so a launch can't check, then miss it
   }
+  store_installs.ForgetTries();
   saves_done_.notify_all();  // launches waiting for saves work
   events.WakeWaiters();      // open event streams
 }
@@ -371,7 +374,9 @@ void Services::ApplySettings(const std::vector<std::string>& keys) {
     supervisor.SetStopTimeout(config.GetInt("launch.stop_timeout_s"));
   if (std::ranges::contains(keys, std::string("epic.eos_overlay")))
     operations.Post([this] { EnsureEosOverlay(); });
-  SyncDesktopEntries();
+  if (std::ranges::any_of(
+          keys, [](const std::string& key) { return key.starts_with("desktop_entries."); }))
+    SyncDesktopEntries();
   // Sorting folders are watched like the roots, and games move to match the new folders.
   if (std::ranges::any_of(keys, [](const std::string& key) {
         return key == "other_folders" || key == "mira_folders" || key == "tags.folders" ||
@@ -611,68 +616,70 @@ void Services::WatchExternalGames() {
       const auto stopped = [this] { return stopping.load(std::memory_order_relaxed); };
       if (stop_wake_.wait_for(lock, core::Waited(wait), stopped)) return;
     }
-    LockHiddenWhenIdle();
-    RetryRemoteSyncs();
-    const bool steam_uninstalling = CheckSteamUninstalls();
+    Guarded("the watch for games started elsewhere", [&] {
+      LockHiddenWhenIdle();
+      RetryRemoteSyncs();
+      const bool steam_uninstalling = CheckSteamUninstalls();
 
-    const std::pair revisions{games.Revision(), config.Revision()};
-    if (built_for != revisions) {
-      built_for = revisions;
-      candidates.clear();
-      const auto library = games.Snapshot();
-      for (const model::Game& game : *library) {
-        if (game.runner_ref.starts_with("steam:")) {
-          if (config::Resolver(config, game.overrides).GetBool("steam.track_process")) {
-            candidates.push_back({game, game.runner_ref.substr(6), ""});
+      const std::pair revisions{games.Revision(), config.Revision()};
+      if (built_for != revisions) {
+        built_for = revisions;
+        candidates.clear();
+        const auto library = games.Snapshot();
+        for (const model::Game& game : *library) {
+          if (game.runner_ref.starts_with("steam:")) {
+            if (config::Resolver(config, game.overrides).GetBool("steam.track_process")) {
+              candidates.push_back({game, game.runner_ref.substr(6), ""});
+            }
+          } else if (launchers::Find(game.source) && !game.data_dir.empty()) {
+            candidates.push_back({game, "", launchers::TrackedPath(game)});
           }
-        } else if (launchers::Find(game.source) && !game.data_dir.empty()) {
-          candidates.push_back({game, "", launchers::TrackedPath(game)});
         }
       }
-    }
-    wait = candidates.empty() && !steam_uninstalling ? kIdleScanEvery : kScanEvery;
-    if (candidates.empty()) continue;  // nothing to watch: don't touch /proc
+      wait = candidates.empty() && !steam_uninstalling ? kIdleScanEvery : kScanEvery;
+      if (candidates.empty()) return;  // nothing to watch: don't touch /proc
 
-    index.Refresh();
-    std::set<std::string> steam_running;
-    for (const auto& [pid, info] : index.Processes()) {
-      if (!info.steam_launch.empty()) steam_running.insert(info.steam_launch);
-    }
-    const auto post_script = [&](const model::Game& game) {
-      // Not its post-exit steps: started outside Mira, the game never ran its pre-launch ones.
-      return library::OwnScript(
-          config::Resolver(config, game.overrides).GetString("launch.post_script"),
-          game.install_path);
-    };
-    const auto post_timeout = [&](const model::Game& game) {
-      return config::Resolver(config, game.overrides).GetInt("launch.post_timeout_s");
-    };
-    for (const Candidate& candidate : candidates) {
-      // A reserved game is mid-launch (or move/delete); the next pass sees it.
-      if (supervisor.IsRunning(candidate.game.id) ||
-          !supervisor.ReservedFor(candidate.game.id).empty())
-        continue;
-      if (!candidate.appid.empty()) {
-        if (!steam_running.contains(candidate.appid)) continue;
-        if (supervisor.TrackSteamLaunch(candidate.game, candidate.appid,
-                                        post_script(candidate.game),
-                                        post_timeout(candidate.game))) {
-          events.Publish("game.launched",
-                         {{"id", candidate.game.id}, {"via", "steam"}, {"tracked", true}});
+      index.Refresh();
+      std::set<std::string> steam_running;
+      for (const auto& [pid, info] : index.Processes()) {
+        if (!info.steam_launch.empty()) steam_running.insert(info.steam_launch);
+      }
+      const auto post_script = [&](const model::Game& game) {
+        // Not its post-exit steps: started outside Mira, the game never ran its pre-launch ones.
+        return library::OwnScript(
+            config::Resolver(config, game.overrides).GetString("launch.post_script"),
+            game.install_path);
+      };
+      const auto post_timeout = [&](const model::Game& game) {
+        return config::Resolver(config, game.overrides).GetInt("launch.post_timeout_s");
+      };
+      for (const Candidate& candidate : candidates) {
+        // A reserved game is mid-launch (or move/delete); the next pass sees it.
+        if (supervisor.IsRunning(candidate.game.id) ||
+            !supervisor.ReservedFor(candidate.game.id).empty())
+          continue;
+        if (!candidate.appid.empty()) {
+          if (!steam_running.contains(candidate.appid)) continue;
+          if (supervisor.TrackSteamLaunch(candidate.game, candidate.appid,
+                                          post_script(candidate.game),
+                                          post_timeout(candidate.game))) {
+            events.Publish("game.launched",
+                           {{"id", candidate.game.id}, {"via", "steam"}, {"tracked", true}});
+          }
+          continue;
         }
-        continue;
+        const bool running = std::ranges::any_of(index.Processes(), [&](const auto& item) {
+          return proc::InPrefix(item.second.prefix, candidate.game.data_dir) &&
+                 proc::UnderWindowsPath(item.second.argv0, candidate.win_dir);
+        });
+        if (running && supervisor.TrackLauncherLaunch(candidate.game, candidate.win_dir, 10,
+                                                      post_script(candidate.game),
+                                                      post_timeout(candidate.game))) {
+          events.Publish("game.launched",
+                         {{"id", candidate.game.id}, {"via", "launcher"}, {"tracked", true}});
+        }
       }
-      const bool running = std::ranges::any_of(index.Processes(), [&](const auto& item) {
-        return proc::InPrefix(item.second.prefix, candidate.game.data_dir) &&
-               proc::UnderWindowsPath(item.second.argv0, candidate.win_dir);
-      });
-      if (running && supervisor.TrackLauncherLaunch(candidate.game, candidate.win_dir, 10,
-                                                    post_script(candidate.game),
-                                                    post_timeout(candidate.game))) {
-        events.Publish("game.launched",
-                       {{"id", candidate.game.id}, {"via", "launcher"}, {"tracked", true}});
-      }
-    }
+    });
   }
 }
 
@@ -682,11 +689,15 @@ void Services::QueueMetadata(const std::vector<model::Game>& games) {
 
 library::ScanSummary Services::Scan() {
   std::unique_lock lock(scan_mutex_);
-  if (scan_.valid()) {
+  while (scan_.valid()) {
     const std::shared_future<library::ScanSummary> running = scan_;
+    const bool current = scan_settings_ == config.Revision();
     lock.unlock();
-    return running.get();
+    if (current) return running.get();
+    running.wait();  // it began with other library folders, so it doesn't answer this one
+    lock.lock();
   }
+  scan_settings_ = config.Revision();
   std::promise<library::ScanSummary> done;
   scan_ = done.get_future().share();
   lock.unlock();
@@ -807,7 +818,7 @@ Result<json> Services::ScanSteam() {
         others.insert("steam-" + appid);
       std::set<std::string> updating;
       std::set<std::string> waiting;
-      for (const steam::SteamApp& app : steam::ListApps(*root)) {
+      for (const steam::SteamApp& app : scanner.Apps()) {
         if (app.updating) updating.insert("steam-" + app.appid);
         if (app.update_waiting) waiting.insert("steam-" + app.appid);
       }
@@ -1143,7 +1154,8 @@ void Services::SortingChanged() {
 void Services::SortAllByTags() {
   const library::SortRules rules(config);
   std::vector<std::string> ids;
-  for (const model::Game& game : *games.Snapshot())
+  const auto library = games.Snapshot();
+  for (const model::Game& game : *library)
     if (library::NeedsPlacing(rules, game)) ids.push_back(game.id);
   SortByTags(std::move(ids));
 }
@@ -1739,9 +1751,10 @@ json Services::RemoteState() {
   for (const model::Game& game : games.All()) {
     if (Conceals(game)) continue;
     for (const char* name : {"primary", "mirror"}) {
-      const auto row = games.RemoteSyncOf(game.id, name);
       const auto& info = remotes.at(name);
-      if (!row || !info || row->remote_id != info->id) continue;
+      if (!info) continue;
+      const auto row = games.RemoteSyncOf(game.id, name);
+      if (!row || row->remote_id != info->id) continue;
       synced_at = std::max(synced_at, row->synced_at);
       if (row->pending || row->state == saves::kConflict || row->error == "saves_too_large")
         pending.push_back({{"id", game.id},

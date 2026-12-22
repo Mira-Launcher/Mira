@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/Lane.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Strings.h"
@@ -26,6 +27,7 @@
 #include "emulators/Emulators.h"
 #include "library/ArchiveExtractor.h"
 #include "library/FolderTags.h"
+#include "library/SafeFs.h"
 #include "library/Scanner.h"
 #include "steam/SteamDetector.h"
 
@@ -156,19 +158,24 @@ void CreateMissingRoots(const config::Config& config) {
 
 namespace {
 
-// What a mirad that stopped part way through extracting left.
-void RemoveUnfinishedExtractions(const config::Config& config) {
+// What a mirad that stopped part way through extracting or moving left. A move's source is only
+// renamed once its copy is whole, so neither leftover is the only one.
+void RemoveLeftovers(const config::Config& config) {
   std::vector<fs::path> roots = config::LibraryRoots(config);
   std::ranges::move(config.GetPathArray("mira_folders"), std::back_inserter(roots));
+  // Listed before any is removed, which can take a while: one a new move makes meanwhile stays.
+  std::vector<fs::path> leftovers;
   for (const fs::path& root : roots) {
     for (const fs::path& entry : paths::ListDir(root)) {
-      std::error_code ec;
-      if (!entry.filename().string().starts_with(kExtractingPrefix) ||
-          !fs::is_directory(fs::symlink_status(entry, ec)))
-        continue;
-      log::Info("removing {}, left by an extraction that didn't finish", entry.string());
-      fs::remove_all(entry, ec);
+      if (entry.filename().string().starts_with(kExtractingPrefix) || safefs::IsLeftover(entry))
+        leftovers.push_back(entry);
     }
+  }
+  for (const fs::path& entry : leftovers) {
+    std::error_code ec;
+    if (!fs::is_directory(fs::symlink_status(entry, ec))) continue;
+    log::Info("removing {}, left by an extraction or move that didn't finish", entry.string());
+    fs::remove_all(entry, ec);
   }
 }
 
@@ -182,7 +189,7 @@ void Watcher::WatchRoots() {
   parent_wds_.clear();
   // An archive another app has is still followed.
   std::erase_if(pending_, [](const auto& pending) { return !pending.second.is_archive; });
-  if (roots_watched_ == 0) RemoveUnfinishedExtractions(config_);
+  if (roots_watched_ == 0) RemoveLeftovers(config_);
   CreateMissingRoots(config_);
 
   missing_roots_.clear();
@@ -369,8 +376,10 @@ void Watcher::Run() {
     return;
   }
 
-  WatchRoots();
-  CheckMissingRoots();
+  Guarded("the folder watcher", [this] {
+    WatchRoots();
+    CheckMissingRoots();
+  });
   // Editors save by writing a new file and renaming it over, so the folder is watched, not the
   // file.
   settings_wd_ = inotify_add_watch(inotify_fd_, config_.File().parent_path().c_str(),
@@ -408,49 +417,52 @@ void Watcher::Run() {
     }
     bool stop_requested = false;
     for (int i = 0; i < n; ++i) {
-      if (fired[i].data.fd == stop_fd_) {
-        stop_requested = true;
-      } else if (fired[i].data.fd == reload_fd_) {
-        uint64_t signals = 0;
-        [[maybe_unused]] auto _ = ::read(reload_fd_, &signals, sizeof(signals));
-        // Copies still under way in a root that stays keep their wait through the re-watch.
-        auto copies = pending_;
-        std::set<fs::path> watched;
-        // Library roots only: an emulator's or Steam's folder isn't scanned for games.
-        const auto is_root = [](const Watched& watch) {
-          return watch.emulator.empty() && !watch.steam;
-        };
-        for (const auto& watch : watches_)
-          if (is_root(watch.second)) watched.insert(watch.second.root);
-        WatchRoots();
-        std::erase_if(copies, [this](const auto& pending) {
-          return !std::ranges::contains(watches_, pending.second.root,
-                                        [](const auto& watch) { return watch.second.root; });
-        });
-        pending_.merge(copies);
-        // A folder just added holds games already: inotify only tells of what changes from now.
-        std::set<fs::path> added;
-        for (const auto& watch : watches_)
-          if (is_root(watch.second) && !watched.contains(watch.second.root))
-            added.insert(watch.second.root);
-        if (!added.empty()) {
-          library::Scanner scanner(config_, games_, events_);
-          PrepareScanner(scanner);
-          for (const fs::path& root : added) {
-            const ScanSummary summary = scanner.ScanRoot(root);
-            for (const model::Game& game : summary.added_games)
-              metadata_fetches_->EnqueueNew(config_, events_, game);
+      // A disk pulled out mid-listing throws; the next event is still handled.
+      Guarded("the folder watcher", [&] {
+        if (fired[i].data.fd == stop_fd_) {
+          stop_requested = true;
+        } else if (fired[i].data.fd == reload_fd_) {
+          uint64_t signals = 0;
+          [[maybe_unused]] auto _ = ::read(reload_fd_, &signals, sizeof(signals));
+          // Copies still under way in a root that stays keep their wait through the re-watch.
+          auto copies = pending_;
+          std::set<fs::path> watched;
+          // Library roots only: an emulator's or Steam's folder isn't scanned for games.
+          const auto is_root = [](const Watched& watch) {
+            return watch.emulator.empty() && !watch.steam;
+          };
+          for (const auto& watch : watches_)
+            if (is_root(watch.second)) watched.insert(watch.second.root);
+          WatchRoots();
+          std::erase_if(copies, [this](const auto& pending) {
+            return !std::ranges::contains(watches_, pending.second.root,
+                                          [](const auto& watch) { return watch.second.root; });
+          });
+          pending_.merge(copies);
+          // A folder just added holds games already: inotify only tells of what changes from now.
+          std::set<fs::path> added;
+          for (const auto& watch : watches_)
+            if (is_root(watch.second) && !watched.contains(watch.second.root))
+              added.insert(watch.second.root);
+          if (!added.empty()) {
+            library::Scanner scanner(config_, games_, events_);
+            PrepareScanner(scanner);
+            for (const fs::path& root : added) {
+              const ScanSummary summary = scanner.ScanRoot(root);
+              for (const model::Game& game : summary.added_games)
+                metadata_fetches_->EnqueueNew(config_, events_, game);
+            }
           }
+        } else if (fired[i].data.fd == mounts_fd_) {
+          CheckMissingRoots();
+        } else if (fired[i].data.fd == inotify_fd_) {
+          HandleInotify();
+        } else if (fired[i].data.fd == timer_fd_) {
+          uint64_t expirations = 0;
+          [[maybe_unused]] auto _ = ::read(timer_fd_, &expirations, sizeof(expirations));
+          HandleDebounceTick();
         }
-      } else if (fired[i].data.fd == mounts_fd_) {
-        CheckMissingRoots();
-      } else if (fired[i].data.fd == inotify_fd_) {
-        HandleInotify();
-      } else if (fired[i].data.fd == timer_fd_) {
-        uint64_t expirations = 0;
-        [[maybe_unused]] auto _ = ::read(timer_fd_, &expirations, sizeof(expirations));
-        HandleDebounceTick();
-      }
+      });
     }
     if (stop_requested) break;
   }

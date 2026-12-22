@@ -6,9 +6,11 @@
 #include <QProcess>
 #include <QThread>
 #include <QTimer>
+#include <algorithm>
 #include <csignal>
 #include <utility>
 
+#include "../client/EventHub.h"
 #include "../client/api/Config.h"
 #include "../client/api/Library.h"
 
@@ -25,7 +27,16 @@ namespace {
 constexpr int kPollIntervalMs = 150;
 constexpr int kPollAttempts = 200;  // ~30s: an older mirad may still be stopping, and the first
                                     // start after an update migrates
+constexpr int kMaxRestarts = 3;
+constexpr int kRestartWindowS = 5 * 60;
+DaemonSupervisor* instance = nullptr;
 constexpr const char* kHandOffVariable = "MIRA_DAEMON_PID";  // set by display::Restart
+
+// Nothing watches a detached mirad, so its pid may have gone to another process since.
+bool IsMirad(qint64 pid) {
+  QFile comm(QString("/proc/%1/comm").arg(pid));
+  return comm.open(QIODevice::ReadOnly) && comm.readAll().trimmed() == "mirad";
+}
 }  // namespace
 
 QString ResolveMiradPath(const QString& own_binary_dir) {
@@ -37,27 +48,82 @@ bool SameBuild(const HealthStatus& health, const std::string& version, const std
   return health.version == version && health.commit == commit;
 }
 
+bool MayRestart(const std::vector<QDateTime>& restarts, const QDateTime& now) {
+  return std::ranges::count_if(restarts, [&now](const QDateTime& at) {
+           return at.secsTo(now) < kRestartWindowS;
+         }) < kMaxRestarts;
+}
+
+DaemonSupervisor* DaemonSupervisor::Instance() {
+  return instance;
+}
+
 DaemonSupervisor::DaemonSupervisor(QObject* parent) : QObject(parent) {
+  instance = this;
+  // The event stream is open for as long as mirad runs, so its drop is the first sign of a crash.
+  connect(EventHub::Instance(), &EventHub::Unreachable, this, &DaemonSupervisor::Restart);
+  connect(EventHub::Instance(), &EventHub::ConnectionChanged, this, [this](bool connected) {
+    if (connected) lost_ = false;  // started by someone else
+  });
   connect(qApp, &QCoreApplication::aboutToQuit, this, &DaemonSupervisor::StopIfSelfStarted);
 }
 
 DaemonSupervisor::~DaemonSupervisor() {
+  if (instance == this) instance = nullptr;
   StopIfSelfStarted();
+}
+
+void DaemonSupervisor::Restart() {
+  if (!was_ready_ || starting_ || expect_stop_ || lost_) return;
+  starting_ = true;
+  api::CheckHealthAsync(this, [this](HealthStatus status) {
+    if (status.reachable && status.api != kExpectedApiVersion)
+      return Fail("Another version of it is running now. Close Mira and open it again.");
+    // Only the stream dropped, or something else started it again.
+    if (status.reachable || expect_stop_) {
+      starting_ = false;
+      return;
+    }
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    if (!MayRestart(restarts_, now))
+      return Fail("It stopped several times in a few minutes, so it wasn't started again");
+    restarts_.push_back(now);
+    qWarning("mirad went away; starting it again");
+    Start();
+  });
+}
+
+void DaemonSupervisor::SetReady() {
+  starting_ = false;
+  lost_ = false;
+  if (std::exchange(was_ready_, true)) {
+    emit Restarted();
+  } else {
+    emit Ready();
+  }
+}
+
+void DaemonSupervisor::Fail(const QString& error) {
+  starting_ = false;
+  if (was_ready_) {
+    lost_ = true;
+    emit Lost(error);
+  } else {
+    emit Failed(error);
+  }
 }
 
 void DaemonSupervisor::EnsureRunning() {
   if (starting_) return;  // a second request would spawn a second mirad
   starting_ = true;
-  api::CheckHealthAsync(this, [this](HealthStatus status) {
+  // Handed over by the frontend this one replaced.
+  const qint64 handed = qEnvironmentVariable(kHandOffVariable).toLongLong();
+  qunsetenv(kHandOffVariable);
+  api::CheckHealthAsync(this, [this, handed](HealthStatus status) {
     if (status.reachable) {
-      // Handed over by the frontend this one replaced.
-      if (const qint64 pid = qEnvironmentVariable(kHandOffVariable).toLongLong(); pid > 0) {
-        pid_ = pid;
-        qunsetenv(kHandOffVariable);
-      }
+      if (handed > 0) pid_ = handed;
       if (status.api == kExpectedApiVersion && SameBuild(status, MIRA_VERSION, MIRA_COMMIT)) {
-        starting_ = false;
-        emit Ready();
+        SetReady();
         return;
       }
       // Games keep running and are adopted by the new one.
@@ -82,12 +148,10 @@ void DaemonSupervisor::AwaitStopped(int attempts_left, int api) {
                          [this, attempts_left, api] { AwaitStopped(attempts_left - 1, api); });
       return;
     }
-    starting_ = false;
     // Another build of the same API still works; another API doesn't.
-    if (api == kExpectedApiVersion)
-      emit Ready();
-    else
-      emit Outdated(api);
+    if (api == kExpectedApiVersion) return SetReady();
+    starting_ = false;
+    emit Outdated(api);
   });
 }
 
@@ -100,8 +164,7 @@ void DaemonSupervisor::Start() {
   process.setArguments({"--socket", QString::fromStdString(api::ResolveSocketPath())});
   qint64 pid = 0;
   if (!process.startDetached(&pid)) {
-    starting_ = false;
-    emit Failed(QString("could not start %1 (%2)").arg(mirad_path, process.errorString()));
+    Fail(QString("could not start %1 (%2)").arg(mirad_path, process.errorString()));
     return;
   }
   pid_ = pid;
@@ -111,13 +174,16 @@ void DaemonSupervisor::Start() {
 void DaemonSupervisor::PollHealth(int attempts_left) {
   api::CheckHealthAsync(this, [this, attempts_left](HealthStatus status) {
     if (status.reachable) {
+      SetReady();
+      return;
+    }
+    if (was_ready_ && !IsMirad(pid_)) {  // went down again already
       starting_ = false;
-      emit Ready();
+      Restart();
       return;
     }
     if (attempts_left <= 0) {
-      starting_ = false;
-      emit Failed("mirad did not become reachable after starting it");
+      Fail("mirad did not become reachable after starting it");
       return;
     }
     QTimer::singleShot(kPollIntervalMs, this,
@@ -131,14 +197,9 @@ void DaemonSupervisor::HandOff() {
 
 void DaemonSupervisor::StopIfSelfStarted() {
   const qint64 pid = std::exchange(pid_, 0);
-  // Nothing watches a detached mirad, so its pid may have gone to another process since.
-  const auto running = [pid] {
-    QFile comm(QString("/proc/%1/comm").arg(pid));
-    return comm.open(QIODevice::ReadOnly) && comm.readAll().trimmed() == "mirad";
-  };
-  if (pid <= 0 || !running() || ::kill(pid_t(pid), SIGTERM) != 0) return;
-  for (int i = 0; i < 20 && running(); ++i) QThread::msleep(100);
-  if (running()) ::kill(pid_t(pid), SIGKILL);
+  if (pid <= 0 || !IsMirad(pid) || ::kill(pid_t(pid), SIGTERM) != 0) return;
+  for (int i = 0; i < 20 && IsMirad(pid); ++i) QThread::msleep(100);
+  if (IsMirad(pid)) ::kill(pid_t(pid), SIGKILL);
 }
 
 }  // namespace mira_gui

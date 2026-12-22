@@ -56,6 +56,8 @@ if(MIRA_ASAN AND MIRA_TSAN)
 endif()
 if(MIRA_ASAN)
   target_compile_options(mira_flags INTERFACE -fsanitize=address,undefined -fno-omit-frame-pointer)
+  # An empty optional read, or an index past the end, stops there too.
+  target_compile_definitions(mira_flags INTERFACE _GLIBCXX_ASSERTIONS)
   target_link_options(mira_flags INTERFACE -fsanitize=address,undefined)
 endif()
 if(MIRA_TSAN)

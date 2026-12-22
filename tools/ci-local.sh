@@ -26,5 +26,5 @@ cmake -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Debug -DMIRA_GLIBC_COMPAT=OFF -DMI
 cmake --build build/ci -j"${CMAKE_BUILD_PARALLEL_LEVEL:-6}" --target mira_tests mira_gui_tests mira-run
 
 step "Tests"
-./build/ci/mira_tests
+tools/run-tests.sh build/ci/mira_tests
 QT_QPA_PLATFORM=offscreen ./build/ci/frontend/mira_gui_tests

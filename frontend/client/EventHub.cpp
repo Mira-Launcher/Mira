@@ -30,7 +30,8 @@ void EventHub::Start() {
           qWarning("Dropped a %s event that failed: %s", type.c_str(), e.what());
         }
       },
-      [this](bool connected) { emit ConnectionChanged(connected); });
+      [this](bool connected) { emit ConnectionChanged(connected); },
+      [this] { emit Unreachable(); });
 }
 
 }  // namespace mira_gui

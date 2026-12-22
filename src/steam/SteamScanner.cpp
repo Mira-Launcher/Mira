@@ -49,7 +49,8 @@ Result<library::ImportSummary> SteamScanner::Scan() {
       config_.GetBool("steam.import_playtime") ? ReadAppActivity(*root, LocalSteamId(config_))
                                                : std::map<std::string, AppActivity>{};
 
-  for (const SteamApp& app : ListApps(*root)) {
+  apps_ = ListApps(*root);
+  for (const SteamApp& app : apps_) {
     const std::string id = "steam-" + app.appid;
     if (!library::AdoptGameAt(config_, games_, events_, id, app.install_dir.string())) continue;
     const auto existing = games_.Find(id);

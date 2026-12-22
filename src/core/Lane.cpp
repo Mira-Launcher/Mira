@@ -12,6 +12,18 @@ thread_local std::stop_token current_stop;
 thread_local std::stop_token current_cancel;
 }  // namespace
 
+bool Guarded(std::string_view what, const std::function<void()>& body) {
+  try {
+    body();
+    return true;
+  } catch (const std::exception& error) {
+    log::Error("{} threw: {}", what, error.what());
+  } catch (...) {
+    log::Error("{} threw a non-std exception", what);
+  }
+  return false;
+}
+
 std::stop_token ThisTaskStop() {
   return current_stop;
 }
@@ -86,13 +98,7 @@ void Lane::Work(std::stop_token stop, Worker* self) {
     queue_.pop_front();
     ++busy_;
     lock.unlock();
-    try {
-      task();
-    } catch (const std::exception& error) {
-      log::Error("{} task threw: {}", name_, error.what());
-    } catch (...) {
-      log::Error("{} task threw a non-std exception", name_);
-    }
+    Guarded(name_, task);
     lock.lock();
     --busy_;
     if (queue_.empty() && busy_ == 0) idle_.notify_all();

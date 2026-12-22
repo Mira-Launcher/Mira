@@ -504,7 +504,7 @@ void StartAlongside(Services& s, model::Game game) {
     // Installing an update takes a while, and the launch's reply waits for this.
     const auto file = OptionFile(game, option);
     if (file && !option.native && library::PendingSelfUpdate(*file)) {
-      std::thread(start).detach();
+      s.operations.Post(start);
     } else {
       start();
     }
@@ -1092,9 +1092,10 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
     }
     // It may run as long as the program it starts.
     std::thread([&config = s.config, game = *chosen, argv] {
-      if (auto ran = runner::RunWine(runner::RunnerRegistry(config), game, argv); !ran) {
-        log::Warn("couldn't open a link in {}: {}", game.id, ran.error().message);
-      }
+      Guarded("opening a link", [&] {
+        if (auto ran = runner::RunWine(runner::RunnerRegistry(config), game, argv); !ran)
+          log::Warn("couldn't open a link in {}: {}", game.id, ran.error().message);
+      });
     }).detach();
     SendJson(res, {{"status", "opened"}, {"game_id", chosen->id}});
   });

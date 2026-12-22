@@ -645,7 +645,10 @@ TEST_CASE("A game installed in its prefix is sorted by a link the scanner never 
   }));
   CHECK(server.games().Find("quest")->install_path ==
         install.string());  // the game itself never moves
-  CHECK(server.games().Find("quest")->library_link == (root / "RPG" / "Quest").string());
+  // Saved just after the link is made.
+  CHECK(WaitUntil([&] {
+    return server.games().Find("quest")->library_link == (root / "RPG" / "Quest").string();
+  }));
 
   // A scan neither adds the link as a game nor looks inside it.
   const std::size_t before = server.games().All().size();

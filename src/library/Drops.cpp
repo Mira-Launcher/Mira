@@ -5,6 +5,7 @@
 
 #include "config/Schema.h"
 #include "core/Log.h"
+#include "core/Paths.h"
 #include "core/Strings.h"
 #include "emulators/Emulators.h"
 #include "library/Detector.h"
@@ -34,9 +35,9 @@ std::vector<fs::path> InstallerParts(const fs::path& path) {
   } else if (const std::size_t dash = stem.rfind('-'); dash != std::string::npos) {
     // Its setup, whatever the case of its name ("GAME.EXE" beside "GAME-1.bin").
     const std::string wanted = strings::ToLower(stem.substr(0, dash) + ".exe");
-    for (const fs::directory_entry& entry : fs::directory_iterator(path.parent_path(), ec)) {
-      if (strings::ToLower(entry.path().filename().string()) == wanted && entry.is_regular_file(ec))
-        setup = entry.path();
+    for (const fs::path& entry : paths::ListDir(path.parent_path())) {
+      if (strings::ToLower(entry.filename().string()) == wanted && fs::is_regular_file(entry, ec))
+        setup = entry;
     }
     if (setup.empty()) return {};
   } else {
@@ -44,11 +45,10 @@ std::vector<fs::path> InstallerParts(const fs::path& path) {
   }
   const std::string prefix = setup.stem().string() + "-";
   std::vector<fs::path> parts{setup};
-  for (const fs::directory_entry& entry : fs::directory_iterator(path.parent_path(), ec)) {
-    const std::string name = entry.path().filename().string();
-    if (entry.is_regular_file(ec) && name.starts_with(prefix) &&
-        strings::ToLower(entry.path().extension().string()) == ".bin")
-      parts.push_back(entry.path());
+  for (const fs::path& entry : paths::ListDir(path.parent_path())) {
+    if (entry.filename().string().starts_with(prefix) &&
+        strings::ToLower(entry.extension().string()) == ".bin" && fs::is_regular_file(entry, ec))
+      parts.push_back(entry);
   }
   if (parts.size() == 1) return {};
   return parts;

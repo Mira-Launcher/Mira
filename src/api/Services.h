@@ -20,6 +20,7 @@
 #include "api/EventBus.h"
 #include "api/HiddenLock.h"
 #include "api/Jobs.h"
+#include "api/StoreInstalls.h"
 #include "config/Config.h"
 #include "core/Lane.h"
 #include "core/Result.h"
@@ -81,6 +82,7 @@ class Services {
  private:
   std::mutex scan_mutex_;
   std::shared_future<library::ScanSummary> scan_;  // the running scan's, guarded by scan_mutex_
+  std::uint64_t scan_settings_ = 0;                // config.Revision() as scan_ began
 
  public:
   proc::ProcessSupervisor supervisor;
@@ -109,50 +111,9 @@ class Services {
   // The archives in library and Mira folders that wait for the user to say who extracts them.
   library::FoundArchives found_archives{events};
 
-  // Store installs stopped by POST /v1/library/install/pause, by "<source>-<ref>". Their files
-  // stay and installing again continues them. Kept in the state DB, so they outlast a restart.
-  class PausedInstalls {
-   public:
-    explicit PausedInstalls(store::GameStore& games) : games_(games) {
-      const nlohmann::json kept = nlohmann::json::parse(games_.Secret(kKey), nullptr, false);
-      if (kept.is_object()) installs_ = kept.get<std::map<std::string, nlohmann::json>>();
-    }
-    void Add(const std::string& target, nlohmann::json install) {
-      std::lock_guard lock(mutex_);
-      installs_[target] = std::move(install);
-      Save();
-    }
-    bool Remove(const std::string& target) { return Take(target).has_value(); }
-    std::optional<nlohmann::json> Take(const std::string& target) {
-      std::lock_guard lock(mutex_);
-      const auto it = installs_.find(target);
-      if (it == installs_.end()) return std::nullopt;
-      nlohmann::json install = std::move(it->second);
-      installs_.erase(it);
-      Save();
-      return install;
-    }
-    bool Contains(const std::string& target) const {
-      std::lock_guard lock(mutex_);
-      return installs_.contains(target);
-    }
-    nlohmann::json List() const {
-      std::lock_guard lock(mutex_);
-      nlohmann::json out = nlohmann::json::array();
-      for (const auto& [target, install] : installs_) out.push_back(install);
-      return out;
-    }
-
-   private:
-    static constexpr const char* kKey = "installs.paused";
-    void Save() {
-      // Best effort: a failed save only loses the paused list across a restart.
-      (void)games_.SetSecret(kKey, nlohmann::json(installs_).dump());
-    }
-    store::GameStore& games_;
-    mutable std::mutex mutex_;
-    std::map<std::string, nlohmann::json> installs_;
-  } paused_installs{games};
+  // Store installs under way or paused, by "<source>-<ref>". Kept in the state DB from the moment
+  // one is asked for, so one cut short by a crash or a quit is taken up again at the next start.
+  StoreInstalls store_installs{games};
 
   // Called after a request changes the library folders, so the watcher can follow.
   std::function<void()> on_roots_changed;

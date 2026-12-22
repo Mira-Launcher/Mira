@@ -161,7 +161,7 @@ Result<void> Move(const fs::path& from, const fs::path& to, const Roots& roots,
 
   // Copied beside `to` first, so a copy cut short (mirad killed) never sits at `to` and blocks a
   // retry; one left by an earlier try is cleared.
-  const fs::path partial = to.string() + ".mira-moving";
+  const fs::path partial = to.string() + std::string(kMovingSuffix);
   fs::remove_all(partial, ec);
   ec = files::CopyTree(from, partial);
   if (!ec && SizeOf(from) != SizeOf(partial)) ec = std::make_error_code(std::errc::io_error);
@@ -171,12 +171,22 @@ Result<void> Move(const fs::path& from, const fs::path& to, const Roots& roots,
     fs::remove_all(partial, ec);
     return Err("move_failed", message);
   }
-  // The copy is whole, so the move succeeded; what's left of the source is only clutter.
-  fs::remove_all(from, ec);
+  // The copy is whole, so the move succeeded; what's left of the source is only clutter. Named so
+  // first: cut short, a half-removed folder never still reads as the game.
+  fs::path old = from.string() + std::string(kMovedSuffix);
+  fs::remove_all(old, ec);
+  fs::rename(from, old, ec);
+  if (ec) old = from;
+  fs::remove_all(old, ec);
   if (ec)
     log::Warn("moved {} to {}, but couldn't remove all of the old copy: {}", from.string(),
               to.string(), ec.message());
   return {};
+}
+
+bool IsLeftover(const fs::path& path) {
+  const std::string name = path.filename().string();
+  return name.ends_with(kMovingSuffix) || name.ends_with(kMovedSuffix);
 }
 
 }  // namespace mira::library::safefs

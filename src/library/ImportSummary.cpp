@@ -106,7 +106,8 @@ void ReplaceLostPrefix(model::Game& game, config::Config& config, const store::G
 
 void MarkGoneMissing(api::EventBus& events, store::GameStore& games, std::string_view source) {
   std::vector<std::string> gone;
-  for (const model::Game& game : *games.Snapshot()) {
+  const auto library = games.Snapshot();
+  for (const model::Game& game : *library) {
     std::error_code ec;
     if (game.source == source && game.status != model::GameStatus::Missing &&
         !game.install_path.empty() && !fs::exists(game.install_path, ec) && !ec)

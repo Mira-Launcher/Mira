@@ -115,84 +115,131 @@ json SteamInstalledJson(Services& s) {
 
 }  // namespace
 
-void StartLibraryInstall(Services& s, const Request& req, Response& res,
-                         library::ILibrarySource& src, const std::string& source,
-                         const std::string& ref, bool is_update) {
-  // A second one would wait on the first's hold on the game, then fail its row. A paused one still
-  // stopping can be resumed: the new job waits for its hold.
-  if (s.jobs.RunningFor(source + "-" + ref) && !s.paused_installs.Contains(source + "-" + ref))
-    return SendError(res, 409, "already_installing", "that game is already installing");
-  s.paused_installs.Remove(source + "-" + ref);  // installing again resumes it
-  s.events.Publish("library.install.started",
-                   {{"source", source}, {"ref", ref}, {"update", is_update}});
-  s.StartJob(
-      req, res, is_update ? "update" : "install", source + "-" + ref,
-      (is_update ? "Updating " : "Installing ") + ref,
-      [&s, src = &src, source, ref, is_update](JobRegistry::Progress& progress) -> Result<json> {
+namespace {
+
+// Queues the job that installs or updates a store's title, noted until it ends. `resumed` is one
+// mirad's last end cut short. Returns the job's id.
+std::string QueueStoreInstall(Services& s, library::ILibrarySource& src,
+                              const StoreInstalls::Install& install, bool resumed,
+                              const std::string& requested_job = {}) {
+  const std::string target = StoreInstalls::Target(install);
+  const json base = {{"source", install.source}, {"ref", install.ref}, {"update", install.update}};
+  const bool kept = src.OnRestart() != library::ILibrarySource::AfterRestart::Leave;
+  const std::uint64_t run = kept ? s.store_installs.Begin(install) : 0;
+  s.events.Publish("library.install.started", base);
+
+  // Settles a run that didn't finish, and says so.
+  const auto ended = [&s, install, base, kept, run, resumed](const Error& error) {
+    using Standing = StoreInstalls::Standing;
+    const Standing standing = kept ? s.store_installs.StandingOf(install, run) : Standing::Current;
+    if (standing == Standing::Replaced) return;  // resumed already, by a newer run
+    if (standing == Standing::Paused) {
+      log::Info("{} {} paused: {}", install.source, install.update ? "update" : "install",
+                install.ref);
+      s.events.Publish("library.install.paused", base);
+      return;
+    }
+    // mirad is stopping: it stays noted, for the next start.
+    if (kept && ThisTaskStop().stop_requested() && !ThisTaskCancelled()) return;
+    if (kept && resumed && !ThisTaskCancelled()) {
+      // Perhaps only too early (no network yet at login): kept for the user to resume.
+      s.store_installs.Pause(install);
+    } else if (kept) {
+      s.store_installs.End(install, run);
+    }
+    s.events.Publish("library.install.failed", FailedEvent(base, error));
+  };
+
+  return s.jobs.Start(
+      install.update ? "update" : "install", target,
+      (install.update ? "Updating " : "Installing ") + install.ref,
+      [&s, src = &src, install, target, base, kept, run,
+       ended](JobRegistry::Progress& progress) -> Result<json> {
         if (const std::string loses = src->CancelLoses(); !loses.empty())
           progress.CancelLoses(loses);
         // No launch, delete, move or saves restore while the store tool writes its files.
         // A resume right after a pause waits for the paused run to let go of it.
         const auto claim = [&] {
           for (int waited = 0;; ++waited) {
-            auto held = s.Claim(source + "-" + ref, is_update ? "updated" : "installed");
+            auto held = s.Claim(target, install.update ? "updated" : "installed");
             if (held || held.error().code != codes::kGameBusy || waited >= 30 ||
                 ThisTaskStop().stop_requested())
               return held;
             std::this_thread::sleep_for(std::chrono::seconds(1));
           }
         }();
-        if (!claim && s.paused_installs.Contains(source + "-" + ref)) {
-          // Paused while it waited: still paused, not failed.
-          s.events.Publish("library.install.paused",
-                           {{"source", source}, {"ref", ref}, {"update", is_update}});
-          return std::unexpected(claim.error());
-        }
         if (!claim) {
-          s.events.Publish("library.install.failed",
-                           FailedEvent({{"source", source}, {"ref", ref}, {"update", is_update}},
-                                       claim.error()));
+          ended(claim.error());
           return std::unexpected(claim.error());
         }
         // An update writes over the game's folder, where some games keep their saves.
-        if (is_update && s.games.Contains(source + "-" + ref)) {
-          if (const auto backed = s.BackUpSavesHeld(source + "-" + ref, saves::kBeforeUpdate);
+        if (install.update && s.games.Contains(target)) {
+          if (const auto backed = s.BackUpSavesHeld(target, saves::kBeforeUpdate);
               !backed && backed.error().code != codes::kSavesNotFound)
-            log::Warn("couldn't back up the saves of {} before its update: {}", source + "-" + ref,
+            log::Warn("couldn't back up the saves of {} before its update: {}", target,
                       backed.error().message);
         }
         const Result<void> result =
-            is_update ? src->Update(s.config, s.games, s.events, s.downloads, ref)
-                      : src->Install(s.config, s.games, s.events, s.downloads, ref);
-        if (!result && s.paused_installs.Contains(source + "-" + ref)) {
-          log::Info("{} {} paused: {}", source, is_update ? "update" : "install", ref);
-          s.events.Publish("library.install.paused",
-                           {{"source", source}, {"ref", ref}, {"update", is_update}});
-          return std::unexpected(result.error());
-        }
+            install.update ? src->Update(s.config, s.games, s.events, s.downloads, install.ref)
+                           : src->Install(s.config, s.games, s.events, s.downloads, install.ref);
         if (!result) {
-          log::Error("{} {} failed ({}): {}", source, is_update ? "update" : "install", ref,
-                     result.error().message);
-          s.events.Publish("library.install.failed",
-                           FailedEvent({{"source", source}, {"ref", ref}, {"update", is_update}},
-                                       result.error()));
+          log::Error("{} {} failed ({}): {}", install.source, install.update ? "update" : "install",
+                     install.ref, result.error().message);
+          ended(result.error());
           return std::unexpected(result.error());
         }
-        s.paused_installs.Remove(source + "-" + ref);  // finished before a pause took hold
-        log::Info("{} {} finished: {}", source, is_update ? "update" : "install", ref);
-        s.SyncDesktopEntry(source + "-" + ref);
-        if (const auto game = s.games.Find(source + "-" + ref)) {
-          if (is_update) {
+        if (kept) s.store_installs.End(install, run);
+        log::Info("{} {} finished: {}", install.source, install.update ? "update" : "install",
+                  install.ref);
+        s.SyncDesktopEntry(target);
+        if (const auto game = s.games.Find(target)) {
+          if (install.update) {
             s.fetches.Enqueue(s.config, s.events, *game);
           } else {
             s.fetches.EnqueueNew(s.config, s.events, *game);
           }
         }
-        s.events.Publish("library.install.finished",
-                         {{"source", source}, {"ref", ref}, {"update", is_update}});
-        return json{{"source", source}, {"ref", ref}};
+        s.events.Publish("library.install.finished", base);
+        return json{{"source", install.source}, {"ref", install.ref}};
       },
-      source == "steam" && !is_update ? &s.steam_installs : &s.operations);
+      requested_job,
+      install.source == "steam" && !install.update ? &s.steam_installs : &s.operations,
+      // Cancelled or paused before its turn.
+      [ended] { ended(Error{codes::kCancelled, "Cancelled", "", {}}); });
+}
+
+}  // namespace
+
+void StartLibraryInstall(Services& s, const Request& req, Response& res,
+                         library::ILibrarySource& src, const std::string& source,
+                         const std::string& ref, bool is_update) {
+  const StoreInstalls::Install install{.source = source, .ref = ref, .update = is_update};
+  const std::string target = StoreInstalls::Target(install);
+  // A second one would wait on the first's hold on the game, then fail its row. A paused one still
+  // stopping can be resumed: the new job waits for its hold.
+  if (s.jobs.RunningFor(target) && !s.store_installs.IsPaused(target))
+    return SendError(res, 409, "already_installing", "that game is already installing");
+  const std::string job =
+      QueueStoreInstall(s, src, install, /*resumed=*/false, req.get_param_value("job"));
+  SendJson(res, {{"status", "running"}, {"job", job}}, 202);
+}
+
+void ResumeStoreInstalls(Services& s) {
+  // One that was under way at this many starts in a row may be what ends mirad.
+  constexpr int kMaxTries = 2;
+  for (StoreInstalls::Install& install : s.store_installs.Unfinished()) {
+    library::ILibrarySource* src = library::FindSource(install.source);
+    using AfterRestart = library::ILibrarySource::AfterRestart;
+    if (src == nullptr || src->OnRestart() != AfterRestart::Resume || ++install.tries > kMaxTries) {
+      log::Info("{} {} was cut short; waiting for the user to resume it", install.source,
+                install.ref);
+      s.store_installs.Pause(install);
+      continue;
+    }
+    log::Info("taking up the {} {} of {} again", install.source,
+              install.update ? "update" : "install", install.ref);
+    QueueStoreInstall(s, *src, install, /*resumed=*/true);
+  }
 }
 
 void RegisterLibraryRoutes(Router& http, Services& s) {
@@ -771,6 +818,9 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
                  auto removed = library::RemoveSource(s.config, s.games, s.events, source,
                                                       delete_data, roms, claimed);
                  if (!removed) return std::unexpected(removed.error());
+                 for (const StoreInstalls::Install& paused : s.store_installs.Paused())
+                   if (paused.source == source)
+                     s.store_installs.TakePaused(StoreInstalls::Target(paused));
                  s.SyncDesktopEntries();
                  s.events.Publish("sources.changed", {{"source", source}, {"ready", true}});
                  return json{{"removed", removed->removed}, {"problems", removed->problems}};
@@ -956,8 +1006,7 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
       return SendError(res, unknown ? 400 : StatusFor(entries.error(), 502), entries.error());
     }
     const auto steam_tags = metadata::StoredSteamTags(s.games.Metadata());
-    const auto reviews_field = s.games.Metadata().Field("steam_reviews");
-    const auto& reviews = *reviews_field;
+    const auto reviews = s.games.Metadata().SteamReviews();
     const std::set<std::string> hidden_keys = s.games.HiddenKeys();
     json out = json::array();
     const bool locked = s.hidden.Locked();
@@ -1160,31 +1209,30 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     const auto job = s.jobs.RunningFor(target, {"install", "update"});
     if (!job) return SendError(res, 409, codes::kNotRunning, "no install of that title is running");
     const bool update = s.jobs.Find(*job).value_or(json::object()).value("kind", "") == "update";
-    s.paused_installs.Add(target, {{"source", source}, {"ref", ref}, {"update", update}});
+    s.store_installs.Pause({.source = source, .ref = ref, .update = update});
     if (const auto cancelled = s.jobs.Cancel(*job); !cancelled) {
-      s.paused_installs.Remove(target);
+      s.store_installs.TakePaused(target);
       return SendError(res, 409, cancelled.error());
     }
     SendJson(res, json{{"status", "pausing"}, {"job", *job}});
   });
   http.Get("/v1/library/install/paused", [&s](const Request&, Response& res) {
     json paused = json::array();
-    for (json& install : s.paused_installs.List()) {
-      if (!s.Conceals(install.value("source", std::string()) + "-" +
-                      install.value("ref", std::string())))
-        paused.push_back(std::move(install));
+    for (const StoreInstalls::Install& install : s.store_installs.Paused()) {
+      if (!s.Conceals(StoreInstalls::Target(install)))
+        paused.push_back(
+            {{"source", install.source}, {"ref", install.ref}, {"update", install.update}});
     }
     SendJson(res, std::move(paused));
   });
   http.Delete("/v1/library/install/paused", [&s](const Request& req, Response& res) {
     const std::string source = Param(req, "source");
     const std::string ref = Param(req, "ref");
-    const auto paused = s.paused_installs.Take(source + "-" + ref);
+    const auto paused = s.store_installs.TakePaused(source + "-" + ref);
     if (!paused) return SendError(res, 404, "not_paused", "no paused install of that title");
-    s.events.Publish(
-        "library.install.failed",
-        FailedEvent({{"source", source}, {"ref", ref}, {"update", paused->value("update", false)}},
-                    Error{"cancelled", "Cancelled", "", {}}));
+    s.events.Publish("library.install.failed",
+                     FailedEvent({{"source", source}, {"ref", ref}, {"update", paused->update}},
+                                 Error{"cancelled", "Cancelled", "", {}}));
     SendJson(res, json{{"status", "cancelled"}});
   });
 

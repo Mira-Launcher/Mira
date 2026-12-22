@@ -145,6 +145,7 @@ std::optional<std::string> FindCode(std::string_view text) {
   static const std::regex field(R"re(authorizationCode"?\s*:?\s*"([0-9a-fA-F]{32})")re");
   static const std::regex bare(R"(^\s*([0-9a-fA-F]{32})\s*$)");
   std::match_results<std::string_view::const_iterator> match;
+  if (text.size() > 8192) return std::nullopt;  // std::regex recurses for each character
   if (std::regex_search(text.begin(), text.end(), match, field) ||
       std::regex_match(text.begin(), text.end(), match, bare)) {
     return match[1].str();

@@ -31,6 +31,11 @@ std::string HeldBy(const std::filesystem::path& path, const Shared& shared);
 Result<void> Delete(const std::filesystem::path& path, const Roots& roots,
                     const Shared& shared = {});
 
+// A cross-disk move's copy until it's whole, and its source once it is. Neither is a game.
+inline constexpr std::string_view kMovingSuffix = ".mira-moving";
+inline constexpr std::string_view kMovedSuffix = ".mira-moved";
+bool IsLeftover(const std::filesystem::path& path);
+
 // Moves `from` to `to`, which must be absolute, strictly inside one of `roots`, not protected and
 // not exist yet (unless it's `from` under another case). `from` must not be protected or hold
 // anything in `shared`. Across filesystems it's copied beside `to` and checked (entries and bytes)

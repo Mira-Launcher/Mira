@@ -163,7 +163,7 @@ Result<void> ConnectSocket(int& out_fd, const std::string& host, int port) {
       result == nullptr) {
     return Err("resolve_failed", "couldn't resolve butlerd's own listen address " + host);
   }
-  const int fd = socket(result->ai_family, result->ai_socktype, result->ai_protocol);
+  const int fd = socket(result->ai_family, result->ai_socktype | SOCK_CLOEXEC, result->ai_protocol);
   if (fd < 0) {
     freeaddrinfo(result);
     return Err("socket_failed", std::strerror(errno));
@@ -179,10 +179,11 @@ Result<void> ConnectSocket(int& out_fd, const std::string& host, int port) {
 }
 
 Result<void> SendLine(int fd, const json& message) {
-  const std::string line = message.dump() + "\n";
+  const std::string line = core::Dump(message) + "\n";
   size_t sent = 0;
   while (sent < line.size()) {
-    const ssize_t n = write(fd, line.data() + sent, line.size() - sent);
+    // A butlerd that died answers with an error, not a SIGPIPE.
+    const ssize_t n = send(fd, line.data() + sent, line.size() - sent, MSG_NOSIGNAL);
     if (n < 0) {
       if (errno == EINTR) continue;
       return Err("write_failed", std::strerror(errno));
@@ -255,16 +256,13 @@ void ReadLoop(Connection& connection, int fd, LineReader reader) {
           AnswerServerRequest(fd, parsed, &connection.write_mutex);
           continue;
         }
-        std::vector<NotificationHandler> handlers;
-        {
-          const std::lock_guard<std::mutex> lock(connection.mutex);
-          for (const auto& [id, call] : connection.pending) {
-            if (call->on_notification) handlers.push_back(call->on_notification);
-          }
-        }
         const std::string method = core::JsonString(parsed, "method");
         const json params = parsed.contains("params") ? parsed["params"] : json::object();
-        for (const NotificationHandler& handler : handlers) handler(method, params);
+        // Under the lock: once a call has left `pending`, what its handler refers to may be gone.
+        const std::lock_guard<std::mutex> lock(connection.mutex);
+        for (const auto& [id, call] : connection.pending) {
+          if (call->on_notification) call->on_notification(method, params);
+        }
         continue;
       }
       if (!parsed.contains("id") || !parsed["id"].is_number_integer()) continue;
@@ -447,6 +445,15 @@ Result<json> Send(const config::Config& config, const std::string& method, const
   Pending call{.reply = std::nullopt, .on_notification = on_notification};
   int id = 0;
   int fd = -1;
+  // However this ends, nothing points at `call` afterwards.
+  struct Unregister {
+    Connection& connection;
+    int& id;
+    ~Unregister() {
+      const std::lock_guard<std::mutex> lock(connection.mutex);
+      connection.pending.erase(id);
+    }
+  } unregister{connection, id};
   // Twice: the connection can drop between connecting and registering the call.
   for (int attempt = 0; attempt < 2 && fd < 0; ++attempt) {
     if (auto ready = EnsureConnected(config, connection); !ready)
@@ -471,22 +478,16 @@ Result<json> Send(const config::Config& config, const std::string& method, const
                 : Err("butlerd_disconnected", "lost the connection to butlerd");
   }
   std::unique_lock<std::mutex> lock(connection.mutex);
-  if (!sent) {
-    connection.pending.erase(id);
-    return std::unexpected(sent.error());
-  }
+  if (!sent) return std::unexpected(sent.error());
   // In slices, so a cancelled install stops waiting; the caller tells butlerd to cancel it.
   const auto deadline = std::chrono::steady_clock::now() + timeout;
   bool answered = false;
   while (!answered && std::chrono::steady_clock::now() < deadline) {
     answered = connection.replied.wait_for(lock, std::chrono::milliseconds(250),
                                            [&call] { return call.reply.has_value(); });
-    if (!answered && ThisTaskStop().stop_requested()) {
-      connection.pending.erase(id);
+    if (!answered && ThisTaskStop().stop_requested())
       return Err(codes::kCancelled, "The install was cancelled.");
-    }
   }
-  connection.pending.erase(id);
   if (!answered) return Err("timeout", "butlerd didn't answer " + method + " in time");
   return *call.reply;
 }

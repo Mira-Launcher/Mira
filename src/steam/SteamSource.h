@@ -15,6 +15,8 @@ class SteamSource : public library::ILibrarySource {
     return "What Steam downloaded so far is deleted, and Steam restarts to let go of it.";
   }
   std::string Name() const override { return "steam"; }
+  // Steam goes on with its own downloads.
+  AfterRestart OnRestart() const override { return AfterRestart::Leave; }
 
   Result<std::vector<library::CatalogEntry>> Catalog(const config::Config& config,
                                                      const store::GameStore& games) const override;

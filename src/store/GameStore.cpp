@@ -607,7 +607,7 @@ std::vector<std::string> GameStore::StoreInstalls() const {
 Result<void> GameStore::SetStoreInstall(const std::string& id, const nlohmann::json& info) {
   std::lock_guard lock(mutex_);
   return db_.Run("INSERT OR REPLACE INTO store_installs(game_id, info) VALUES(?, ?)", id,
-                 info.dump());
+                 core::Dump(info));
 }
 
 std::optional<RemoteSync> GameStore::RemoteSyncOf(const std::string& id,

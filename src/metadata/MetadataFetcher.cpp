@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -718,7 +719,11 @@ std::string FindKeyImage(const json& key_images, std::span<const std::string_vie
 // needed.
 json SteamStoreItems(const std::vector<std::string>& appids, bool details) {
   json ids = json::array();
-  for (const std::string& appid : appids) ids.push_back({{"appid", std::stoll(appid)}});
+  for (const std::string& appid : appids) {
+    std::int64_t number = 0;  // a runner_ref set by hand can hold anything
+    if (std::from_chars(appid.data(), appid.data() + appid.size(), number).ec == std::errc())
+      ids.push_back({{"appid", number}});
+  }
   json request = {{"include_assets", true}};
   if (details) {
     request.update({{"include_basic_info", true},
@@ -2104,7 +2109,7 @@ Result<ThumbBatch> FetchCandidateThumbs(const config::Config& config,
 std::unordered_map<std::string, std::optional<std::vector<std::string>>> StoredSteamTags(
     const store::MetadataStore& cache) {
   std::unordered_map<std::string, std::optional<std::vector<std::string>>> out;
-  for (const auto& [id, record] : *cache.Field("steam_tags")) {
+  for (const auto& [id, record] : cache.SteamTags()) {
     std::optional<std::vector<std::string>>& tags = out[id];
     if (!record.is_object()) continue;
     tags.emplace();

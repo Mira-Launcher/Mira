@@ -53,10 +53,12 @@ EventStream::~EventStream() {
 }
 
 void EventStream::Start(QObject* context, std::function<void(std::string, std::string)> on_event,
-                        std::function<void(bool)> on_connection) {
+                        std::function<void(bool)> on_connection,
+                        std::function<void()> on_unreachable) {
   QPointer<QObject> guard(context);
   std::thread([guard, state = state_, on_event = std::move(on_event),
-               on_connection = std::move(on_connection)]() {
+               on_connection = std::move(on_connection),
+               on_unreachable = std::move(on_unreachable)]() {
     std::string last_event_id;
     const auto report = [&](bool connected) {
       if (on_connection)
@@ -107,6 +109,7 @@ void EventStream::Start(QObject* context, std::function<void(std::string, std::s
 
       if (state->stopped.load()) break;
       if (connected) report(false);
+      if (on_unreachable) async::Deliver(guard, on_unreachable);
       std::this_thread::sleep_for(std::chrono::seconds(2));
     }
   }).detach();

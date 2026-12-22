@@ -2,11 +2,13 @@
 // carries `NOLINT(mira-<rule>): <reason>`, on it or in a comment on the line above.
 #include <doctest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <functional>
 #include <regex>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "core/Files.h"
@@ -17,6 +19,8 @@ namespace {
 
 struct Rule {
   std::string name;
+  std::vector<std::string_view>
+      needles;  // a line with none of these isn't matched: regexes are slow
   std::function<bool(const std::string& path)> applies;
   std::regex pattern;
   std::string message;
@@ -29,24 +33,39 @@ bool InTests(const std::string& p) {
 
 const std::vector<Rule>& Rules() {
   static const std::vector<Rule> rules = {
-      // gcc 14 (CI's) ends the temporary before the loop runs; newer compilers keep it alive.
-      {"range-for-temporary", [](const std::string&) { return true; },
+      // gcc 13 and 14 (the release's and CI's) end the temporary before the loop runs; newer
+      // compilers keep it alive. `*f()` counts whatever f returns: a shared_ptr looks like a
+      // pointer.
+      {"range-for-temporary",
+       {"for ("},
+       [](const std::string&) { return true; },
        std::regex(
-           R"(\bfor\s*\([^;]*?[^:]:\s*[\w:]+\((?:[^()]|\([^()]*\))*\)\s*(\[|\.(at|items|front|back|get)\b))"),
-       "a range-for over part of a temporary dangles under gcc 14: parse into a local first"},
-      {"test-sleep", InTests,
+           R"(\bfor\s*\([^;]*?[^:]:\s*(\*\s*[\w:.>-]+\(|[\w:.>-]+\((?:[^()]|\([^()]*\))*\)\s*(\[|\.(at|items|front|back|get)\b|\.value\(\))))"),
+       "a range-for over part of a temporary dangles under gcc 14: keep it in a local first"},
+      {"test-sleep",
+       {"leep"},
+       InTests,
        std::regex(R"(\b(sleep_for|sleep_until|usleep|QThread::m?sleep|QTest::qSleep)\s*\()"),
        "no fixed sleeps in tests: poll with a deadline (WaitUntil, WaitForEvent, AwaitJob)"},
-      {"config-reset", [](const std::string& p) { return p.starts_with("tests/"); },
+      {"config-reset",
+       {"config/reset"},
+       [](const std::string& p) { return p.starts_with("tests/"); },
        std::regex(R"(/v1/config/reset(?!\?key=)["?])"),
        "a full config reset undoes test::Isolate: reset one key with ?key="},
-      {"absence-by-timeout", [](const std::string& p) { return p.starts_with("tests/"); },
+      {"absence-by-timeout",
+       {"WaitForEvent"},
+       [](const std::string& p) { return p.starts_with("tests/"); },
        std::regex(
            R"((CHECK_FALSE|REQUIRE_FALSE)\s*\(\s*(test::)?WaitForEvent|!\s*(test::)?WaitForEvent\s*\()"),
        "check an event's absence in events().Since(0) once its either/or partner arrived"},
-      {"own-temp-dir", InTests, std::regex(R"(\b(temp_directory_path|mkdtemp|mkstemp)\s*\()"),
+      {"own-temp-dir",
+       {"temp_directory_path", "mkdtemp", "mkstemp"},
+       InTests,
+       std::regex(R"(\b(temp_directory_path|mkdtemp|mkstemp)\s*\()"),
        "use test::TempDir, which keeps socket paths short"},
-      {"gui-test-isolation", [](const std::string& p) { return p.starts_with("frontend/tests/"); },
+      {"gui-test-isolation",
+       {"#include"},
+       [](const std::string& p) { return p.starts_with("frontend/tests/"); },
        std::regex(R"re(#include\s*[<"](.*LiveServer\.h|QLocalSocket|QProcess|httplib\.h))re"),
        "GUI tests stay pure UI logic: no socket, mirad or subprocess"},
   };
@@ -60,7 +79,10 @@ std::vector<std::string> Check(const std::string& path, const std::string& text)
   std::string line, previous;
   for (int number = 1; std::getline(in, line); ++number, previous = line) {
     for (const Rule& rule : Rules()) {
-      if (!rule.applies(path) || !std::regex_search(line, rule.pattern)) continue;
+      if (std::ranges::none_of(rule.needles,
+                               [&](std::string_view needle) { return line.contains(needle); }) ||
+          !rule.applies(path) || !std::regex_search(line, rule.pattern))
+        continue;
       const std::string marker = "NOLINT(mira-" + rule.name + ")";
       const bool above = previous.find(marker) != std::string::npos &&
                          previous.find_first_not_of(" \t") == previous.find("//");
@@ -104,6 +126,19 @@ TEST_CASE("The source tree keeps Mira's code rules") {
   for (const std::string& f : found) report += f + "\n";
   CHECK_MESSAGE(found.empty(), report);
 
+  // A lane whose tasks outlive Services' `jobs` ends them on freed memory.
+  const std::string services = Read(root / "src/api/Services.cpp");
+  const std::size_t body = services.find("Services::~Services() {");
+  REQUIRE(body != std::string::npos);
+  const std::string destructor = services.substr(body, services.find("\n}", body) - body);
+  const std::string header = Read(root / "src/api/Services.h");
+  const std::regex lane(R"(\n  Lane (\w+)\{)");
+  std::sregex_iterator at(header.begin(), header.end(), lane);
+  CHECK(at != std::sregex_iterator());
+  for (; at != std::sregex_iterator(); ++at)
+    CHECK_MESSAGE(destructor.contains("&" + (*at)[1].str()),
+                  "~Services doesn't stop the lane " << (*at)[1].str());
+
   // The version moves in all three places together.
   const std::string cmake =
       Version(Read(root / "CMakeLists.txt"), std::regex(R"(project\(mira\b[^)]*VERSION ([\d.]+))"));
@@ -126,6 +161,12 @@ TEST_CASE("Each code rule flags what it guards against and lets near misses thro
         V{"range-for-temporary"});
   CHECK(rules("src/a.cpp", "for (auto& [k, v] : json::parse(s).items()) {}") ==
         V{"range-for-temporary"});
+  CHECK(rules("src/a.cpp", "for (const Game& game : *games.Snapshot()) {") ==
+        V{"range-for-temporary"});
+  CHECK(rules("src/a.cpp", R"(for (const auto& [id, v] : *cache.Field("tags")) {)") ==
+        V{"range-for-temporary"});
+  CHECK(rules("src/a.cpp", "for (const auto& x : s.List().value()) {") == V{"range-for-temporary"});
+  CHECK(rules("src/a.cpp", "for (const Game& game : *library) {").empty());
   CHECK(rules("tests/a.cpp", "for (const json& p : json::parse(res->body)) x(p);").empty());
   CHECK(rules("tests/a.cpp", R"(for (auto& g : parsed["games"]) {})").empty());
 

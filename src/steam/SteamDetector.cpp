@@ -298,12 +298,11 @@ std::vector<SteamApp> ListApps(const fs::path& steam_root) {
   // games: its app cache says what each is.
   std::set<std::string> ids;
   for (const SteamApp& app : apps) ids.insert(app.appid);
-  const std::set<std::string> others = NotPlayableInAppCache(steam_root, ids);
-  std::erase_if(apps, [&others](const SteamApp& app) { return others.contains(app.appid); });
+  const CachedKinds kinds = KindsInAppCache(steam_root, ids);
+  std::erase_if(apps, [&](const SteamApp& app) { return kinds.not_playable.contains(app.appid); });
   // Never launched with Steam Play on for every game: no prefix yet, but no Linux build either.
-  const std::set<std::string> windows_only = WindowsOnlyInAppCache(steam_root, ids);
   for (SteamApp& app : apps) {
-    app.windows_only = windows_only.contains(app.appid);
+    app.windows_only = kinds.windows_only.contains(app.appid);
     if (app.windows_only) app.is_native = false;
   }
   return apps;

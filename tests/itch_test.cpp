@@ -136,7 +136,10 @@ while True:
     elif method == "Install.Perform":
         # Like butler: the game's folder is named by its URL's slug, else "game-<id>", inside
         # the location; the install becomes a cave.
-        location, game = queued.pop(req["params"]["id"])
+        # One from before a restart is known only by its staging folder, <location>/downloads/<id>.
+        staging = req["params"]["stagingFolder"]
+        left = (os.path.dirname(os.path.dirname(staging)), {"id": int(req["params"]["id"].split("-")[1])})
+        location, game = queued.pop(req["params"]["id"], left)
         folder = os.path.join(location, "game-%d" % game["id"])
         os.makedirs(folder, exist_ok=True)
         exe = os.path.join(folder, "Game.x86_64")
@@ -331,6 +334,18 @@ TEST_CASE("An itch.io install goes into the store folder, or a folder named by i
   fs::remove(fixture.dir.parent_path() / "itch-updates.json");
   REQUIRE(importer.Import());
   CHECK(fixture.games.Find("itch-55")->store_update.empty());
+
+  // One cut short by mirad's end goes on from its staging folder instead of being queued anew.
+  const fs::path staging = root / "downloads" / "install-57";
+  fs::create_directories(staging);
+  const nlohmann::json note = {
+      {"57", {{"upload", 900}, {"cave", ""}, {"id", "install-57"}, {"staging", staging.string()}}}};
+  REQUIRE(fixture.games.SetSecret("itch.installing", note.dump()));
+  fs::remove(fixture.dir.parent_path() / "itch-queued-upload");
+  REQUIRE(itch::InstallTitle(fixture.config, fixture.games, fixture.events, queue, "57"));
+  CHECK(fixture.games.Find("itch-57"));
+  CHECK_FALSE(fs::exists(fixture.dir.parent_path() / "itch-queued-upload"));
+  CHECK(fixture.games.Secret("itch.installing") == "{}");
 }
 
 TEST_CASE("The itch.io build that installs is the game for this system, from itch.io first") {

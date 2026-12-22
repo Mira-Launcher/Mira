@@ -7,6 +7,7 @@
 #include "core/Result.h"
 #include "library/ImportSummary.h"
 #include "model/Types.h"
+#include "steam/SteamDetector.h"
 #include "store/GameStore.h"
 
 namespace mira::steam {
@@ -22,11 +23,14 @@ class SteamScanner {
   SteamScanner(config::Config& config, store::GameStore& games, api::EventBus& events);
 
   Result<library::ImportSummary> Scan();
+  // What the last Scan() found installed.
+  const std::vector<SteamApp>& Apps() const { return apps_; }
 
  private:
   config::Config& config_;
   store::GameStore& games_;
   api::EventBus& events_;
+  std::vector<SteamApp> apps_;
 };
 
 }  // namespace mira::steam

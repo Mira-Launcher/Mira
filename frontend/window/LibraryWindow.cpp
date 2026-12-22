@@ -461,6 +461,17 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
             HandleGameEvent(type, data, live);
           });
   connect(hub, &mira_gui::EventHub::ConnectionChanged, this, &LibraryWindow::ConnectionChanged);
+  if (auto* supervisor = mira_gui::DaemonSupervisor::Instance()) {
+    connect(supervisor, &mira_gui::DaemonSupervisor::Restarted, this, [this] {
+      RefreshGames();
+      mira_gui::notify::Notice(this, "Mira's background service stopped and was started again",
+                               mira_gui::notify::Level::Warning);
+    });
+    connect(supervisor, &mira_gui::DaemonSupervisor::Lost, this, [this](const QString& error) {
+      mira_gui::notify::FailedWithHint(this, "Mira's background service isn't running", error,
+                                       "Its logs are in ~/.config/mira/logs");
+    });
+  }
   hub->Start();
 
   qApp->installEventFilter(new mira_gui::FocusDropper(this));
@@ -1335,21 +1346,8 @@ void LibraryWindow::InstallErrorNavigator() {
   nav.download_through_service = [self](const std::string& id) {
     if (self) self->link_downloads_->Act(id, "service");
   };
-  nav.start_daemon = [self] {
-    if (!self) return;
-    // Kept, not deleted after Ready: its destructor stops a mirad it started.
-    if (self->daemon_supervisor_ == nullptr) {
-      self->daemon_supervisor_ = new mira_gui::DaemonSupervisor(self);
-      connect(self->daemon_supervisor_, &mira_gui::DaemonSupervisor::Ready, self,
-              [self] { self->RefreshGames(); });
-      connect(self->daemon_supervisor_, &mira_gui::DaemonSupervisor::Failed, self,
-              [self](const QString& error) {
-                mira_gui::notify::FailedWithHint(
-                    self, "Could not start mirad", error,
-                    "Mira looks for mirad next to itself, then on PATH");
-              });
-    }
-    self->daemon_supervisor_->EnsureRunning();
+  nav.start_daemon = [] {
+    if (auto* supervisor = mira_gui::DaemonSupervisor::Instance()) supervisor->EnsureRunning();
   };
   nav.source_name = [find_source](const std::string& id) {
     const mira_gui::SourceInfo* source = find_source(id);

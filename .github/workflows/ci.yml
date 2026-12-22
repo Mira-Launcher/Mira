@@ -135,7 +135,7 @@ jobs:
       - name: Core tests
         env:
           MIRA_TESTS_REQUIRE_ALL: 1
-        run: ./build/mira_tests
+        run: tools/run-tests.sh build/mira_tests
 
       - name: GUI tests
         run: QT_QPA_PLATFORM=offscreen ./build/frontend/mira_gui_tests
