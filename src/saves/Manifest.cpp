@@ -20,7 +20,7 @@ namespace fs = std::filesystem;
 // The lists row keeping where the index came from and when it was checked.
 constexpr std::string_view kStateList = "saves_manifest";
 // Raised whenever what ParseManifest keeps changes, so an existing index is built again.
-constexpr int kIndexFormat = 1;
+constexpr int kIndexFormat = 2;
 constexpr std::int64_t kCheckEvery = 24 * 60 * 60;
 // After a failed check, how long before something needing the index tries again.
 constexpr std::int64_t kRetryAfter = 60 * 60;
@@ -78,6 +78,38 @@ std::vector<std::pair<std::string, std::string>> Ids(const fkyaml::node& entry) 
   return ids;
 }
 
+// `launch`'s programs inside the game's folder, but not a Mac's.
+std::vector<store::MetadataStore::GameProgram> Programs(const fkyaml::node& entry) {
+  constexpr std::string_view kBase = "<base>/";
+  std::vector<store::MetadataStore::GameProgram> programs;
+  const fkyaml::node* launch = Child(entry, "launch");
+  if (launch == nullptr || !launch->is_mapping()) return programs;
+  for (const auto& [key, ways] : launch->map_items()) {
+    if (!key.is_string()) continue;
+    std::string path = strings::ToLower(key.get_value<std::string>());
+    if (!path.starts_with(kBase)) continue;
+    path = path.substr(kBase.size());
+    std::set<std::string> systems;
+    if (ways.is_sequence()) {
+      for (const fkyaml::node& way : ways) {
+        const fkyaml::node* when = Child(way, "when");
+        if (when == nullptr || !when->is_sequence()) {
+          systems.insert("");
+          continue;
+        }
+        for (const fkyaml::node& condition : *when) {
+          const fkyaml::node* os = Child(condition, "os");
+          systems.insert(os && os->is_string() ? os->get_value<std::string>() : "");
+        }
+      }
+    }
+    if (systems.empty()) systems.insert("");
+    systems.erase("mac");
+    for (const std::string& os : systems) programs.push_back({path, os});
+  }
+  return programs;
+}
+
 std::string ReadFile(const fs::path& file) {
   std::ifstream in(file, std::ios::binary);
   std::stringstream buffer;
@@ -131,11 +163,25 @@ Result<std::vector<store::MetadataStore::SaveEntry>> ParseManifest(const std::st
             node && node->is_mapping() && node->size() > 0)
           kept[part] = NodeToJson(*node);
       }
-      if (kept.empty()) continue;
+      entry.programs = Programs(value);
+      std::vector<std::pair<std::string, std::string>> folders;
+      if (!entry.programs.empty()) {
+        if (const fkyaml::node* dirs = Child(value, "installDir"); dirs && dirs->is_mapping())
+          for (const auto& [dir, unused] : dirs->map_items())
+            if (dir.is_string())
+              if (std::string norm = Normalize(dir.get_value<std::string>()); !norm.empty())
+                folders.emplace_back("folder", std::move(norm));
+      }
+      if (kept.empty()) {
+        entry.ids = std::move(folders);
+        if (!entry.programs.empty()) entries.push_back(std::move(entry));
+        continue;
+      }
       if (const fkyaml::node* cloud = Child(value, "cloud"); cloud && cloud->is_mapping())
         kept["cloud"] = NodeToJson(*cloud);
       entry.entry = kept.dump(-1, ' ', false, json::error_handler_t::replace);
       entry.ids = Ids(value);
+      std::ranges::move(folders, std::back_inserter(entry.ids));
       entries.push_back(std::move(entry));
     }
   };
@@ -178,7 +224,7 @@ Result<std::vector<store::MetadataStore::SaveEntry>> ParseManifest(const std::st
   // Aliases of entries that were left out lead nowhere.
   std::set<std::string> games;  // copies: erase_if moves the entries the names live in
   for (const auto& entry : entries)
-    if (entry.alias_of.empty()) games.insert(entry.name);
+    if (entry.alias_of.empty() && !entry.entry.empty()) games.insert(entry.name);
   if (games.empty()) return Err("manifest_invalid", "the save-location list names no games");
   std::erase_if(entries, [&](const auto& entry) {
     return !entry.alias_of.empty() && !games.contains(entry.alias_of);
@@ -260,6 +306,19 @@ Result<json> UpdateManifest(const config::Config& config, store::MetadataStore& 
   auto entries = ParseManifest(text);
   text = std::string();
   if (!entries) return std::unexpected(entries.error());
+  // The list only ever grows, so one that lost most of its games was likely published broken. The
+  // one here stays until tomorrow's check, which takes it if it's still the same.
+  const auto games = std::ranges::count_if(
+      *entries, [](const auto& entry) { return entry.alias_of.empty() && !entry.entry.empty(); });
+  if (indexed && games < cache.SaveEntryCount() / 2 && state.value("held", "") != hash) {
+    log::Warn("the save-location list went from {} games to {}; keeping the old one for a day",
+              cache.SaveEntryCount(), games);
+    state["held"] = hash;
+    state["checked_at"] = model::NowSeconds();
+    if (auto written = cache.WriteList(std::string(kStateList), state); !written)
+      return std::unexpected(written.error());
+    return json{{"changed", false}, {"games", cache.SaveEntryCount()}};
+  }
   if (auto replaced = cache.ReplaceSaveEntries(*entries); !replaced)
     return std::unexpected(replaced.error());
   log::Info("indexed {} save-location entries in {} ms", entries->size(),

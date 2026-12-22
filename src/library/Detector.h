@@ -2,11 +2,13 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
 #include "config/Config.h"
 #include "model/Types.h"
+#include "store/MetadataStore.h"
 
 namespace mira::library {
 
@@ -17,8 +19,8 @@ namespace mira::library {
 struct DetectorSettings {
   int max_depth = 4;
   std::vector<std::string> rules = {
-      "deny_patterns", "name_similarity", "engine",     "helpers",      "depth",
-      "size",          "build",           "shallowest", "program_info", "starters"};
+      "deny_patterns", "name_similarity", "engine",       "helpers",  "depth",         "size",
+      "build",         "shallowest",      "program_info", "starters", "known_programs"};
   double name_match_bonus = 3.0;
   double depth_penalty = 0.5;
   std::vector<std::string> deny_name_patterns;
@@ -27,6 +29,8 @@ struct DetectorSettings {
   // deny_name_patterns which only penalises a candidate's score. Should
   // include scan.ignore_globs plus the caller's prefix_root exclusion.
   std::vector<std::string> ignore_globs;
+  // The programs known to start the games of a name (MetadataStore::ProgramsOf); unset for none.
+  std::function<std::vector<store::MetadataStore::GameProgram>(const std::string& name)> known;
 };
 
 // Whether a program's name says it installs something: setup.exe, an .msi. Only a guess, which the
@@ -48,7 +52,9 @@ bool LooksLikeWebGame(const std::filesystem::path& file);
 // Reads every detect.*/scan.max_depth/scan.ignore_globs key into one
 // DetectorSettings -- shared by Scanner (a fresh scan) and AutoInstall (a
 // post-install re-detect), so both score/flag candidates identically.
-DetectorSettings SettingsFromConfig(const config::Config& config);
+// `cache`, when given, has to outlive the settings: it knows which programs start which games.
+DetectorSettings SettingsFromConfig(const config::Config& config,
+                                    const store::MetadataStore* cache = nullptr);
 
 // Scores the executables inside one already-identified game folder. It does
 // not discover game folders itself (that is Scanner's job) and does not know

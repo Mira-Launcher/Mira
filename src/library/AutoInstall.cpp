@@ -335,7 +335,8 @@ bool NeedsDotnet(std::string_view msi_log) {
 
 // `with_dotnet` installs .NET Framework 4.8 first, on the runner it installs on.
 // `into`: the library folder the user picked for an installer outside the library, if any.
-Result<model::Game> RunInstaller(config::Config& config, const model::Game& game, InstallMode mode,
+Result<model::Game> RunInstaller(config::Config& config, const store::MetadataStore& cache,
+                                 const model::Game& game, InstallMode mode,
                                  const fs::path& log_file, const fs::path& into,
                                  bool with_dotnet = false) {
   const fs::path installer = fs::path(game.install_path) / game.exe_path;
@@ -399,7 +400,7 @@ Result<model::Game> RunInstaller(config::Config& config, const model::Game& game
     run.argv.push_back("C:\\mira-install.log");
   }
 
-  const Detector detector(SettingsFromConfig(config));
+  const Detector detector(SettingsFromConfig(config, &cache));
   // An installer in a game's own folder may install beside itself; one loose in Downloads or on a
   // disc never does, and that folder's other programs aren't the game.
   const bool own_folder = paths::IsWithin(game.install_path, config::LibraryRoots(config), false);
@@ -476,7 +477,7 @@ Result<model::Game> RunInstaller(config::Config& config, const model::Game& game
     model::Game again = game;
     again.data_dir = provisioned.data_dir;
     install_log.close();
-    return RunInstaller(config, again, mode, log_file, into, /*with_dotnet=*/true);
+    return RunInstaller(config, cache, again, mode, log_file, into, /*with_dotnet=*/true);
   }
   if (!result) {
     // Wine's own processes leave the installer's group, so they're ended through the prefix.
@@ -1200,8 +1201,9 @@ static Result<model::Game> InstallImpl(config::Config& config, store::GameStore&
     placed.install_path = target->string();  // the root itself, so never a game folder's own
     game->data_dir = PrefixDir(config, games, placed).string();
   }
-  const Result<model::Game> done = RunInstaller(
-      config, *game, mode, proc::GameLogPath(games.Dir(), id), target.value_or(fs::path()));
+  const Result<model::Game> done =
+      RunInstaller(config, games.Metadata(), *game, mode, proc::GameLogPath(games.Dir(), id),
+                   target.value_or(fs::path()));
   // Still installing until its folder and prefix are renamed, so a launch waits for the move.
   if (!done) Finish(id, done.error().message);
   if (done) {

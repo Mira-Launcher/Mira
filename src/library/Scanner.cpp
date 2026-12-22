@@ -277,9 +277,10 @@ Result<model::Game> Scanner::Settle(const fs::path& folder, const std::optional<
     settled = *followed;
   } else {
     AutoSetup auto_setup(config_, games_, events_);
-    settled =
-        loose ? auto_setup.CreateAppImageGame(folder.parent_path(), folder)
-              : auto_setup.CreateGame(folder, Detector(SettingsFromConfig(config_)).Detect(folder));
+    settled = loose ? auto_setup.CreateAppImageGame(folder.parent_path(), folder)
+                    : auto_setup.CreateGame(
+                          folder,
+                          Detector(SettingsFromConfig(config_, &games_.Metadata())).Detect(folder));
   }
   // The other games it could have been were spared by the missing pass while it waited: their
   // roots are scanned again, so each is marked missing or found where it went.
@@ -362,7 +363,7 @@ ScanSummary Scanner::ScanRoot(const fs::path& root) {
   std::set<std::pair<dev_t, ino_t>> excluded_ids;
   for (const fs::path& excluded_root : excluded_roots)
     if (const auto id = file_id(excluded_root)) excluded_ids.insert(*id);
-  const DetectorSettings detector_settings = SettingsFromConfig(config_);
+  const DetectorSettings detector_settings = SettingsFromConfig(config_, &games_.Metadata());
   const Detector detector(detector_settings);
   AutoSetup auto_setup(config_, games_, events_);
   const bool setup = config_.GetBool("auto_setup");

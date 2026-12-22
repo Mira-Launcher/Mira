@@ -344,7 +344,7 @@ Result<HeroicImportSummary> HeroicImporter::Import() {
       game.data_dir = prefix;
     library::ReplaceLostPrefix(game, config_, games_);
     if (game.candidates.empty() && library::SharedFolder(config_, game, library).empty()) {
-      game.candidates = library::Detector(library::SettingsFromConfig(config_))
+      game.candidates = library::Detector(library::SettingsFromConfig(config_, &games_.Metadata()))
                             .Detect(game.install_path)
                             .candidates;
       for (model::Candidate& candidate : game.candidates)

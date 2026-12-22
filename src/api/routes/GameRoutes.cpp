@@ -286,7 +286,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
     if (before->install_path.empty() || !std::filesystem::is_directory(before->install_path, ec))
       return SendError(res, 409, "not_installed", "the game has no install folder to look in");
     const library::Detector::Result detected =
-        library::Detector(library::SettingsFromConfig(s.config))
+        library::Detector(library::SettingsFromConfig(s.config, &s.games.Metadata()))
             .Detect(before->install_path, before->name);
     // A game nothing was found for before: it waits to be confirmed, with no prefix until then.
     const bool first_found = before->exe_path.empty() && !detected.candidates.empty() &&

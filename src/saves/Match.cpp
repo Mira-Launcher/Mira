@@ -16,7 +16,8 @@ std::optional<store::MetadataStore::SaveEntry> Resolve(const store::MetadataStor
   auto entry = cache.FindSaveEntry(name);
   for (int hops = 0; entry && !entry->alias_of.empty() && hops < 5; ++hops)
     entry = cache.FindSaveEntry(entry->alias_of);
-  if (!entry || !entry->alias_of.empty()) return std::nullopt;
+  // One with no saves listed is only there for its programs.
+  if (!entry || entry->entry.empty()) return std::nullopt;
   return entry;
 }
 

@@ -179,11 +179,25 @@ TEST_CASE(
   CHECK(Names(GetJson(client, "/v1/saves/entries?q=celeste")) ==
         std::vector<std::string>{"Celeste"});
 
+  // One that lost most of its games is only taken when it's still so at the next check.
+  const std::string cut = "\"Celeste\":\n  files:\n    \"<base>/Saves\": {}\n";
+  WriteManifest(dir, cut);
+  job = test::AwaitJob(client, client.Post("/v1/saves/manifest/update"));
+  CHECK(job["result"]["changed"] == false);
+  CHECK(GetJson(client, "/v1/saves/manifest")["games"] == 6);
+  job = test::AwaitJob(client, client.Post("/v1/saves/manifest/update"));
+  CHECK(job["result"]["changed"] == true);
+  CHECK(GetJson(client, "/v1/saves/manifest")["games"] == 1);
+  WriteManifest(dir, std::string(kManifest) + cut);
+  job = test::AwaitJob(client, client.Post("/v1/saves/manifest/update"));
+  CHECK(job["result"]["changed"] == true);
+  CHECK(announced() == 4);
+
   WriteManifest(dir, "<html>Too many requests</html>");
   job = test::AwaitJob(client, client.Post("/v1/saves/manifest/update"));
   REQUIRE(job["state"] == "failed");
   CHECK(job["error"]["code"] == "manifest_invalid");
-  CHECK(announced() == 2);
+  CHECK(announced() == 4);
   CHECK(GetJson(client, "/v1/saves/manifest")["games"] == 6);
   CHECK(Names(GetJson(client, "/v1/saves/entries?q=celeste")) ==
         std::vector<std::string>{"Celeste"});
@@ -374,6 +388,27 @@ TEST_CASE("A game's save entry is found by its ids and name, and its locations r
     CHECK(cache.SaveEntryWithId("steam", "4999") == "Game 4999 new");
     CHECK(cache.SaveEntryCount() == 5000);
     CHECK_FALSE(cache.FindSaveEntry("Game 0 old"));
+
+    // The same list again changes nothing; a corrected one leaves none of the wrong values.
+    std::vector<store::MetadataStore::SaveEntry> list = {
+        {.name = "A", .norm = "a", .entry = "{}", .ids = {{"steam", "1"}}, .programs = {{"bad"}}},
+        {.name = "B", .norm = "b", .entry = "{}", .ids = {{"steam", "2"}, {"folder", "bee"}}}};
+    for (int i = 0; i < 2; ++i) {
+      REQUIRE(cache.ReplaceSaveEntries(list).has_value());
+      CHECK(cache.SaveEntryCount() == 2);
+      REQUIRE(cache.ProgramsOf("a").size() == 1);
+      CHECK(cache.ProgramsOf("a")[0].path == "bad");
+    }
+    list.pop_back();
+    list[0].ids = {{"steam", "3"}};
+    list[0].programs = {{"good"}};
+    REQUIRE(cache.ReplaceSaveEntries(list).has_value());
+    REQUIRE(cache.ProgramsOf("a").size() == 1);
+    CHECK(cache.ProgramsOf("a")[0].path == "good");
+    CHECK(cache.SaveEntryWithId("steam", "1").empty());
+    CHECK(cache.SaveEntryWithId("steam", "3") == "A");
+    CHECK_FALSE(cache.FindSaveEntry("B"));
+    CHECK(cache.SaveEntryWithId("steam", "2").empty());
   }
 
   // Locations resolve in a game's prefix, by any placeholder form, ignoring case.

@@ -18,8 +18,9 @@ namespace mira::saves {
 std::string Normalize(std::string_view name);
 
 // Ludusavi's manifest (github.com/mtkennerly/ludusavi-manifest) as the rows MetadataStore indexes,
-// keeping each entry's `files` and `registry`. Entries listing neither are left out, and so are
-// aliases of them, so a lookup moves on to the next way of matching. Err manifest_invalid when the
+// keeping each entry's `files` and `registry`, and the programs in `launch`. Entries with neither
+// `files` nor `registry` keep only their programs, and aliases of them are left out, so a lookup
+// moves on to the next way of matching. Err manifest_invalid when the
 // text isn't the manifest.
 Result<std::vector<store::MetadataStore::SaveEntry>> ParseManifest(const std::string& yaml);
 

@@ -2129,10 +2129,13 @@ Schema::Schema() {
          .type = Type::StringArray,
          .default_value =
              json::array({"deny_patterns", "name_similarity", "engine", "helpers", "depth", "size",
-                          "build", "shallowest", "program_info", "starters"}),
+                          "build", "shallowest", "program_info", "starters", "known_programs"}),
          .doc = "The rules that score candidate executables to find the game's main executable. "
                 "Remove a rule to turn it off.",
-         .old_defaults = {json::array({"deny_patterns", "name_similarity", "depth", "shallowest"})},
+         .old_defaults = {json::array({"deny_patterns", "name_similarity", "depth", "shallowest"}),
+                          json::array({"deny_patterns", "name_similarity", "engine", "helpers",
+                                       "depth", "size", "build", "shallowest", "program_info",
+                                       "starters"})},
          .config_only = true});
 
   s.Add({.key = "detect.name_match_bonus",

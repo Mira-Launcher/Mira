@@ -456,7 +456,8 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
       bytes += entry.size;
     }
     const library::Detector::Result found =
-        library::Detector(library::SettingsFromConfig(s.config)).DetectListed(files, stem);
+        library::Detector(library::SettingsFromConfig(s.config, &s.games.Metadata()))
+            .DetectListed(files, stem);
     json programs = json::array();
     for (const model::Candidate& candidate : found.candidates)
       programs.push_back({{"path", candidate.rel_path},
@@ -579,7 +580,9 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     json programs = json::array();
     if (std::filesystem::is_directory(path, ec)) {
       const auto found =
-          library::Detector(library::SettingsFromConfig(s.config)).Detect(path).candidates;
+          library::Detector(library::SettingsFromConfig(s.config, &s.games.Metadata()))
+              .Detect(path)
+              .candidates;
       for (const model::Candidate& candidate : found | std::views::take(8)) {
         programs.push_back({{"path", candidate.rel_path},
                             {"platform", std::string(model::ToString(candidate.kind))},

@@ -688,6 +688,8 @@ void Services::QueueMetadata(const std::vector<model::Game>& games) {
 }
 
 library::ScanSummary Services::Scan() {
+  // It also says which program starts a game.
+  if (config.GetBool("metadata.fetch")) CheckSaveManifest();
   std::unique_lock lock(scan_mutex_);
   while (scan_.valid()) {
     const std::shared_future<library::ScanSummary> running = scan_;

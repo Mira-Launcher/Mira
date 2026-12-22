@@ -149,7 +149,8 @@ void ItchImporter::ImportInstall(library::ImportSummary& summary,
     game.exe_path.clear();
   if (game.exe_path.empty() && !install_folder.empty()) {
     const library::Detector::Result detected =
-        library::Detector(library::SettingsFromConfig(config_)).Detect(install_folder, game.name);
+        library::Detector(library::SettingsFromConfig(config_, &games_.Metadata()))
+            .Detect(install_folder, game.name);
     if (!detected.candidates.empty()) {
       game.exe_path = detected.candidates.front().rel_path;
       game.candidates = detected.candidates;
