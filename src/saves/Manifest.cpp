@@ -1,11 +1,14 @@
 #include "saves/Manifest.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <fkYAML.hpp>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <sstream>
+#include <thread>
 
 #include "core/Log.h"
 #include "core/Strings.h"
@@ -146,8 +149,8 @@ std::string Normalize(std::string_view name) {
 }
 
 Result<std::vector<store::MetadataStore::SaveEntry>> ParseManifest(const std::string& yaml) {
-  std::vector<store::MetadataStore::SaveEntry> entries;
-  const auto add = [&entries](const fkyaml::node& root) {
+  using Entries = std::vector<store::MetadataStore::SaveEntry>;
+  const auto add = [](const fkyaml::node& root, Entries& entries) {
     for (const auto& [key, value] : root.map_items()) {
       if (!key.is_string()) continue;
       store::MetadataStore::SaveEntry entry{.name = key.get_value<std::string>()};
@@ -188,37 +191,57 @@ Result<std::vector<store::MetadataStore::SaveEntry>> ParseManifest(const std::st
   // A few hundred top-level entries at a time: one tree for the whole list (18 MB of YAML) took
   // about 250 MB. An entry starts on a line that isn't indented, a comment or a document marker.
   constexpr int kPerChunk = 500;
-  try {
-    bool mapping = true;
-    const auto parse = [&](std::size_t from, std::size_t to) {
-      const fkyaml::node root = fkyaml::node::deserialize(yaml.substr(from, to - from));
-      if (root.is_mapping()) {
-        add(root);
-      } else if (!root.is_null()) {
-        mapping = false;
+  std::vector<std::size_t> starts = {0};
+  int keys = 0;
+  for (std::size_t at = 0; at < yaml.size();) {
+    const char first = yaml[at];
+    if (first != '\n' && first != ' ' && first != '\t' && first != '#' && first != '\r' &&
+        yaml.compare(at, 3, "---") != 0 && yaml.compare(at, 3, "...") != 0) {
+      if (keys == kPerChunk) {
+        starts.push_back(at);
+        keys = 0;
       }
-    };
-    std::size_t chunk_start = 0;
-    int keys = 0;
-    for (std::size_t at = 0; at < yaml.size() && mapping;) {
-      const std::size_t end = std::min(yaml.find('\n', at), yaml.size());
-      const char first = yaml[at];
-      if (first != '\n' && first != ' ' && first != '\t' && first != '#' && first != '\r' &&
-          yaml.compare(at, 3, "---") != 0 && yaml.compare(at, 3, "...") != 0) {
-        if (keys == kPerChunk) {
-          parse(chunk_start, at);
-          chunk_start = at;
-          keys = 0;
-        }
-        ++keys;
-      }
-      at = end + 1;
+      ++keys;
     }
-    if (mapping) parse(chunk_start, yaml.size());
-    if (!mapping) return Err("manifest_invalid", "the download isn't a list of save locations");
-  } catch (const std::exception& e) {
-    return Err("manifest_invalid",
-               std::format("the save-location list doesn't parse: {}", e.what()));
+    at = std::min(yaml.find('\n', at), yaml.size()) + 1;
+  }
+
+  // Most of an update's time goes here, and a first scan waits for it: a few threads share it.
+  struct Chunk {
+    Entries entries;
+    std::string error;
+  };
+  std::vector<Chunk> chunks(starts.size());
+  std::atomic<std::size_t> next = 0;
+  std::atomic<bool> failed = false;
+  const auto work = [&] {
+    for (std::size_t i = next++; i < chunks.size() && !failed; i = next++) {
+      const std::size_t end = i + 1 < starts.size() ? starts[i + 1] : yaml.size();
+      try {
+        const fkyaml::node root =
+            fkyaml::node::deserialize(yaml.substr(starts[i], end - starts[i]));
+        if (root.is_mapping()) {
+          add(root, chunks[i].entries);
+        } else if (!root.is_null()) {
+          chunks[i].error = "the download isn't a list of save locations";
+        }
+      } catch (const std::exception& e) {
+        chunks[i].error = std::format("the save-location list doesn't parse: {}", e.what());
+      }
+      if (!chunks[i].error.empty()) failed = true;
+    }
+  };
+  {
+    const std::size_t threads = std::min<std::size_t>(
+        {4, std::max(1u, std::thread::hardware_concurrency()), chunks.size()});
+    std::vector<std::jthread> helpers;
+    for (std::size_t i = 1; i < threads; ++i) helpers.emplace_back(work);
+    work();
+  }
+  Entries entries;
+  for (Chunk& chunk : chunks) {
+    if (!chunk.error.empty()) return Err("manifest_invalid", chunk.error);
+    std::ranges::move(chunk.entries, std::back_inserter(entries));
   }
 
   // Aliases of entries that were left out lead nowhere.
@@ -254,7 +277,7 @@ bool ManifestDue(const config::Config& config, const store::MetadataStore& cache
 }
 
 Result<json> UpdateManifest(const config::Config& config, store::MetadataStore& cache,
-                            const fs::path& work_dir) {
+                            const fs::path& work_dir, std::function<void()> on_start) {
   const std::string url = config.GetString("saves.manifest_url");
   json state = cache.ReadList(std::string(kStateList));
   if (!state.is_object()) state = json::object();
@@ -272,8 +295,10 @@ Result<json> UpdateManifest(const config::Config& config, store::MetadataStore& 
   request.url = strings::EscapeUrl(url);
   request.timeout = std::chrono::seconds(600);
   request.connect_timeout = std::chrono::seconds(20);
+  request.stall_after = std::chrono::seconds(15);  // a first scan may be waiting
   request.fail_on_error = true;
   request.out = file;
+  request.on_start = std::move(on_start);
   if (indexed && !state.value("etag", "").empty())
     request.headers.push_back("If-None-Match: " + state.value("etag", ""));
   const auto got = net::Fetch(request);

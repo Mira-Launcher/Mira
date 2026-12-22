@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <json.hpp>
 #include <string>
 #include <string_view>
@@ -34,8 +35,9 @@ bool ManifestDue(const config::Config& config, const store::MetadataStore& cache
 
 // Downloads the manifest from saves.manifest_url into `work_dir` and indexes it, unless the server
 // says it's unchanged (its ETag) or the download is identical to the one indexed. The download is
-// deleted afterwards. {changed, games}.
+// deleted afterwards. `on_start` is called once it starts to arrive. {changed, games}.
 Result<nlohmann::json> UpdateManifest(const config::Config& config, store::MetadataStore& cache,
-                                      const std::filesystem::path& work_dir);
+                                      const std::filesystem::path& work_dir,
+                                      std::function<void()> on_start = {});
 
 }  // namespace mira::saves

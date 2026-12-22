@@ -74,6 +74,7 @@ size_t OnBody(char* data, size_t size, size_t count, void* user) {
     curl_easy_getinfo(transfer.easy, CURLINFO_RESPONSE_CODE, &status);
     // An error page isn't the file asked for.
     transfer.to_body = !transfer.file || status >= 400;
+    if (request.on_start && status < 400) request.on_start();
     // Asked to continue, the server sent the whole file again.
     if (transfer.file && transfer.resume_from > 0 && status == 200) {
       std::fclose(transfer.file);

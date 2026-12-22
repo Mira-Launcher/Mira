@@ -1505,10 +1505,12 @@ constexpr char kSaveManifestJob[] = "saves-manifest";  // the job's target
 std::string Services::UpdateSaveManifest(const std::string& requested_job) {
   std::lock_guard lock(save_manifest_mutex_);
   if (auto running = jobs.RunningFor(kSaveManifestJob)) return *running;
+  save_manifest_arriving_ = false;
   return jobs.Start(
       "saves", kSaveManifestJob, "Updating the list of where games keep their saves",
       [this](JobRegistry::Progress&) {
-        auto updated = saves::UpdateManifest(config, games.Metadata(), games.Dir());
+        auto updated = saves::UpdateManifest(config, games.Metadata(), games.Dir(),
+                                             [this] { save_manifest_arriving_ = true; });
         // Every game's save locations may have moved with it, so open views look again.
         if (updated && updated->value("changed", false))
           events.Publish("saves.manifest_changed", json::object());
@@ -1524,11 +1526,12 @@ void Services::CheckSaveManifest() {
 void Services::AwaitFirstSaveManifest() {
   CheckSaveManifest();
   if (games.Metadata().SaveEntryCount() > 0) return;
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
   const auto stopped = [this] { return stopping.load(std::memory_order_relaxed); };
   std::unique_lock lock(stop_mutex_);
   // Ends with the job, failed too, as without a network.
-  while (jobs.RunningFor(kSaveManifestJob) && std::chrono::steady_clock::now() < deadline)
+  while (jobs.RunningFor(kSaveManifestJob) &&
+         (save_manifest_arriving_ || std::chrono::steady_clock::now() < deadline))
     if (stop_wake_.wait_for(lock, std::chrono::milliseconds(50), stopped)) return;
 }
 

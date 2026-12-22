@@ -53,6 +53,8 @@ struct Request {
   // A GET kept on disk (see HttpCache.h): an answer this young is returned without asking, an
   // older one is revalidated, and when the request fails the stored one stands in. 0 = off.
   std::chrono::seconds cache_for{0};
+  // Called as the body starts to arrive (not an error's), on the transfer's thread.
+  std::function<void()> on_start{};
 };
 
 struct Response {
