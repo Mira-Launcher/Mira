@@ -2,6 +2,7 @@
 
 #include <QLabel>
 #include <QList>
+#include <QPointer>
 #include <QWidget>
 #include <vector>
 
@@ -11,8 +12,11 @@ class QHBoxLayout;
 class QTimer;
 class QToolButton;
 class QVBoxLayout;
+#include <functional>
 
 namespace mira_gui {
+
+class SubWindow;
 
 // One setting in a card: the label, which shows its doc as a tooltip, then its
 // controls on the right. While the value has an unsaved change, a dot marks the
@@ -126,6 +130,23 @@ class ExpanderRow : public QWidget {
   void SetExpanded(bool expanded);
   bool Expanded() const;
   QLabel* Label() const { return label_; }
+  // Its rows open in a SubWindow of their own from a gear button, in place of unfolding under it.
+  // SetExpanded still shows them in place, which a search does to show what matched.
+  void SetOpensWindow(bool opens);
+  bool OpensWindow() const { return opens_window_; }
+  // The rows' window, scrolled to `row` (one of them) if given, `focus` in it focused; with a
+  // search once it has kSearchFrom rows or more.
+  static constexpr int kSearchFrom = 8;
+  void OpenWindow(QWidget* row = nullptr, QWidget* focus = nullptr);
+  // A "Reset to defaults" button in the window, which runs `reset`.
+  void SetReset(std::function<void()> reset) { reset_ = std::move(reset); }
+  void CloseWindow();
+  // A button at the head's end, before the gear, e.g. to remove the item.
+  void AddHeadButton(QWidget* button);
+
+ signals:
+  // Just before its window opens.
+  void Opening(ExpanderRow* expander);
 
  protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
@@ -140,6 +161,11 @@ class ExpanderRow : public QWidget {
   QWidget* body_ = nullptr;
   QVBoxLayout* body_layout_ = nullptr;
   QList<QWidget*> rows_;
+  bool opens_window_ = false;
+  std::function<void()> reset_;
+  QPointer<SubWindow> window_;  // holding the rows, while it's open
+  QToolButton* gear_ = nullptr;
+  int head_end_ = 0;  // where AddHeadButton inserts
 };
 
 // A row of muted text alone, e.g. an empty list's one line.

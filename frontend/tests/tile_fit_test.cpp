@@ -11,7 +11,7 @@ namespace {
 
 constexpr int kMin = 120;
 constexpr int kMax = 260;
-constexpr int kStep = 10;  // the zoom slider's page step
+constexpr int kStep = 10;
 
 // The widths a run of Ctrl+plus (`dir` 1) or Ctrl+minus (-1) presses lands on, from `start`.
 std::vector<int> Presses(TileRow row, int start, int dir, int count) {
@@ -53,11 +53,26 @@ TEST_CASE(
   }
 }
 
-TEST_CASE("A released zoom slider snaps to the nearest width that fills the row") {
+TEST_CASE("A size snaps to the nearest width that fills the row") {
   const TileRow row{2113, 0};
   CHECK(FitTileWidth(200, 200, row, kMin, kMax) == 2113 / 11);
   // A row narrower than the smallest tile has no fit: the width is kept.
   CHECK(FitTileWidth(150, 160, TileRow{100, 0}, kMin, kMax) == 150);
+}
+
+TEST_CASE("Zoom goes from sixteen tiles a row to four") {
+  for (const TileRow row : {TileRow{2320, 0}, TileRow{1451, 0}, TileRow{1500, 12}}) {
+    const int max = MaxTileWidth(row);
+    CHECK(FitTileWidth(max, max, row, MinTileWidth(row), max) == max);
+    CHECK(PerRow(row, max) == 4);
+  }
+  const TileRow row{1451, 0};
+  const int min = MinTileWidth(row);
+  CHECK(PerRow(row, FitTileWidth(min, min, row, min, MaxTileWidth(row))) == 16);
+  // A wide window still fits more small ones, and a small window fewer big ones.
+  CHECK(MinTileWidth(TileRow{2320, 0}) == 120);
+  CHECK(MinTileWidth(TileRow{800, 0}) == 80);
+  CHECK(MaxTileWidth(TileRow{800, 0}) == 260);
 }
 
 TEST_CASE(

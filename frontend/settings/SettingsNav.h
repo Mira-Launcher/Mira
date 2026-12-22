@@ -19,6 +19,8 @@ class QVBoxLayout;
 
 namespace mira_gui {
 
+class PageRows;
+
 class ExpanderRow;
 class Card;
 class SectionNav;
@@ -50,6 +52,8 @@ class SettingsNavWidget : public QWidget {
   explicit SettingsNavWidget(QWidget* parent = nullptr);
   // Rows outlive rows_ as children; their destroyed must not reach it.
   ~SettingsNavWidget() override;
+  // Focuses the search box, or in the icon rail its button.
+  void FocusSearch();
 
   // A page with its nav row, under `nav_group`'s heading (none when empty).
   SettingsPage* AddCategory(const QString& title, icons::Glyph glyph,
@@ -69,7 +73,7 @@ class SettingsNavWidget : public QWidget {
 
   // Clears the search, unfolds row_widget's card and scrolls it into view.
   // Leaves focus to the caller.
-  void RevealRow(QWidget* row_widget);
+  void RevealRow(QWidget* row_widget, QWidget* focus = nullptr);
   // Scrolls `page` to the top and highlights it in the nav.
   void RevealPage(SettingsPage* page);
 
@@ -88,6 +92,7 @@ class SettingsNavWidget : public QWidget {
 
  protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
+  void resizeEvent(QResizeEvent* event) override;
 
  private:
   struct Category {
@@ -110,8 +115,10 @@ class SettingsNavWidget : public QWidget {
 
   void UnregisterRow(QWidget* row_widget);
   void ApplyFilter();
+  // Ends a search as `expander` opens its window, which would leave out the rows it hides.
+  void ShowWhole(ExpanderRow* expander);
   void RefreshIcons();
-  // The sticky title, the nav's current row and the room under the last page,
+  // The nav's current group and the room under the last page,
   // after a scroll or a change in the pages' size.
   void SyncToScroll();
 
@@ -120,16 +127,21 @@ class SettingsNavWidget : public QWidget {
   QVBoxLayout* nav_layout_ = nullptr;
   QScrollArea* scroll_ = nullptr;  // every page, one after another
   QWidget* canvas_ = nullptr;
-  QVBoxLayout* sections_ = nullptr;
-  // The current page's group and title, over the scroll's top and as wide as the column.
-  QWidget* sticky_ = nullptr;
-  QLabel* sticky_group_ = nullptr;
-  QLabel* sticky_title_ = nullptr;
+  PageRows* sections_ = nullptr;
   SectionNav* sections_nav_ = nullptr;       // the nav rows jumping to the pages and following them
   int bottom_room_ = 0;                      // for a change bar
   QStackedWidget* content_stack_ = nullptr;  // scroll_ vs. empty_state_
   QLabel* empty_state_ = nullptr;            // shown when a query matches nothing at all
   QWidget* left_ = nullptr;
+  // Too narrow for the nav beside a column of cards, it's a rail of icons, its search behind a
+  // button that widens it again until the search is cleared.
+  void FitRail();
+  void SetRail(bool rail);
+  void FitToRail(const Category& category);
+  bool rail_ = false;
+  bool searching_in_rail_ = false;
+  int nav_width_ = 236;
+  QPushButton* search_button_ = nullptr;
   QVBoxLayout* left_layout_ = nullptr;  // header widget (if any) and search box, over the nav
   QWidget* header_widget_ = nullptr;
   QLabel* current_heading_ = nullptr;  // the group heading new categories go under

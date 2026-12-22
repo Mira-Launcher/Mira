@@ -3,23 +3,20 @@
 #include "../components/WindowChrome.h"
 
 class QLabel;
-class QSlider;
 class QToolButton;
 
 namespace mira_gui {
 
 class IconButton;
 
-// The library window's title bar: brand, tile size, Activity, Refresh, Shortcuts, About, then the
+// The library window's title bar: brand, Activity, Refresh, Shortcuts, About, then the
 // window's own buttons.
 class TopBar : public TitleBar {
   Q_OBJECT
 
  public:
-  TopBar(int min_tile, int max_tile, int tile, QWidget* parent);
+  explicit TopBar(QWidget* parent);
 
-  // The tile size slider; the window points it at whichever page shows tiles.
-  QSlider* zoom() const { return zoom_; }
   QToolButton* activity_button() const { return activity_; }
   // Running downloads and installs, shown beside the Activity icon.
   void SetActivityCount(int running);
@@ -56,7 +53,6 @@ class TopBar : public TitleBar {
   QLabel* brand_ = nullptr;
   QLabel* hidden_note_ = nullptr;
   int tint_start_ = 0;
-  QSlider* zoom_ = nullptr;
   QToolButton* activity_ = nullptr;
   QToolButton* updates_ = nullptr;
   QToolButton* notice_ = nullptr;

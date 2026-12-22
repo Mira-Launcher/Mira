@@ -540,7 +540,7 @@ void GameEditForm::Arrange(const mira_gui::GameDetail& game) {
   Card* saves = add_card("Saves", {});
   overrides_->PlaceGroup("Backups", saves);
   overrides_->PlaceGroup("Cloud saves", saves);
-  overrides_->PlaceGroup("Where saves are", saves);
+  overrides_->PlaceGroup("Saves", saves);  // the ones on the Advanced page
   overrides_->HideWhenEmpty(saves);
   // The scripts, each with its ready-made steps inside its row, for any game that can use them.
   Card* scripts = add_card("Scripts", {});

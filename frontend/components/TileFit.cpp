@@ -1,9 +1,20 @@
 #include "TileFit.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <optional>
 
 namespace mira_gui {
+
+int MinTileWidth(TileRow row) {
+  if (row.rows) return 80;
+  return std::clamp((row.room + row.gap) / 16 - row.gap, 80, 120);
+}
+
+int MaxTileWidth(TileRow row) {
+  if (row.rows) return 400;
+  return std::max(260, (row.room + row.gap) / 4 - row.gap);
+}
 
 int FitTileWidth(int width, int from, TileRow row, int min, int max) {
   const int step = (width > from) - (width < from);

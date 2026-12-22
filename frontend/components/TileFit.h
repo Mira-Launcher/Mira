@@ -9,6 +9,12 @@ struct TileRow {
   int gap = 0;
   bool rows = false;
 };
+// The smallest tiles: sixteen fill the row, or as many 120 px ones as do in a wide window and
+// 80 px ones in a small one. By rows, 80 px.
+int MinTileWidth(TileRow row);
+// The largest: four fill the row, or in a small window as many 260 px ones as do. By rows, 400 px,
+// so two rows can fill a tall window.
+int MaxTileWidth(TileRow row);
 // The width in [min, max] whose tiles fill `row` exactly: the next one past `from` toward
 // `width`, or the nearest when they're equal. `from` when none lies that way, so a zoom past the
 // last fit stays put rather than leaving a gap; `width` when none fits at all.

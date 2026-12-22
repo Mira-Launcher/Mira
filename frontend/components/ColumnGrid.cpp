@@ -2,7 +2,10 @@
 
 #include <QWidget>
 #include <algorithm>
+#include <functional>
 #include <limits>
+#include <numeric>
+#include <ranges>
 
 #include "Metrics.h"
 
@@ -43,6 +46,93 @@ std::vector<int> FlowColumns(const std::vector<int>& heights, int columns, int g
     for (int i = from; i < j; ++i) out[i] = c - 1;
     j = from;
   }
+  return out;
+}
+
+std::vector<int> BalanceColumns(const std::vector<int>& heights, int columns, int gap) {
+  std::vector<int> flowed = FlowColumns(heights, columns, gap);
+  const int k = std::min(std::max(columns, 1), static_cast<int>(heights.size()));
+  if (k <= 1) return flowed;
+  const auto tallest = [&](const std::vector<int>& column_of) {
+    std::vector<long> bottoms(k, 0);
+    std::vector<bool> started(k, false);
+    for (size_t i = 0; i < heights.size(); ++i) {
+      const int c = column_of[i];
+      bottoms[c] += heights[i] + (started[c] ? gap : 0);
+      started[c] = true;
+    }
+    return *std::ranges::max_element(bottoms);
+  };
+  std::vector<int> stacked(heights.size(), 0);
+  std::vector<long> bottoms(k, 0);
+  for (size_t i = 0; i < heights.size(); ++i) {
+    // The leftmost of the shortest, so a tie reads left to right.
+    const int c = static_cast<int>(std::ranges::min_element(bottoms) - bottoms.begin());
+    stacked[i] = c;
+    bottoms[c] += heights[i] + gap;
+  }
+  // Every column must hold a card, or the grid would show an empty one.
+  const bool all_used = std::ranges::all_of(std::views::iota(0, k), [&](int c) {
+    return std::ranges::find(stacked, c) != stacked.end();
+  });
+  return all_used && tallest(stacked) < tallest(flowed) ? stacked : flowed;
+}
+
+std::vector<int> PackColumns(const std::vector<int>& heights, int columns, int gap) {
+  const int n = static_cast<int>(heights.size());
+  std::vector<int> out(heights.size(), 0);
+  const int k = std::min(std::max(columns, 1), n);
+  if (k <= 1) return out;
+
+  // A column's sum counts a gap per card, one more than it shows; the same for every column.
+  std::vector<long> sums(k, 0);
+  std::vector<int> order(n);
+  std::ranges::iota(order, 0);
+  std::ranges::stable_sort(order, std::greater<>(), [&](int i) { return heights[i]; });
+  for (const int i : order) {
+    const int c = static_cast<int>(std::ranges::min_element(sums) - sums.begin());
+    out[i] = c;
+    sums[c] += heights[i] + gap;
+  }
+  const auto in_column = [&](int c) { return static_cast<int>(std::ranges::count(out, c)); };
+  // Moves and swaps out of the tallest column while one makes it shorter.
+  for (int round = 0; round < 64; ++round) {
+    const int top = static_cast<int>(std::ranges::max_element(sums) - sums.begin());
+    bool improved = false;
+    for (int a = 0; a < n && !improved; ++a) {
+      if (out[a] != top) continue;
+      const long ha = heights[a] + gap;
+      for (int c = 0; c < k && !improved; ++c) {
+        if (c == top) continue;
+        if (in_column(top) > 1 && std::max(sums[top] - ha, sums[c] + ha) < sums[top]) {
+          out[a] = c;
+          sums[top] -= ha;
+          sums[c] += ha;
+          improved = true;
+          break;
+        }
+        for (int b = 0; b < n; ++b) {
+          if (out[b] != c || heights[b] >= heights[a]) continue;
+          const long hb = heights[b] + gap;
+          if (std::max(sums[top] - ha + hb, sums[c] - hb + ha) < sums[top]) {
+            std::swap(out[a], out[b]);
+            sums[top] += hb - ha;
+            sums[c] += ha - hb;
+            improved = true;
+            break;
+          }
+        }
+      }
+    }
+    if (!improved) break;
+  }
+  // Tallest column first, so whatever space is left over grows toward the right.
+  std::vector<int> by_height(k);
+  std::ranges::iota(by_height, 0);
+  std::ranges::stable_sort(by_height, std::greater<>(), [&](int c) { return sums[c]; });
+  std::vector<int> renumber(k);
+  for (int rank = 0; rank < k; ++rank) renumber[by_height[rank]] = rank;
+  for (int& c : out) c = renumber[c];
   return out;
 }
 
@@ -120,6 +210,15 @@ int ColumnGrid::ColumnWidth() const {
   return column_width_ > 0 ? column_width_ : CardColumnWidth();
 }
 
+void ColumnGrid::SetMaxColumnWidth(int width) {
+  max_column_width_ = width;
+  invalidate();
+}
+
+int ColumnGrid::MaxColumnWidth() const {
+  return max_column_width_ < 0 ? CardColumnMaxWidth() : max_column_width_;
+}
+
 int ColumnGrid::MinColumnWidth() const {
   if (min_column_width_ > 0) return std::min(min_column_width_, ColumnWidth());
   return column_width_ > 0 ? column_width_ : CardColumnMinWidth();
@@ -152,26 +251,72 @@ int HeightOf(const QLayoutItem* item, int width) {
 
 }  // namespace
 
-ColumnGrid::Layout ColumnGrid::Fit(int width) const {
+void ColumnGrid::SetReorder(bool reorder) {
+  reorder_ = reorder;
+  flow_ = {};
+  invalidate();
+}
+
+void ColumnGrid::SetColumnsCap(int columns) {
+  if (cap_ == columns) return;
+  cap_ = columns;
+  invalidate();
+}
+
+int ColumnGrid::WantedColumns() const {
+  int cards = 0;
+  for (const Entry& entry : entries_) {
+    if (!entry.header && !entry.item->isEmpty()) ++cards;
+  }
+  return std::clamp(cards, 1, max_columns_);
+}
+
+int ColumnGrid::FrameColumns(int width) const {
+  return FrameFor(width, max_columns_).columns;
+}
+
+int ColumnGrid::FrameColumnWidth(int width) const {
+  return FrameFor(width, max_columns_).column_width;
+}
+
+int ColumnGrid::HeightFor(int width, int cap) const {
+  return Arrange(QRect(0, 0, width, 0), false, cap);
+}
+
+ColumnGrid::Frame ColumnGrid::FrameFor(int width, int most) const {
+  const int column = ColumnWidth();
+  const auto fitting = [&](int each) {
+    return std::clamp((width + kColumnGap) / (each + kColumnGap), 1, most);
+  };
+  // Columns narrow toward the minimum before one is given up, never past it, and grow toward the
+  // maximum (if any) to take up the width.
+  Frame frame;
+  frame.columns = width <= 0 ? most : fitting(MinColumnWidth());
+  frame.column_width = column;
+  const int shared =
+      width > 0 ? (width - (frame.columns - 1) * kColumnGap) / frame.columns : column;
+  if (width > 0 && frame.columns > fitting(column))
+    frame.column_width = shared;
+  else if (frame.columns == 1 && width > 0)
+    frame.column_width = std::min(std::max(column, MaxColumnWidth()), width);
+  else if (MaxColumnWidth() > column && width > 0)
+    frame.column_width = std::clamp(shared, column, MaxColumnWidth());
+  return frame;
+}
+
+ColumnGrid::Layout ColumnGrid::Fit(int width, int cap) const {
   Layout fit;
   fit.column_of.assign(entries_.size(), -1);
   std::vector<int> cards;  // entries showing as cards, in order
   for (int i = 0; i < entries_.size(); ++i)
     if (!entries_[i].header && !entries_[i].item->isEmpty()) cards.push_back(i);
 
-  const int column = ColumnWidth();
-  const auto fitting = [&](int each) {
-    return std::clamp((width + kColumnGap) / (each + kColumnGap), 1, max_columns_);
-  };
-  // Columns narrow toward the minimum before one is given up, never past it and never wider.
-  const int by_width = width <= 0 ? max_columns_ : fitting(MinColumnWidth());
+  const Frame frame = FrameFor(width, cap > 0 ? std::min(cap, max_columns_) : max_columns_);
+  const int by_width = frame.columns;
   const int columns = std::max(1, std::min(by_width, static_cast<int>(cards.size())));
-  fit.column_width = column;
-  if (width > 0 && by_width > fitting(column))
-    fit.column_width = (width - (by_width - 1) * kColumnGap) / by_width;
-  else if (by_width == 1 && width > 0)
-    fit.column_width = std::min(column, width);
+  fit.column_width = frame.column_width;
   fit.frame_columns = by_width;
+  fit.columns = columns;
 
   const bool placed =
       std::ranges::any_of(cards, [&](int i) { return entries_[i].placement.contains(by_width); });
@@ -197,13 +342,21 @@ ColumnGrid::Layout ColumnGrid::Fit(int width) const {
     return fit;
   }
 
-  fit.columns = columns;
-  // The split holds while the same cards show in as many columns, so a card unfolding grows in
-  // place instead of moving the cards around it.
-  if (flow_.columns != columns || flow_.cards != cards) {
-    std::vector<int> heights;
+  // The split holds while the same cards show in as many columns, until Reflow; one that may
+  // reorder splits again whenever the width or a card's height changes.
+  const int flow_width = reorder_ ? fit.column_width : 0;
+  std::vector<int> heights;
+  const auto measure = [&] {
     for (const int i : cards) heights.push_back(HeightOf(entries_[i].item, fit.column_width));
-    flow_ = {columns, cards, FlowColumns(heights, columns, kCardGap)};
+  };
+  if (reorder_) measure();
+  if (flow_.columns != columns || flow_.cards != cards || flow_.column_width != flow_width ||
+      (reorder_ && flow_.heights != heights)) {
+    if (!reorder_) measure();
+    flow_ = {columns, flow_width, cards,
+             reorder_ ? PackColumns(heights, columns, kCardGap)
+                      : BalanceColumns(heights, columns, kCardGap),
+             reorder_ ? heights : std::vector<int>{}};
   }
   for (size_t n = 0; n < cards.size(); ++n) fit.column_of[cards[n]] = flow_.column_of[n];
   return fit;
@@ -223,10 +376,10 @@ int ColumnGrid::GridLeft(int width) const {
   return std::max(0, (width - ColumnsWidth(fit.frame_columns, fit.column_width)) / 2);
 }
 
-int ColumnGrid::Arrange(const QRect& rect, bool apply) const {
-  const Layout fit = Fit(rect.width());
-  const int grid_width = ColumnsWidth(fit.columns, fit.column_width);
+int ColumnGrid::Arrange(const QRect& rect, bool apply, int cap) const {
+  const Layout fit = Fit(rect.width(), cap);
   const int frame_width = ColumnsWidth(fit.frame_columns, fit.column_width);
+  const int grid_width = ColumnsWidth(fit.columns, fit.column_width);
   const int left = rect.x() + std::max(0, (rect.width() - frame_width) / 2);
 
   int y = rect.y();

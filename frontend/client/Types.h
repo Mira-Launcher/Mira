@@ -709,12 +709,13 @@ struct ConfigSchemaEntry {
   std::optional<double> maximum;
   std::string unit;               // what a number counts ("s", "MB"), shown beside it
   std::string zero_text;          // shown for 0, when 0 means something other than none
+  std::string warning;            // asked before a change away from the default takes
   std::string item;               // settings of a group that belong to one thing (an emulator)
   std::string item_label;         // that thing's name, the row they show under
   std::string category;           // UI grouping; always present
   int group = 0;                  // settings sharing this number within a category form one card
   std::string group_label;        // that card's title
-  bool group_collapsed = false;   // the card starts folded
+  bool group_window = false;      // one row that opens the group in a window
   bool group_resettable = false;  // the card offers one reset to its defaults
   std::string source;             // e.g. "steam" when the setting belongs to one source; else empty
   std::string path;               // "folder" or "file" when the value is a path on this computer

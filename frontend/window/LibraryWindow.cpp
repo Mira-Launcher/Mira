@@ -24,8 +24,6 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QScreen>
-#include <QSignalBlocker>
-#include <QSlider>
 #include <QSplitter>
 #include <QStackedLayout>
 #include <QStackedWidget>
@@ -64,6 +62,7 @@
 #include "../components/ModalOverlay.h"
 #include "../components/Motion.h"
 #include "../components/PopupDialog.h"
+#include "../components/SubWindow.h"
 #include "../components/Text.h"
 #include "../components/TileView.h"
 #include "../components/ZoomMotion.h"
@@ -168,15 +167,16 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
   if (prefs.window_maximized.value_or(false)) setWindowState(windowState() | Qt::WindowMaximized);
 
   // Before the widgets that show them are built, so they start right.
-  const int max_width = MaxTileWidth(prefs.zoom_by_rows.value_or(false));
-  const int tile_width = prefs.tile_width ? std::clamp(*prefs.tile_width, kMinTileWidth, max_width)
-                                          : kDefaultTileWidth;
+  // Only sane here: what's shown is kept to the row's own limits.
+  const auto saved_width = [](int width) {
+    return std::clamp(width, kMinSavedTileWidth, kMaxSavedTileWidth);
+  };
+  const int tile_width = saved_width(prefs.tile_width.value_or(kDefaultTileWidth));
   for (const auto& [id, width] : prefs.source_tile_widths.value_or(std::map<std::string, int>{})) {
-    source_tile_widths_[id] = std::clamp(width, kMinTileWidth, kMaxTileWidth);
+    source_tile_widths_[id] = saved_width(width);
   }
   for (const auto& [key, width] : prefs.page_tile_widths.value_or(std::map<std::string, int>{})) {
-    page_tile_widths_[key] =
-        std::clamp(width, kMinTileWidth, key == "hidden" ? max_width : kMaxTileWidth);
+    page_tile_widths_[key] = saved_width(width);
   }
   library_tile_width_ = tile_width;
 
@@ -361,21 +361,7 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
   layout->setContentsMargins(mira_gui::kResizeMargin, mira_gui::kResizeMargin,
                              mira_gui::kResizeMargin, mira_gui::kResizeMargin);
   layout->setSpacing(0);
-  top_bar_ = new mira_gui::TopBar(kMinTileWidth, max_width, tile_width, chrome);
-  zoom_ = top_bar_->zoom();
-  connect(zoom_, &QSlider::valueChanged, this, &LibraryWindow::Zoom);
-  // Let go, a drag settles on the fit nearest the handle.
-  connect(zoom_, &QSlider::sliderReleased, this, [this] {
-    const mira_gui::TileRow row = ShownTileRow();
-    if (row.room <= 0) return;
-    const int fitted = mira_gui::FitTileWidth(zoom_->value(), zoom_->value(), row, kMinTileWidth,
-                                              MaxTileWidth(row.rows));
-    {
-      const QSignalBlocker block(zoom_);
-      zoom_->setValue(fitted);
-    }
-    EaseTileWidth(fitted, mira_gui::ZoomMotion::kStepMs);
-  });
+  top_bar_ = new mira_gui::TopBar(chrome);
   connect(top_bar_, &mira_gui::TopBar::ActivityClicked, this,
           [this] { downloads_panel_->ShowBelow(top_bar_->activity_button()); });
   connect(top_bar_, &mira_gui::TopBar::UpdatesClicked, this,
@@ -486,7 +472,6 @@ void LibraryWindow::BuildShortcuts() {
       {
           {"Ctrl+F", "Focus the search box", "focus_search", "Library"},
           {"Esc", "Clear the search, then the selection", "clear_or_deselect", "Library"},
-          {"Ctrl+1…9", "Jump to a page", {}, "Library"},
           {"Ctrl+H", "Show only hidden games, or leave hidden mode", "toggle_hidden", "Library"},
           {"Enter", "Play the selected game, or stop it while it runs", "play_stop", "Library"},
           {"Alt+Enter", "Game settings", "details_settings", "Library"},
@@ -497,7 +482,7 @@ void LibraryWindow::BuildShortcuts() {
           {"F5, Ctrl+R", "Refresh the library", "refresh", "View"},
           {"Ctrl+,", "Settings", "settings", "Everywhere"},
       },
-      [this] { OpenSettings(mira_gui::SettingsPanel::kShortcutsKey); });
+      [this] { return PageChoices(); });
 
   // Each of these registers with ui/KeyBindings so Settings' Shortcuts
   // category can list and edit it; Ctrl+1…9's per-filter loop below is the
@@ -581,12 +566,11 @@ void LibraryWindow::BuildShortcuts() {
   add_action(this, "zoom_out", "Smaller tiles", QKeySequence(QKeySequence::ZoomOut), {},
              [this] { StepZoom(-1); });
   add_action(this, "reset_zoom", "Reset tile size", QKeySequence(Qt::CTRL | Qt::Key_0), {}, [this] {
-    zoom_->setValue(SourcePageShown() && !tile_size_synced_ ? kDefaultSourceTileWidth
-                                                            : kDefaultTileWidth);
+    SnapZoom(SourcePageShown() && !tile_size_synced_ ? kDefaultSourceTileWidth : kDefaultTileWidth);
   });
 
-  // Ctrl+1 to Ctrl+9 open a page each, picked in Settings › Shortcuts (app/PageShortcuts.h); the
-  // keys themselves stay.
+  // Ctrl+1 to Ctrl+9 open a page each, picked in the keyboard shortcuts window
+  // (app/PageShortcuts.h); the keys themselves stay.
   for (int digit = 0; digit < mira_gui::page_shortcuts::kCount; ++digit) {
     auto* action = new QAction(this);
     action->setShortcut(mira_gui::page_shortcuts::Keys(digit));
@@ -656,13 +640,12 @@ void LibraryWindow::ApplySettingsPrefs(const mira_gui::FrontendPrefs& prefs) {
   mira_gui::system::SetCopyCommands(prefs.copy_commands.value_or(false));
   mira_gui::SetReduceAnimations(prefs.reduce_animations.value_or(false));
   if (source_page_ != nullptr) source_page_->SetDragSelectEnabled(drag_select_);
-  UpdateLibraryNavActive();  // the slider follows tile_size_synced_
+  UpdateLibraryNavActive();  // the tiles follow tile_size_synced_
   const bool rows = prefs.zoom_by_rows.value_or(false);
   grid_page_->ApplyPrefs(prefs);
   // The other way of zooming snaps the tiles to its nearest fit now.
   if (std::exchange(zoom_by_rows_, rows) != rows && GridShown()) {
-    SyncZoom();
-    Zoom(std::min(ShownTileWidth(), MaxTileWidth(rows)));
+    SnapZoom(ShownTileWidth());
   }
 }
 
@@ -681,7 +664,7 @@ void LibraryWindow::ScheduleSavePrefs() {
   if (save_prefs_timer_ == nullptr) {
     save_prefs_timer_ = new QTimer(this);
     save_prefs_timer_->setSingleShot(true);
-    // Long enough that dragging the zoom slider or the window edge saves once.
+    // Long enough that a run of zoom steps or dragging the window edge saves once.
     save_prefs_timer_->setInterval(1000);
     connect(save_prefs_timer_, &QTimer::timeout, this, [this] {
       mira_gui::api::SaveFrontendPrefsAsync(this, LayoutPrefs(),
@@ -1145,36 +1128,36 @@ mira_gui::LibraryPage* LibraryWindow::BuildLibraryPage(const mira_gui::FrontendP
           });
   connect(page, &mira_gui::LibraryPage::HoverEnded, this, &LibraryWindow::HideHoverCard);
   connect(page, &mira_gui::LibraryPage::ZoomStepped, this, [this](int steps) { StepZoom(steps); });
-  connect(page, &mira_gui::LibraryPage::RowRoomChanged, this, &LibraryWindow::SyncZoomSoon);
+  connect(page, &mira_gui::LibraryPage::RowRoomChanged, this, &LibraryWindow::RefitTilesSoon);
   return page;
 }
 
-void LibraryWindow::Zoom(int width) {
+void LibraryWindow::StepZoom(int steps) {
+  // Past a fit by less than any two are apart, so each step takes the next one.
+  constexpr int kStep = 10;
+  const mira_gui::ZoomMotion& motion = mira_gui::ZoomMotion::Instance();
+  const int from = motion.Running() ? qRound(motion.Target()) : ShownTileWidth();
+  Zoom(from, from + steps * kStep);
+}
+
+void LibraryWindow::SnapZoom(int width) {
+  Zoom(width, width);
+}
+
+void LibraryWindow::Zoom(int from, int width) {
   ScheduleSavePrefs();
   // Tiles grow or shrink to fill their row exactly; a resize later leaves the spare on the right.
   const mira_gui::TileRow row = ShownTileRow();
-  mira_gui::ZoomMotion& motion = mira_gui::ZoomMotion::Instance();
+  const int min = mira_gui::MinTileWidth(row);
+  const int max = mira_gui::MaxTileWidth(row);
   if (row.room <= 0) {
-    motion.Stop();
-    ApplyTileWidth(width);
+    mira_gui::ZoomMotion::Instance().Stop();
     return;
   }
-  // A drag follows the handle at any size, eased just enough to smooth the pointer's jumps.
-  if (zoom_->isSliderDown()) {
-    EaseTileWidth(width, mira_gui::ZoomMotion::kDragMs);
-    return;
-  }
-  const int from = motion.Running() ? qRound(motion.Target()) : ShownTileWidth();
-  const int fitted =
-      mira_gui::FitTileWidth(width, from, row, kMinTileWidth, MaxTileWidth(row.rows));
-  {
-    const QSignalBlocker block(zoom_);
-    zoom_->setValue(fitted);
-  }
-  if (fitted != from) EaseTileWidth(fitted, mira_gui::ZoomMotion::kStepMs);
+  EaseTileWidth(mira_gui::FitTileWidth(std::clamp(width, min, max), from, row, min, max));
 }
 
-void LibraryWindow::EaseTileWidth(int width, int ms) {
+void LibraryWindow::EaseTileWidth(int width) {
   mira_gui::ZoomMotion& motion = mira_gui::ZoomMotion::Instance();
   if (width == (motion.Running() ? qRound(motion.Target()) : ShownTileWidth())) return;
   if (SourcePageShown()) {
@@ -1188,29 +1171,31 @@ void LibraryWindow::EaseTileWidth(int width, int ms) {
             [this, &motion] { ApplyTileWidth(qRound(motion.Width())); });
   }
   // Reduced animations still ease the size; only the tiles sliding between rows is left out.
-  motion.Start(this, ShownTileWidth(), width, ms);
+  motion.Start(this, ShownTileWidth(), width);
 }
 
-void LibraryWindow::StepZoom(int steps) {
-  // Straight to Zoom, not through the slider: at its end the value doesn't change, and tiles a
-  // resize left off the row's fits still snap to one.
-  Zoom(std::clamp(zoom_->value() + steps * zoom_->pageStep(), zoom_->minimum(), zoom_->maximum()));
-}
-
-// Unlike a width zoom's spare on the right, rows that filled a taller grid leave part of a row.
-void LibraryWindow::RefitRows() {
-  if (zoom_ == nullptr || !zoom_by_rows_ || !GridShown() || zoom_->isSliderDown()) return;
+void LibraryWindow::RefitTiles() {
   if (mira_gui::ZoomMotion::Instance().Running()) return;
   const mira_gui::TileRow row = ShownTileRow();
   if (row.room <= 0) return;
   const int width = ShownTileWidth();
-  const int fitted = mira_gui::FitTileWidth(width, width, row, kMinTileWidth, MaxTileWidth(true));
-  if (fitted != width) {
-    ApplyTileWidth(fitted);
-    ScheduleSavePrefs();
-  } else {
-    grid_page_->SetTileWidth(width);  // its height follows the room
+  if (row.rows) {
+    // Unlike a width zoom's spare on the right, rows that filled a taller grid leave part of a row.
+    const int fitted = mira_gui::FitTileWidth(width, width, row, mira_gui::MinTileWidth(row),
+                                              mira_gui::MaxTileWidth(row));
+    if (fitted != width) {
+      ApplyTileWidth(fitted);
+      ScheduleSavePrefs();
+      return;
+    }
   }
+  // Not saved: a window made wider again goes back to the size picked.
+  if (SourcePageShown())
+    source_page_->SetTileWidth(width);
+  else if (TagPickerShown())
+    tags_page_->SetTileWidth(width);
+  else
+    grid_page_->SetTileWidth(width);
 }
 
 void LibraryWindow::ApplyTileWidth(int width) {
@@ -1234,9 +1219,14 @@ void LibraryWindow::ApplyTileWidth(int width) {
 }
 
 int LibraryWindow::ShownTileWidth() const {
-  if (SourcePageShown()) return SourceTileWidth(source_page_->property("source_id").toString());
-  if (TagPickerShown()) return PageTileWidth("tags");
-  return grid_page_->TileWidth();
+  const int picked = SourcePageShown()
+                         ? SourceTileWidth(source_page_->property("source_id").toString())
+                     : TagPickerShown()          ? PageTileWidth("tags")
+                     : library_->ShowingHidden() ? PageTileWidth("hidden")
+                                                 : library_tile_width_;
+  const mira_gui::TileRow row = ShownTileRow();
+  return row.room > 0 ? std::clamp(picked, mira_gui::MinTileWidth(row), mira_gui::MaxTileWidth(row))
+                      : picked;
 }
 
 int LibraryWindow::PageTileWidth(const std::string& key) const {
@@ -1263,26 +1253,11 @@ bool LibraryWindow::SourcePageShown() const {
          main_stack_->currentWidget() == source_page_;
 }
 
-void LibraryWindow::SyncZoom() {
-  if (zoom_ == nullptr) return;
-  const bool source = SourcePageShown();
-  const QSignalBlocker block(zoom_);  // showing a page's size isn't changing it
-  // From the smallest to the largest width that fills the row, so the slider's ends are the zoom's
-  // and a drag never shows a size it won't keep.
-  const mira_gui::TileRow row = ShownTileRow();
-  const int max = MaxTileWidth(row.rows);
-  zoom_->setRange(mira_gui::FitTileWidth(kMinTileWidth, kMinTileWidth, row, kMinTileWidth, max),
-                  mira_gui::FitTileWidth(max, max, row, kMinTileWidth, max));
-  zoom_->setValue(ShownTileWidth());
-  zoom_->setEnabled(!GameEditOpen() && (source || GridShown() || TagPickerShown()));
-}
-
-void LibraryWindow::SyncZoomSoon() {
-  if (!std::exchange(zoom_sync_queued_, true)) {
+void LibraryWindow::RefitTilesSoon() {
+  if (!std::exchange(refit_queued_, true)) {
     QTimer::singleShot(0, this, [this] {
-      zoom_sync_queued_ = false;
-      RefitRows();
-      SyncZoom();
+      refit_queued_ = false;
+      RefitTiles();
     });
   }
 }
@@ -1505,7 +1480,7 @@ void LibraryWindow::ShowingHiddenChanged(bool showing) {
   // Hidden mode's grid keeps a size of its own.
   if (!tile_size_synced_) {
     grid_page_->SetTileWidth(showing ? PageTileWidth("hidden") : library_tile_width_);
-    SyncZoomSoon();
+    RefitTilesSoon();
   }
   LibraryChanged();
   if (!showing && hidden_password_ && !hidden_locked_) mira_gui::api::LeftHiddenModeAsync(this);
@@ -1568,9 +1543,9 @@ bool LibraryWindow::eventFilter(QObject* watched, QEvent* event) {
       return true;
     }
   }
-  // A grid's width sets the zoom's range, whatever resized it.
+  // A grid's width sets the largest its tiles go, whatever resized it.
   if (type == QEvent::Resize && dynamic_cast<mira_gui::TileView*>(watched) != nullptr)
-    SyncZoomSoon();
+    RefitTilesSoon();
   return QMainWindow::eventFilter(watched, event);
 }
 
@@ -1957,6 +1932,8 @@ void LibraryWindow::OpenSettings(const QString& focus_key) {
     return;
   }
 
+  // Ctrl+, works over the keyboard shortcuts window, which would otherwise stay over Settings.
+  for (mira_gui::SubWindow* open : findChildren<mira_gui::SubWindow*>()) open->Close();
   focus_before_settings_ = QApplication::focusWidget();
   // Fresh instance each time: starts synced to what's actually saved,
   // not stale edits left in the widgets from a discarded previous open.
@@ -1979,7 +1956,10 @@ void LibraryWindow::OpenSettings(const QString& focus_key) {
             content_stack_->setCurrentWidget(settings_page_);
             SetSettingsChromeVisible(true);
             // Focus can't go into the panel before now: it's disabled while loading.
-            if (!focus_key.isEmpty()) settings_panel_->FocusKey(focus_key);
+            if (!focus_key.isEmpty())
+              settings_panel_->FocusKey(focus_key);
+            else
+              settings_panel_->FocusSearch();
             for (const int key : std::exchange(settings_keys_, {})) {
               if (QWidget* focus = QApplication::focusWidget()) {
                 QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
@@ -2029,7 +2009,7 @@ void LibraryWindow::SetGridControlsEnabled(bool enabled) {
   // to preview.
   if (!enabled) HideHoverCard();
   // These act on a hidden grid. The sidebar's nav rows stay clickable, since
-  // they're the way back out. The zoom slider is SyncZoom's.
+  // they're the way back out.
   grid_page_->SetControlsEnabled(enabled);
   sidebar_->SetActionsEnabled(enabled);
   // Back from Settings onto a source page: the grid is still covered.
@@ -2040,13 +2020,6 @@ void LibraryWindow::SetGridControlsEnabled(bool enabled) {
 }
 
 void LibraryWindow::UpdateLibraryNavActive() {
-  // Only the pages it acts on show the tile size.
-  if (zoom_ != nullptr) {
-    const bool source_shown = content_stack_->currentWidget() == splitter_ &&
-                              source_page_ != nullptr &&
-                              main_stack_->currentWidget() == source_page_;
-    zoom_->setVisible(GridShown() || source_shown || TagPickerShown());
-  }
   const QString open_source =
       content_stack_->currentWidget() == splitter_ && source_page_ != nullptr
           ? source_page_->property("source_id").toString()
@@ -2058,9 +2031,7 @@ void LibraryWindow::UpdateLibraryNavActive() {
                         downloads_page_ != nullptr && content_stack_->currentWidget() == splitter_,
                         open_source);
   }
-  // Every page switch ends here, so the slider follows the page too.
-  SyncZoom();
-  SyncZoomSoon();  // its range, once a page shown for the first time is laid out
+  RefitTilesSoon();  // every page switch ends here
 }
 
 void LibraryWindow::RequestCloseSettings(std::function<void()> then) {
@@ -2090,7 +2061,6 @@ QWidget* LibraryWindow::BuildSettingsPage() {
     previews.pinned.push_back(*game);
   for (const mira_gui::GameSummary* game : library_->RecentlyPlayed(10))
     previews.recent.push_back(*game);
-  std::tie(previews.page_targets, previews.page_defaults) = PageChoices();
   settings_panel_ = new mira_gui::SettingsPanel(std::move(previews), page);
   close_settings_after_save_ = false;
   connect(settings_panel_, &mira_gui::SettingsPanel::LoadFailed, this, [this](QString error) {
@@ -2377,7 +2347,7 @@ void LibraryWindow::OpenSource(const mira_gui::SourceInfo& source) {
   source_page_->setProperty("source_id", source.id);
   connect(source_page_, &mira_gui::SourcePage::ZoomRequested, this,
           [this](int steps) { StepZoom(steps); });
-  connect(source_page_, &mira_gui::SourcePage::PickerToggled, this, [this] { SyncZoomSoon(); });
+  connect(source_page_, &mira_gui::SourcePage::PickerToggled, this, [this] { RefitTilesSoon(); });
   // The games themselves arrive as events.
   connect(source_page_, &mira_gui::SourcePage::LibraryChanged, this,
           [this, id = source.id] { sidebar_->NoteImported(id); });
@@ -2454,7 +2424,7 @@ bool LibraryWindow::CloseSource(std::function<void()> retry) {
   return true;
 }
 
-// The grid's search and filter leave with its page; the slider is SyncZoom's.
+// The grid's search and filter leave with its page.
 void LibraryWindow::SetSourceControlsEnabled(bool enabled) {
   if (!enabled) HideHoverCard();
 }

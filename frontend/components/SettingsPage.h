@@ -25,15 +25,21 @@ class SettingsPage : public QWidget {
   QString Title() const;
   // A small heading above the title, for the first page of a nav group.
   void SetGroupHeading(const QString& text);
+  QString Group() const { return group_; }
   // Splits the cards into columns again from their current heights.
   void Rearrange();
-  // Where the cards start, from the page's left edge, and how wide they span.
-  int GridLeft() const;
-  int GridWidth() const;
+  // For pages sharing rows (PageRows): the columns it would fill, the frame a width holds, its
+  // height in at most `cap` columns, and the cap it's laid out with.
+  int WantedColumns() const;
+  int FrameColumns(int width) const;
+  int FrameColumnWidth(int width) const;
+  int HeightFor(int width, int cap) const;
+  void SetColumnsCap(int columns);
 
  private:
   ColumnGrid* grid_ = nullptr;
   QLabel* title_ = nullptr;
+  QString group_;
 };
 
 }  // namespace mira_gui

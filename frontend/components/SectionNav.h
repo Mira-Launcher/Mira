@@ -23,6 +23,9 @@ class SectionNav : public QObject {
 
   // `button` jumps to `section`, a widget inside the scroll.
   void AddSection(QAbstractButton* button, QWidget* section);
+  // Off, no button is checked: the buttons only jump (Settings, where several sections are in
+  // view).
+  void SetHighlight(bool highlight);
   // Glides to section `index`, its button checked meanwhile.
   void Select(int index);
   // Stops a glide where it is.
@@ -45,6 +48,7 @@ class SectionNav : public QObject {
   QButtonGroup* buttons_;
   QVariantAnimation* glide_;
   int jumping_to_ = -1;  // the section a glide is heading for
+  bool highlight_ = true;
   std::vector<Section> sections_;
 };
 

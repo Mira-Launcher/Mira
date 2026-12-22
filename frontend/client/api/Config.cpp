@@ -57,12 +57,13 @@ void FillConfigSchema(ConfigSchemaResult& result, const json& body) {
     e.category = entry.value("category", std::string());
     e.group = entry.value("group", 0);
     e.group_label = entry.value("group_label", std::string());
-    e.group_collapsed = entry.value("group_collapsed", false);
+    e.group_window = entry.value("group_window", false);
     e.group_resettable = entry.value("group_resettable", false);
     e.source = entry.value("source", std::string());
     e.path = entry.value("path", std::string());
     e.unit = entry.value("unit", std::string());
     e.zero_text = entry.value("zero_text", std::string());
+    e.warning = entry.value("warning", std::string());
     e.item = entry.value("item", std::string());
     e.item_label = entry.value("item_label", std::string());
     e.option_labels = entry.value("option_labels", std::vector<std::string>());

@@ -257,7 +257,7 @@ Result<json> TakeSnapshot(const config::Config& config, const model::Game& game,
   if (found.empty())
     return Err(codes::kSavesNotFound,
                std::format("No saves of {} were found to back up.", game.name),
-               "Mira finds saves through the save locations list. Add the game's own save "
+               "Mira finds saves through the save manifest. Add the game's own save "
                "folder under More save locations if it keeps them somewhere else.",
                Fix::Game(game.id, "saves"));
   const auto max_mb = config::Resolver(config, game.overrides).GetInt("saves.max_mb");

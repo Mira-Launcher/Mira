@@ -6,12 +6,14 @@
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QHBoxLayout>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QSlider>
 #include <QSpinBox>
@@ -21,13 +23,13 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <utility>
 
 #include "../app/Display.h"
 #include "../app/ErrorHelp.h"
-#include "../app/KeyBindings.h"
 #include "../app/Notify.h"
 #include "../bigscreen/Session.h"
 #include "../client/Async.h"
@@ -76,7 +78,6 @@ SettingsPanel::SettingsPanel(Previews previews, QWidget* parent)
   BuildInterfacePage();
   BuildBigScreenPage();
   BuildSidebarCards();
-  BuildShortcutsPage();
 
   setEnabled(false);
   LoadFrontendPrefs();
@@ -259,6 +260,27 @@ void SettingsPanel::Load() {
   });
 }
 
+namespace {
+
+// The card an Advanced group's rows go in: related small groups share one.
+QString AdvancedCard(const QString& group) {
+  static const QHash<QString, QString> kCards = {
+      {"Updates", "Mira"},
+      {"Background service", "Mira"},
+      {"Environment", "Running games"},
+      {"Stopping and logs", "Running games"},
+      {"Scripts", "Running games"},
+      {"Prefixes", "Installing games"},
+      {"Installer arguments", "Installing games"},
+      {"Achievements", "Library and saves"},
+      {"Emulator games", "Library and saves"},
+      {"Saves", "Library and saves"},
+  };
+  return kCards.value(group, group);
+}
+
+}  // namespace
+
 void SettingsPanel::BuildSchemaPages() {
   std::vector<std::string> categories;
   for (const SettingEditor& field : fields_) categories.push_back(field.entry.category);
@@ -279,11 +301,12 @@ void SettingsPanel::BuildSchemaPages() {
     }
     if (category == "Library") {
       AddMiraFoldersCard(page);
-      removed_card_ = page->AddCard("Removed games");
-      removed_card_->hide();  // until it's known to have any
+      // A row that opens the list in a window, so the page stays the same size however many.
+      removed_row_ = new ExpanderRow("Removed games", page);
+      removed_row_->SetOpensWindow(true);
       ShowRemovedGames();
       // Once for a burst (a scan adding many games): the list measures every kept prefix.
-      auto* reload = new QTimer(removed_card_);
+      auto* reload = new QTimer(removed_row_);
       reload->setSingleShot(true);
       reload->setInterval(500);
       connect(reload, &QTimer::timeout, this, &SettingsPanel::ShowRemovedGames);
@@ -296,11 +319,16 @@ void SettingsPanel::BuildSchemaPages() {
               });
     }
     Card* card = nullptr;
+    Card* emulator_list = nullptr;  // every installed emulator, whatever its maker
     ExpanderRow* expander = nullptr;
+    ExpanderRow* window_group = nullptr;  // a group_window group's row, which its rows go in
     int group = -1;
     std::vector<size_t> card_rows;
     const auto finish_card = [&] {
-      if (card != nullptr && fields_[card_rows.front()].entry.group_resettable) {
+      if (window_group != nullptr) {
+        window_group->SetReset([this, rows = card_rows] { ResetFields(rows); });
+      } else if (card != nullptr &&
+                 (category == "Advanced" || fields_[card_rows.front()].entry.group_resettable)) {
         AddCardReset(card, {}, card_rows);
       }
       card_rows.clear();
@@ -310,20 +338,40 @@ void SettingsPanel::BuildSchemaPages() {
       if (card == nullptr || entry.group != group) {
         finish_card();
         group = entry.group;
-        const QString title = QString::fromStdString(entry.group_label);
-        // On a page of its own, a group whose title is one of its cards joins that card.
-        const QList<Card*> cards = own_page ? page->findChildren<Card*>() : QList<Card*>();
+        QString title = QString::fromStdString(entry.group_label);
+        // Every emulator in one list, rather than a card per maker.
+        if (category == "Emulators" && !entry.item.empty()) title = "Installed";
+        // Advanced's small groups share a few larger cards.
+        if (category == "Advanced") title = AdvancedCard(title);
+        // On a page of its own, or Advanced, a group whose title is one of its cards joins that
+        // card.
+        const QList<Card*> cards =
+            own_page || category == "Advanced" ? page->findChildren<Card*>() : QList<Card*>();
         const auto titled = std::ranges::find(cards, title, &Card::Title);
-        card = titled != cards.end() ? *titled : page->AddCard(title);
-        if (entry.group_collapsed) card->SetCollapsible(/*collapsed=*/true);
+        window_group = nullptr;
+        if (category == "Emulators" && !entry.item.empty()) {
+          if (emulator_list == nullptr) emulator_list = page->AddCard(title);
+          card = emulator_list;
+        } else if (entry.group_window && entry.item.empty()) {
+          // One row in the card before it, whose button opens the group's rows in a window.
+          if (card == nullptr) card = page->AddCard(title);
+          window_group = new ExpanderRow(title, card);
+          window_group->SetOpensWindow(true);
+          card->AddRow(window_group);
+        } else {
+          card = titled != cards.end() ? *titled : page->AddCard(title);
+        }
+        // Nothing folds: a card keeps its height, so the columns stay balanced.
         expander = nullptr;
       }
       if (entry.item.empty()) {
-        expander = nullptr;
+        expander = window_group;
       } else if (expander == nullptr ||
                  expander->property("item").toString() != QString::fromStdString(entry.item)) {
         expander = new ExpanderRow(QString::fromStdString(entry.item_label), card);
         expander->setProperty("item", QString::fromStdString(entry.item));
+        // An item's settings open in a window of their own from its row.
+        expander->SetOpensWindow(true);
         card->AddRow(expander);
         items_[{category, QString::fromStdString(entry.item)}] = expander;
       }
@@ -340,25 +388,45 @@ void SettingsPanel::BuildSchemaPages() {
     }
     finish_card();
 
+    if (category == "Library" && removed_row_ != nullptr) {
+      Card* missing = nullptr;
+      for (Card* each : page->findChildren<Card*>())
+        if (each->Title() == "Missing games") missing = each;
+      (missing != nullptr ? missing : page->AddCard("Removed games"))->AddRow(removed_row_);
+      nav_->RegisterRow(removed_row_, "removed games deleted prefixes save backups add back");
+      nav_->SetRowGateVisible(removed_row_, false);  // until it's known to have any
+    }
+
     if (category == "Advanced") {
-      AddToggle(
-          page->AddCard("System packages"), "Show install commands instead of a password prompt",
-          "When Mira needs to install or remove a system package, it shows the command to "
-          "run in a terminal instead of the system's password prompt.",
-          "sudo pkexec terminal package install root polkit", &FrontendPrefs::copy_commands, false);
-      AddToggle(page->AddCard("Animations"), "Reduce animations",
+      const QList<Card*> cards = page->findChildren<Card*>();
+      const auto mira = std::ranges::find(cards, QString("Mira"), &Card::Title);
+      Card* mira_card = mira != cards.end() ? *mira : page->AddCard("Mira");
+      const size_t first = pref_fields_.size();
+      AddToggle(mira_card, "Show install commands instead of a password prompt",
+                "When Mira needs to install or remove a system package, it shows the command to "
+                "run in a terminal instead of the system's password prompt.",
+                "sudo pkexec terminal package install root polkit", &FrontendPrefs::copy_commands,
+                false);
+      AddToggle(mira_card, "Open in big screen when Mira starts",
+                "Mira opens straight into big screen, also when it starts at login (Interface › "
+                "General). The same as starting it with mira-gui --big-screen.",
+                "big screen start launch login boot tv couch", &FrontendPrefs::big_screen_at_start,
+                false);
+      AddToggle(mira_card, "Reduce animations",
                 "Tiles jump to their new row when zooming instead of tucking into it, and "
                 "scrolling, switches and big screen's fades land at once. Loading spinners and "
                 "animated covers still move.",
                 "motion animation reduce accessibility fade tuck zoom scroll",
                 &FrontendPrefs::reduce_animations, false);
+      std::vector<size_t> toggles(pref_fields_.size() - first);
+      std::ranges::iota(toggles, first);
+      AddCardReset(mira_card, toggles, {});
     }
   }
   rows_built_ = true;
   for (const SectionAction& action : section_actions_) AppendSectionAction(action);
   DescribeSourceItems();
   DescribeEmulatorItems();
-  DescribeDownloadItems();
 }
 
 void SettingsPanel::DescribeSourceItems() {
@@ -388,51 +456,31 @@ void SettingsPanel::DescribeSourceItems() {
 void SettingsPanel::DescribeEmulatorItems() {
   api::GetEmulatorsAsync(this, [this](EmulatorsResult result) {
     if (!result.ok) return;
-    std::map<Card*, std::pair<int, int>> counts;  // emulators, installed
+    std::map<Card*, int> installed;
     for (const EmulatorInfo& emulator : result.emulators) {
       const auto it = items_.find({"Emulators", QString::fromStdString(emulator.id)});
       if (it == items_.end()) continue;
       ExpanderRow* expander = it->second;
+      // Only the emulators you have: installing one is the library's Emulators page's job.
+      for (QWidget* row : expander->Rows()) nav_->SetRowGateVisible(row, emulator.installed);
+      if (!emulator.installed) continue;
       if (const SourceInfo* source = FindSourceInfo(QString::fromStdString(emulator.id)))
         expander->SetMeta(PlaysText(*source, 3));
       const bool mine = QString::fromStdString(emulator.path)
                             .startsWith(QDir::homePath() + "/.local/share/mira/");
-      if (emulator.installed) {
-        expander->SetSummary(mine || !emulator.version.empty() ? "Installed" : "Your copy",
-                             Tone::Success);
-      } else {
-        expander->SetSummary(emulator.package.empty() ? "Not installed" : "From system packages");
-      }
-      auto* card = qobject_cast<Card*>(expander->parentWidget()->parentWidget());
-      if (card == nullptr) continue;
-      auto& [all, installed] = counts[card];
-      ++all;
-      installed += emulator.installed ? 1 : 0;
+      // Its version number alone, without a build's number or hash ("0.0.36-17543-…").
+      static const QRegularExpression kNumber(R"(^v?\d+(\.\d+)*)");
+      const QString number = kNumber.match(QString::fromStdString(emulator.version)).captured(0);
+      expander->SetSummary(mine || !emulator.version.empty()
+                               ? (number.isEmpty() ? QString("Installed") : number)
+                               : QString("Your copy"),
+                           mine || !emulator.version.empty() ? Tone::Success : Tone::Muted);
+      if (auto* card = qobject_cast<Card*>(expander->parentWidget()->parentWidget()))
+        ++installed[card];
     }
-    for (const auto& [card, count] : counts) {
-      card->SetSummary(
-          count.second > 0
-              ? QString("%1 emulators · %2 installed").arg(count.first).arg(count.second)
-              : QString("%1 emulators").arg(count.first));
-    }
+    for (const auto& [card, count] : installed)
+      card->SetSummary(count == 1 ? QString("1 emulator") : QString("%1 emulators").arg(count));
   });
-}
-
-void SettingsPanel::DescribeDownloadItems() {
-  // A runner download's summary is where it comes from, as edited. A store's tool sits in its
-  // source's row, which has a summary of its own.
-  for (SettingEditor& field : fields_) {
-    if (field.entry.category != "Runners" || field.entry.item.empty() ||
-        !field.entry.key.ends_with(".repo"))
-      continue;
-    const auto it = items_.find(
-        {QString::fromStdString(field.entry.category), QString::fromStdString(field.entry.item)});
-    if (it == items_.end() || field.line == nullptr) continue;
-    ExpanderRow* expander = it->second;
-    const auto show = [expander, line = field.line] { expander->SetSummary(line->text()); };
-    connect(field.line, &QLineEdit::textChanged, expander, show);
-    show();
-  }
 }
 
 SettingRow* SettingsPanel::AddSchemaRow(Card* card, size_t index, ExpanderRow* expander) {
@@ -458,8 +506,10 @@ SettingRow* SettingsPanel::AddSchemaRow(Card* card, size_t index, ExpanderRow* e
     }
     nav_->RegisterRow(row, search);
   }
-  field.OnEdited(this, [this] {
-    if (!setting_values_) Refresh();
+  field.OnEdited(this, [this, index] {
+    if (setting_values_) return;
+    WarnOnChange(index);
+    Refresh();
   });
   connect(row, &SettingRow::RevertClicked, this, [this, index] {
     fields_[index].SetText(fields_[index].original);
@@ -468,13 +518,45 @@ SettingRow* SettingsPanel::AddSchemaRow(Card* card, size_t index, ExpanderRow* e
   return row;
 }
 
+void SettingsPanel::WarnOnChange(size_t index) {
+  SettingEditor& field = fields_[index];
+  // Asked once as a saved default is changed, not again for each later edit.
+  if (field.entry.warning.empty() || field.IsDefault() ||
+      field.original != field.entry.default_display) {
+    warned_.erase(index);
+    return;
+  }
+  if (!warned_.insert(index).second) return;
+  // After the control has finished its own change, so a refusal can put it back.
+  QTimer::singleShot(0, this, [this, index] {
+    SettingEditor& asked = fields_[index];
+    if (asked.IsDefault()) return;
+    notify::Confirm(
+        this, QString::fromStdString(asked.entry.label) + "?",
+        QString::fromStdString(asked.entry.warning), "Change it", [] {}, /*destructive=*/false,
+        [this, index] {
+          warned_.erase(index);
+          SettingEditor& refused = fields_[index];
+          {
+            const QScopedValueRollback quiet(setting_values_, true);
+            refused.SetText(refused.original);
+          }
+          Refresh();
+        });
+  });
+}
+
+void SettingsPanel::FocusSearch() {
+  nav_->FocusSearch();
+}
+
 void SettingsPanel::FocusKey(const QString& key) {
   if (key == kSidebarKey) {
     nav_->RevealRow(sidebar_style_->Rows().front());
     return;
   }
   if (key == kShortcutsKey) {
-    if (SettingsPage* page = pages_.value("Shortcuts")) nav_->RevealPage(page);
+    OpenShortcuts();
     return;
   }
   if (key == kSidebarSourcesKey) {
@@ -496,8 +578,8 @@ void SettingsPanel::FocusKey(const QString& key) {
                         ? fields_.end()
                         : std::ranges::find(fields_, it->entry.shown_in,
                                             [](const SettingEditor& f) { return f.entry.key; });
-  nav_->RevealRow((host != fields_.end() ? host : it)->row);
   QWidget* input = it->Input();
+  nav_->RevealRow((host != fields_.end() ? host : it)->row, input);
   if (input == nullptr) return;
   input->setFocus(Qt::OtherFocusReason);
   if (auto* line = qobject_cast<QLineEdit*>(input)) line->selectAll();
@@ -546,7 +628,17 @@ bool SettingsPanel::PrefsDirty() const {
   return std::ranges::any_of(pref_fields_, [](const PrefField& field) { return field.changed(); });
 }
 
+void SettingsPanel::ResetFields(const std::vector<size_t>& fields) {
+  {
+    const QScopedValueRollback quiet(setting_values_, true);
+    for (const size_t i : fields) fields_[i].SetText(fields_[i].entry.default_display);
+  }
+  Refresh();
+}
+
 void SettingsPanel::Refresh() {
+  // One put back quietly (Discard, a reset) asks again the next time it changes.
+  std::erase_if(warned_, [this](size_t i) { return fields_[i].IsDefault(); });
   for (const PrefField& field : pref_fields_) {
     if (field.row == nullptr) continue;
     field.row->SetModified(field.changed());
@@ -582,18 +674,6 @@ void SettingsPanel::DiscardChanges() {
 
 void SettingsPanel::Save() {
   if (saves_pending_ > 0) return;  // the save under way reports for this one too
-  // Qt fires neither of two actions that share a key.
-  for (std::size_t i = 0; i < shortcuts_.size(); ++i) {
-    const QKeySequence keys = shortcuts_[i].edit->Keys();
-    for (std::size_t j = i + 1; j < shortcuts_.size() && !keys.isEmpty(); ++j) {
-      if (shortcuts_[j].edit->Keys() != keys) continue;
-      notify::Failed(this, "Could not save shortcuts",
-                     keys.toString(QKeySequence::NativeText) +
-                         " is used by two shortcuts. Change one of them.");
-      emit SaveFinished(false, {});  // already said why; a close waiting on it stops waiting
-      return;
-    }
-  }
   change_bar_->SetBusy(true);
   save_error_.clear();
 
@@ -654,32 +734,6 @@ void SettingsPanel::Save() {
     overrides.radius_control = control_radius_.current;
     if (shapes_changed || theme_name != theme_saved_)
       theme::Configure(theme_name, overrides);  // one restyle
-
-    bool shortcuts_changed = false;
-    for (const ShortcutField& field : shortcuts_) {
-      if (field.edit->Keys() == field.saved) continue;
-      shortcuts_changed = true;
-      if (field.edit->Keys() == field.default_keys) {
-        keybindings::ResetOverride(field.id);
-        prefs.cleared_shortcuts.push_back(field.id.toStdString());
-      } else {
-        keybindings::SetOverride(field.id, field.edit->Keys());
-      }
-    }
-    if (shortcuts_changed) {
-      prefs.shortcut_overrides = keybindings::Current();
-      merged.shortcut_overrides = prefs.shortcut_overrides;
-    }
-    const bool pages_changed = std::ranges::any_of(
-        std::views::iota(size_t{0}, page_shortcut_combos_.size()), [this](size_t digit) {
-          return page_shortcut_combos_[digit]->currentData() != *page_shortcut_saved_[digit];
-        });
-    if (pages_changed) {
-      std::vector<std::string> picks = PageShortcutPicks();
-      page_shortcuts::Load(picks);
-      prefs.page_shortcuts = picks;
-      merged.page_shortcuts = std::move(picks);
-    }
 
     using Choices = SidebarStyleChoices::Choices;
     const Choices& style = sidebar_style_->Current();
@@ -761,9 +815,13 @@ QStringList ListValue(const ConfigResult& config, const std::string& key) {
 void SettingsPanel::ShowRemovedGames() {
   const auto request = removed_request_.Next();  // only the newest reply is shown
   api::GetRemovedGamesAsync(this, /*all=*/false, [this, request](RemovedGamesResult result) {
-    if (removed_card_ == nullptr || !request.Current()) return;
-    removed_card_->ClearRows();
-    removed_card_->setVisible(result.ok && !result.games.empty());
+    if (removed_row_ == nullptr || !request.Current()) return;
+    removed_row_->ClearRows();
+    nav_->SetRowGateVisible(removed_row_, result.ok && !result.games.empty());
+    if (result.games.empty()) removed_row_->CloseWindow();
+    removed_row_->SetSummary(result.games.size() == 1
+                                 ? QString("1 game")
+                                 : QString("%1 games").arg(result.games.size()));
     for (const RemovedGame& game : result.games) {
       QStringList kept;
       if (game.prefix_bytes > 0)
@@ -779,8 +837,7 @@ void SettingsPanel::ShowRemovedGames() {
                   .host();
           download && !host.isEmpty())
         kept << "Downloaded from " + host;
-      auto* row =
-          new SettingRow(QString::fromStdString(game.name), kept.join(" · "), removed_card_);
+      auto* row = new SettingRow(QString::fromStdString(game.name), kept.join(" · "), removed_row_);
       if (!game.install_path.empty()) {
         auto* add = new QPushButton("Add back", row);
         connect(add, &QPushButton::clicked, this, [this, game] {
@@ -806,7 +863,7 @@ void SettingsPanel::ShowRemovedGames() {
         actions::ForgetRemovedGames(this, {game}, [this] { ShowRemovedGames(); });
       });
       row->AddControl(remove);
-      removed_card_->AddRow(row);
+      removed_row_->AddRow(row);
     }
   });
 }

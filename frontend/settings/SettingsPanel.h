@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -37,14 +38,13 @@ class SettingRow;
 class Card;
 class SettingsNavWidget;
 class SettingsPage;
-class ShortcutEdit;
 class Switch;
 class ThemeChoice;
 class TilePreview;
 
 // The settings screen's content, embedded in the library window in place of
 // its body. Loads the schema and builds a page of cards per category, plus the
-// frontend-only Interface, Sidebar and Shortcuts pages. Nothing applies until
+// frontend-only Interface and Big screen pages. Nothing applies until
 // Save: changes are counted in a bar at the bottom that saves or discards
 // them, and each changed row is marked.
 class SettingsPanel : public QWidget {
@@ -56,9 +56,6 @@ class SettingsPanel : public QWidget {
     ArtworkStore* artwork = nullptr;
     std::vector<GameSummary> pinned;
     std::vector<GameSummary> recent;  // most recent first, running ones included
-    // What Ctrl+1 to Ctrl+9 can open (app/PageShortcuts.h), and what each opens by default.
-    std::vector<page_shortcuts::Target> page_targets;
-    std::vector<std::string> page_defaults;
   };
 
   explicit SettingsPanel(Previews previews, QWidget* parent = nullptr);
@@ -67,7 +64,7 @@ class SettingsPanel : public QWidget {
   static constexpr const char* kSidebarKey = "frontend.sidebar";
   // The Sources page's card of which sources the sidebar shows.
   static constexpr const char* kSidebarSourcesKey = "frontend.sidebar_sources";
-  // The Shortcuts page.
+  // The keyboard shortcuts window.
   static constexpr const char* kShortcutsKey = "frontend.shortcuts";
 
   // Saves every change. Emits SaveFinished either way.
@@ -76,6 +73,8 @@ class SettingsPanel : public QWidget {
   // Switches to `key`'s page and focuses its field. No-op for an unknown key;
   // retried once the schema loads if called too early.
   void FocusKey(const QString& key);
+  // The search box, so typing on opening searches.
+  void FocusSearch();
 
   // Above the nav, e.g. the window's back button and title.
   void SetHeader(QWidget* header);
@@ -153,13 +152,6 @@ class SettingsPanel : public QWidget {
     std::optional<int> saved;
   };
 
-  struct ShortcutField {
-    QString id;
-    ShortcutEdit* edit = nullptr;
-    QKeySequence saved;  // the override, or the default if none
-    QKeySequence default_keys;
-  };
-
   struct CardReset {
     Card* card = nullptr;
     std::vector<size_t> prefs;   // into pref_fields_
@@ -182,17 +174,17 @@ class SettingsPanel : public QWidget {
   void EditMiraFolders(const std::function<void(QStringList& folders)>& edit);
   void SaveMiraFolders(const QStringList& folders);
   void BuildSidebarCards();
-  void BuildShortcutsPage();
-  // Ctrl+1 to Ctrl+9's pages, a dropdown each.
-  void BuildPageShortcuts(SettingsPage* page);
-  // The pages picked, as FrontendPrefs::page_shortcuts keeps them.
-  std::vector<std::string> PageShortcutPicks() const;
+  // The window's own shortcuts window (shortcuts::ShowReference), where keys change and save.
+  void OpenShortcuts();
   void BuildSchemaPages();
+  // Asks before a change to a setting with a warning takes; a refusal puts the saved value back.
+  void WarnOnChange(size_t index);
+  // Puts these of fields_ back to their defaults, unsaved, without asking.
+  void ResetFields(const std::vector<size_t>& fields);
   // The rows a schema item opens to (a store, an emulator, a download) say what they are once the
   // sources, the emulators and the values are known.
   void DescribeSourceItems();
   void DescribeEmulatorItems();
-  void DescribeDownloadItems();
   // Into `expander` when the setting belongs to an item, else straight into `card`.
   SettingRow* AddSchemaRow(Card* card, size_t index, ExpanderRow* expander = nullptr);
   Switch* AddToggle(Card* card, const QString& label, const QString& doc, const QString& search,
@@ -235,8 +227,6 @@ class SettingsPanel : public QWidget {
   void FinishSave(bool ok, const QString& error);
 
   Previews previews_;
-  std::vector<QComboBox*> page_shortcut_combos_;
-  std::vector<std::shared_ptr<QVariant>> page_shortcut_saved_;
   SettingsNavWidget* nav_ = nullptr;
   ChangeBar* change_bar_ = nullptr;
 
@@ -275,7 +265,6 @@ class SettingsPanel : public QWidget {
   std::map<std::pair<QString, QString>, ExpanderRow*> items_;  // by category and item
   bool restart_prompt_ = false;  // a saved display setting takes a restart
 
-  std::vector<ShortcutField> shortcuts_;
   std::vector<PrefField> pref_fields_;
   std::vector<SettingEditor> fields_;
   std::vector<CardReset> card_resets_;
@@ -284,7 +273,7 @@ class SettingsPanel : public QWidget {
   QHash<QString, SettingsPage*> pages_;
   bool rows_built_ = false;
   Card* mira_folders_card_ = nullptr;
-  Card* removed_card_ = nullptr;
+  ExpanderRow* removed_row_ = nullptr;  // opens the removed games in a window
   async::Latest removed_request_;
   int prefs_request_ = 0;
   async::Latest reloads_;  // config.changed reloads
@@ -296,6 +285,8 @@ class SettingsPanel : public QWidget {
   bool values_loaded_ = false;
   // While every field takes its value at once: one Refresh after, not one per field.
   bool setting_values_ = false;
+  // Fields whose warning was asked since they left their default (SchemaEntry::warning).
+  std::set<size_t> warned_;
   void LoadDone();
   // LoadFailed, once.
   void FailLoad(const QString& error);

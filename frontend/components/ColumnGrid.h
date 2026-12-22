@@ -11,7 +11,15 @@ namespace mira_gui {
 // left to right (newspaper columns), so the tallest run is as short as it can be. On a tie the
 // earlier columns take more. Returns each card's column; fewer cards than columns use one each.
 std::vector<int> FlowColumns(const std::vector<int>& heights, int columns, int gap);
-
+// The same cards each put, in order, in whichever column is shortest so far (masonry), when that
+// ends shorter than FlowColumns' split; else FlowColumns'. Cards that keep their height (nothing
+// folds) then end the columns close together even when one card is much taller than the rest.
+std::vector<int> BalanceColumns(const std::vector<int>& heights, int columns, int gap);
+// The cards in any order across `columns` columns, so the tallest is as short as it gets: the
+// tallest card first into the shortest column, then moves and swaps out of the tallest column while
+// they shorten it. Each column keeps its cards in their order, and the columns go tallest first, so
+// any space left over grows toward the right. Every column gets a card.
+std::vector<int> PackColumns(const std::vector<int>& heights, int columns, int gap);
 // Cards in fixed-width columns side by side, top-aligned and each at its own height (never
 // stretched; narrowed down to a minimum when that keeps one more column), under headers (a page's
 // title) that start at the grid's left edge. As many columns fit as the width allows, up to a
@@ -42,10 +50,23 @@ class ColumnGrid : public QLayout {
   void Reflow();
   // A column's width; 0 (the default) follows the text size (CardColumnWidth).
   void SetColumnWidth(int width);
+  // How wide columns may grow to take up a wider layout: 0 (the default) keeps them at their width,
+  // -1 follows the text size (CardColumnMaxWidth).
+  void SetMaxColumnWidth(int width);
   // How narrow columns may get to keep one more column side by side; 0 (the default) follows the
   // text size (CardColumnMinWidth) while the width does, else columns keep their width.
   void SetMinColumnWidth(int width);
-
+  // Cards may change order to even out the columns (PackColumns), split again at every width.
+  void SetReorder(bool reorder);
+  // At most `columns` columns (0: the grid's own maximum), e.g. for a page sharing a row.
+  void SetColumnsCap(int columns);
+  // How many columns cards would want: one each, up to the maximum.
+  int WantedColumns() const;
+  // The columns and their width as wide a layout as `width` holds, ignoring the cap.
+  int FrameColumns(int width) const;
+  int FrameColumnWidth(int width) const;
+  // The height at `width` with at most `cap` columns, without changing the cap.
+  int HeightFor(int width, int cap) const;
   // How many columns cards take in a layout `width` px wide, and the grid's width and left edge.
   int Columns(int width) const;
   int GridWidth(int width) const;
@@ -78,13 +99,23 @@ class ColumnGrid : public QLayout {
 
   int ColumnWidth() const;
   int MinColumnWidth() const;
-  Layout Fit(int width) const;
-  int Arrange(const QRect& rect, bool apply) const;
+  int MaxColumnWidth() const;
+  struct Frame {
+    int columns = 1;
+    int column_width = 0;
+  };
+  Frame FrameFor(int width, int most) const;
+  Layout Fit(int width, int cap) const;
+  Layout Fit(int width) const { return Fit(width, cap_); }
+  int Arrange(const QRect& rect, bool apply, int cap) const;
+  int Arrange(const QRect& rect, bool apply) const { return Arrange(rect, apply, cap_); }
 
   struct Flow {
     int columns = 0;
+    int column_width = 0;
     std::vector<int> cards;      // the entries it split
     std::vector<int> column_of;  // per card
+    std::vector<int> heights;    // per card, what it was split by, when the grid reorders
   };
 
   QList<Entry> entries_;
@@ -92,6 +123,9 @@ class ColumnGrid : public QLayout {
   int max_columns_ = 3;
   int column_width_ = 0;
   int min_column_width_ = 0;
+  int max_column_width_ = 0;
+  int cap_ = 0;
+  bool reorder_ = false;
 };
 
 }  // namespace mira_gui

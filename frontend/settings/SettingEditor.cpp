@@ -36,6 +36,7 @@
 #include "../components/Segmented.h"
 #include "../components/SettingRow.h"
 #include "../components/Switch.h"
+#include "../components/Text.h"
 #include "../theme/Icons.h"
 #include "../theme/Theme.h"
 #include "SaveRemoteCards.h"
@@ -92,14 +93,21 @@ QString ModeLabel(const QString& mode) {
 void AskDisplay(const ConfigSchemaEntry& entry, SettingRow* row, Switch* toggle, QComboBox* combo) {
   api::GetDisplayAsync(row, [row, toggle, combo, key = entry.key](DisplayResult display) {
     QString note;
-    if (key != "display.hdr") {
-    } else if (!display.ok || !display.supported) {
-      note = "Needs Plasma on Wayland";
-    } else if (!display.hdr) {
-      note = QString("%1, your main monitor, can't do HDR")
-                 .arg(QString::fromStdString(display.output));
+    QString why;  // the note at length, as its tooltip
+    if (key == "display.hdr" && display.ok && display.supported && !display.hdr) {
+      note = "No HDR monitor";
+      why = QString("%1, your main monitor, can't do HDR")
+                .arg(QString::fromStdString(display.output));
     }
-    if (!note.isEmpty()) row->SetCaption(note);
+    // Short and beside the switch, so the row stays one line.
+    if (!note.isEmpty() && toggle != nullptr) {
+      auto* label = new QLabel(note, row);
+      SetTextStyle(label, text::kSubtle);
+      label->setToolTip(why);
+      row->AddControlBefore(label, toggle);
+    } else if (!note.isEmpty()) {
+      row->SetCaption(note);
+    }
     if (toggle != nullptr && display.ok && display.supported && !display.hdr &&
         !toggle->isChecked())
       toggle->setEnabled(false);
@@ -116,18 +124,24 @@ void AskDisplay(const ConfigSchemaEntry& entry, SettingRow* row, Switch* toggle,
   });
 }
 
-// Says under the saves toggle which remote it syncs with. With none, the toggle is dimmed and
+// Says beside the saves toggle which remote it syncs with. With none, the toggle is dimmed and
 // Connect… beside it opens the same sheet as Settings' Save sync card.
 void NameSaveRemote(SettingRow* row, Switch* toggle) {
+  // Which remote, beside the switch rather than under the label, so the row stays one line.
+  auto* note = new QLabel(row);
+  SetTextStyle(note, text::kSubtle);
+  row->AddControlBefore(note, toggle);
   auto* connect = new QPushButton("Connect…", row);
   connect->hide();
   row->AddControlBefore(connect, toggle);
-  const auto load = [row, toggle, connect] {
-    api::GetSaveRemoteAsync(row, [row, toggle, connect](api::SaveRemoteState state) {
+  const auto load = [row, toggle, connect, note] {
+    api::GetSaveRemoteAsync(row, [toggle, connect, note](api::SaveRemoteState state) {
       if (!state.ok) return;
       const std::optional<api::SaveRemote>& remote = state.primary ? state.primary : state.mirror;
-      row->SetCaption(remote ? QString("Syncs with %1").arg(QString::fromStdString(remote->name))
-                             : QString("No remote connected"));
+      // With none, Connect… says it already.
+      note->setText(remote ? QString("Syncs with %1").arg(QString::fromStdString(remote->name))
+                           : QString());
+      note->setVisible(remote.has_value());
       toggle->setEnabled(remote.has_value());
       connect->setVisible(!remote);
     });
@@ -414,6 +428,23 @@ bool DependencyMet(const ConfigSchemaEntry& entry, const std::string& text) {
   return !number || value != 0;
 }
 
+namespace {
+
+// What a greyed-out setting waits for: "Turn on HDR first."
+QString NeedsText(const ConfigSchemaEntry::DependsOn& depends, const ConfigSchemaEntry& on) {
+  const QString name = QString::fromStdString(on.label);
+  if (!depends.value) {
+    return on.type == "a boolean" ? QString("Turn on %1 first.").arg(name)
+                                  : QString("Set %1 first.").arg(name);
+  }
+  QString value = QString::fromStdString(*depends.value);
+  for (size_t i = 0; i < on.one_of.size() && i < on.option_labels.size(); ++i)
+    if (on.one_of[i] == *depends.value) value = QString::fromStdString(on.option_labels[i]);
+  return QString("Only with %1 set to %2.").arg(name, value);
+}
+
+}  // namespace
+
 void ApplyDependencies(const std::vector<SettingEditor>& editors,
                        const std::function<void(SettingRow*, bool)>& fold) {
   for (const SettingEditor& editor : editors) {
@@ -429,6 +460,12 @@ void ApplyDependencies(const std::vector<SettingEditor>& editors,
       fold(editor.row, met);
     } else {
       editor.row->setEnabled(met);
+      // Greyed out, its description first says what it waits for.
+      QLabel* label = editor.row->Label();
+      if (!label->property("doc_tip").isValid()) label->setProperty("doc_tip", label->toolTip());
+      const QString doc = label->property("doc_tip").toString();
+      const QString needs = NeedsText(editor.entry.depends_on, on->entry);
+      label->setToolTip(met ? doc : doc.isEmpty() ? needs : needs + "\n\n" + doc);
     }
   }
 }
