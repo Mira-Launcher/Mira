@@ -358,6 +358,13 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
     if (!have)
       if (auto got = DownloadRevision(config, remote, row.key, newest, staging); !got)
         return failed(got.error());
+    // Written to during the download, as by a game started outside Mira: compared anew next time.
+    if (LocalMarker(LocalFiles(SurveyFor(config, cache, game))) != marker)
+      return failed(
+          Error{.code = codes::kSavesBusy,
+                .message = std::format("{}'s saves changed while the ones on {} were downloading.",
+                                       game.name, info->name),
+                .hint = "Try again once the game is closed."});
     // Pending, so a crash halfway is picked up by the next retry.
     const bool owed = std::exchange(row.pending, true);
     row.state = kCloudNewer;

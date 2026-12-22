@@ -31,9 +31,10 @@ std::string KeyFor(const model::Game& game, const std::string& entry_name);
 // on nothing here is read or written. The state is stored. {state, revision, moved?, other:
 // {device, at, files, bytes}?, leaves: [{id, device, at}]}. `leaf`, for Download, names
 // the device's revision to take instead of the newest. Errs remote_none, saves_conflict (Sync, with
-// nothing moved), saves_too_large, Apply's and rclone's errors. `offline` settles a conflict that
-// ConflictKept without asking the remote: a Download takes the kept copy, and an Upload notes the
-// choice, so the next sync sends the saves here instead of asking again.
+// nothing moved), saves_too_large, saves_busy (they changed during the download), Apply's and
+// rclone's errors. `offline` settles a conflict that ConflictKept without asking the remote: a
+// Download takes the kept copy, and an Upload notes the choice, so the next sync sends the saves
+// here instead of asking again.
 Result<nlohmann::json> RunRemote(const config::Config& config, const store::MetadataStore& cache,
                                  store::GameStore& games, const model::Game& game,
                                  const Device& device, CloudAction action,

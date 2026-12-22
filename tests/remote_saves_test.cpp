@@ -59,7 +59,8 @@ using saves::remote::RevisionFile;
 const std::string kSum(64, 'a');
 
 // An rclone whose remote "box:" is a folder; with <dir>/offline present it can't be reached, with
-// <dir>/nofiles no saves can be downloaded, and with <dir>/hold an upload waits for it to go.
+// <dir>/nofiles no saves can be downloaded, with <dir>/hold an upload waits for it to go, and
+// <dir>/meanwhile is a script run during a download.
 void UseFakeRclone(config::Config& config, const fs::path& dir) {
   const fs::path script = dir / "bin" / "rclone";
   test::Touch(script,
@@ -70,7 +71,7 @@ case "$*" in *" obscure -") pw="$(cat)"; echo "obscured_${{#pw}}"; exit 0 ;; esa
 [ -e '{0}/offline' ] && exit 5
 at() {{ case "$1" in box:*|primary:*) echo "{0}/box/${{1#*:}}" ;; mirror:*) echo "{0}/mirror/${{1#*:}}" ;; *) echo "$1" ;; esac; }}
 case "$*" in *--files-from-raw*--max-size*) exit 1 ;; esac  # as rclone does
-case "$*" in *--files-from-raw*) [ -e '{0}/nofiles' ] && exit 5 ;; esac
+case "$*" in *--files-from-raw*) [ -e '{0}/nofiles' ] && exit 5; [ -e '{0}/meanwhile' ] && . '{0}/meanwhile' ;; esac
 [ "$1" = copy ] && case "$3" in box:*|primary:*) while [ -e '{0}/hold' ]; do sleep 0.05; done ;; esac
 from="$(at "$2")"
 case "$1" in
@@ -555,6 +556,24 @@ TEST_CASE("a conflict's other side is kept, so either choice works offline and i
   CHECK(b.Read("s.sav") == "b third!");
 }
 
+TEST_CASE("saves written while a download runs are never overwritten by it") {
+  const fs::path shared = test::TempDir("remote-meanwhile-shared");
+  Computer a("remote-meanwhile-a", shared);
+  Computer b("remote-meanwhile-b", shared);
+  a.Write("s.sav", "base");
+  CHECK(a.Moved() == "upload");
+  CHECK(b.Moved() == "download");
+  a.Write("s.sav", "from a");
+  CHECK(a.Moved() == "upload");
+  test::Touch(shared / "meanwhile",
+              std::format("printf played > '{}'\n", (b.saves / "s.sav").string()));
+  CHECK(b.Moved() == "saves_busy");
+  CHECK(b.Read("s.sav") == "played");
+  fs::remove(shared / "meanwhile");
+  CHECK(b.Moved() == "saves_conflict");
+  CHECK(b.Read("s.sav") == "played");
+}
+
 TEST_CASE("a choice made offline between two other computers' saves joins them once online") {
   const fs::path shared = test::TempDir("remote-joined-shared");
   Computer a("remote-joined-a", shared);
@@ -903,11 +922,16 @@ TEST_CASE(
 }
 
 TEST_CASE("saves from another computer are pulled without a launch, and a conflict is only kept") {
-  const fs::path dir = test::TempDir("remote-pull");
-  test::LiveServer server(dir);
-  auto client = server.Client();
-  UseFakeRclone(server.MutableConfig(), dir);
-  REQUIRE(ConnectNas(client).value("state", "") == "finished");
+  // No server: its own timer would pull too.
+  test::TestEnv env("remote-pull");
+  const fs::path dir = env.dir;
+  api::Services services(env.config, env.games, env.events);
+  UseFakeRclone(env.config, dir);
+  REQUIRE(saves::remote::SaveRemote(env.config, {.slot = "primary",
+                                                 .provider = "webdav",
+                                                 .name = "nas",
+                                                 .folder = "s",
+                                                 .values = {{"url", "https://nas.example"}}}));
   model::Game game;
   game.id = "itch-1";
   game.name = "Game";
@@ -919,18 +943,18 @@ TEST_CASE("saves from another computer are pulled without a launch, and a confli
   game.overrides = {{"saves.extra_paths", {"<base>/saves"}}};
   const fs::path save = dir / "g/saves/s.sav";
   test::Touch(save, "one");
-  REQUIRE(server.games().Upsert(game));
-  REQUIRE(server.services().SavesBeforeLaunch(game, ""));
-  server.services().saves.WaitIdle();
+  REQUIRE(env.games.Upsert(game));
+  REQUIRE(services.SavesBeforeLaunch(game, ""));
+  services.saves.WaitIdle();
 
-  const auto info = saves::remote::FindRemote(server.config(), "primary");
+  const auto info = saves::remote::FindRemote(env.config, "primary");
   REQUIRE(info);
-  const auto remote = saves::remote::RemoteFor(server.config(), *info);
+  const auto remote = saves::remote::RemoteFor(env.config, *info);
   // Another computer's upload, built on what's in sync here.
   const auto upload = [&](const std::string& id, const std::string& text) {
     const fs::path staged = dir / ("staged-" + id);
     test::Touch(staged / "files/install/saves/s.sav", text);
-    const auto row = server.games().RemoteSyncOf("itch-1", "primary");
+    const auto row = env.games.RemoteSyncOf("itch-1", "primary");
     const Revision revision{
         .id = id,
         .parents = {row->base},
@@ -938,15 +962,15 @@ TEST_CASE("saves from another computer are pulled without a launch, and a confli
         .taken_at = 1,
         .files = {{"install", "saves/s.sav", text.size(), 1,
                    (*saves::remote::Sha256({staged / "files/install/saves/s.sav"}))[0]}}};
-    REQUIRE(saves::remote::UploadRevision(server.config(), remote, row->key, revision, staged));
+    REQUIRE(saves::remote::UploadRevision(env.config, remote, row->key, revision, staged));
   };
   const auto pull = [&] {
-    server.services().saves.Post([&] { server.services().PullRemoteSaves(); });
-    server.services().saves.WaitIdle();
+    services.saves.Post([&] { services.PullRemoteSaves(); });
+    services.saves.WaitIdle();
   };
   const auto read = [&] { return files::ReadFile(save).value_or(""); };
   const auto conflicts = [&] {
-    return std::ranges::count_if(server.events().Since(0), [](const model::Event& event) {
+    return std::ranges::count_if(env.events.Since(0), [](const model::Event& event) {
       return event.type == "notification" &&
              event.payload.value("message", "").contains("changed both here");
     });
@@ -974,10 +998,10 @@ TEST_CASE("saves from another computer are pulled without a launch, and a confli
 
   // Not for a game whose check before playing is off, or whose folder isn't there.
   upload("r3", "three");
-  REQUIRE(server.MutableConfig().Set("saves.sync_before_play", false).has_value());
+  REQUIRE(env.config.Set("saves.sync_before_play", false).has_value());
   pull();
   CHECK(read() == "two b");
-  REQUIRE(server.MutableConfig().Set("saves.sync_before_play", true).has_value());
+  REQUIRE(env.config.Set("saves.sync_before_play", true).has_value());
   fs::rename(dir / "g", dir / "unmounted");
   pull();
   CHECK_FALSE(fs::exists(dir / "g"));
@@ -993,11 +1017,11 @@ TEST_CASE("saves from another computer are pulled without a launch, and a confli
   CHECK(read() == "ours!");
   CHECK(conflicts() == 1);
   test::Touch(dir / "offline");
-  const auto asked = server.services().SavesBeforeLaunch(game, "");
+  const auto asked = services.SavesBeforeLaunch(game, "");
   REQUIRE_FALSE(asked);
   CHECK(asked.error().code == "saves_conflict");
-  REQUIRE(server.services().SavesBeforeLaunch(game, "use_cloud"));
+  REQUIRE(services.SavesBeforeLaunch(game, "use_cloud"));
   CHECK(read() == "theirs");
-  REQUIRE(server.services().SavesBeforeLaunch(game, ""));
+  REQUIRE(services.SavesBeforeLaunch(game, ""));
   CHECK(read() == "theirs");
 }
