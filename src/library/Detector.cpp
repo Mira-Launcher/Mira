@@ -290,6 +290,28 @@ Detector::Result Rank(Found found, const std::string& cleaned_name,
     }
   }
 
+  // A Linux build may carry the .exe as the code its own program runs (Mono, FNA), or be packed
+  // together with the Windows one (Ren'Py): what only a Windows program can score never puts it
+  // over the Linux program of its name, unless that is a script starting the .exe with Wine.
+  if (has_rule("build")) {
+    const auto name = [](const RawCandidate& c) {
+      const std::string file = strings::ToLower(c.rel_path.generic_string());
+      return file.substr(0, file.find('.', file.rfind('/') + 1));
+    };
+    for (size_t n = 0; n < raw.size(); ++n) {
+      if (raw[n].kind != model::Platform::Native || raw[n].installer || denied[n]) continue;
+      for (size_t w = 0; w < raw.size(); ++w) {
+        if (raw[w].kind != model::Platform::Windows || raw[w].installer ||
+            name(raw[w]) != name(raw[n]))
+          continue;
+        const bool starts_it =
+            !folder.empty() &&
+            strings::ToLower(ScriptText(folder / raw[n].rel_path)).contains(".exe");
+        if (!starts_it) scores[w] = std::min(scores[w], scores[n] - 0.25);
+      }
+    }
+  }
+
   // A starter script that runs a program below it starts it as its makers meant (its libraries, its
   // working folder), so it ranks just above that program.
   if (has_rule("starters") && !folder.empty()) {

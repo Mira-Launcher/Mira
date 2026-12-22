@@ -99,6 +99,30 @@ TEST_CASE("Detector picks the script that starts a game's binary, not a tool tha
   CHECK(result.candidates[0].rel_path == "run_game.sh");
 }
 
+TEST_CASE("Detector picks a Linux build's program over the .exe of the same name") {
+  const fs::path dir = TempDir("mono-detect");
+  const std::string elf =
+      "\x7f"
+      "ELF";
+  Touch(dir / "Dune", "#!/bin/bash\n./Dune.bin.x86_64 $@\n", /*executable=*/true);
+  Touch(dir / "Dune.bin.x86_64", elf, /*executable=*/true);
+  Touch(dir / "Dune.exe", "MZ");
+  fs::resize_file(dir / "Dune.exe", 64 << 20);  // scores more than the Linux programs do
+  const library::Detector detector(DefaultSettings());
+  CHECK(detector.Detect(dir, "Dune").candidates.front().rel_path == "Dune");
+
+  // Both builds in one folder, the Linux one started by a script.
+  fs::remove(dir / "Dune.bin.x86_64");
+  fs::rename(dir / "Dune", dir / "Dune.sh");
+  Touch(dir / "Dune.sh", "#!/bin/sh\nexec \"$ROOT/lib/$BASEFILE\"\n");
+  CHECK(detector.Detect(dir, "Dune").candidates.front().rel_path == "Dune.sh");
+  fs::remove(dir / "Dune.sh");
+
+  // A script of that name may only start the .exe with Wine.
+  Touch(dir / "Dune", "#!/bin/bash\nwine Dune.exe\n", /*executable=*/true);
+  CHECK(detector.Detect(dir, "Dune").candidates.front().rel_path == "Dune.exe");
+}
+
 TEST_CASE("Detector returns no candidates for an empty folder") {
   const fs::path dir = TempDir("empty-detect");
   const library::Detector detector(DefaultSettings());
