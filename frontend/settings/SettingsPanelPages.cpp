@@ -1,5 +1,6 @@
 // SettingsPanel's own pages, the ones not built from mirad's schema:
-// Interface, Sidebar and Shortcuts, and the pref fields they register.
+// Interface, Big screen and the sidebar cards, and the pref fields they register.
+#include <QAction>
 #include <QButtonGroup>
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -17,6 +18,7 @@
 #include "../app/Display.h"
 #include "../app/KeyBindings.h"
 #include "../app/Notify.h"
+#include "../app/Shortcuts.h"
 #include "../bigscreen/Choices.h"
 #include "../components/Card.h"
 #include "../components/FlatCombo.h"
@@ -24,7 +26,6 @@
 #include "../components/Metrics.h"
 #include "../components/SettingRow.h"
 #include "../components/SettingsPage.h"
-#include "../components/ShortcutEdit.h"
 #include "../components/Switch.h"
 #include "../components/Text.h"
 #include "../sources/Sources.h"
@@ -35,23 +36,6 @@
 
 namespace mira_gui {
 namespace {
-
-// The card each shortcut sits in on the Shortcuts page.
-QString ShortcutGroup(const QString& id) {
-  static const QHash<QString, QString> kGroups = {
-      {"focus_search", "Library"},
-      {"clear_or_deselect", "Library"},
-      {"toggle_hidden", "Library"},
-      {"refresh", "Library"},
-      {"zoom_in", "Tiles"},
-      {"zoom_out", "Tiles"},
-      {"reset_zoom", "Tiles"},
-      {"play_stop", "Selected game"},
-      {"details_settings", "Selected game"},
-      {"delete_game", "Selected game"},
-  };
-  return kGroups.value(id, "Window");
-}
 
 // The games the theme and layout previews draw: recently played first, then pinned.
 std::vector<GameSummary> PreviewGames(const SettingsPanel::Previews& previews) {
@@ -98,13 +82,18 @@ size_t SettingsPanel::AddPrefField(PrefField field) {
 
 void SettingsPanel::AddCardReset(Card* card, std::vector<size_t> prefs,
                                  std::vector<size_t> schema) {
-  connect(card, &Card::ResetClicked, this, [this, prefs, schema] {
-    for (const size_t i : prefs) pref_fields_[i].reset();
-    {
-      const QScopedValueRollback quiet(setting_values_, true);
-      for (const size_t i : schema) fields_[i].SetText(fields_[i].entry.default_display);
-    }
-    Refresh();
+  // A card several groups share has one reset, for all their rows.
+  const auto same = std::ranges::find(card_resets_, card, &CardReset::card);
+  if (same != card_resets_.end()) {
+    same->prefs.insert(same->prefs.end(), prefs.begin(), prefs.end());
+    same->schema.insert(same->schema.end(), schema.begin(), schema.end());
+    return;
+  }
+  connect(card, &Card::ResetClicked, this, [this, card] {
+    const auto reset = std::ranges::find(card_resets_, card, &CardReset::card);
+    if (reset == card_resets_.end()) return;
+    for (const size_t i : reset->prefs) pref_fields_[i].reset();
+    ResetFields(reset->schema);
   });
   card_resets_.push_back({card, std::move(prefs), std::move(schema)});
 }
@@ -429,6 +418,17 @@ void SettingsPanel::BuildInterfacePage() {
   connect(theme::Notifier::Instance(), &theme::Notifier::Changed, this,
           &SettingsPanel::RefreshShapeDefaults);
   UpdatePreviews();
+
+  // In General, rather than a card of one row.
+  auto* keys_row = new SettingRow("Keyboard shortcuts",
+                                  "Every key Mira answers to, and changing them. The keyboard "
+                                  "button in the top bar opens the same window.");
+  auto* keys_button = new QPushButton("Edit", keys_row);
+  connect(keys_button, &QPushButton::clicked, this, &SettingsPanel::OpenShortcuts);
+  keys_row->AddControl(keys_button);
+  general->AddRow(keys_row);
+  nav_->RegisterRow(keys_row,
+                    "keyboard shortcuts keys hotkeys keybinds bindings jump to a page ctrl+1");
 }
 
 QWidget* SettingsPanel::MakeSlider(ShapeField& field, int maximum) {
@@ -579,13 +579,6 @@ void SettingsPanel::BuildBigScreenPage() {
   SettingsPage* page =
       nav_->AddCategory("Big screen", CategoryGlyph("Big screen"), CategoryNavGroup("Big screen"));
   pages_["Big screen"] = page;
-
-  Card* starting = page->AddCard("Starting");
-  AddToggle(starting, "Open in big screen when Mira starts",
-            "Mira opens straight into big screen, also when it starts at login (Interface › "
-            "General). The same as starting it with mira-gui --big-screen.",
-            "big screen start launch login boot tv couch", &FrontendPrefs::big_screen_at_start,
-            false);
 
   Card* screen = page->AddCard("Screen and sound");
   AddToggle(screen, "Large text", "Scales big screen up by 15%, for a TV across the room",
@@ -738,126 +731,8 @@ void SettingsPanel::BuildSidebarCards() {
   nav_->RegisterRow(sources_row, "sidebar sources open");
 }
 
-void SettingsPanel::BuildShortcutsPage() {
-  // The owning window registered every shortcut and loaded its overrides
-  // before this screen could open, so the registry already holds current state.
-  SettingsPage* page =
-      nav_->AddCategory("Shortcuts", CategoryGlyph("Shortcuts"), CategoryNavGroup("Shortcuts"));
-  pages_["Shortcuts"] = page;
-  std::vector<std::pair<Card*, std::vector<size_t>>> cards;  // in the order first seen
-  for (const keybindings::Binding& binding : keybindings::All()) {
-    const QString group = ShortcutGroup(binding.id);
-    auto in_card =
-        std::ranges::find(cards, group, [](const auto& entry) { return entry.first->Title(); });
-    if (in_card == cards.end()) {
-      cards.emplace_back(page->AddCard(group), std::vector<size_t>{});
-      in_card = cards.end() - 1;
-    }
-    Card* card = in_card->first;
-
-    const QKeySequence current = keybindings::Override(binding.id).value_or(binding.default_keys);
-    auto* row = new SettingRow(binding.label, {});
-    if (!binding.extra_aliases.isEmpty()) {
-      QStringList aliases;
-      for (const QKeySequence& alias : binding.extra_aliases)
-        aliases << alias.toString(QKeySequence::NativeText);
-      auto* also = new QLabel("also " + aliases.join(", "), row);
-      SetTextStyle(also, text::kSubtle);
-      also->setToolTip("Always works too and can't be changed");
-      row->AddControl(also);
-    }
-    auto* edit = new ShortcutEdit(current, row);
-    edit->setAccessibleName(binding.label);
-    // Two actions on one key would leave both dead: refused, naming the one that has it.
-    edit->accept = [this, edit](const QKeySequence& keys) {
-      const QList<keybindings::Binding> all = keybindings::All();
-      for (size_t i = 0; i < static_cast<size_t>(all.size()) && i < shortcuts_.size(); ++i) {
-        if (shortcuts_[i].edit == edit) continue;
-        if (shortcuts_[i].edit->Keys() == keys || all[i].extra_aliases.contains(keys)) {
-          notify::Notice(this,
-                         keys.toString(QKeySequence::NativeText) + " is already the shortcut for " +
-                             all[i].label + ".",
-                         notify::Level::Warning);
-          return false;
-        }
-      }
-      return true;
-    };
-    row->AddControl(edit);
-    card->AddRow(row);
-    nav_->RegisterRow(row, QString("%1 shortcut keyboard keys").arg(binding.label));
-
-    shortcuts_.push_back({binding.id, edit, current, binding.default_keys});
-    const size_t index = shortcuts_.size() - 1;
-    connect(edit, &ShortcutEdit::Changed, this, &SettingsPanel::Refresh);
-    in_card->second.push_back(AddPrefField(
-        {.row = row,
-         .changed = [this,
-                     index] { return shortcuts_[index].edit->Keys() != shortcuts_[index].saved; },
-         .is_default =
-             [this, index] {
-               return shortcuts_[index].edit->Keys() == shortcuts_[index].default_keys;
-             },
-         .revert = [this, index] { shortcuts_[index].edit->SetKeys(shortcuts_[index].saved); },
-         .reset = [this,
-                   index] { shortcuts_[index].edit->SetKeys(shortcuts_[index].default_keys); },
-         .mark_saved = [this,
-                        index] { shortcuts_[index].saved = shortcuts_[index].edit->Keys(); }}));
-  }
-  for (auto& [card, fields] : cards) AddCardReset(card, std::move(fields), {});
-  BuildPageShortcuts(page);
-}
-
-void SettingsPanel::BuildPageShortcuts(SettingsPage* page) {
-  namespace pages = page_shortcuts;
-  // Folded: unlike the cards above, its rows pick a page rather than a key.
-  Card* card = page->AddCard("Jump to a page");
-  card->SetCollapsible(/*collapsed=*/true);
-  const std::vector<std::string>& defaults = previews_.page_defaults;
-  std::vector<size_t> fields;
-  for (int digit = 0; digit < pages::kCount; ++digit) {
-    const QString keys = pages::Keys(digit).toString(QKeySequence::NativeText);
-    auto* row = new SettingRow(keys, {});
-    auto* combo = new FlatCombo(row);
-    combo->setAccessibleName(keys);
-    for (const pages::Target& target : previews_.page_targets)
-      combo->addItem(target.label, QString::fromStdString(target.id));
-    combo->addItem("Nothing", QString());
-    // A pick that's gone since (a source taken out, a tag no game has) still shows what it was.
-    const QString current = QString::fromStdString(pages::For(digit, defaults));
-    if (combo->findData(current) < 0) combo->addItem(current, current);
-    combo->setCurrentIndex(combo->findData(current));
-    row->AddControl(combo);
-    card->AddRow(row);
-    nav_->RegisterRow(row, keys + " jump to a page shortcut keyboard");
-    connect(combo, &QComboBox::currentIndexChanged, this, &SettingsPanel::Refresh);
-    const QString fallback = QString::fromStdString(pages::Default(digit, defaults));
-    page_shortcut_combos_.push_back(combo);
-    auto saved = std::make_shared<QVariant>(combo->currentData());
-    page_shortcut_saved_.push_back(saved);
-    fields.push_back(AddPrefField(
-        {.row = row,
-         .changed = [combo, saved] { return combo->currentData() != *saved; },
-         .is_default = [combo, fallback] { return combo->currentData().toString() == fallback; },
-         .revert = [combo, saved] { combo->setCurrentIndex(combo->findData(*saved)); },
-         .reset = [combo, fallback] { combo->setCurrentIndex(combo->findData(fallback)); },
-         .mark_saved = [combo, saved] { *saved = combo->currentData(); }}));
-  }
-  AddCardReset(card, std::move(fields), {});
-}
-
-std::vector<std::string> SettingsPanel::PageShortcutPicks() const {
-  std::vector<std::string> picks;
-  const std::vector<std::string>& defaults = previews_.page_defaults;
-  for (int digit = 0; digit < static_cast<int>(page_shortcut_combos_.size()); ++digit) {
-    const std::string pick = page_shortcut_combos_[digit]->currentData().toString().toStdString();
-    const std::string fallback = page_shortcuts::Default(digit, defaults);
-    // The default stays unpicked, so it follows the sidebar's sources as they change.
-    picks.push_back(pick == fallback ? std::string()
-                    : pick.empty()   ? std::string(page_shortcuts::kNothing)
-                                     : pick);
-  }
-  return picks;
+void SettingsPanel::OpenShortcuts() {
+  if (auto* action = window()->findChild<QAction*>(shortcuts::kReferenceAction)) action->trigger();
 }
 
 }  // namespace mira_gui

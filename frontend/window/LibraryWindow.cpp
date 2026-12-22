@@ -64,6 +64,7 @@
 #include "../components/ModalOverlay.h"
 #include "../components/Motion.h"
 #include "../components/PopupDialog.h"
+#include "../components/SubWindow.h"
 #include "../components/Text.h"
 #include "../components/TileView.h"
 #include "../components/ZoomMotion.h"
@@ -1956,6 +1957,8 @@ void LibraryWindow::OpenSettings(const QString& focus_key) {
     return;
   }
 
+  // Ctrl+, works over the keyboard shortcuts window, which would otherwise stay over Settings.
+  for (mira_gui::SubWindow* open : findChildren<mira_gui::SubWindow*>()) open->Close();
   focus_before_settings_ = QApplication::focusWidget();
   // Fresh instance each time: starts synced to what's actually saved,
   // not stale edits left in the widgets from a discarded previous open.
