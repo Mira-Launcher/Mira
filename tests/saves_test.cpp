@@ -499,6 +499,66 @@ TEST_CASE("A game's save entry is found by its ids and name, and its locations r
 }
 
 TEST_CASE(
+    "A Steam game started without Steam has its userdata saves in its Steam emulator's folder") {
+  test::TestEnv env("saves-emulator");
+  const json entry = json::parse(R"({"files": {
+    "<root>/userdata/<storeUserId>/960090": {"tags": ["save"], "when": [{"store": "steam"}]},
+    "<root>/userdata/<storeUserId>/<storeGameId>/remote": {"tags": ["save"]},
+    "<root>/userdata/<storeUserId>/*/remote": {"tags": ["save"]},
+    "<base>/Saves": {"tags": ["save"]}
+  }})");
+  const fs::path prefix = env.dir / "prefixes/bloons";
+  const fs::path install = env.dir / "Games/Bloons TD 6";
+  const fs::path user = prefix / "drive_c/users/steamuser";
+  test::Touch(user / "AppData/Roaming/GSE Saves/960090/local/link/PRODUCTION/current/Profile.Save");
+  test::Touch(user / "AppData/Roaming/GSE Saves/settings/configs.user.ini");
+  test::Touch(user / "AppData/Roaming/GSE Saves/730/remote/other.dat");  // another game's
+  fs::create_directories(install);
+  const saves::Roots roots = saves::RootsFor(env.config, WindowsGame(prefix, install));
+
+  // <storeGameId> stays as it was without a store id, and so does a location for any app id.
+  const std::vector<std::string> locations = saves::FileLocations(entry, roots);
+  CHECK(locations == std::vector<std::string>{
+                         "<base>/Saves",
+                         "<root>/userdata/<storeUserId>/*/remote",
+                         "<winAppData>/GSE Saves/960090",
+                         "<winAppData>/Goldberg SteamEmu Saves/960090",
+                         "<winPublic>/Documents/Steam/CODEX/960090",
+                         "<winPublic>/Documents/Steam/RUNE/960090",
+                         "<root>/userdata/<storeUserId>/<storeGameId>/remote",
+                     });
+  CHECK(Found(saves::Find("<winAppData>/GSE Saves/960090", roots)) ==
+        std::vector<std::string>{
+            "prefix_user:AppData/Roaming/GSE Saves/960090/local/link/PRODUCTION/current/"
+            "Profile.Save"});
+
+  test::Touch(prefix / "drive_c/users/Public/Documents/Steam/CODEX/960090/remote/slot.save");
+  CHECK(Found(saves::Find("<winPublic>/Documents/Steam/CODEX/960090", roots)) ==
+        std::vector<std::string>{
+            "prefix:drive_c/users/Public/Documents/Steam/CODEX/960090/remote/slot.save"});
+
+  // With a store id, <storeGameId> is filled in from it.
+  saves::Roots store_copy = roots;
+  store_copy.store = "steam";
+  store_copy.store_game_id = "960090";
+  CHECK(std::ranges::contains(saves::FileLocations(entry, store_copy),
+                              std::string("<winAppData>/GSE Saves/<storeGameId>/remote")));
+
+  // A native game's emulator keeps them in the XDG data folder.
+  saves::Roots native = roots;
+  native.windows = false;
+  CHECK(std::ranges::contains(saves::FileLocations(entry, native),
+                              std::string("<xdgData>/GSE Saves/960090")));
+
+  // Started by Steam, the locations stay Steam's own.
+  saves::Roots steam_run = roots;
+  steam_run.steam = env.dir / "steam";
+  const std::vector<std::string> steams = saves::FileLocations(entry, steam_run);
+  CHECK(std::ranges::contains(steams, std::string("<root>/userdata/<storeUserId>/960090")));
+  CHECK_FALSE(std::ranges::contains(steams, std::string("<winAppData>/GSE Saves/960090")));
+}
+
+TEST_CASE(
     "Only the list's file locations for this game's system and store are used, and globs match") {
   const json entry = json::parse(R"({"files": {
     "<base>/any": {},

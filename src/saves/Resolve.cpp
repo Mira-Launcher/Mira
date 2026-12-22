@@ -554,6 +554,36 @@ fs::path Folded(const fs::path& path) {
   return out;
 }
 
+namespace {
+
+// Steam's userdata/<user>/<appid> only holds a game's saves when Steam runs it. A Steam game's
+// copy started without Steam brings a Steam emulator, which keeps the same files under its own
+// folder: gbe_fork's "GSE Saves", or Goldberg's older "Goldberg SteamEmu Saves", in AppData/Roaming
+// (the XDG data folder for a native game), or CODEX's or RUNE's in the public Documents. Any other
+// location is returned as it is.
+std::vector<std::string> SteamUserdataMoved(const std::string& pattern, const Roots& roots) {
+  std::string path = pattern;
+  std::ranges::replace(path, '\\', '/');
+  constexpr std::string_view userdata = "<root>/userdata/<storeuserid>/";
+  const bool steam_runs = !roots.steam.empty() || !roots.steam_library.empty();
+  if (steam_runs || !strings::ToLower(path).starts_with(userdata)) return {pattern};
+  const std::string rest = path.substr(userdata.size());
+  // Only one game's folder, by its app id: the emulator's folder holds every game's, and in a
+  // native game's XDG data folder every other emulated game's too.
+  const std::string app = strings::ToLower(rest.substr(0, rest.find('/')));
+  if (app != "<storegameid>" &&
+      (app.empty() || !std::ranges::all_of(app, [](char c) { return c >= '0' && c <= '9'; })))
+    return {pattern};
+  // The app id, when the list writes it as <storeGameId>, is known only for a store's own copy.
+  if (app == "<storegameid>" && roots.store_game_id.empty()) return {pattern};
+  if (!roots.windows)
+    return {"<xdgData>/GSE Saves/" + rest, "<xdgData>/Goldberg SteamEmu Saves/" + rest};
+  return {"<winAppData>/GSE Saves/" + rest, "<winAppData>/Goldberg SteamEmu Saves/" + rest,
+          "<winPublic>/Documents/Steam/CODEX/" + rest, "<winPublic>/Documents/Steam/RUNE/" + rest};
+}
+
+}  // namespace
+
 std::vector<std::string> FileLocations(const json& entry, const Roots& roots) {
   std::vector<std::string> locations;
   const json files = entry.value("files", json::object());
@@ -572,7 +602,9 @@ std::vector<std::string> FileLocations(const json& entry, const Roots& roots) {
           return (want_os.empty() || want_os == os) &&
                  (want_store.empty() || roots.store.empty() || want_store == roots.store);
         });
-    if (applies) locations.push_back(pattern);
+    if (!applies) continue;
+    for (std::string& location : SteamUserdataMoved(pattern, roots))
+      if (!std::ranges::contains(locations, location)) locations.push_back(std::move(location));
   }
   return locations;
 }
