@@ -197,21 +197,29 @@ class Sections {
  public:
   explicit Sections(std::vector<Entry>& entries) : entries_(entries) {}
 
-  enum class Fold { Open, Collapsed };
+  // A group shows as a card of its own, or (InWindow, for a group of rarely changed values) as one
+  // row in the card before it whose button opens the group in a window.
+  enum class Shown { InCard, InWindow };
+  // A group for people who know what they're changing goes on the Advanced page, after its own
+  // groups, though it's written beside the settings it belongs with.
+  enum class Page { Own, Advanced };
 
   void Section(std::string name, std::string first_group) {
     category_ = std::move(name);
+    advanced_ = false;
     group_ = 0;
     group_label_ = std::move(first_group);
-    group_collapsed_ = false;
+    group_window_ = false;
     group_resettable_ = false;
     item_ = {};
     item_label_ = {};
   }
-  void Group(std::string label, Fold fold = Fold::Open) {
+  void Group(std::string label, Shown shown = Shown::InCard, Page page = Page::Own) {
     ++group_;
+    advanced_ = page == Page::Advanced;
+    if (advanced_) ++advanced_groups_;
     group_label_ = std::move(label);
-    group_collapsed_ = fold == Fold::Collapsed;
+    group_window_ = shown == Shown::InWindow;
     group_resettable_ = false;
     item_ = {};
     item_label_ = {};
@@ -224,25 +232,53 @@ class Sections {
   // Marks the current group as one a screen may reset to its defaults in one go.
   void ResetTogether() { group_resettable_ = true; }
   void Add(Entry entry) {
-    entry.category = category_;
-    entry.group = group_;
+    entry.category = advanced_ ? "Advanced" : category_;
+    // Numbered past the Advanced section's own groups, so no two of its groups share a number.
+    entry.group = advanced_ ? 1000 + advanced_groups_ : group_;
     entry.group_label = group_label_;
-    entry.group_collapsed = group_collapsed_;
+    entry.group_window = group_window_;
     entry.group_resettable = group_resettable_;
     entry.item = item_;
     entry.item_label = item_label_;
     entry.source = SourceOf(entry.key);
-    entries_.push_back(std::move(entry));
+    (advanced_ ? advanced_entries_ : entries_).push_back(std::move(entry));
+  }
+  // A setting for where Mira downloads something from: with the rest of them in one window, opened
+  // from the Updates card on the Advanced page, wherever it's written. Its label names what it
+  // fetches.
+  void AddSource(Entry entry) {
+    entry.category = "Advanced";
+    entry.group = kSourcesGroup;
+    entry.group_label = "Tool downloads";
+    entry.group_window = true;
+    entry.source = SourceOf(entry.key);
+    source_entries_.push_back(std::move(entry));
+  }
+  // Puts the Page::Advanced groups at the end, where the Advanced page is, and the download sources
+  // after Updates there, whose card their row joins.
+  void Finish() {
+    std::ranges::move(advanced_entries_, std::back_inserter(entries_));
+    const auto updates = std::ranges::find_if(
+        entries_.rbegin(), entries_.rend(),
+        [](const Entry& e) { return e.category == "Advanced" && e.group_label == "Updates"; });
+    entries_.insert(updates == entries_.rend() ? entries_.end() : updates.base(),
+                    std::make_move_iterator(source_entries_.begin()),
+                    std::make_move_iterator(source_entries_.end()));
   }
 
  private:
   std::string item_;
   std::string item_label_;
   std::vector<Entry>& entries_;
+  std::vector<Entry> advanced_entries_;
+  std::vector<Entry> source_entries_;
+  static constexpr int kSourcesGroup = 999;
+  bool advanced_ = false;
+  int advanced_groups_ = 0;
   std::string category_;
   int group_ = 0;
   std::string group_label_;
-  bool group_collapsed_ = false;
+  bool group_window_ = false;
   bool group_resettable_ = false;
 };
 
@@ -250,7 +286,13 @@ class Sections {
 
 Schema::Schema() {
   // Settings screens show these exactly in the order written here.
-  //   s.Section("Name", "First group")  starts a category.   s.Group("Title")  starts a group.
+  //   s.Section("Name", "First group")  starts a category.
+  //   s.Group("Title")  starts a group, a card of its rows.
+  //   s.Group("Title", Sections::Shown::InWindow)
+  //     makes it one row that opens them; Sections::Page::Advanced as a third argument puts it on
+  //     the Advanced page.
+  //   s.Item("id", "Name")  the settings added next are one thing's (an emulator, a store): a row
+  //     whose gear opens them in a window.
   //   s.ResetTogether()  lets a screen reset the current group to its defaults in one go.
   //   .key    the name on disk and in the API. Never rename it.
   //   .label  the name a settings screen shows, in sentence case.
@@ -268,7 +310,8 @@ Schema::Schema() {
              "Folders holding Mira's Games, Applications and other folders, one per disk. A game, "
              "app, ROM or archive dropped straight into one is sorted into place, and Mira asks "
              "when it can't tell where it goes.",
-         .path = PathKind::Folder});
+         .path = PathKind::Folder,
+         .keywords = "library location drive install path games folder"});
 
   s.Add({.key = "library.auto_drives",
          .label = "Use every drive",
@@ -328,7 +371,10 @@ Schema::Schema() {
          .doc =
              "Remove a game from the library when its folder disappears, instead of marking it "
              "missing. A missing game keeps its settings and playtime in case a drive or network "
-             "share is only offline. Mira never deletes game files either way."});
+             "share is only offline. Mira never deletes game files either way.",
+         .keywords = "deleted uninstalled offline drive unplugged",
+         .warning = "A game whose folder can't be found leaves the library with its settings and "
+                    "playtime, instead of being marked missing. Its files are never deleted."});
 
   s.Group("Hidden games");
 
@@ -352,7 +398,7 @@ Schema::Schema() {
                 "back on asks for the password.",
          .keywords = "password"});
 
-  s.Group("Achievements");
+  s.Group("Achievements", Sections::Shown::InCard, Sections::Page::Advanced);
 
   s.Add({.key = "achievements.enabled",
          .label = "Show achievements",
@@ -367,17 +413,18 @@ Schema::Schema() {
   s.Section("Tags", "Tags");
 
   s.Add({.key = "tags.folders",
-         .label = "Folder tags",
+         .label = "Tags with their own folders",
          .type = Type::StringArray,
          .default_value = json::array(),
          .doc = "Tags that get a folder in each library folder sorted by tag. A game goes into the "
                 "folder of the first of its own tags listed here, and a hidden game into .hidden "
                 "inside the library folder. Moving a game's folder by hand changes its tags to "
                 "match.",
-         .constraint = FolderTags()});
+         .constraint = FolderTags(),
+         .keywords = "categories organize sort"});
 
   s.Add({.key = "tags.sorted_roots",
-         .label = "Library folders sorted by tag",
+         .label = "Library folders to sort by tag",
          .type = Type::StringArray,
          .default_value = json::array(),
          .doc = "Library folders whose games are sorted into folders by tag. A folder not listed "
@@ -393,7 +440,7 @@ Schema::Schema() {
              "page. Needs no key."});
 
   s.Add({.key = "tags.steam_new_games",
-         .label = "Tag new games (tag source: Steam)",
+         .label = "Tag new games from Steam",
          .type = Type::Bool,
          .default_value = true,
          .doc = "When a game is added, it gets each of your tags that it has on Steam. Steam tags "
@@ -432,15 +479,17 @@ Schema::Schema() {
          .scope = Scope::PerGame,
          .doc = "Runs the game inside gamescope, full screen at the screen's resolution, so it can "
                 "render smaller and be upscaled. For games Mira starts itself, not through Steam. "
-                "Needs gamescope installed."});
+                "Needs gamescope installed.",
+         .keywords = "compositor steamos fsr upscale scaling"});
 
   s.Add({.key = "gamescope.game_size",
-         .label = "Game resolution",
+         .label = "Render resolution",
          .type = Type::String,
          .default_value = "",
          .scope = Scope::PerGame,
          .doc = "The resolution the game renders at inside gamescope, for example \"1920x1080\". "
                 "Empty renders at the screen's.",
+         .keywords = "render internal resolution",
          .depends_on = {.key = "gamescope.enabled"}});
 
   s.Add({.key = "gamescope.upscaler",
@@ -455,12 +504,13 @@ Schema::Schema() {
          .depends_on = {.key = "gamescope.enabled"}});
 
   s.Add({.key = "gamescope.fps_limit",
-         .label = "Frame rate limit",
+         .label = "Frame rate limit in gamescope",
          .type = Type::Int,
          .default_value = 0,
          .scope = Scope::PerGame,
          .doc = "Caps the game at this many frames a second. 0 uses the screen's refresh rate.",
          .constraint = Range(0, 1000),
+         .keywords = "fps cap framerate",
          .depends_on = {.key = "gamescope.enabled"}});
 
   s.Add({.key = "gamescope.args",
@@ -517,7 +567,9 @@ Schema::Schema() {
                 "picks broken settings on NVIDIA under Proton. Turns DLSS off. Only matters with "
                 "an NVIDIA GPU.",
          .keywords = "nvidia gpu spoof amd vendor",
-         .applies = {.platforms = {"windows"}}});
+         .applies = {.platforms = {"windows"}},
+         .warning = "Every Windows game is told your NVIDIA GPU is an AMD one. That turns DLSS off "
+                    "and can break games that run fine now."});
 
   s.Add(
       {.key = "launch.follow_system_theme",
@@ -576,6 +628,7 @@ Schema::Schema() {
          .doc = "Turn on Feral GameMode, which boosts performance, while a game runs. This works "
                 "without adding gamemoderun as a command wrapper. Does nothing if GameMode is not "
                 "installed or not running.",
+         .keywords = "gamemoderun cpu governor feral performance",
          .old_defaults = {false}});
 
   s.Add(
@@ -588,7 +641,8 @@ Schema::Schema() {
            "Keep up to 10 GB of the game's compiled shaders instead of the drivers' usual 1 GB, "
            "so they aren't built again mid-game, which stutters. Wine and native games also get a "
            "cache folder of their own; Proton keeps its cache in the prefix. Doesn't reach Steam "
-           "games launched through the Steam client."});
+           "games launched through the Steam client.",
+       .keywords = "stutter dxvk vkd3d shaders compile"});
 
   s.Add(
       {.key = "launch.mangohud",
@@ -600,7 +654,8 @@ Schema::Schema() {
            "Show MangoHud's FPS and performance overlay in games; Right Shift + F12 hides it. Off "
            "for a game also drops MANGOHUD from the launch environment, for a game it breaks. "
            "Needs MangoHud installed, and doesn't reach Steam games launched through the Steam "
-           "client."});
+           "client.",
+       .keywords = "fps counter overlay hud performance"});
 
   s.Add({.key = "launch.mangohud_layout",
          .label = "MangoHud layout",
@@ -615,9 +670,10 @@ Schema::Schema() {
                                 {"horizontal", "One line"},
                                 {"extended", "Extended"},
                                 {"detailed", "Detailed"}}),
+         .keywords = "fps counter overlay hud",
          .depends_on = {.key = "launch.mangohud"}});
 
-  s.Group("Environment");
+  s.Group("Environment", Sections::Shown::InCard, Sections::Page::Advanced);
   s.ResetTogether();
 
   s.Add(
@@ -632,7 +688,8 @@ Schema::Schema() {
            "is split on spaces, so quotes do not work. If a wrapper is not installed, the "
            "launch fails with an error that names it.",
        .game_doc = "Programs that wrap this game's launch command. This list replaces the "
-                   "global one for this game. The first entry is the outermost wrapper."});
+                   "global one for this game. The first entry is the outermost wrapper.",
+       .keywords = "launch options %command% wrapper prefix"});
 
   s.Add({.key = "launch.env",
          .label = "Environment variables",
@@ -645,18 +702,20 @@ Schema::Schema() {
                 "Steam client.",
          .game_doc = "Environment variables (KEY=VALUE) for this game, for example "
                      "\"PROTON_USE_WINED3D=1\". Once changed here, this list replaces the one in "
-                     "Settings for this game."});
+                     "Settings for this game.",
+         .keywords = "launch options env vars variables"});
 
-  s.Group("Stopping and logs");
+  s.Group("Stopping and logs", Sections::Shown::InCard, Sections::Page::Advanced);
   s.ResetTogether();
 
   s.Add({.key = "launch.stop_timeout_s",
-         .label = "Stop timeout",
+         .label = "Wait before force-stopping",
          .type = Type::Int,
          .default_value = 10,
          .doc = "How long a game has to quit after you stop it before Mira force-kills it. This "
                 "applies to the whole chain of launcher processes, not only the game.",
          .constraint = Range(0, 600),
+         .keywords = "kill force quit hang frozen stop",
          .unit = "s"});
 
   s.Add({.key = "launch.proton_log",
@@ -666,6 +725,7 @@ Schema::Schema() {
          .scope = Scope::PerGame,
          .doc = "Have Proton write a detailed log of each run (PROTON_LOG), for working out why a "
                 "game won't start. The game menu opens the newest one. Logs get large.",
+         .keywords = "debug crash troubleshoot logs",
          .applies = {.platforms = {"windows"}}});
 
   s.Add({.key = "launch.log_max_mb",
@@ -679,7 +739,7 @@ Schema::Schema() {
          .constraint = Range(1, 1024),
          .unit = "MB"});
 
-  s.Group("Scripts");
+  s.Group("Scripts", Sections::Shown::InCard, Sections::Page::Advanced);
   s.ResetTogether();
 
   s.Add({.key = "launch.pre_script",
@@ -689,7 +749,8 @@ Schema::Schema() {
          .scope = Scope::PerGame,
          .doc = "Shell commands, or the path of a script, that run before a game starts, for "
                 "example to mount a network drive. The game waits for them. If they fail, the "
-                "launch is cancelled and shows their output. Empty disables it."});
+                "launch is cancelled and shows their output. Empty disables it.",
+         .keywords = "hook command before launch"});
 
   s.Add({.key = "launch.pre_steps",
          .label = "Pre-launch steps",
@@ -722,7 +783,8 @@ Schema::Schema() {
          .doc = "Shell commands, or the path of a script, that run after a game exits, however it "
                 "ended, for example to unmount a network drive. They run in the background and "
                 "their result does not affect playtime or crash tracking. For Steam games "
-                "launched through the Steam client, they only run when process tracking is on."});
+                "launched through the Steam client, they only run when process tracking is on.",
+         .keywords = "hook command after exit"});
 
   s.Add({.key = "launch.post_steps",
          .label = "Post-exit steps",
@@ -762,7 +824,8 @@ Schema::Schema() {
              "moves to a build with its fix.",
          .constraint = AutoOrRunnerRef(),
          .is_runner_ref = true,
-         .runner_kinds = {"proton", "wine"}});
+         .runner_kinds = {"proton", "wine"},
+         .keywords = "wine proton version compatibility tool default"});
 
   s.Add({.key = "default_runner.web",
          .label = "Browser for HTML games",
@@ -785,7 +848,7 @@ Schema::Schema() {
          .applies = {.platforms = {"web"}}});
 
   // Each store's own runner sits with the store (Sources).
-  s.Group("Launchers, apps and installers", Sections::Fold::Collapsed);
+  s.Group("Launchers, apps and installers", Sections::Shown::InWindow);
 
   s.Add({.key = "launchers.runner",
          .label = "Launcher runner",
@@ -827,7 +890,8 @@ Schema::Schema() {
          .default_value = true,
          .doc = "Match Windows games to the umu database by their store id, or else their exact "
                 "title, so Proton applies their protonfixes. The database is downloaded weekly; "
-                "nothing about your games is sent."});
+                "nothing about your games is sent.",
+         .keywords = "protonfixes fixes"});
 
   s.Add({.key = "anticheat.check",
          .label = "Warn about anti-cheat",
@@ -844,39 +908,39 @@ Schema::Schema() {
                 "Steam, so a game whose anti-cheat allows Linux can play online. Uses Steam's copy "
                 "when it has one, else downloads it once."});
 
-  s.Group("Compatibility downloads", Sections::Fold::Collapsed);
-  s.ResetTogether();
+  s.AddSource({.key = "umu.database_url",
+               .label = "umu database",
+               .type = Type::String,
+               .default_value =
+                   "https://raw.githubusercontent.com/Open-Wine-Components/umu-database/"
+                   "main/umu-database.csv",
+               .doc = "Where the umu database is downloaded from."});
 
-  s.Add({.key = "umu.database_url",
-         .label = "umu database",
-         .type = Type::String,
-         .default_value = "https://raw.githubusercontent.com/Open-Wine-Components/umu-database/"
-                          "main/umu-database.csv",
-         .doc = "Where the umu database is downloaded from."});
+  s.AddSource({.key = "anticheat.database_url",
+               .label = "AreWeAntiCheatYet list",
+               .type = Type::String,
+               .default_value =
+                   "https://raw.githubusercontent.com/AreWeAntiCheatYet/AreWeAntiCheatYet/"
+                   "master/games.json",
+               .doc = "Where the AreWeAntiCheatYet list is downloaded from."});
 
-  s.Add({.key = "anticheat.database_url",
-         .label = "AreWeAntiCheatYet list",
-         .type = Type::String,
-         .default_value = "https://raw.githubusercontent.com/AreWeAntiCheatYet/AreWeAntiCheatYet/"
-                          "master/games.json",
-         .doc = "Where the AreWeAntiCheatYet list is downloaded from."});
+  s.AddSource(
+      {.key = "anticheat.eac_runtime_url",
+       .label = "Easy Anti-Cheat runtime",
+       .type = Type::String,
+       .default_value = std::string(runner_sources::kEacRuntimeUrl),
+       .doc = "Where Proton's Easy Anti-Cheat runtime is downloaded from when Steam doesn't have "
+              "it. The default download's checksum is checked."});
 
-  s.Add({.key = "anticheat.eac_runtime_url",
-         .label = "Easy Anti-Cheat runtime",
-         .type = Type::String,
-         .default_value = std::string(runner_sources::kEacRuntimeUrl),
-         .doc = "Where Proton's Easy Anti-Cheat runtime is downloaded from when Steam doesn't have "
-                "it. The default download's checksum is checked."});
+  s.AddSource(
+      {.key = "anticheat.battleye_runtime_url",
+       .label = "BattlEye runtime",
+       .type = Type::String,
+       .default_value = std::string(runner_sources::kBattlEyeRuntimeUrl),
+       .doc = "Where Proton's BattlEye runtime is downloaded from when Steam doesn't have it. The "
+              "default download's checksum is checked."});
 
-  s.Add({.key = "anticheat.battleye_runtime_url",
-         .label = "BattlEye runtime",
-         .type = Type::String,
-         .default_value = std::string(runner_sources::kBattlEyeRuntimeUrl),
-         .doc =
-             "Where Proton's BattlEye runtime is downloaded from when Steam doesn't have it. The "
-             "default download's checksum is checked."});
-
-  s.Group("Where to find runners");
+  s.Group("Finding runners");
   s.ResetTogether();
 
   s.Add({.key = "runners.browser_firefox",
@@ -918,209 +982,108 @@ Schema::Schema() {
                 "your PATH is also used. New downloads go into the first.",
          .path = PathKind::Folder});
 
-  s.Group("Download sources");
-  s.ResetTogether();
+  s.AddSource({.key = "runner_sources.proton_ge.repo",
+               .label = "Proton-GE repository",
+               .type = Type::String,
+               .default_value = std::string(runner_sources::kProtonGERepo),
+               .doc = "The GitHub repository (\"owner/repo\") that Proton-GE is downloaded from."});
 
-  s.Item("proton_ge", "Proton-GE");
+  s.AddSource(
+      {.key = "runner_sources.proton_ge.asset_pattern",
+       .label = "Proton-GE file pattern",
+       .type = Type::String,
+       .default_value = std::string(runner_sources::kProtonGEAssetPattern),
+       .doc = "A glob pattern that picks which file of a release to download. The default skips "
+              "non-x86_64 builds and checksum files."});
 
-  s.Add({.key = "runner_sources.proton_ge.repo",
-         .label = "Repository",
-         .type = Type::String,
-         .default_value = std::string(runner_sources::kProtonGERepo),
-         .doc = "The GitHub repository (\"owner/repo\") that Proton-GE is downloaded from."});
+  s.AddSource(
+      {.key = "runner_sources.wine.repo",
+       .label = "Wine repository",
+       .type = Type::String,
+       .default_value = std::string(runner_sources::kKron4ekRepo),
+       .doc = "The GitHub repository (\"owner/repo\") that Wine is downloaded from when a game "
+              "needs it, Kron4ek's Wine-Builds by default."});
 
-  s.Add({.key = "runner_sources.proton_ge.asset_pattern",
-         .label = "File pattern",
-         .type = Type::String,
-         .default_value = std::string(runner_sources::kProtonGEAssetPattern),
-         .doc = "A glob pattern that picks which file of a release to download. The default skips "
-                "non-x86_64 builds and checksum files."});
+  s.AddSource({.key = "runner_sources.wine.asset_pattern",
+               .label = "Wine file pattern",
+               .type = Type::String,
+               .default_value = std::string(runner_sources::kWineAssetPattern),
+               .doc =
+                   "A glob pattern that picks which file of a release to download. The default is "
+                   "the staging-tkg build for 64-bit systems."});
 
-  s.Item("wine", "Wine");
+  // --- Emulators ---------------------------------------------------------
+  s.Section("Emulators", "General");
 
-  s.Add({.key = "runner_sources.wine.repo",
-         .label = "Repository",
-         .type = Type::String,
-         .default_value = std::string(runner_sources::kKron4ekRepo),
-         .doc = "The GitHub repository (\"owner/repo\") that Wine is downloaded from when a game "
-                "needs it, Kron4ek's Wine-Builds by default."});
-
-  s.Add({.key = "runner_sources.wine.asset_pattern",
-         .label = "File pattern",
-         .type = Type::String,
-         .default_value = std::string(runner_sources::kWineAssetPattern),
-         .doc = "A glob pattern that picks which file of a release to download. The default is "
-                "the staging-tkg build for 64-bit systems."});
-
-  // --- Saves -------------------------------------------------------------
-  s.Section("Saves", "Backups");
-
-  s.Add({.key = "saves.enabled",
-         .label = "Back up saves after playing",
-         .type = Type::Bool,
-         .default_value = true,
-         .scope = Scope::PerGame,
-         .doc = "Keep a copy of a game's saves each time you stop playing it, so you can go back "
-                "to an earlier one. Only saves kept as files are copied; a few games keep theirs "
-                "in the Windows registry instead. Off, Mira leaves the game's saves alone: no "
-                "cloud or remote sync either.",
-         .keywords = "backup snapshot restore"});
-
-  s.Add({.key = "saves.skip_cloud",
-         .label = "Leave Steam Cloud games to Steam",
-         .type = Type::Bool,
-         .default_value = true,
-         .scope = Scope::PerGame,
-         .doc = "Don't back up the saves of Steam games that Steam starts and keeps in Steam "
-                "Cloud.",
-         .keywords = "backup steam cloud",
-         .applies = {.sources = {"steam"}},
-         .depends_on = {.key = "saves.enabled", .fold = true}});
-
-  s.Add({.key = "saves.keep",
-         .label = "Backups kept per game",
-         .type = Type::Int,
-         .default_value = 10,
-         .scope = Scope::PerGame,
-         .doc = "How many backups of a game's saves Mira keeps; the oldest goes when a new one is "
-                "taken. Copies Mira makes before restoring or downloading saves are kept on top "
-                "of these.",
-         .constraint = Range(1, 100),
-         .keywords = "backup snapshot retention",
-         .depends_on = {.key = "saves.enabled", .fold = true}});
-
-  s.Add({.key = "saves.max_mb",
-         .label = "Largest backup or sync",
-         .type = Type::Int,
-         .default_value = 512,
-         .scope = Scope::PerGame,
-         .doc = "A game whose saves are bigger than this isn't backed up or synced, since its "
-                "save locations most likely take more than saves.",
-         .constraint = Range(1, 102400),
-         .keywords = "backup size limit",
-         .unit = "MB",
-         .depends_on = {.key = "saves.enabled", .fold = true},
-         .old_defaults = {1024}});
-
-  s.Add({.key = "saves.backup_root",
-         .label = "Backup folder",
+  s.Add({.key = "emulators.roms_root",
+         .label = "Games folder",
          .type = Type::String,
          .default_value = "",
-         .doc = "Where backups of saves go. Empty keeps them in a saves folder inside the default "
-                "Mira folder. Backups made before a change stay where they are.",
+         .doc = "Each emulator keeps its games in a folder of its own here, which Mira watches. "
+                "Empty is Roms in the default Mira folder.",
          .path = PathKind::Folder,
-         .keywords = "backup location"});
+         .old_defaults = {"~/Mira/Roms"},
+         .config_only = true});
 
-  s.Add({.key = "saves.extra_paths",
-         .label = "More save locations",
-         .type = Type::StringArray,
-         .default_value = json::array(),
-         .scope = Scope::GameOnly,
-         .doc = "Files or folders this game keeps saves in that Mira doesn't know about. "
-                "Wildcards (*) work, and so do the save locations list's folder names, such as "
-                "<base> for the game's folder, <prefix> for its Wine prefix or <winAppData> for "
-                "its prefix's AppData/Roaming. A folder inside one of these is saved that way, "
-                "so it follows the game when it moves.",
-         .keywords = "backup custom"});
-
-  s.Group("Cloud saves");
-
-  s.Add({.key = "saves.cloud",
-         .label = "Sync GOG and Epic saves with their cloud",
+  s.Add({.key = "emulators.fullscreen",
+         .label = "Full screen",
          .type = Type::Bool,
          .default_value = true,
-         .scope = Scope::PerGame,
-         .doc = "Keep the saves of GOG and Epic games in step with the store's cloud, as Galaxy "
-                "and the Epic launcher do. Saves are backed up before anything is downloaded "
-                "over them.",
-         .keywords = "cloud sync gog epic",
-         .applies = {.sources = {"gog", "epic"}},
-         .depends_on = {.key = "saves.enabled", .fold = true}});
+         .doc = "Emulators start their games full screen.",
+         .config_only = true});
 
-  s.Add({.key = "saves.sync_before_play",
-         .label = "Check for newer saves before playing",
+  s.Group("Emulator games", Sections::Shown::InCard, Sections::Page::Advanced);
+  s.Add({.key = "emulators.move_added",
+         .label = "Move added games",
          .type = Type::Bool,
-         .default_value = true,
-         .scope = Scope::PerGame,
-         .doc = "Before a game starts, look in its store's cloud or your remote for saves made "
-                "on another computer and download them. Off, games start straight away with the "
-                "saves on this computer, for when it's the only one you play on; they're still "
-                "uploaded after you play, and saves changed elsewhere meanwhile are kept as a "
-                "conflict, never overwritten.",
-         .keywords = "cloud sync download launch startup wait only computer",
-         .depends_on = {.key = "saves.enabled", .fold = true}});
+         .default_value = false,
+         .doc = "Games you add to an emulator are moved into its folder. Off copies them, leaving "
+                "the originals.",
+         .keywords = "roms copy move"});
 
-  s.Add({.key = "saves.cloud_timeout_s",
-         .label = "Longest wait for the cloud before playing",
-         .type = Type::Int,
-         .default_value = 20,
-         .doc =
-             "When checking the cloud takes longer than this, or the store can't be reached, the "
-             "game starts with the saves on this computer. They're synced after you play.",
-         .constraint = Range(1, 300),
-         .keywords = "cloud sync timeout offline",
-         .unit = "s",
-         .depends_on = {.key = "saves.sync_before_play"}});
-
-  s.Add({.key = "saves.remote",
-         .label = "Sync saves with your own remote",
-         .type = Type::Bool,
-         .default_value = true,
-         .scope = Scope::PerGame,
-         .doc = "When a remote is connected, sync saves with it when a game starts and closes. "
-                "Games whose store's cloud keeps their saves are left to it.",
-         .keywords = "cloud sync remote nas onedrive dropbox webdav ssh s3",
-         .depends_on = {.key = "saves.enabled", .fold = true}});
-
-  s.Add({.key = "saves.remote_key",
-         .label = "Remote folder",
-         .type = Type::String,
-         .default_value = "",
-         .scope = Scope::GameOnly,
-         .doc = "The game's folder on your remote, when the same game is named differently on "
-                "another computer. Empty lets Mira name it.",
-         .keywords = "cloud sync remote folder"});
-
-  s.Add({.key = "saves.remote_keep",
-         .label = "Versions kept on the remote",
-         .type = Type::Int,
-         .default_value = 5,
-         .doc = "How many versions of each game's saves stay on the remote. Versions in a "
-                "conflict are always kept.",
-         .constraint = Range(1, 100),
-         .keywords = "cloud sync remote history",
-         .depends_on = {.key = "saves.remote"}});
-
-  s.Add({.key = "saves.rclone_bin",
-         .label = "rclone binary",
-         .type = Type::String,
-         .default_value = "",
-         .doc = "Path to the rclone binary. Empty uses the copy Mira downloaded, then the one on "
-                "your PATH.",
-         .path = PathKind::File,
-         .keywords = "cloud sync rclone"});
-
-  s.Group("Where saves are", Sections::Fold::Collapsed);
-
-  s.Add({.key = "saves.manifest_url",
-         .label = "Save locations list",
-         .type = Type::String,
-         .default_value =
-             "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/master/data/"
-             "manifest.yaml",
-         .doc = "Where Mira downloads the list of where each game keeps its saves. It's checked "
-                "for changes at most once a day, and only while something needs it.",
-         .constraint = NonEmptyString(),
-         .keywords = "ludusavi manifest"});
-
-  s.Add({.key = "saves.manifest_name",
-         .label = "Game in the save locations list",
-         .type = Type::String,
-         .default_value = "",
-         .scope = Scope::GameOnly,
-         .doc = "The entry of the save locations list this game's saves are found through. Empty "
-                "finds it by the game's Steam, GOG or Lutris ID, then by its exact name.",
-         .keywords = "ludusavi manifest"});
+  for (const emulators::Maker& maker : emulators::Makers()) {
+    s.Group(std::string(maker.name));
+    for (const std::string_view id : maker.emulators) {
+      const emulators::Emulator* found = emulators::Find(id);
+      if (found == nullptr) continue;
+      const emulators::Emulator& emulator = *found;
+      s.Item(emulator.id, emulator.name);
+      s.Add({.key = std::format("emulators.{}.bin", emulator.id),
+             .label = "Program",
+             .type = Type::String,
+             .default_value = "",
+             .doc = std::format(
+                 "The {} to run. Empty uses the copy Mira downloaded, then the one on your PATH.",
+                 emulator.name),
+             .path = PathKind::File});
+      s.Add({.key = std::format("emulators.{}.game_dirs", emulator.id),
+             .label = "Games kept in place",
+             .type = Type::StringArray,
+             .default_value = json::array(),
+             .doc = std::format(
+                 "Folders of {} games Mira tracks where they are, besides its own games folder.",
+                 emulator.name),
+             .path = PathKind::Folder});
+      s.Add({.key = std::format("emulators.{}.add_mode", emulator.id),
+             .label = "Adding games",
+             .type = Type::String,
+             .default_value = "default",
+             .doc = "Whether games added to this emulator are moved or copied into its folder. As "
+                    "in General follows Move added games.",
+             .constraint =
+                 Choices({{"default", "As in General"}, {"move", "Move"}, {"copy", "Copy"}})});
+      if (!emulators::Downloads(emulator)) continue;
+      s.Add({.key = std::format("emulators.{}.repo", emulator.id),
+             .label = "Download source",
+             .type = Type::String,
+             .default_value = emulators::DefaultSource(emulator),
+             .doc = std::format(
+                 "Where {} is downloaded from: a GitHub repository (\"owner/repo\", or its link) "
+                 "such as a fork, or a Forgejo or GitLab releases API link. Its next update comes "
+                 "from there.",
+                 emulator.name)});
+    }
+  }
 
   // --- Sources -----------------------------------------------------------
   s.Section("Sources", "Stores and launchers");
@@ -1146,6 +1109,7 @@ Schema::Schema() {
                 "game itself with the Proton build and prefix Steam set up, with full tracking of "
                 "stops, crashes and playtime.",
          .constraint = Choices({{"steam", "Through Steam"}, {"direct", "Directly"}}),
+         .keywords = "direct steam client tracking",
          .applies = {.sources = {"steam"}}});
 
   s.Add({.key = "steam.proton",
@@ -1207,7 +1171,7 @@ Schema::Schema() {
          .keywords = "recently played last played date"});
 
   s.Add({.key = "steam.web_api_key",
-         .label = "Web API key",
+         .label = "Steam Web API key",
          .type = Type::String,
          .default_value = "",
          .doc = "Optional. A free key from steamcommunity.com/dev/apikey; any domain name works "
@@ -1248,20 +1212,21 @@ Schema::Schema() {
                 "on your PATH.",
          .path = PathKind::File});
 
-  s.Add({.key = "runner_sources.legendary.repo",
-         .label = "Legendary repository",
-         .type = Type::String,
-         .default_value = std::string(runner_sources::kLegendaryRepo),
-         .doc = "The GitHub repository (\"owner/repo\") that Legendary is downloaded from.",
-         .old_defaults = {"derrod/legendary"}});
+  s.AddSource({.key = "runner_sources.legendary.repo",
+               .label = "Legendary repository",
+               .type = Type::String,
+               .default_value = std::string(runner_sources::kLegendaryRepo),
+               .doc = "The GitHub repository (\"owner/repo\") that Legendary is downloaded from.",
+               .old_defaults = {"derrod/legendary"}});
 
-  s.Add({.key = "runner_sources.legendary.asset_pattern",
-         .label = "Legendary file pattern",
-         .type = Type::String,
-         .default_value = std::string(runner_sources::kLegendaryAssetPattern),
-         .doc = "A glob pattern that picks which file of a release to download. Legendary ships "
-                "as a single file per processor, not an archive.",
-         .old_defaults = {"legendary"}});
+  s.AddSource({.key = "runner_sources.legendary.asset_pattern",
+               .label = "Legendary file pattern",
+               .type = Type::String,
+               .default_value = std::string(runner_sources::kLegendaryAssetPattern),
+               .doc =
+                   "A glob pattern that picks which file of a release to download. Legendary ships "
+                   "as a single file per processor, not an archive.",
+               .old_defaults = {"legendary"}});
 
   s.Add({.key = "epic.install_root",
          .label = "Install folder",
@@ -1323,18 +1288,19 @@ Schema::Schema() {
                 "your PATH.",
          .path = PathKind::File});
 
-  s.Add({.key = "runner_sources.gog.repo",
-         .label = "gogdl repository",
-         .type = Type::String,
-         .default_value = std::string(runner_sources::kGogdlRepo),
-         .doc = "The GitHub repository (\"owner/repo\") that gogdl is downloaded from."});
+  s.AddSource({.key = "runner_sources.gog.repo",
+               .label = "gogdl repository",
+               .type = Type::String,
+               .default_value = std::string(runner_sources::kGogdlRepo),
+               .doc = "The GitHub repository (\"owner/repo\") that gogdl is downloaded from."});
 
-  s.Add({.key = "runner_sources.gog.asset_pattern",
-         .label = "gogdl file pattern",
-         .type = Type::String,
-         .default_value = std::string(runner_sources::kGogdlAssetPattern),
-         .doc = "A glob pattern that picks which file of a release to download. gogdl ships as a "
-                "single Linux binary, not an archive."});
+  s.AddSource(
+      {.key = "runner_sources.gog.asset_pattern",
+       .label = "gogdl file pattern",
+       .type = Type::String,
+       .default_value = std::string(runner_sources::kGogdlAssetPattern),
+       .doc = "A glob pattern that picks which file of a release to download. gogdl ships as a "
+              "single Linux binary, not an archive."});
 
   s.Add({.key = "gog.comet_bin",
          .label = "comet binary",
@@ -1344,18 +1310,19 @@ Schema::Schema() {
                 "your PATH.",
          .path = PathKind::File});
 
-  s.Add({.key = "runner_sources.comet.repo",
-         .label = "comet repository",
-         .type = Type::String,
-         .default_value = std::string(runner_sources::kCometRepo),
-         .doc = "The GitHub repository (\"owner/repo\") that comet is downloaded from."});
+  s.AddSource({.key = "runner_sources.comet.repo",
+               .label = "comet repository",
+               .type = Type::String,
+               .default_value = std::string(runner_sources::kCometRepo),
+               .doc = "The GitHub repository (\"owner/repo\") that comet is downloaded from."});
 
-  s.Add({.key = "runner_sources.comet.asset_pattern",
-         .label = "comet file pattern",
-         .type = Type::String,
-         .default_value = std::string(runner_sources::kCometAssetPattern),
-         .doc = "A glob pattern that picks which file of a release to download. comet ships as a "
-                "single Linux binary for each processor type."});
+  s.AddSource(
+      {.key = "runner_sources.comet.asset_pattern",
+       .label = "comet file pattern",
+       .type = Type::String,
+       .default_value = std::string(runner_sources::kCometAssetPattern),
+       .doc = "A glob pattern that picks which file of a release to download. comet ships as a "
+              "single Linux binary for each processor type."});
 
   s.Add({.key = "gog.install_root",
          .label = "Install folder",
@@ -1413,18 +1380,19 @@ Schema::Schema() {
                 "your PATH.",
          .path = PathKind::File});
 
-  s.Add({.key = "runner_sources.itch.repo",
-         .label = "butler repository",
-         .type = Type::String,
-         .default_value = std::string(runner_sources::kButlerRepo),
-         .doc = "The GitHub repository (\"owner/repo\") that butler is downloaded from."});
+  s.AddSource({.key = "runner_sources.itch.repo",
+               .label = "butler repository",
+               .type = Type::String,
+               .default_value = std::string(runner_sources::kButlerRepo),
+               .doc = "The GitHub repository (\"owner/repo\") that butler is downloaded from."});
 
-  s.Add({.key = "runner_sources.itch.asset_pattern",
-         .label = "butler file pattern",
-         .type = Type::String,
-         .default_value = std::string(runner_sources::kButlerAssetPattern),
-         .doc = "A glob pattern that picks which file of a release to download. butler ships as a "
-                "zip that includes the libraries it needs."});
+  s.AddSource(
+      {.key = "runner_sources.itch.asset_pattern",
+       .label = "butler file pattern",
+       .type = Type::String,
+       .default_value = std::string(runner_sources::kButlerAssetPattern),
+       .doc = "A glob pattern that picks which file of a release to download. butler ships as a "
+              "zip that includes the libraries it needs."});
 
   s.Add({.key = "itch.collections",
          .label = "Collections",
@@ -1465,13 +1433,14 @@ Schema::Schema() {
          .path = PathKind::Folder,
          .config_only = true});
 
-  s.Add({.key = "free.manifest_url",
-         .label = "Free games list",
-         .type = Type::String,
-         .default_value = "https://raw.githubusercontent.com/Mira-Launcher/Mira/main/data/"
-                          "free-games.json",
-         .doc = "Where the list of free games is downloaded from, once a day. Empty uses the list "
-                "built into Mira."});
+  s.AddSource(
+      {.key = "free.manifest_url",
+       .label = "Free games list",
+       .type = Type::String,
+       .default_value = "https://raw.githubusercontent.com/Mira-Launcher/Mira/main/data/"
+                        "free-games.json",
+       .doc = "Where the list of free games is downloaded from, once a day. Empty uses the list "
+              "built into Mira."});
 
   s.Item("humble", "Humble Bundle");
 
@@ -1483,17 +1452,18 @@ Schema::Schema() {
                 "on your PATH.",
          .path = PathKind::File});
 
-  s.Add({.key = "runner_sources.humble.repo",
-         .label = "humble-cli repository",
-         .type = Type::String,
-         .default_value = std::string(runner_sources::kHumbleCliRepo),
-         .doc = "The GitHub repository (\"owner/repo\") that humble-cli is downloaded from."});
+  s.AddSource(
+      {.key = "runner_sources.humble.repo",
+       .label = "humble-cli repository",
+       .type = Type::String,
+       .default_value = std::string(runner_sources::kHumbleCliRepo),
+       .doc = "The GitHub repository (\"owner/repo\") that humble-cli is downloaded from."});
 
-  s.Add({.key = "runner_sources.humble.asset_pattern",
-         .label = "humble-cli file pattern",
-         .type = Type::String,
-         .default_value = std::string(runner_sources::kHumbleCliAssetPattern),
-         .doc = "A glob pattern that picks which file of a release to download."});
+  s.AddSource({.key = "runner_sources.humble.asset_pattern",
+               .label = "humble-cli file pattern",
+               .type = Type::String,
+               .default_value = std::string(runner_sources::kHumbleCliAssetPattern),
+               .doc = "A glob pattern that picks which file of a release to download."});
 
   s.Add({.key = "humble.download_root",
          .label = "Download folder",
@@ -1525,17 +1495,17 @@ Schema::Schema() {
                 "your PATH.",
          .path = PathKind::File});
 
-  s.Add({.key = "runner_sources.amazon.repo",
-         .label = "nile repository",
-         .type = Type::String,
-         .default_value = std::string(runner_sources::kNileRepo),
-         .doc = "The GitHub repository (\"owner/repo\") that nile is downloaded from."});
+  s.AddSource({.key = "runner_sources.amazon.repo",
+               .label = "nile repository",
+               .type = Type::String,
+               .default_value = std::string(runner_sources::kNileRepo),
+               .doc = "The GitHub repository (\"owner/repo\") that nile is downloaded from."});
 
-  s.Add({.key = "runner_sources.amazon.asset_pattern",
-         .label = "nile file pattern",
-         .type = Type::String,
-         .default_value = std::string(runner_sources::kNileAssetPattern),
-         .doc = "A glob pattern that picks which file of a release to download."});
+  s.AddSource({.key = "runner_sources.amazon.asset_pattern",
+               .label = "nile file pattern",
+               .type = Type::String,
+               .default_value = std::string(runner_sources::kNileAssetPattern),
+               .doc = "A glob pattern that picks which file of a release to download."});
 
   s.Add({.key = "amazon.install_root",
          .label = "Install folder",
@@ -1584,16 +1554,17 @@ Schema::Schema() {
 
   s.Item("adobe", "Adobe Creative Cloud");
 
-  s.Add({.key = "launchers.adobe.adobewine_url",
-         .label = "AdobeWine download",
-         .type = Type::String,
-         .default_value = "",
-         .doc = "A GitHub link to take AdobeWine from instead of le-birnes/AdobeWine's newest "
-                "release: a fork's "
-                "repository for its newest release, or one release's page. Used when Creative "
-                "Cloud is installed; "
-                "install it again to switch.",
-         .constraint = GithubUrl()});
+  s.AddSource({.key = "launchers.adobe.adobewine_url",
+               .label = "AdobeWine download",
+               .type = Type::String,
+               .default_value = "",
+               .doc =
+                   "A GitHub link to take AdobeWine from instead of le-birnes/AdobeWine's newest "
+                   "release: a fork's "
+                   "repository for its newest release, or one release's page. Used when Creative "
+                   "Cloud is installed; "
+                   "install it again to switch.",
+               .constraint = GithubUrl()});
 
   s.Item("lutris", "Lutris");
 
@@ -1632,7 +1603,7 @@ Schema::Schema() {
                 "EA app, and Microsoft 365 apps."});
 
   s.Add({.key = "launchers.detect_timeout_s",
-         .label = "Launcher game start timeout",
+         .label = "Longest wait for a launcher to start a game",
          .type = Type::Int,
          .default_value = 300,
          .doc = "How long to wait for a launcher to start a game, which may involve updates or a "
@@ -1640,15 +1611,16 @@ Schema::Schema() {
          .constraint = Range(10, 3600),
          .unit = "s"});
 
-  s.Add({.key = "launchers.shims_url",
-         .label = "Windows app shims download",
-         .type = Type::String,
-         .default_value =
-             "https://github.com/Mira-Launcher/Mira-winapp-shims/releases/latest/download/"
-             "mira-winapp-shims.tar.gz",
-         .doc = "Where Mira downloads the mira-winapp-shims DLLs that Microsoft 365 and Autodesk's "
-                "apps need "
-                "under Wine."});
+  s.AddSource(
+      {.key = "launchers.shims_url",
+       .label = "Windows app shims download",
+       .type = Type::String,
+       .default_value =
+           "https://github.com/Mira-Launcher/Mira-winapp-shims/releases/latest/download/"
+           "mira-winapp-shims.tar.gz",
+       .doc = "Where Mira downloads the mira-winapp-shims DLLs that Microsoft 365 and Autodesk's "
+              "apps need "
+              "under Wine."});
 
   s.Add({.key = "launchers.shims_dir",
          .label = "Windows app shims folder",
@@ -1659,75 +1631,296 @@ Schema::Schema() {
                 "build. Empty downloads them.",
          .path = PathKind::Folder});
 
-  // --- Emulators ---------------------------------------------------------
-  s.Section("Emulators", "General");
+  // --- Downloads and installers ------------------------------------------
+  s.Section("Downloads and installers", "Downloads");
 
-  s.Add({.key = "emulators.roms_root",
-         .label = "Games folder",
-         .type = Type::String,
-         .default_value = "",
-         .doc = "Each emulator keeps its games in a folder of its own here, which Mira watches. "
-                "Empty is Roms in the default Mira folder.",
-         .path = PathKind::Folder,
-         .old_defaults = {"~/Mira/Roms"},
-         .config_only = true});
+  s.Add({.key = "downloads.speed_limit_mb",
+         .label = "Speed limit",
+         .type = Type::Int,
+         .default_value = 0,
+         .doc = "The most link downloads may use together. 0 is no limit. Store downloads (Epic, "
+                "GOG, Amazon, itch.io and Humble) aren't limited: their download tools have no "
+                "speed limit of their own.",
+         .constraint = Range(0, 100000),
+         .keywords = "bandwidth throttle cap",
+         .unit = "MB/s"});
 
-  s.Add({.key = "emulators.fullscreen",
-         .label = "Full screen",
-         .type = Type::Bool,
-         .default_value = true,
-         .doc = "Emulators start their games full screen."});
+  s.Add({.key = "downloads.parallel",
+         .label = "Downloads at once",
+         .type = Type::Int,
+         .default_value = 2,
+         .doc = "How many games download from links at the same time.",
+         .constraint = Range(1, 10),
+         .keywords = "parallel concurrent simultaneous queue"});
 
-  s.Add({.key = "emulators.move_added",
-         .label = "Move added games",
+  s.Add({.key = "downloads.keep_archives",
+         .label = "Keep downloaded archives",
          .type = Type::Bool,
          .default_value = false,
-         .doc = "Games you add to an emulator are moved into its folder. Off copies them, leaving "
-                "the originals."});
+         .doc = "Moves a downloaded game's archives to Archives in the Mira folder instead of "
+                "deleting them once they're extracted.",
+         .keywords = "zip rar 7z extract delete"});
 
-  for (const emulators::Maker& maker : emulators::Makers()) {
-    s.Group(std::string(maker.name), Sections::Fold::Collapsed);
-    for (const std::string_view id : maker.emulators) {
-      const emulators::Emulator* found = emulators::Find(id);
-      if (found == nullptr) continue;
-      const emulators::Emulator& emulator = *found;
-      s.Item(emulator.id, emulator.name);
-      s.Add({.key = std::format("emulators.{}.bin", emulator.id),
-             .label = "Program",
-             .type = Type::String,
-             .default_value = "",
-             .doc = std::format(
-                 "The {} to run. Empty uses the copy Mira downloaded, then the one on your PATH.",
-                 emulator.name),
-             .path = PathKind::File});
-      s.Add({.key = std::format("emulators.{}.game_dirs", emulator.id),
-             .label = "Games kept in place",
-             .type = Type::StringArray,
-             .default_value = json::array(),
-             .doc = std::format(
-                 "Folders of {} games Mira tracks where they are, besides its own games folder.",
-                 emulator.name),
-             .path = PathKind::Folder});
-      s.Add({.key = std::format("emulators.{}.add_mode", emulator.id),
-             .label = "Adding games",
-             .type = Type::String,
-             .default_value = "default",
-             .doc = "Whether games added to this emulator are moved or copied into its folder. As "
-                    "in General follows Move added games.",
-             .constraint =
-                 Choices({{"default", "As in General"}, {"move", "Move"}, {"copy", "Copy"}})});
-      if (!emulators::Downloads(emulator)) continue;
-      s.Add({.key = std::format("emulators.{}.repo", emulator.id),
-             .label = "Download source",
-             .type = Type::String,
-             .default_value = emulators::DefaultSource(emulator),
-             .doc = std::format(
-                 "Where {} is downloaded from: a GitHub repository (\"owner/repo\", or its link) "
-                 "such as a fork, or a Forgejo or GitLab releases API link. Its next update comes "
-                 "from there.",
-                 emulator.name)});
-    }
-  }
+  s.Add({.key = "downloads.torbox_key",
+         .label = "TorBox API key",
+         .type = Type::String,
+         .default_value = "",
+         .doc = "Optional. With a key, Mira gets torrents through TorBox, uses it for anything it "
+                "already has ready, and falls back to it when a link can't be downloaded directly.",
+         .is_secret = true,
+         .link = "https://torbox.app/settings",
+         .keywords = "debrid service torrent magnet token"});
+
+  s.Add({.key = "downloads.torbox_for_hosts",
+         .label = "Route file hosters' downloads through TorBox",
+         .type = Type::Bool,
+         .default_value = false,
+         .doc = "Links to file hosts such as MediaFire, MEGA and Pixeldrain download through "
+                "TorBox first, past the hosts' speed and daily limits. Direct links and store "
+                "downloads stay direct.",
+         .keywords = "debrid pixeldrain mediafire mega limit slow",
+         .depends_on = {.key = "downloads.torbox_key", .fold = true}});
+
+  s.Group("Installers");
+
+  s.Add({.key = "install.folder_naming",
+         .label = "Name game folders by",
+         .type = Type::String,
+         .default_value = "title",
+         .doc = "How the folder of a game installed from Epic, GOG, Amazon or itch.io is named: "
+                "by its title (\"Hollow Knight\") or by its ID in the store. Only new installs "
+                "are affected.",
+         .constraint = Choices({{"title", "Title"}, {"id", "Store ID"}}),
+         .keywords = "folder name install directory id gog epic amazon itch"});
+
+  s.Add({.key = "auto_setup",
+         .label = "Set up new games automatically",
+         .type = Type::Bool,
+         .default_value = true,
+         .doc = "Set up new games automatically when they are found. When off, new games wait "
+                "until you configure them.",
+         .config_only = true});
+
+  s.Add({.key = "downloads.auto_install",
+         .label = "Run installers automatically",
+         .type = Type::Bool,
+         .default_value = true,
+         .doc = "Runs a downloaded game's installer on its own once it's in the library, when Mira "
+                "can run that kind of installer unattended.",
+         .keywords = "setup exe silent automatic"});
+
+  s.Add({.key = "install.retry_failed",
+         .label = "Retry failed installs",
+         .type = Type::Bool,
+         .default_value = false,
+         .doc = "Retry a failed automatic install on every scan, instead of waiting for you to "
+                "run it again."});
+
+  s.Add({.key = "install.show_progress",
+         .label = "Show installer progress",
+         .type = Type::Bool,
+         .default_value = true,
+         .doc = "Show the progress window of Inno Setup installers during a silent install. It "
+                "still asks no questions. NSIS installers have no such window.",
+         .old_defaults = {false}});
+
+  s.Group("Installer arguments", Sections::Shown::InCard, Sections::Page::Advanced);
+  s.ResetTogether();
+
+  s.Add({.key = "install.inno_args",
+         .label = "Inno Setup arguments",
+         .type = Type::String,
+         .default_value = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-",
+         .doc = "Command line arguments for a silent Inno Setup install, such as GOG offline "
+                "installers. Mira adds /DIR itself."});
+
+  s.Add({.key = "install.nsis_args",
+         .label = "NSIS arguments",
+         .type = Type::String,
+         .default_value = "/S",
+         .doc = "Command line arguments for a silent NSIS install. Mira adds /D itself."});
+
+  s.Add({.key = "install.msi_args",
+         .label = "MSI arguments",
+         .type = Type::String,
+         .default_value = "/qn",
+         .doc = "Command line arguments for a silent MSI install with msiexec. Mira adds TARGETDIR "
+                "itself."});
+
+  // --- Saves -------------------------------------------------------------
+  s.Section("Saves", "Backups");
+
+  s.Add({.key = "saves.enabled",
+         .label = "Back up saves after playing",
+         .type = Type::Bool,
+         .default_value = true,
+         .scope = Scope::PerGame,
+         .doc = "Keep a copy of a game's saves each time you stop playing it, so you can go back "
+                "to an earlier one. Only saves kept as files are copied; a few games keep theirs "
+                "in the Windows registry instead. Off, Mira leaves the game's saves alone: no "
+                "cloud or remote sync either.",
+         .keywords = "backup snapshot restore",
+         .warning = "Mira stops keeping copies of your saves after you play, so a save that gets "
+                    "broken or overwritten can't be brought back. Cloud and remote sync of saves "
+                    "stop too. Backups already made are kept."});
+
+  s.Add({.key = "saves.keep",
+         .label = "Backups kept per game",
+         .type = Type::Int,
+         .default_value = 10,
+         .scope = Scope::PerGame,
+         .doc = "How many backups of a game's saves Mira keeps; the oldest goes when a new one is "
+                "taken. Copies Mira makes before restoring or downloading saves are kept on top "
+                "of these.",
+         .constraint = Range(1, 100),
+         .keywords = "backup snapshot retention",
+         .depends_on = {.key = "saves.enabled", .fold = true}});
+
+  s.Add({.key = "saves.backup_root",
+         .label = "Backup folder",
+         .type = Type::String,
+         .default_value = "",
+         .doc = "Where backups of saves go. Empty keeps them in a saves folder inside the default "
+                "Mira folder. Backups made before a change stay where they are.",
+         .path = PathKind::Folder,
+         .keywords = "backup location"});
+
+  s.Group("Cloud saves");
+
+  s.Add({.key = "saves.cloud",
+         .label = "Sync GOG and Epic saves with their cloud",
+         .type = Type::Bool,
+         .default_value = true,
+         .scope = Scope::PerGame,
+         .doc = "Keep the saves of GOG and Epic games in step with the store's cloud, as Galaxy "
+                "and the Epic launcher do. Saves are backed up before anything is downloaded "
+                "over them.",
+         .keywords = "cloud sync gog epic",
+         .applies = {.sources = {"gog", "epic"}},
+         .depends_on = {.key = "saves.enabled", .fold = true}});
+
+  s.Add({.key = "saves.sync_before_play",
+         .label = "Check for newer saves before playing",
+         .type = Type::Bool,
+         .default_value = true,
+         .scope = Scope::PerGame,
+         .doc = "Before a game starts, look in its store's cloud or your remote for saves made "
+                "on another computer and download them. Off, games start straight away with the "
+                "saves on this computer, for when it's the only one you play on; they're still "
+                "uploaded after you play, and saves changed elsewhere meanwhile are kept as a "
+                "conflict, never overwritten.",
+         .keywords = "cloud sync download launch startup wait only computer",
+         .depends_on = {.key = "saves.enabled", .fold = true}});
+
+  s.Add({.key = "saves.remote",
+         .label = "Sync saves with your own remote",
+         .type = Type::Bool,
+         .default_value = true,
+         .scope = Scope::PerGame,
+         .doc = "When a remote is connected, sync saves with it when a game starts and closes. "
+                "Games whose store's cloud keeps their saves are left to it.",
+         .keywords = "cloud sync remote nas onedrive dropbox webdav ssh s3",
+         .depends_on = {.key = "saves.enabled", .fold = true}});
+
+  s.Add({.key = "saves.remote_key",
+         .label = "Remote folder",
+         .type = Type::String,
+         .default_value = "",
+         .scope = Scope::GameOnly,
+         .doc = "The game's folder on your remote, when the same game is named differently on "
+                "another computer. Empty lets Mira name it.",
+         .keywords = "cloud sync remote folder"});
+
+  s.Add({.key = "saves.remote_keep",
+         .label = "Versions kept on the remote",
+         .type = Type::Int,
+         .default_value = 5,
+         .doc = "How many versions of each game's saves stay on the remote. Versions in a "
+                "conflict are always kept.",
+         .constraint = Range(1, 100),
+         .keywords = "cloud sync remote history",
+         .depends_on = {.key = "saves.remote"}});
+
+  s.Group("Saves", Sections::Shown::InCard, Sections::Page::Advanced);
+
+  s.Add({.key = "saves.skip_cloud",
+         .label = "Leave Steam Cloud games to Steam",
+         .type = Type::Bool,
+         .default_value = true,
+         .scope = Scope::PerGame,
+         .doc = "Don't back up the saves of Steam games that Steam starts and keeps in Steam "
+                "Cloud.",
+         .keywords = "backup steam cloud",
+         .applies = {.sources = {"steam"}},
+         .depends_on = {.key = "saves.enabled", .fold = true}});
+
+  s.Add({.key = "saves.rclone_bin",
+         .label = "rclone binary",
+         .type = Type::String,
+         .default_value = "",
+         .doc = "Path to the rclone binary. Empty uses the copy Mira downloaded, then the one on "
+                "your PATH.",
+         .path = PathKind::File,
+         .keywords = "cloud sync rclone"});
+
+  s.Add({.key = "saves.max_mb",
+         .label = "Largest backup or sync",
+         .type = Type::Int,
+         .default_value = 512,
+         .scope = Scope::PerGame,
+         .doc = "A game whose saves are bigger than this isn't backed up or synced, since its "
+                "save locations most likely take more than saves.",
+         .constraint = Range(1, 102400),
+         .keywords = "backup size limit",
+         .unit = "MB",
+         .depends_on = {.key = "saves.enabled", .fold = true},
+         .old_defaults = {1024}});
+
+  s.Add({.key = "saves.extra_paths",
+         .label = "More save locations",
+         .type = Type::StringArray,
+         .default_value = json::array(),
+         .scope = Scope::GameOnly,
+         .doc = "Files or folders this game keeps saves in that Mira doesn't know about. "
+                "Wildcards (*) work, and so do the save locations list's folder names, such as "
+                "<base> for the game's folder, <prefix> for its Wine prefix or <winAppData> for "
+                "its prefix's AppData/Roaming. A folder inside one of these is saved that way, "
+                "so it follows the game when it moves.",
+         .keywords = "backup custom"});
+
+  s.Add({.key = "saves.cloud_timeout_s",
+         .label = "Longest wait for the cloud before playing",
+         .type = Type::Int,
+         .default_value = 20,
+         .doc =
+             "When checking the cloud takes longer than this, or the store can't be reached, the "
+             "game starts with the saves on this computer. They're synced after you play.",
+         .constraint = Range(1, 300),
+         .keywords = "cloud sync timeout offline",
+         .unit = "s",
+         .depends_on = {.key = "saves.sync_before_play"}});
+
+  s.AddSource({.key = "saves.manifest_url",
+               .label = "Save manifest URL",
+               .type = Type::String,
+               .default_value =
+                   "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/master/data/"
+                   "manifest.yaml",
+               .doc =
+                   "Where Mira downloads the save manifest, the list of where each game keeps its "
+                   "saves. It's checked for changes at most once a day, and only while something "
+                   "needs it.",
+               .constraint = NonEmptyString(),
+               .keywords = "ludusavi manifest save locations list"});
+
+  s.Add({.key = "saves.manifest_name",
+         .label = "Save manifest entry",
+         .type = Type::String,
+         .default_value = "",
+         .scope = Scope::GameOnly,
+         .doc = "The entry of the save manifest this game's saves are found through. Empty "
+                "finds it by the game's Steam, GOG or Lutris ID, then by its exact name.",
+         .keywords = "ludusavi manifest"});
 
   // --- Art and store info ------------------------------------------------
   s.Section("Art and store info", "Store info");
@@ -1771,7 +1964,8 @@ Schema::Schema() {
          .type = Type::Bool,
          .default_value = true,
          .doc = "For games in a store library that are not installed, also fetch the description, "
-                "reviews and ProtonDB rating, not only the cover."});
+                "reviews and ProtonDB rating, not only the cover.",
+         .keywords = "description reviews protondb"});
 
   s.Add({.key = "metadata.refresh_days",
          .label = "Refresh details after",
@@ -1793,7 +1987,7 @@ Schema::Schema() {
              "art. Steam games never do.",
          .is_secret = true,
          .link = "https://www.steamgriddb.com/profile/preferences/api",
-         .keywords = "sgdb cover art token"});
+         .keywords = "sgdb cover art token covers grid images"});
 
   s.Add({.key = "metadata.steamgriddb_id",
          .label = "SteamGridDB game ID",
@@ -1830,124 +2024,60 @@ Schema::Schema() {
          .keywords = "quality resolution disk space cover hero 4k",
          .old_defaults = {"high"}});
 
-  // --- Downloads and installers ------------------------------------------
-  s.Section("Downloads and installers", "Downloads");
+  // --- Application menu --------------------------------------------------
+  s.Section("Application menu", "Menu entries");
 
-  s.Add({.key = "downloads.speed_limit_mb",
-         .label = "Speed limit",
-         .type = Type::Int,
-         .default_value = 0,
-         .doc = "The most link downloads may use together. 0 is no limit. Store downloads (Epic, "
-                "GOG, Amazon, itch.io and Humble) aren't limited: their download tools have no "
-                "speed limit of their own.",
-         .constraint = Range(0, 100000),
-         .unit = "MB/s"});
-
-  s.Add({.key = "downloads.parallel",
-         .label = "Downloads at once",
-         .type = Type::Int,
-         .default_value = 2,
-         .doc = "How many games download from links at the same time.",
-         .constraint = Range(1, 10)});
-
-  s.Add({.key = "downloads.keep_archives",
-         .label = "Keep archives",
-         .type = Type::Bool,
-         .default_value = false,
-         .doc = "Moves a downloaded game's archives to Archives in the Mira folder instead of "
-                "deleting them once they're extracted."});
-
-  s.Add({.key = "downloads.torbox_key",
-         .label = "TorBox API key",
-         .type = Type::String,
-         .default_value = "",
-         .doc = "Optional. With a key, Mira gets torrents through TorBox, uses it for anything it "
-                "already has ready, and falls back to it when a link can't be downloaded directly.",
-         .is_secret = true,
-         .link = "https://torbox.app/settings",
-         .keywords = "debrid service torrent magnet token"});
-
-  s.Add({.key = "downloads.torbox_for_hosts",
-         .label = "Route file hosters' downloads through TorBox",
-         .type = Type::Bool,
-         .default_value = false,
-         .doc = "Links to file hosts such as MediaFire, MEGA and Pixeldrain download through "
-                "TorBox first, past the hosts' speed and daily limits. Direct links and store "
-                "downloads stay direct.",
-         .keywords = "debrid pixeldrain mediafire mega limit slow",
-         .depends_on = {.key = "downloads.torbox_key", .fold = true}});
-
-  s.Group("Installers");
-
-  s.Add({.key = "install.folder_naming",
-         .label = "Name game folders by",
-         .type = Type::String,
-         .default_value = "title",
-         .doc = "How the folder of a game installed from Epic, GOG, Amazon or itch.io is named: "
-                "by its title (\"Hollow Knight\") or by its ID in the store. Only new installs "
-                "are affected.",
-         .constraint = Choices({{"title", "Title"}, {"id", "Store ID"}}),
-         .keywords = "folder name install directory id gog epic amazon itch"});
-
-  s.Add({.key = "auto_setup",
-         .label = "Set up new games automatically",
+  s.Add({.key = "desktop_entries.enabled",
+         .label = "Add games to the application menu",
          .type = Type::Bool,
          .default_value = true,
-         .doc = "Set up new games automatically when they are found. When off, new games wait "
-                "until you configure them.",
-         .config_only = true});
+         .scope = Scope::PerGame,
+         .doc = "Add each ready game to your application menu, so you can launch it like any "
+                "other app. Turn this off to keep Mira's games out of your menu.",
+         .game_doc = "Add this game to your application menu.",
+         .keywords = "desktop shortcut start menu launcher entries"});
 
-  s.Add({.key = "downloads.auto_install",
-         .label = "Run installers",
-         .type = Type::Bool,
-         .default_value = true,
-         .doc = "Runs a downloaded game's installer on its own once it's in the library, when Mira "
-                "can run that kind of installer unattended."});
-
-  s.Add({.key = "install.retry_failed",
-         .label = "Retry failed installs",
+  s.Add({.key = "desktop_entries.hidden_games",
+         .label = "Add hidden games to the menu",
          .type = Type::Bool,
          .default_value = false,
-         .doc = "Retry a failed automatic install on every scan, instead of waiting for you to "
-                "run it again."});
+         .doc = "Give hidden games menu entries too. Off, a hidden game gets none: hiding a game "
+                "removes its entry and showing it again adds it back.",
+         .depends_on = {.key = "desktop_entries.enabled", .fold = true}});
 
-  s.Add({.key = "install.show_progress",
-         .label = "Show installer progress",
-         .type = Type::Bool,
-         .default_value = true,
-         .doc = "Show the progress window of Inno Setup installers during a silent install. It "
-                "still asks no questions. NSIS installers have no such window.",
-         .old_defaults = {false}});
-
-  s.Group("Installer arguments", Sections::Fold::Collapsed);
-  s.ResetTogether();
-
-  s.Add({.key = "install.inno_args",
-         .label = "Inno Setup arguments",
+  s.Add({.key = "desktop_entries.directory",
+         .label = "Menu entries folder",
          .type = Type::String,
-         .default_value = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-",
-         .doc = "Command line arguments for a silent Inno Setup install, such as GOG offline "
-                "installers. Mira adds /DIR itself."});
+         .default_value = "~/.local/share/applications",
+         .doc = "The folder Mira writes its menu entries to. Mira only changes the files it "
+                "created itself.",
+         .path = PathKind::Folder});
 
-  s.Add({.key = "install.nsis_args",
-         .label = "NSIS arguments",
+  s.Add({.key = "desktop_entries.categories",
+         .label = "Menu categories",
          .type = Type::String,
-         .default_value = "/S",
-         .doc = "Command line arguments for a silent NSIS install. Mira adds /D itself."});
+         .default_value = "Game;",
+         .scope = Scope::PerGame,
+         .doc = "The desktop menu categories for new entries, separated by semicolons. They decide "
+                "where the entries appear in your menu.",
+         .depends_on = {.key = "desktop_entries.enabled", .fold = true}});
 
-  s.Add({.key = "install.msi_args",
-         .label = "MSI arguments",
-         .type = Type::String,
-         .default_value = "/qn",
-         .doc = "Command line arguments for a silent MSI install with msiexec. Mira adds TARGETDIR "
-                "itself."});
+  s.Group("Importing");
+
+  s.Add({.key = "desktop_import.extra_dirs",
+         .label = "Extra application folders",
+         .type = Type::StringArray,
+         .default_value = json::array(),
+         .doc = "Extra folders to search for menu entries, in addition to the standard "
+                "application folders and the Flatpak export folders.",
+         .path = PathKind::Folder});
 
   // --- Scanning ----------------------------------------------------------
   s.Section("Scanning", "Scanning");
   s.ResetTogether();
 
   s.Add({.key = "scan.delay_s",
-         .label = "Scan delay",
+         .label = "Wait before scanning a new folder",
          .type = Type::Double,
          .default_value = 3,
          .doc = "How long a new folder must stay unchanged before Mira scans it. Raise this if "
@@ -1957,20 +2087,22 @@ Schema::Schema() {
          .unit = "s"});
 
   s.Add({.key = "scan.max_depth",
-         .label = "Maximum scan depth",
+         .label = "Folder levels searched for programs",
          .type = Type::Int,
          .default_value = 4,
          .doc = "How many folder levels deep to search a game folder for executables.",
-         .constraint = Range(1, 16)});
+         .constraint = Range(1, 16),
+         .keywords = "subfolders levels deep"});
 
   s.Add({.key = "scan.ignore_globs",
          .label = "Ignored paths",
          .type = Type::StringArray,
          .default_value =
              json::array({".*", "*/Redist*", "*/DirectX*", "*/_CommonRedist*", "*/DotNet*"}),
-         .doc = "Paths matching these glob patterns are never treated as games."});
+         .doc = "Paths matching these glob patterns are never treated as games.",
+         .keywords = "exclude skip ignore"});
 
-  s.Group("Finding the game's program");
+  s.Group("Finding game executables");
   s.ResetTogether();
 
   s.Add({.key = "detect.deny_name_patterns",
@@ -1980,6 +2112,7 @@ Schema::Schema() {
          .doc = "Executables matching these glob patterns are left out of a game's programs, "
                 "because they are helpers or uninstallers, not the game. One is offered only "
                 "when a folder has no other program.",
+         .keywords = "exclude uninstaller launcher exe",
          .old_defaults = {
              json::array({"unins*", "setup*", "vcredist*", "dxsetup*", "*crashreport*", "dotnet*",
                           "directx*", "*redist*", "touchup*", "*launcher_installer*"}),
@@ -2034,53 +2167,6 @@ Schema::Schema() {
        .doc = "Folders inside the prefix's drive_c where Mira looks for the installed game, when "
               "the installer did not use the game folder. A * stands for any folder."});
 
-  // --- Application menu --------------------------------------------------
-  s.Section("Application menu", "Menu entries");
-
-  s.Add({.key = "desktop_entries.enabled",
-         .label = "Add games to the application menu",
-         .type = Type::Bool,
-         .default_value = true,
-         .scope = Scope::PerGame,
-         .doc = "Add each ready game to your application menu, so you can launch it like any "
-                "other app. Turn this off to keep Mira's games out of your menu.",
-         .game_doc = "Add this game to your application menu."});
-
-  s.Add({.key = "desktop_entries.hidden_games",
-         .label = "Add hidden games to the menu",
-         .type = Type::Bool,
-         .default_value = false,
-         .doc = "Give hidden games menu entries too. Off, a hidden game gets none: hiding a game "
-                "removes its entry and showing it again adds it back.",
-         .depends_on = {.key = "desktop_entries.enabled", .fold = true}});
-
-  s.Add({.key = "desktop_entries.directory",
-         .label = "Menu entries folder",
-         .type = Type::String,
-         .default_value = "~/.local/share/applications",
-         .doc = "The folder Mira writes its menu entries to. Mira only changes the files it "
-                "created itself.",
-         .path = PathKind::Folder});
-
-  s.Add({.key = "desktop_entries.categories",
-         .label = "Menu categories",
-         .type = Type::String,
-         .default_value = "Game;",
-         .scope = Scope::PerGame,
-         .doc = "The desktop menu categories for new entries, separated by semicolons. They decide "
-                "where the entries appear in your menu.",
-         .depends_on = {.key = "desktop_entries.enabled", .fold = true}});
-
-  s.Group("Importing");
-
-  s.Add({.key = "desktop_import.extra_dirs",
-         .label = "Extra application folders",
-         .type = Type::StringArray,
-         .default_value = json::array(),
-         .doc = "Extra folders to search for menu entries, in addition to the standard "
-                "application folders and the Flatpak export folders.",
-         .path = PathKind::Folder});
-
   // --- Advanced ----------------------------------------------------------
   s.Section("Interface", "General");
 
@@ -2089,7 +2175,8 @@ Schema::Schema() {
          .type = Type::Bool,
          .default_value = true,
          .doc = "Mira looks for newer releases of itself and of the emulators, store tools and "
-                "runners it downloaded."});
+                "runners it downloaded.",
+         .keywords = "update version new release"});
 
   s.Section("Big screen", "Voice typing");
 
@@ -2153,7 +2240,8 @@ Schema::Schema() {
          .doc = "Not recommended. Mira updates to the build of each change made to it, not only to "
                 "releases. These builds are untested and can break your library, so use them only "
                 "to try a fix before it's released.",
-         .keywords = "dev nightly unstable beta channel"});
+         .keywords = "dev nightly unstable beta channel",
+         .warning = "Development builds are untested and can break your library."});
 
   s.Section("Advanced", "Prefixes");
 
@@ -2161,11 +2249,13 @@ Schema::Schema() {
          .label = "Prefix folder naming",
          .type = Type::String,
          .default_value = "name",
-         .doc = "How a new prefix folder is named. \"name\" uses the game's title (for example "
+         .doc = "A prefix is the Windows folder a Windows game runs in, one per game. This is "
+                "how a new one is named. \"name\" uses the game's title (for example "
                 "\"celeste\", or \"celeste-2\" if that is taken). \"id\" uses the game's id (for "
                 "example \"gog-1207660413\"). Only new games are affected. Existing games keep "
                 "their folder until you move them.",
-         .constraint = Choices({{"name", "Game name"}, {"id", "Game ID"}})});
+         .constraint = Choices({{"name", "Game name"}, {"id", "Game ID"}}),
+         .keywords = "wine prefix folder name"});
 
   s.Add({.key = "prefixes_in_one_folder",
          .label = "Keep every prefix in the prefix folder",
@@ -2177,16 +2267,17 @@ Schema::Schema() {
                 "new prefixes and to moves.",
          .keywords = "prefix drive disk ssd hdd"});
 
-  s.Group("Daemon");
+  s.Group("Background service");
   s.ResetTogether();
 
   s.Add({.key = "log.level",
          .label = "Log level",
          .type = Type::String,
          .default_value = "info",
-         .doc = "How much the daemon logs: debug, info, warn or error.",
+         .doc = "How much Mira's background service logs: debug, info, warn or error.",
          .constraint = Choices(
-             {{"debug", "Debug"}, {"info", "Info"}, {"warn", "Warnings"}, {"error", "Errors"}})});
+             {{"debug", "Debug"}, {"info", "Info"}, {"warn", "Warnings"}, {"error", "Errors"}}),
+         .keywords = "debug verbose logs"});
 
   s.Add({.key = "socket_path",
          .label = "Socket path",
@@ -2196,6 +2287,8 @@ Schema::Schema() {
                 "use the same path.",
          .constraint = NonEmptyString(),
          .config_only = true});
+
+  s.Finish();
 }
 
 const Schema& Schema::Instance() {

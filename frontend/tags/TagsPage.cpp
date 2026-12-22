@@ -844,7 +844,7 @@ void TagsPage::SyncSettings() {
         "never added to "
         "a game on their own.",
         [this](bool on) { PatchSetting("tags.steam", "a boolean", on ? "true" : "false"); });
-    add("tags.steam_new_games", "Tag new games (tag source: Steam)",
+    add("tags.steam_new_games", "Tag new games from Steam",
         "When a game is added, it gets each of your tags that it has on Steam. Steam tags you "
         "haven't added yourself are never added, and existing games are not retagged.",
         [this](bool on) {

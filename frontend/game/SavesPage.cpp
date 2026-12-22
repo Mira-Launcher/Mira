@@ -359,7 +359,7 @@ void SavesPage::FillWhere() {
   QStringList notes;
   if (const QString status = saves_text::StatusNote(saves_); !status.isEmpty()) notes << status;
   if (!saves_.entry.empty())
-    notes << "From the save locations list: " + QString::fromStdString(saves_.entry);
+    notes << "From the save manifest: " + QString::fromStdString(saves_.entry);
   for (const QString& note : notes) {
     QWidget* row = Row(where_, &line);
     line->addWidget(MakeLabel(row, note, text::kDetail), 1);

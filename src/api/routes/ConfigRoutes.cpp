@@ -125,6 +125,7 @@ void RegisterConfigRoutes(Router& http, Services& s) {
         entries.back()["option_labels"] = entry.constraint.option_labels;
       if (!entry.unit.empty()) entries.back()["unit"] = entry.unit;
       if (!entry.zero_text.empty()) entries.back()["zero_text"] = entry.zero_text;
+      if (!entry.warning.empty()) entries.back()["warning"] = entry.warning;
       if (!entry.item.empty()) {
         entries.back()["item"] = entry.item;
         entries.back()["item_label"] = entry.item_label;
@@ -152,7 +153,7 @@ void RegisterConfigRoutes(Router& http, Services& s) {
       if (!entry.runner_kinds.empty()) entries.back()["runner_kinds"] = entry.runner_kinds;
       if (!entry.link.empty()) entries.back()["link"] = entry.link;
       if (!entry.keywords.empty()) entries.back()["keywords"] = entry.keywords;
-      if (entry.group_collapsed) entries.back()["group_collapsed"] = true;
+      if (entry.group_window) entries.back()["group_window"] = true;
       if (entry.group_resettable) entries.back()["group_resettable"] = true;
       if (entry.config_only) entries.back()["config_only"] = true;
       if (!entry.source.empty()) entries.back()["source"] = entry.source;

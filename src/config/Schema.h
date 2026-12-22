@@ -107,12 +107,15 @@ struct Entry {
   // Kept off settings screens: set in settings.toml or with `mira config` only, for values few
   // people should touch.
   bool config_only = false;
+  // Asked before a change away from the default takes, for a setting that can lose data or break
+  // things: what the change does, in a sentence or two.
+  std::string warning = {};
 
   // Set by the section the entry is declared under, never per entry.
   std::string category = {};
   int group = 0;                  // index within its category
   std::string group_label = {};   // the group's title, e.g. "Steam account"
-  bool group_collapsed = false;   // a group of rarely changed values a screen shows folded
+  bool group_window = false;      // a group of rarely changed values a screen opens in a window
   bool group_resettable = false;  // a group whose values make sense to reset together
   // A few entries of a group that belong to one thing (an emulator, a download), which a screen
   // shows under one row named item_label; their labels make sense under it.
