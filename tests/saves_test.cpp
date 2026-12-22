@@ -622,3 +622,21 @@ TEST_CASE(
   CHECK(saves::MatchComponent("a?c*", "abcdef", false));
   CHECK_FALSE(saves::MatchComponent("a?c", "abcd", false));
 }
+
+TEST_CASE("a first scan waits for the list that says which program starts a game") {
+  const fs::path dir = test::TempDir("first-scan");
+  test::LiveServer server(dir);
+  auto client = server.Client();
+  WriteManifest(dir,
+                "Tiny Rail:\n  launch:\n    <base>/bin/tr.exe: {}\n  files:\n    <base>/s: {}\n");
+  const fs::path root = dir / "library";
+  test::Touch(root / "Tiny Rail/Tiny.exe");
+  test::Touch(root / "Tiny Rail/bin/tr.exe");
+  REQUIRE(server.MutableConfig().Set("metadata.fetch", true).has_value());
+  REQUIRE(server.MutableConfig().Set("other_folders", json::array({root.string()})).has_value());
+  REQUIRE(test::AwaitJob(client, client.Post("/v1/library/scan"))["state"] == "finished");
+  const auto game = server.games().Find("tiny-rail");
+  REQUIRE(game);
+  REQUIRE_FALSE(game->candidates.empty());
+  CHECK(game->candidates.front().rel_path == "bin/tr.exe");
+}

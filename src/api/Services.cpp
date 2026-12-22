@@ -688,8 +688,7 @@ void Services::QueueMetadata(const std::vector<model::Game>& games) {
 }
 
 library::ScanSummary Services::Scan() {
-  // It also says which program starts a game.
-  if (config.GetBool("metadata.fetch")) CheckSaveManifest();
+  if (config.GetBool("metadata.fetch")) AwaitFirstSaveManifest();
   std::unique_lock lock(scan_mutex_);
   while (scan_.valid()) {
     const std::shared_future<library::ScanSummary> running = scan_;
@@ -1499,12 +1498,15 @@ Result<json> Services::RefreshAchievements(const std::string& id) {
   return result;
 }
 
+namespace {
+constexpr char kSaveManifestJob[] = "saves-manifest";  // the job's target
+}  // namespace
+
 std::string Services::UpdateSaveManifest(const std::string& requested_job) {
-  static constexpr const char* kTarget = "saves-manifest";
   std::lock_guard lock(save_manifest_mutex_);
-  if (auto running = jobs.RunningFor(kTarget)) return *running;
+  if (auto running = jobs.RunningFor(kSaveManifestJob)) return *running;
   return jobs.Start(
-      "saves", kTarget, "Updating the list of where games keep their saves",
+      "saves", kSaveManifestJob, "Updating the list of where games keep their saves",
       [this](JobRegistry::Progress&) {
         auto updated = saves::UpdateManifest(config, games.Metadata(), games.Dir());
         // Every game's save locations may have moved with it, so open views look again.
@@ -1517,6 +1519,17 @@ std::string Services::UpdateSaveManifest(const std::string& requested_job) {
 
 void Services::CheckSaveManifest() {
   if (saves::ManifestDue(config, games.Metadata())) UpdateSaveManifest();
+}
+
+void Services::AwaitFirstSaveManifest() {
+  CheckSaveManifest();
+  if (games.Metadata().SaveEntryCount() > 0) return;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  const auto stopped = [this] { return stopping.load(std::memory_order_relaxed); };
+  std::unique_lock lock(stop_mutex_);
+  // Ends with the job, failed too, as without a network.
+  while (jobs.RunningFor(kSaveManifestJob) && std::chrono::steady_clock::now() < deadline)
+    if (stop_wake_.wait_for(lock, std::chrono::milliseconds(50), stopped)) return;
 }
 
 Services::SavesWork::SavesWork(Services& services, std::string id, std::string doing)

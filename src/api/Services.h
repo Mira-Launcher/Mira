@@ -263,6 +263,9 @@ class Services {
   // UpdateSaveManifest when the list is due (saves::ManifestDue): what anything needing the list
   // calls, so it's fetched on first use and then at most daily, never on a timer.
   void CheckSaveManifest();
+  // Before a scan: the list also says which program starts a game. With none here yet, waits for
+  // it, but no longer than 10 s.
+  void AwaitFirstSaveManifest();
   // Snapshots a game's saves (saves::TakeSnapshot) holding its claim, publishing
   // game.saves_changed when one was taken. Errs game_running or game_busy as Claim does.
   Result<nlohmann::json> BackUpSaves(const std::string& id, std::string_view reason);
