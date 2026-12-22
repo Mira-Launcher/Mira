@@ -641,6 +641,8 @@ ScanSummary Scanner::ScanRoot(const fs::path& root) {
   std::optional<OtherRoots> other_roots;
   for (const model::Game& game : list_ec ? std::vector<model::Game>{} : games_.All()) {
     if (unclear_ids.contains(game.id)) continue;  // may be the folder waiting to be settled
+    // Added while this pass ran, maybe after its folder was listed.
+    if (!by_install_path.contains(game.install_path)) continue;
     if (IsLooseFile(game)) {
       if (!checked(fs::path(game.install_path))) continue;
       if (seen_appimages.contains({fs::path(game.install_path), game.exe_path})) continue;
