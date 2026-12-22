@@ -23,7 +23,6 @@
 
 class QGridLayout;
 class QLabel;
-class QSlider;
 class QSplitter;
 class QStackedLayout;
 class QStackedWidget;
@@ -170,24 +169,26 @@ class LibraryWindow : public QMainWindow,
   void RemoveGames(const std::vector<std::string>& ids, bool live = true);
   const mira_gui::GameSummary* FindGame(const std::string& id) const;
 
-  // The slider moved: resizes whichever page is showing.
-  void Zoom(int width);
-  // Eases the tiles to `width` over `ms`, tucking any that change rows.
-  void EaseTileWidth(int width, int ms);
-  // Ctrl+plus/minus and Ctrl+wheel: `steps` slider page steps, positive to grow.
+  // Ctrl+plus/minus and Ctrl+wheel: one size that fills the row bigger or smaller.
   void StepZoom(int steps);
-  // Zooming by rows, the grid's height changed: its tiles snap to the nearest whole-row fit again.
-  void RefitRows();
+  // To the size nearest `width` that fills the row.
+  void SnapZoom(int width);
+  // Eases to the first size that fills the row past `from` toward `width`, or the nearest to it
+  // when they're equal.
+  void Zoom(int from, int width);
+  // Eases the tiles to `width`, tucking any that change rows.
+  void EaseTileWidth(int width);
+  // The grid's room changed: tiles past its limits go back within them, and zooming by rows
+  // they snap to the nearest whole-row fit again.
+  void RefitTiles();
+  // The same once the grids are laid out, after one resizes or a page shows.
+  void RefitTilesSoon();
   void ApplyTileWidth(int width);
   int ShownTileWidth() const;
   mira_gui::TileRow ShownTileRow() const;
   int SourceTileWidth(const QString& id) const;
   // The tag picker's ("tags") or hidden mode's ("hidden") width: the library's until zoomed.
   int PageTileWidth(const std::string& key) const;
-  // Points the slider at the page on screen, and off where there's no grid.
-  void SyncZoom();
-  // The same once the grids are laid out, after one resizes or a page shows, refitting rows first.
-  void SyncZoomSoon();
   bool SourcePageShown() const;
   // The Tags page's game picker, whose covers have their own zoom.
   bool TagPickerShown() const;
@@ -253,7 +254,7 @@ class LibraryWindow : public QMainWindow,
   // Shared by SetSettingsChromeVisible and the per-game edit page: neither
   // filtering nor sorting means anything while the grid isn't on screen.
   void SetGridControlsEnabled(bool enabled);
-  // Points the sidebar's highlight and the slider at what's on screen.
+  // Points the sidebar's highlight at what's on screen.
   void UpdateLibraryNavActive();
   void ShowLibrary();
   // Closes the pages over the library, after asking about a dirty card; false when it was kept,
@@ -334,8 +335,7 @@ class LibraryWindow : public QMainWindow,
   bool hidden_locked_ = false;
   QElapsedTimer activity_reported_;  // see eventFilter
   QLabel* drop_overlay_ = nullptr;   // "Drop to add to Mira", shown while a drag is over the window
-  QSlider* zoom_ = nullptr;
-  bool zoom_connected_ = false;  // to ZoomMotion
+  bool zoom_connected_ = false;      // to ZoomMotion
   mira_gui::Sidebar* sidebar_ = nullptr;
   QWidget* sidebar_column_ = nullptr;  // the sidebar's color behind it and the brand above it
   QWidget* top_bar_tint_ = nullptr;
@@ -416,7 +416,7 @@ class LibraryWindow : public QMainWindow,
       refresh_done_;  // RefreshGames callbacks waiting on the latest reply
   std::vector<std::function<void()>> refresh_failed_;  // and those to run if it fails
   QTimer* save_prefs_timer_ = nullptr;                 // see ScheduleSavePrefs
-  bool zoom_sync_queued_ = false;                      // see SyncZoomSoon
+  bool refit_queued_ = false;                          // see RefitTilesSoon
   mira_gui::DownloadsPanel* downloads_panel_ = nullptr;
   mira_gui::UpdateChecker* update_checker_ = nullptr;
   mira_gui::RunnerUpdater* runner_updater_ = nullptr;
@@ -440,11 +440,8 @@ class LibraryWindow : public QMainWindow,
   // The tile width Ctrl+0 returns to, and the one a frontend.toml with
   // no tile_width starts at.
   static constexpr int kDefaultTileWidth = 168;
-  static constexpr int kMinTileWidth = 120;
-  static constexpr int kMaxTileWidth = 260;
-  // Zooming by rows goes bigger, so two rows can fill a tall window.
-  static constexpr int kMaxRowsTileWidth = 400;
-  static int MaxTileWidth(bool rows) { return rows ? kMaxRowsTileWidth : kMaxTileWidth; }
+  static constexpr int kMinSavedTileWidth = 80;
+  static constexpr int kMaxSavedTileWidth = 2000;
   static constexpr int kDefaultSourceTileWidth = 150;  // smaller: a source page holds two grids
   std::string
       applied_prefs_;  // the frontend table (minus window layout) last applied from config.changed

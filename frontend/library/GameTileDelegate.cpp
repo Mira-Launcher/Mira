@@ -112,7 +112,7 @@ struct TileLook {
         selected(option.state & QStyle::State_Selected),
         hovered(option.state & QStyle::State_MouseOver),
         // The gap between tiles is this inset, not QListView::spacing: the grid cell stays the
-        // size the zoom slider asked for either way. On hover, the tile grows into part of that
+        // size the zoom asked for either way. On hover, the tile grows into part of that
         // gap -- never past it, so it can't touch a neighbor -- and what's left of the gap becomes
         // room for a soft shadow, grown outward from the un-hovered inset so neither ever crosses
         // into the next cell.

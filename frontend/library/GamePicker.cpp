@@ -177,6 +177,7 @@ TileRow GamePicker::Row() const {
 }
 
 void GamePicker::SetTileWidth(int width) {
+  if (width == tile_width_) return;
   tile_width_ = width;
   zoom_settle_->Step(GameTileDelegate::CoverWidth(width));
   for (PickTile* tile : tiles_) tile->SetWidth(width);

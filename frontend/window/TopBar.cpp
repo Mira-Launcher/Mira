@@ -2,7 +2,6 @@
 
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QSlider>
 #include <QTimer>
 #include <QToolButton>
 #include <algorithm>
@@ -16,7 +15,7 @@
 
 namespace mira_gui {
 
-TopBar::TopBar(int min_tile, int max_tile, int tile, QWidget* parent) : TitleBar(parent) {
+TopBar::TopBar(QWidget* parent) : TitleBar(parent) {
   spatial_nav::TabLast(this);  // window tools after the library itself
 
   auto* layout = new QHBoxLayout(this);
@@ -47,13 +46,6 @@ TopBar::TopBar(int min_tile, int max_tile, int tile, QWidget* parent) : TitleBar
   notice_->hide();
   connect(notice_, &QToolButton::clicked, this, &TopBar::NoticeClicked);
   layout->addWidget(notice_);
-
-  zoom_ = new QSlider(Qt::Horizontal, this);
-  zoom_->setRange(min_tile, max_tile);
-  zoom_->setValue(tile);
-  zoom_->setMaximumWidth(120);
-  zoom_->setToolTip("Tile size");
-  layout->addWidget(zoom_);
 
   const auto tool = [this, layout](icons::Glyph glyph, const QString& tooltip) {
     auto* button = new IconButton(glyph, tooltip, this);
@@ -136,7 +128,7 @@ void TopBar::PlaceHiddenNote() {
   }
   // Centered between the tint's start and the tools.
   constexpr int kGap = 12;
-  const QWidget* tools = notice_->isVisible() ? static_cast<QWidget*>(notice_) : zoom_;
+  const QWidget* tools = notice_->isVisible() ? static_cast<QWidget*>(notice_) : big_screen_;
   const int left = std::max(tint_start_, brand_->geometry().right()) + kGap;
   const int right = tools->geometry().left() - kGap;
   QRect place(QPoint(0, 0), hidden_note_->sizeHint());
