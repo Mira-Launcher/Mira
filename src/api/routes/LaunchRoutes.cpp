@@ -747,8 +747,12 @@ void Stream(Services& s, httplib::Response& res, const model::Game& game) {
     return SendError(res, 409, codes::kAlreadyRunning,
                      std::format("\"{}\" is already running", game.id));
   }
+  s.TakeLaunchStop(game.id);  // one meant for an earlier launch
   auto command = stream::StreamCommand(s.config, *app);
   if (!command) return SendError(res, 409, command.error());
+  if (s.TakeLaunchStop(game.id))
+    return SendError(res, 409, "launch_stopped",
+                     std::format("{} was stopped before it started", game.name));
   LaunchUnderWrapper(s, res, game, *command, "", "", {}, /*streamed=*/true);
 }
 
