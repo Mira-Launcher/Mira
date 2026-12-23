@@ -151,7 +151,8 @@ void RemoveSource(QWidget* parent, const SourceInfo& source, std::function<void(
               rom_choice == "delete" || (rom_folder != nullptr && rom_folder->isChecked()),
               [parent, name, uninstall, on_removed](RemoveSourceResult r) {
                 if (!r.ok) {
-                  notify::FailedRequest(parent, "Could not remove " + name + ".", r.error);
+                  notify::FailedRequest(parent, "Could not remove " + name + ".", r.error,
+                                        notify::Lasts::UntilDismissed);
                   return;
                 }
                 if (!r.problems.empty()) {

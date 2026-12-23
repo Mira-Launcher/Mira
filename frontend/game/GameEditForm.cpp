@@ -257,7 +257,8 @@ GameEditForm::GameEditForm(std::string id, QWidget* parent) : QWidget(parent), i
                                    if (!moved.ok) {
                                      emulator_combo_->setCurrentIndex(0);
                                      notify::FailedRequest(
-                                         this, "Could not move it to " + name + ".", moved.error);
+                                         this, "Could not move it to " + name + ".", moved.error,
+                                         notify::Lasts::UntilDismissed);
                                    }
                                  });
   });
@@ -944,7 +945,7 @@ void GameEditForm::ChangeFolder(bool prefix) {
           notify::FailedRequest(this,
                                 prefix ? "Could not change the prefix folder"
                                        : "Could not change the " + noun_ + "'s folder",
-                                result.error);
+                                result.error, notify::Lasts::UntilDismissed);
           return;
         }
         if (prefix) {

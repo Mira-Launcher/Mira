@@ -63,13 +63,13 @@ void SetFallback(Fallback fallback) {
   CurrentFallback() = std::move(fallback);
 }
 
-void Failed(QWidget* parent, const QString& what, const QString& detail) {
-  FailedWithAction(parent, what, detail, QString(), QString(), {});
+void Failed(QWidget* parent, const QString& what, const QString& detail, Lasts lasts) {
+  FailedWithAction(parent, what, detail, QString(), QString(), {}, lasts);
 }
 
 void FailedWithHint(QWidget* parent, const QString& what, const QString& detail,
-                    const QString& hint) {
-  FailedWithAction(parent, what, detail, hint, QString(), {});
+                    const QString& hint, Lasts lasts) {
+  FailedWithAction(parent, what, detail, hint, QString(), {}, lasts);
 }
 
 namespace {
@@ -89,11 +89,13 @@ std::function<void()> RaiseThen(QWidget* parent, std::function<void()> activate)
 }
 
 void FailedBecause(QWidget* parent, const QString& what, const QString& detail, const QString& hint,
-                   const QString& action, std::function<void()> activate, const ApiError& cause) {
+                   const QString& action, std::function<void()> activate, const ApiError& cause,
+                   Lasts lasts) {
   const std::function<void()> on_action =
       activate ? RaiseThen(parent, activate) : std::function<void()>();
   system_notifier::Send(
-      Urgency::Persistent, what, JoinDetail(detail, hint), action, on_action, {},
+      lasts == Lasts::UntilDismissed ? Urgency::Persistent : Urgency::Transient, what,
+      JoinDetail(detail, hint), action, on_action, {},
       [parent = QPointer<QWidget>(parent), what, detail, hint, action, activate, cause] {
         Undelivered(parent, Level::Error, what, detail, hint, action, activate, cause);
       });
@@ -102,8 +104,9 @@ void FailedBecause(QWidget* parent, const QString& what, const QString& detail, 
 }  // namespace
 
 void FailedWithAction(QWidget* parent, const QString& what, const QString& detail,
-                      const QString& hint, const QString& action, std::function<void()> activate) {
-  FailedBecause(parent, what, detail, hint, action, std::move(activate), {});
+                      const QString& hint, const QString& action, std::function<void()> activate,
+                      Lasts lasts) {
+  FailedBecause(parent, what, detail, hint, action, std::move(activate), {}, lasts);
 }
 
 void AskOutOfSight(QWidget* parent, const QString& title, const QString& body,
@@ -114,11 +117,11 @@ void AskOutOfSight(QWidget* parent, const QString& title, const QString& body,
                         std::move(undelivered));
 }
 
-void FailedRequest(QWidget* parent, const QString& what, const ApiError& error) {
+void FailedRequest(QWidget* parent, const QString& what, const ApiError& error, Lasts lasts) {
   const std::optional<error_help::Action> action = error_help::ActionFor(error);
   FailedBecause(parent, what, QString::fromStdString(error.message), error_help::HintFor(error),
                 action ? action->label : QString(), action ? action->run : std::function<void()>(),
-                error);
+                error, lasts);
 }
 
 void Warn(QWidget* parent, const QString& text) {

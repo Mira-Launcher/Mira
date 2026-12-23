@@ -138,6 +138,10 @@ class SourcePage : public QWidget {
   bool IsOwnGame(const GameSummary& game) const;
 
   QWidget* BuildTopRow();
+  // Keeps a hidden button's place in the top row, so nothing shifts if it shows, until DropPlaces.
+  void HoldPlace(QWidget* button);
+  void DropPlaces();
+  std::vector<QWidget*> held_places_;
   QWidget* BuildLibrarySection();
   QWidget* BuildOwnedSection();
   // A filter's matches that the category or rating chips leave out, under their own heading.

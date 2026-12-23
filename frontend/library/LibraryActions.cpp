@@ -68,7 +68,8 @@ void RelocateLibrary(QWidget* parent, std::function<QString(const std::string& i
       "Move games", [parent, game_name] {
         api::RelocateLibraryAsync(parent, [parent, game_name](RelocateLibraryResult result) {
           if (!result.ok) {
-            notify::FailedRequest(parent, "Could not move the games", result.error);
+            notify::FailedRequest(parent, "Could not move the games", result.error,
+                                  notify::Lasts::UntilDismissed);
             return;
           }
           // The moved games arrive as game.updated events.
@@ -83,7 +84,7 @@ void RelocateLibrary(QWidget* parent, std::function<QString(const std::string& i
               failed << (name.isEmpty() ? QString::fromStdString(failure.id) : name);
             }
             notify::FailedRequest(parent, QString("Could not move %1").arg(failed.join(", ")),
-                                  result.errors.front().error);
+                                  result.errors.front().error, notify::Lasts::UntilDismissed);
           }
         });
       });

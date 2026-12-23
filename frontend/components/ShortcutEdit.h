@@ -18,8 +18,9 @@ class ShortcutEdit : public QWidget {
   void SetKeys(const QKeySequence& keys);
   QSize sizeHint() const override;
 
-  // Asked before keys pressed are taken: false keeps the old ones (the caller says why).
-  std::function<bool(const QKeySequence&)> accept;
+  // Asked before keys pressed are taken: what has them already, or empty. The field then says
+  // they're taken, with what has them as its tooltip, until other keys are pressed.
+  std::function<QString(const QKeySequence&)> taken_by;
 
  signals:
   void Changed(const QKeySequence& keys);
@@ -34,9 +35,11 @@ class ShortcutEdit : public QWidget {
  private:
   void SetRecording(bool recording);
   QStringList Caps() const;
+  QString Prompt() const;
 
   QKeySequence keys_;
   bool recording_ = false;
+  QString refused_;  // the last keys pressed, when something else has them
 };
 
 }  // namespace mira_gui

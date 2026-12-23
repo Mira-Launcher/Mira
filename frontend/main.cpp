@@ -186,7 +186,8 @@ int main(int argc, char** argv) {
     mira_gui::notify::FailedWithHint(
         nullptr, "Could not start mirad", error,
         "Mira looks for \"mirad\" next to its own binary, then on PATH. Build it "
-        "(cmake --build build --target mirad) or reinstall Mira.");
+        "(cmake --build build --target mirad) or reinstall Mira.",
+        mira_gui::notify::Lasts::UntilDismissed);
     QApplication::quit();
   });
   QObject::connect(supervisor, &mira_gui::DaemonSupervisor::Outdated, &app, [](int api) {
@@ -195,7 +196,8 @@ int main(int argc, char** argv) {
         QString("It speaks API %1; this app needs API %2")
             .arg(api)
             .arg(mira_gui::kExpectedApiVersion),
-        "Quit Mira from the tray, or stop the mirad process, and start Mira again.");
+        "Quit Mira from the tray, or stop the mirad process, and start Mira again.",
+        mira_gui::notify::Lasts::UntilDismissed);
     QApplication::quit();
   });
   supervisor->EnsureRunning();

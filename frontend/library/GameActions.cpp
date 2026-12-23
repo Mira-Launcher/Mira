@@ -59,7 +59,7 @@ void NotifyFailures(QWidget* parent, const std::vector<GameFailure>& failures,
     failed << (it != names.end() ? it->second : QString::fromStdString(failure.id));
   }
   notify::FailedRequest(parent, QString("%1 %2").arg(verb, failed.join(", ")),
-                        failures.front().error);
+                        failures.front().error, notify::Lasts::UntilDismissed);
 }
 
 // Asked when only Firefox's family could open a web game: install Chromium, or play in Firefox
@@ -144,7 +144,8 @@ void Launch(QWidget* parent, const std::string& id, const std::string& option,
           if (on_failed) on_failed();
           // A second click on a running game: it's already what was asked for.
           if (result.error.code != mira::codes::kAlreadyRunning)
-            notify::FailedRequest(parent, "Could not launch the game", result.error);
+            notify::FailedRequest(parent, "Could not launch the game", result.error,
+                                  notify::Lasts::UntilDismissed);
           return;
         }
         if (!result.warning.empty())
@@ -201,7 +202,7 @@ void DownloadRemovedGame(QWidget* parent, const RemovedGame& game,
       parent, game.id, [parent, name = game.name, done](StoreActionResult queued) {
         if (!queued.ok)
           notify::FailedRequest(parent, "Could not download " + QString::fromStdString(name),
-                                queued.error);
+                                queued.error, notify::Lasts::UntilDismissed);
         if (done) done(queued.ok);
       });
 }
@@ -253,7 +254,8 @@ void ForgetRemovedGames(QWidget* parent, const std::vector<RemovedGame>& games,
         parent, ids, history != nullptr && history->isChecked(),
         [parent, names, done](ForgetRemovedGamesResult result) {
           if (!result.ok)
-            notify::FailedRequest(parent, "Could not forget the games", result.error);
+            notify::FailedRequest(parent, "Could not forget the games", result.error,
+                                  notify::Lasts::UntilDismissed);
           else
             NotifyFailures(parent, result.failed, names, "Could not forget");
           if (done) done();
@@ -278,7 +280,7 @@ void RemoveGames(QWidget* parent, const std::vector<RemovalPlan>& plans, bool de
                           [parent, names](DeleteGamesResult result) {
                             if (!result.ok) {
                               notify::FailedRequest(parent, "Could not remove the games",
-                                                    result.error);
+                                                    result.error, notify::Lasts::UntilDismissed);
                             } else if (!result.failed.empty()) {
                               NotifyFailures(parent, result.failed, names, "Could not remove");
                             }
@@ -315,7 +317,8 @@ void RunWinetricks(QWidget* parent, const std::string& id, const QString& name,
       notify::FailedWithHint(parent, "Can't run winetricks yet",
                              "This game has no Wine/Proton prefix provisioned",
                              "Run something in its prefix first (\"Run in prefix…\"), which "
-                             "provisions one on demand.");
+                             "provisions one on demand.",
+                             notify::Lasts::UntilDismissed);
       return;
     }
     cards::Show(parent, new WinetricksCard(id, name, verb));
@@ -353,7 +356,7 @@ void RemoveModManager(QWidget* parent, const std::string& id, const QString& nam
                            if (!r.ok)
                              notify::FailedRequest(
                                  parent, "Could not remove " + manager_name + " from " + name + ".",
-                                 r.error);
+                                 r.error, notify::Lasts::UntilDismissed);
                          });
                    });
   cards::Show(parent, card);
@@ -367,7 +370,8 @@ void Relocate(QWidget* parent, const std::vector<std::pair<std::string, QString>
   api::GetRelocationPlansAsync(
       parent, Ids(games), [parent, games, on_done](RelocationPlansResult result) {
         if (!result.ok) {
-          notify::FailedRequest(parent, "Could not move the games", result.error);
+          notify::FailedRequest(parent, "Could not move the games", result.error,
+                                notify::Lasts::UntilDismissed);
           return;
         }
         if (result.plans.empty()) return;  // removed while asking
@@ -395,7 +399,8 @@ void MoveGames(QWidget* parent, const std::vector<std::string>& ids,
                const std::map<std::string, QString>& names, std::function<void()> on_done) {
   api::RelocateGamesAsync(parent, ids, [parent, names, on_done](RelocateLibraryResult result) {
     if (!result.ok) {
-      notify::FailedRequest(parent, "Could not move the games", result.error);
+      notify::FailedRequest(parent, "Could not move the games", result.error,
+                            notify::Lasts::UntilDismissed);
     } else {
       // Nothing on screen shows a path, so success gets a notice.
       if (result.moved > 0) {
@@ -435,7 +440,7 @@ void UpdateFromStore(QWidget* parent, const GameSummary& game, std::function<voi
                                failed = std::move(failed)](StoreActionResult result) {
                                 if (result.ok) return;
                                 notify::FailedRequest(parent, "Could not update " + name + ".",
-                                                      result.error);
+                                                      result.error, notify::Lasts::UntilDismissed);
                                 if (failed) failed();
                               });
 }

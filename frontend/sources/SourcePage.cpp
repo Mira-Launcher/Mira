@@ -421,6 +421,13 @@ QWidget* SourcePage::BuildTopRow() {
     IsEmulator() ? PickGames() : Import();
   });
   tabs_->SetTrailing(import_button_);
+  // The ones the source's status decides on keep their place until it's in.
+  const bool opens = IsEmulator() || IsLauncher() || id_ == "steam";
+  banner_primary_->setText(opens ? "Open " + source_.name : QString("Sign out"));
+  if ((opens && id_ != "office") || (IsStore() && id_ != "humble" && id_ != "free"))
+    HoldPlace(banner_primary_);
+  if (HasImport()) HoldPlace(import_button_);
+  for (QPushButton* button : steam_buttons_) HoldPlace(button);
 
   settings_button_ = new IconButton(icons::Glyph::Settings, source_.name + " settings", tabs_);
   connect(settings_button_, &QToolButton::clicked, this, &SourcePage::OpenSettingsModal);
@@ -1259,10 +1266,25 @@ void SourcePage::AddToGames(const std::vector<std::string>& ids) {
   }
 }
 
+void SourcePage::HoldPlace(QWidget* button) {
+  QSizePolicy policy = button->sizePolicy();
+  policy.setRetainSizeWhenHidden(true);
+  button->setSizePolicy(policy);
+  held_places_.push_back(button);
+}
+
+void SourcePage::DropPlaces() {
+  for (QWidget* button : std::exchange(held_places_, {})) {
+    QSizePolicy policy = button->sizePolicy();
+    policy.setRetainSizeWhenHidden(false);
+    button->setSizePolicy(policy);
+  }
+}
+
 void SourcePage::ApplyEmulator(const EmulatorInfo& emulator) {
+  DropPlaces();
   emulator_ = emulator;
   setup_card_->ShowEmulator(emulator);
-  banner_primary_->setText("Open " + source_.name);
   banner_primary_->setVisible(emulator.installed);
   UpdateStatusLine();
 }
@@ -1323,6 +1345,7 @@ void SourcePage::ApplyStoreStatus(const StoreStatusResult& status) {
     setup_card_->ShowError("Could not ask mirad about " + source_.name + ".", status.error);
     return;
   }
+  DropPlaces();
   const bool was_authenticated = authenticated_;
   tool_installed_ = status.tool_installed;
   tool_version_ = status.tool_version;
@@ -1333,7 +1356,6 @@ void SourcePage::ApplyStoreStatus(const StoreStatusResult& status) {
   account_ = status.account;
   setup_card_->ShowStore(tool_installed_, authenticated_);
 
-  banner_primary_->setText("Sign out");
   banner_primary_->setVisible(authenticated_ && id_ != "humble" && id_ != "free");
   if (import_button_ != nullptr) import_button_->setVisible(tool_installed_ && HasImport());
   owned_available_ = tool_installed_ && authenticated_;
@@ -1358,6 +1380,7 @@ void SourcePage::ApplyStoreStatus(const StoreStatusResult& status) {
 }
 
 void SourcePage::ApplyLauncher(const LauncherInfo& launcher) {
+  DropPlaces();
   const bool was_installed = launcher_installed_;
   launcher_installed_ = launcher.installed;
   launcher_installing_ = launcher.install_state == "running";
@@ -1366,7 +1389,6 @@ void SourcePage::ApplyLauncher(const LauncherInfo& launcher) {
   // Its runner row only works once there's a prefix.
   if (launcher_installed_ != was_installed && settings_card_ != nullptr) settings_card_->Refresh();
   setup_card_->ShowLauncher(launcher, launcher_installing_);
-  banner_primary_->setText("Open " + source_.name);
   // Microsoft 365 has no app of its own to open, only Word, Excel and the rest.
   banner_primary_->setVisible(launcher_installed_ && id_ != "office");
   import_button_->setVisible(launcher_installed_);
@@ -1376,12 +1398,12 @@ void SourcePage::ApplyLauncher(const LauncherInfo& launcher) {
 }
 
 void SourcePage::ApplySteam(const SteamAccountsResult& steam) {
+  DropPlaces();
   const bool was_ready = steam_ && steam_->installed && !steam_->accounts.empty();
   steam_ = steam;
   const bool ready = steam.installed && !steam.accounts.empty();
   setup_card_->ShowSteam(steam);
   // Until it's set up, the setup card is all there is to do.
-  banner_primary_->setText("Open Steam");
   banner_primary_->setVisible(ready);
   import_button_->setVisible(ready);
   for (QPushButton* button : steam_buttons_) button->setVisible(ready);

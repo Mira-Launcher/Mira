@@ -154,9 +154,7 @@ class ShortcutsWindow : public SubWindow {
           auto* edit = new ShortcutEdit(
               keybindings::Override(entry.id).value_or(binding->default_keys), row);
           edit->setAccessibleName(entry.description);
-          edit->accept = [this, edit, id = entry.id](const QKeySequence& keys) {
-            return Free(id, keys);
-          };
+          edit->taken_by = [id = entry.id](const QKeySequence& keys) { return TakenBy(id, keys); };
           connect(
               edit, &ShortcutEdit::Changed, this,
               [this, id = entry.id, defaults = binding->default_keys](const QKeySequence& keys) {
@@ -277,27 +275,16 @@ class ShortcutsWindow : public SubWindow {
     SavePages();
   }
 
-  // Two actions on one key would leave both dead: refused, naming the one that has it.
-  bool Free(const QString& id, const QKeySequence& keys) {
-    if (keys.isEmpty()) return true;
-    for (int digit = 0; digit < page_shortcuts::kCount; ++digit) {
-      if (page_shortcuts::Keys(digit) != keys) continue;
-      notify::Notice(this, keys.toString(QKeySequence::NativeText) + " jumps to a page.",
-                     notify::Level::Warning);
-      return false;
-    }
+  // Two actions on one key would leave both dead: what has the key already, or empty.
+  static QString TakenBy(const QString& id, const QKeySequence& keys) {
+    for (int digit = 0; digit < page_shortcuts::kCount; ++digit)
+      if (page_shortcuts::Keys(digit) == keys) return "Jump to a page";
     for (const keybindings::Binding& other : keybindings::All()) {
       if (other.id == id) continue;
       const QKeySequence current = keybindings::Override(other.id).value_or(other.default_keys);
-      if (current == keys || other.extra_aliases.contains(keys)) {
-        notify::Notice(this,
-                       keys.toString(QKeySequence::NativeText) + " is already the shortcut for " +
-                           other.label + ".",
-                       notify::Level::Warning);
-        return false;
-      }
+      if (current == keys || other.extra_aliases.contains(keys)) return other.label;
     }
-    return true;
+    return {};
   }
 
   void Filter() {

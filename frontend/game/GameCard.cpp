@@ -237,7 +237,8 @@ void GameCard::Build(const GameSummary* title) {
     saving_ = false;
     bar_->SetBusy(false);
     if (!ok) {
-      notify::Failed(window(), QString("Could not save this %1").arg(Noun()), error);
+      notify::Failed(window(), QString("Could not save this %1").arg(Noun()), error,
+                     notify::Lasts::UntilDismissed);
       return;
     }
     // The change bar going away is the feedback; no notice for a save the user just made.

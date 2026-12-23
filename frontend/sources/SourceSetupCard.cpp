@@ -112,6 +112,9 @@ void SourceSetupCard::ShowSteam(const SteamAccountsResult& steam) {
 }
 
 void SourceSetupCard::ShowEmulator(const EmulatorInfo& emulator) {
+  if (auto* shown = qobject_cast<EmulatorPanel*>(panel_.data());
+      shown != nullptr && shown->Installing())
+    return;
   // Made again each time: its rows follow what mirad says is there.
   if (panel_ != nullptr) RemoveRow(panel_);
   panel_ = nullptr;

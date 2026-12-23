@@ -453,7 +453,8 @@ LibraryWindow::LibraryWindow(const mira_gui::FrontendPrefs& prefs, QWidget* pare
     });
     connect(supervisor, &mira_gui::DaemonSupervisor::Lost, this, [this](const QString& error) {
       mira_gui::notify::FailedWithHint(this, "Mira's background service isn't running", error,
-                                       "Its logs are in ~/.config/mira/logs");
+                                       "Its logs are in ~/.config/mira/logs",
+                                       mira_gui::notify::Lasts::UntilDismissed);
     });
   }
   hub->Start();
@@ -765,7 +766,8 @@ void LibraryWindow::ImportDropped(const QString& path) {
   mira_gui::api::ClassifyImportAsync(
       this, path.toStdString(), [this, path, filename](mira_gui::ImportGuessResult result) {
         if (!result.ok) {
-          mira_gui::notify::FailedRequest(this, "Could not add " + filename + ".", result.error);
+          mira_gui::notify::FailedRequest(this, "Could not add " + filename + ".", result.error,
+                                          mira_gui::notify::Lasts::UntilDismissed);
           return;
         }
         // An installer, or something Mira can't tell is a game or an app, needs the card's page.
@@ -777,7 +779,8 @@ void LibraryWindow::ImportDropped(const QString& path) {
         mira_gui::api::ImportPathAsync(
             this, path.toStdString(), result.kind, [this, name](mira_gui::ImportPathResult moved) {
               if (!moved.ok)
-                mira_gui::notify::FailedRequest(this, "Could not add " + name + ".", moved.error);
+                mira_gui::notify::FailedRequest(this, "Could not add " + name + ".", moved.error,
+                                                mira_gui::notify::Lasts::UntilDismissed);
             });
       });
 }
@@ -1104,7 +1107,8 @@ mira_gui::LibraryPage* LibraryWindow::BuildLibraryPage(const mira_gui::FrontendP
                     // Progress and the outcome arrive as events.
                     if (!result.ok)
                       mira_gui::notify::FailedRequest(this, "Could not start the install",
-                                                      result.error);
+                                                      result.error,
+                                                      mira_gui::notify::Lasts::UntilDismissed);
                   },
                   library);
             };
@@ -1336,7 +1340,8 @@ void LibraryWindow::ShowSteamGridDbNotice(const mira_gui::ApiError& error) {
   // and fix say what to do.
   if (!artwork_fetch_requested_ || steamgriddb_notice_shown_) return;
   steamgriddb_notice_shown_ = true;
-  mira_gui::notify::FailedRequest(this, "No cover art without a SteamGridDB API key", error);
+  mira_gui::notify::FailedRequest(this, "No cover art without a SteamGridDB API key", error,
+                                  mira_gui::notify::Lasts::UntilDismissed);
 }
 
 void LibraryWindow::FetchMissingArtwork() {
@@ -1394,7 +1399,8 @@ void LibraryWindow::RefreshGames(std::function<void()> done, std::function<void(
     const auto failing = std::exchange(refresh_failed_, {});
     if (!result.ok) {
       replay_.reset();
-      mira_gui::notify::FailedRequest(this, "Could not list games", result.error);
+      mira_gui::notify::FailedRequest(this, "Could not list games", result.error,
+                                      mira_gui::notify::Lasts::UntilDismissed);
       for (const auto& failed : failing) failed();
       return;  // what's shown stays, and the callbacks wait for the next refresh
     }
@@ -1728,7 +1734,8 @@ void LibraryWindow::OfferArchive(const mira_gui::FoundArchive& archive) {
       mira_gui::api::InspectArchiveAsync(
           this, path, std::string(), [this, key](mira_gui::ArchiveContentsResult contents) {
             if (!contents.ok && contents.error.code != mira::codes::kArchiveNotFound)
-              mira_gui::notify::FailedRequest(this, "Could not read an archive", contents.error);
+              mira_gui::notify::FailedRequest(this, "Could not read an archive", contents.error,
+                                              mira_gui::notify::Lasts::UntilDismissed);
             if (!contents.ok) return ShowQueuedCard(key, nullptr);
             auto* card = new mira_gui::GameSetupCard(contents, artwork_);
             connect(card, &mira_gui::GameSetupCard::CloseRequested, this,
@@ -2074,7 +2081,8 @@ QWidget* LibraryWindow::BuildSettingsPage() {
             const std::function<void()> then = std::exchange(after_settings_close_, nullptr);
             if (!ok) {
               if (!error.isEmpty())
-                mira_gui::notify::Failed(this, "Could not save the settings", error);
+                mira_gui::notify::Failed(this, "Could not save the settings", error,
+                                         mira_gui::notify::Lasts::UntilDismissed);
               return;
             }
             // The change bar going away is the feedback; no notice for a save the user just made.
@@ -2184,7 +2192,8 @@ void LibraryWindow::OpenSidebarStyle() {
 void LibraryWindow::AskRemove(const std::vector<std::string>& ids) {
   mira_gui::api::GetRemovalPlansAsync(this, ids, [this, ids](mira_gui::RemovalPlansResult result) {
     if (!result.ok) {
-      mira_gui::notify::FailedRequest(this, "Could not remove the games", result.error);
+      mira_gui::notify::FailedRequest(this, "Could not remove the games", result.error,
+                                      mira_gui::notify::Lasts::UntilDismissed);
       return;
     }
     std::vector<mira_gui::GameSummary> games;
@@ -2759,13 +2768,10 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
         downloads_->AddNotice(message, QString(), /*error=*/false, event.error);
         return;
       }
-      // Only an error, or one mirad marks persistent, stays until dismissed; a warning ("no
-      // metadata found") is an answer, not an alarm.
+      // Only one mirad marks persistent stays until dismissed.
       const auto level = mira_gui::notify::LevelFromString(QString::fromStdString(event.level));
       if (event.persistent) {
         mira_gui::notify::Warn(this, message, event.error);
-      } else if (level == mira_gui::notify::Level::Error) {
-        mira_gui::notify::Warn(this, message);
       } else {
         mira_gui::notify::Notice(this, message, level);
       }
@@ -2797,12 +2803,14 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
                                                     if (!result.ok && self)
                                                       mira_gui::notify::FailedRequest(
                                                           self, "Could not install " + name + ".",
-                                                          result.error);
+                                                          result.error,
+                                                          mira_gui::notify::Lasts::UntilDismissed);
                                                   });
           });
     } else if (!SourcePageShown()) {
       // From a search, nothing else on screen says it failed; a source page shows its own.
-      mira_gui::notify::FailedRequest(this, "Could not install " + name + ".", store.error);
+      mira_gui::notify::FailedRequest(this, "Could not install " + name + ".", store.error,
+                                      mira_gui::notify::Lasts::UntilDismissed);
     }
   }
 
@@ -2812,16 +2820,16 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
   }
 
   if (mira_gui::InstallEvent install; mira_gui::events::ParseInstallEvent(type, data, &install)) {
-    const mira_gui::GameSummary* game = FindGame(install.id);
-    const QString name = game != nullptr ? QString::fromStdString(game->name) : QString("A game");
     if (!live) {
       // History: the grid below still picks up the result.
     } else if (install.state == "failed" && install.error.code != mira::codes::kCancelled) {
-      mira_gui::notify::FailedRequest(this, "Could not install " + name + ".", install.error);
+      const mira_gui::GameSummary* game = FindGame(install.id);
+      const QString name = game != nullptr ? QString::fromStdString(game->name) : QString("A game");
+      mira_gui::notify::FailedRequest(this, "Could not install " + name + ".", install.error,
+                                      mira_gui::notify::Lasts::UntilDismissed);
     } else if (install.state == "finished") {
-      mira_gui::notify::Notice(this, name + " is installed.");
       // Its record comes first; what the installer put there is confirmed now.
-      if (live) OfferSetup(install.id);
+      OfferSetup(install.id);
     }
     // The tile's install text follows the tracker (DownloadChanged); the
     // record itself arrives as game.updated.

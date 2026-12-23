@@ -173,7 +173,8 @@ void SourcesPage::CloseSetup() {
 void SourcesPage::InstallEmulator(QWidget* window, const QString& id) {
   api::GetEmulatorsAsync(window, [window, id](EmulatorsResult result) {
     if (!result.ok)
-      return notify::FailedRequest(window, "Could not install the emulator", result.error);
+      return notify::FailedRequest(window, "Could not install the emulator", result.error,
+                                   notify::Lasts::UntilDismissed);
     const auto it = std::ranges::find(result.emulators, id.toStdString(), &EmulatorInfo::id);
     if (it == result.emulators.end() || it->installed) return;
     // A package emulator comes from the system; asks for it the same way its page does.
@@ -183,7 +184,9 @@ void SourcesPage::InstallEmulator(QWidget* window, const QString& id) {
     }
     api::InstallEmulatorAsync(
         window, it->id, [window, name = QString::fromStdString(it->name)](StoreActionResult r) {
-          if (!r.ok) notify::FailedRequest(window, "Could not install " + name + ".", r.error);
+          if (!r.ok)
+            notify::FailedRequest(window, "Could not install " + name + ".", r.error,
+                                  notify::Lasts::UntilDismissed);
         });
   });
 }
@@ -213,7 +216,8 @@ void SourcesPage::OfferExistingGames(QWidget* window, const QString& id, const Q
           api::AdoptEmulatorGamesAsync(
               window, id.toStdString(), choice == kMove, [window, name](StoreImportResult r) {
                 if (!r.ok)
-                  notify::FailedRequest(window, "Could not add " + name + "'s games.", r.error);
+                  notify::FailedRequest(window, "Could not add " + name + "'s games.", r.error,
+                                        notify::Lasts::UntilDismissed);
               });
         });
       });
@@ -257,7 +261,8 @@ void SourcesPage::OpenSetup(const QString& id) {
                 if (!result.ok || it == result.managers.end() || it->installed) return;
                 api::InstallModManagerAsync(window, it->id, [window, name](StoreActionResult r) {
                   if (!r.ok)
-                    notify::FailedRequest(window, "Could not install " + name + ".", r.error);
+                    notify::FailedRequest(window, "Could not install " + name + ".", r.error,
+                                          notify::Lasts::UntilDismissed);
                 });
               });
           emit OpenRequested(id);

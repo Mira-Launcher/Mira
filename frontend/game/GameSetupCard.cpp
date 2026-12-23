@@ -403,8 +403,7 @@ void GameSetupCard::OpenTitles() {
   titles_ = NewPage();
   SheetCard* page = titles_;
   page->SetBack([this] { CloseTitles(); });
-  page->SetHeading("Which title is it?",
-                   "Sets the art, the store page, game fixes and cloud saves.");
+  page->SetHeading("Which title is it?");
   auto* around = new QWidget(page);
   auto* box = new QVBoxLayout(around);
   box->setContentsMargins(kRowPaddingX, 0, kRowPaddingX, 10);

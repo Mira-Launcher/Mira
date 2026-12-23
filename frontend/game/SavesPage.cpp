@@ -504,7 +504,8 @@ void SavesPage::BackUp() {
   api::BackUpSavesAsync(this, id_, [this](SavesJobResult result) {
     SetBusy(-1);
     if (!result.ok) {
-      notify::FailedRequest(this, "Could not back up the saves", result.error);
+      notify::FailedRequest(this, "Could not back up the saves", result.error,
+                            notify::Lasts::UntilDismissed);
       return;
     }
     // Nothing changed since the newest: the list already shows it, so say so.
@@ -517,7 +518,8 @@ void SavesPage::Restore(const SaveSnapshot& snapshot) {
   api::RestoreSavesAsync(this, id_, snapshot.id, [this, snapshot](SavesJobResult result) {
     SetBusy(-1);
     if (!result.ok) {
-      notify::FailedRequest(this, "Could not restore the saves", result.error);
+      notify::FailedRequest(this, "Could not restore the saves", result.error,
+                            notify::Lasts::UntilDismissed);
       return;
     }
     restored_ = Restored{snapshot.taken_at, result.undo};
@@ -547,7 +549,8 @@ void SavesPage::Sync(const std::string& action) {
     SetBusy(-1);
     // A conflict is what the cloud card shows next, with its two choices.
     if (!result.ok && result.error.code != mira::codes::kSavesConflict)
-      notify::FailedRequest(this, "Could not sync the saves", result.error);
+      notify::FailedRequest(this, "Could not sync the saves", result.error,
+                            notify::Lasts::UntilDismissed);
   });
 }
 

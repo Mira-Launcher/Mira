@@ -11,6 +11,7 @@ namespace {
 constexpr int kCapHeight = 22;
 constexpr int kCapPadding = 7;
 constexpr int kCapGap = 4;
+constexpr char kHelp[] = "Click, then press the new shortcut";
 
 }  // namespace
 
@@ -18,7 +19,7 @@ ShortcutEdit::ShortcutEdit(const QKeySequence& keys, QWidget* parent)
     : QWidget(parent), keys_(keys) {
   setFocusPolicy(Qt::StrongFocus);
   setCursor(Qt::PointingHandCursor);
-  setToolTip("Click, then press the new shortcut");
+  setToolTip(kHelp);
   setAttribute(Qt::WA_Hover);
   setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 }
@@ -27,6 +28,10 @@ void ShortcutEdit::SetKeys(const QKeySequence& keys) {
   keys_ = keys;
   updateGeometry();
   update();
+}
+
+QString ShortcutEdit::Prompt() const {
+  return refused_.isEmpty() ? QString("Press a shortcut") : refused_ + " is taken";
 }
 
 QStringList ShortcutEdit::Caps() const {
@@ -45,7 +50,7 @@ QStringList ShortcutEdit::Caps() const {
 
 QSize ShortcutEdit::sizeHint() const {
   const QFontMetrics metrics(font());
-  if (recording_) return {metrics.horizontalAdvance("Press a shortcut") + 20, kCapHeight + 8};
+  if (recording_) return {metrics.horizontalAdvance(Prompt()) + 20, kCapHeight + 8};
   const QStringList caps = Caps();
   if (caps.isEmpty()) return {metrics.horizontalAdvance("None") + 20, kCapHeight + 8};
   int width = 8;
@@ -67,8 +72,8 @@ void ShortcutEdit::paintEvent(QPaintEvent*) {
   // Right-aligned, like every other control in a row, at the caps' own inset.
   const QRect text_area = rect().adjusted(4, 0, -4, 0);
   if (recording_) {
-    painter.setPen(tokens.accent);
-    painter.drawText(text_area, Qt::AlignRight | Qt::AlignVCenter, "Press a shortcut");
+    painter.setPen(refused_.isEmpty() ? tokens.accent : tokens.error);
+    painter.drawText(text_area, Qt::AlignRight | Qt::AlignVCenter, Prompt());
     return;
   }
   const QStringList caps = Caps();
@@ -137,8 +142,17 @@ void ShortcutEdit::keyPressEvent(QKeyEvent* event) {
   const QKeySequence keys = key == Qt::Key_Backspace && event->modifiers() == Qt::NoModifier
                                 ? QKeySequence()
                                 : QKeySequence(QKeyCombination(event->modifiers(), Qt::Key(key)));
+  if (keys != keys_ && !keys.isEmpty() && taken_by) {
+    if (const QString other = taken_by(keys); !other.isEmpty()) {
+      refused_ = keys.toString(QKeySequence::NativeText);
+      setToolTip(other);
+      updateGeometry();
+      update();
+      return;
+    }
+  }
   SetRecording(false);
-  if (keys != keys_ && (keys.isEmpty() || !accept || accept(keys))) {
+  if (keys != keys_) {
     SetKeys(keys);
     emit Changed(keys_);
   }
@@ -151,6 +165,8 @@ void ShortcutEdit::focusOutEvent(QFocusEvent* event) {
 
 void ShortcutEdit::SetRecording(bool recording) {
   recording_ = recording;
+  refused_.clear();
+  setToolTip(kHelp);
   if (recording) setFocus(Qt::MouseFocusReason);
   updateGeometry();
   update();

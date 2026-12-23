@@ -372,7 +372,9 @@ void UpdatesPanel::Update(const UpdateRow& update) {
   const auto done = [this, key = StartedKey(update), name = update.name](bool ok,
                                                                          const ApiError& error) {
     started_.erase(key);
-    if (!ok) notify::FailedRequest(this, "Could not update " + name + ".", error);
+    if (!ok)
+      notify::FailedRequest(this, "Could not update " + name + ".", error,
+                            notify::Lasts::UntilDismissed);
     if (isVisible()) Rebuild();
   };
   if (update.kind == "runner") {

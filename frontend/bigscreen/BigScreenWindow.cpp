@@ -852,7 +852,9 @@ void BigScreenWindow::Install(const Item& item) {
   } else if (item.game && item.game->setup == "confirm") {
     // With what Mira picked; anything else is chosen on the desktop's card.
     api::ConfirmGameAsync(this, item.game->id, {}, [this, name = item.name](GameDetailResult set) {
-      if (!set.ok) notify::FailedRequest(this, "Could not set up " + name, set.error);
+      if (!set.ok)
+        notify::FailedRequest(this, "Could not set up " + name, set.error,
+                              notify::Lasts::UntilDismissed);
     });
   } else if (NeedsSetup(item)) {
     notify::Notice(this, "Set up " + item.name + " on its card in the library.");
@@ -878,22 +880,18 @@ void BigScreenWindow::Resume(const Item& item) {
 }
 
 void BigScreenWindow::CancelInstall(const Item& item) {
-  // `item` may belong to a page whose list the cancel rebuilds.
-  const QString name = item.name;
   const DownloadTracker::Entry* entry = Download(item);
   if (entry == nullptr) return;
   if (entry->state == DownloadTracker::State::Paused) {
     api::DiscardPausedInstallAsync(this, entry->source.toStdString(), entry->ref.toStdString(),
                                    [](StoreActionResult) {});
-    Toast("Canceled " + name);
   } else if (const QString job = services_.downloads->JobFor(*entry); !job.isEmpty()) {
-    const auto cancel = [this, name, job = job.toStdString()] {
+    const auto cancel = [this, job = job.toStdString()] {
       jobs::Cancel(this, job, [](ApiError) {});
-      Toast("Canceled " + name);
     };
     // As the desktop asks: mirad says when a cancel deletes what was downloaded.
     if (const QString loses = services_.downloads->CancelLoses(*entry); !loses.isEmpty())
-      return Confirm("Cancel " + name + "?", loses, "Cancel", cancel);
+      return Confirm("Cancel " + item.name + "?", loses, "Cancel", cancel);
     cancel();
   }
 }

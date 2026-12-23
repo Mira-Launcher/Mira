@@ -18,6 +18,9 @@ class EmulatorPanel : public QWidget {
 
   void ShowFailure(const QString& what, const ApiError& error);
 
+  // Its answer comes here, so it stays until then.
+  bool Installing() const { return installing_; }
+
  signals:
   // Installed, or firmware added: the page asks mirad again.
   void Changed();
@@ -32,6 +35,7 @@ class EmulatorPanel : public QWidget {
   EmulatorInfo emulator_;
   QLabel* error_ = nullptr;
   QWidget* install_ = nullptr;
+  bool installing_ = false;
 };
 
 }  // namespace mira_gui
