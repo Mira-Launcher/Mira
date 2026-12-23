@@ -133,13 +133,16 @@ TEST_CASE("Watcher follows its roots, skips its prefixes and runner folders, and
   }
   const std::string held = (games_root / "busy.zip").string();
   fs::rename(busy, held);
-  REQUIRE(std::system(("setsid -f sh -c 'exec 3<" + held +
-                       "; for i in 1 2 3 4 5 6; do head -c 1000 <&3 >/dev/null; sleep 0.15; done'")
+  // It reads until the watcher has seen it (a minute at most), however slow this machine is.
+  const fs::path seen = staging / "seen";
+  REQUIRE(std::system(("setsid -f sh -c 'exec 3<" + held + "; for i in $(seq 400); do [ -e " +
+                       seen.string() + " ] && exit; head -c 1000 <&3 >/dev/null; sleep 0.15; done'")
                           .c_str()) == 0);
   CHECK(test::WaitUntil([&] {
     const auto found = archives.Find(held);
     return found && !found->taken_by.empty();
   }));
+  Touch(seen);
   // Done without leaving anything: offered.
   CHECK(test::WaitUntil([&] {
     const auto found = archives.Find(held);
