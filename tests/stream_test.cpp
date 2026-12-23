@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include "config/Resolver.h"
 #include "core/Files.h"
 #include "metadata/ImageFit.h"
 #include "metadata/MetadataFetcher.h"
