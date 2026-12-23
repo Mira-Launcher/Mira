@@ -51,22 +51,6 @@ Result<Command> MoonlightCommand(const config::Config& config, std::vector<std::
   return command;
 }
 
-// The first field of a CSV line, whose quotes are doubled inside it.
-std::optional<std::string> FirstField(std::string_view line) {
-  if (!line.starts_with('"')) return std::nullopt;
-  std::string field;
-  for (std::size_t i = 1; i < line.size(); ++i) {
-    if (line[i] != '"') {
-      field += line[i];
-    } else if (i + 1 < line.size() && line[i + 1] == '"') {
-      field += line[++i];
-    } else {
-      return field;
-    }
-  }
-  return std::nullopt;
-}
-
 }  // namespace
 
 std::vector<std::string> PairedComputers(std::string_view settings) {
@@ -118,20 +102,15 @@ Setup ReadSetup() {
   return setup;
 }
 
-std::optional<std::vector<std::string>> ParseAppList(std::string_view output) {
-  bool listing = false;  // Moonlight prints its progress first
+std::vector<std::string> ParseAppList(std::string_view output) {
   std::vector<std::string> names;
   for (const std::string& line : strings::Split(output, '\n')) {
-    if (!listing) {
-      listing = line.starts_with("Name, ID,");
-      continue;
-    }
-    auto name = FirstField(line);
-    if (name && !name->empty() && *name != "Desktop" && *name != "Low Res Desktop" &&
-        *name != "Steam Big Picture")
-      names.push_back(std::move(*name));
+    std::string_view name = line;
+    if (name.ends_with('\r')) name.remove_suffix(1);
+    if (!name.empty() && name != "Desktop" && name != "Low Res Desktop" &&
+        name != "Steam Big Picture")
+      names.emplace_back(name);
   }
-  if (!listing) return std::nullopt;
   return names;
 }
 
@@ -142,14 +121,18 @@ std::string TitleKey(std::string_view name) {
 }
 
 Result<std::vector<std::string>> ListServer(const config::Config& config) {
-  auto command = MoonlightCommand(config, {"list", "--csv"});
+  // Not --csv, which waits for every game's cover to download and can hang on them.
+  auto command = MoonlightCommand(config, {"list"});
   if (!command) return std::unexpected(command.error());
+  // Its messages only when it fails: beside the names, one would read as a game.
+  constexpr const char* kNamesOnly =
+      R"({ said=$("$@" 2>&1 >&3); } 3>&1; code=$?; [ $code = 0 ] || echo "$said"; exit $code)";
+  command->argv.insert(command->argv.begin(), {"sh", "-c", kNamesOnly, "sh"});
   command->timeout_s = kListTimeoutS;
   command->env = {{"QT_QPA_PLATFORM", "offscreen"}, {"LC_ALL", "C.UTF-8"}, {"LANGUAGE", "C"}};
   const auto ran = runner::RunAndWait(*command);
   if (!ran && ran.error().code != "exec_timeout") return std::unexpected(ran.error());
-  if (ran && ran->exit_code == 0)
-    if (auto names = ParseAppList(ran->output)) return *names;
+  if (ran && ran->exit_code == 0) return ParseAppList(ran->output);
   const std::string server = config.GetString("stream.server");
   if (ran && ran->output.contains("has not been paired"))
     return std::unexpected(SetUpMoonlight("moonlight_not_paired",

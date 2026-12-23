@@ -335,18 +335,10 @@ TEST_CASE("mira stream-serve lasts as long as the game and stops it when the str
   test::Touch(dir / "quit");  // whatever a failed check left running
 }
 
-TEST_CASE("Moonlight's app list is read past its progress lines, without Sunshine's own apps") {
-  const auto names = stream::ParseAppList(
-      "Establishing connection to PC...\nLoading app list...\n"
-      "Name, ID, HDR Support, App Collection Game, Hidden, Direct Launch, Boxart URL\n"
-      "\"Desktop\",1,true,false,false,false,\"file:///a.png\"\n"
-      "\"Low Res Desktop\",5,true,false,false,false,\"\"\n"
-      "\"Steam Big Picture\",2,true,false,false,false,\"\"\n"
-      "\"Say \"\"Hi\"\", Bob\",3,true,false,false,false,\"\"\n"
-      "\"Celeste\",4,false,false,false,false,\"\"\n");
-  REQUIRE(names);
-  CHECK(*names == std::vector<std::string>{"Say \"Hi\", Bob", "Celeste"});
-  CHECK_FALSE(stream::ParseAppList("Failed to connect to desk\n"));
+TEST_CASE("Moonlight's app list is read without Sunshine's own apps") {
+  CHECK(stream::ParseAppList("Desktop\nLow Res Desktop\nSteam Big Picture\n"
+                             "Say \"Hi\", Bob\nCeleste\r\n") ==
+        std::vector<std::string>{"Say \"Hi\", Bob", "Celeste"});
 }
 
 TEST_CASE("The computers to stream from are the ones paired in Moonlight") {
@@ -447,14 +439,15 @@ struct Client {
     // Fails while `off` exists, as Moonlight does for a server it can't reach.
     test::Touch(
         bin / "moonlight",
-        std::format("#!/bin/sh\n"
-                    "[ -e '{0}/off' ] && {{ echo 'Failed to connect to desk'; exit 255; }}\n"
-                    "case $1 in\n"
-                    "list) printf 'Name, ID, x\\n\"Celeste\",1,\\n\"Portal\",2,\\n';;\n"
-                    "stream) echo \"$@\" >> '{0}/ran'; exec sleep 600;;\n"
-                    "quit) echo \"$@\" >> '{0}/ran';;\n"
-                    "esac\n",
-                    bin.string()),
+        std::format(
+            "#!/bin/sh\n"
+            "[ -e '{0}/off' ] && {{ echo 'Failed to connect to desk'; exit 255; }}\n"
+            "case $1 in\n"
+            "list) echo 'qt: a warning' >&2; [ \"$2\" = -- ] && printf 'Celeste\\nPortal\\n';;\n"
+            "stream) echo \"$@\" >> '{0}/ran'; exec sleep 600;;\n"
+            "quit) echo \"$@\" >> '{0}/ran';;\n"
+            "esac\n",
+            bin.string()),
         /*executable=*/true);
     test::Touch(bin / "celeste" / "game",
                 std::format("#!/bin/sh\necho here >> '{}/ran'\nexec sleep 600\n", bin.string()),

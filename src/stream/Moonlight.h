@@ -37,9 +37,9 @@ Setup ReadSetup();
 // The paired computers in Moonlight's settings file.
 std::vector<std::string> PairedComputers(std::string_view settings);
 
-// The app names in what `moonlight list --csv` printed, without the ones Sunshine starts with
-// ("Desktop" and such); nullopt when it printed no list.
-std::optional<std::vector<std::string>> ParseAppList(std::string_view output);
+// The app names `moonlight list` printed, without the ones Sunshine starts with ("Desktop" and
+// such).
+std::vector<std::string> ParseAppList(std::string_view output);
 
 // What two copies of a game have in common: its name without case, accents, spaces, punctuation or
 // marks such as (TM).
