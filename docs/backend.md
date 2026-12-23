@@ -26,6 +26,7 @@ src/
   runner/     IRunner with Native, Proton, Wine and Steam runners, RunnerRegistry, Downloader,
               Exec, GameMode, Winetricks
   proc/       ProcessSupervisor, Session, ExitReason, Stats, ProcessIndex
+  stream/     SunshineApps: the server side of streaming, this computer's games in Sunshine's app list
   desktop/    DesktopEntries (menu entries for games) and DesktopEntryScanner (import existing entries)
   steam/      Vdf parser, SteamDetector, SteamScanner, SteamSource, SteamWebApi, FriendsStatus,
               Achievements (Steam's stats files), GridArt (picks into Steam's library)
@@ -185,3 +186,10 @@ The launch route syncs before starting the game (`Services::SavesBeforeLaunch`),
 
 `steam::SyncGridArt` does the same for Steam's library with `steam.sync_art` on: a Steam game's picked cover, hero, logo and icon are copied into each account's `config/grid/` under Steam's names (`<appid>p`, `_hero`, `_logo`, `_icon`), after each pick and for the whole library when the setting turns on. Only picks go, since Mira's automatic art for a Steam game is Steam's own; a format Steam can't show (WebP) is left out. `steam-art.json` beside `settings.toml` lists the files Mira wrote, so it never replaces or removes any other: art set in Steam itself is renamed to `<file>.before-mira` and put back when the pick is removed or the setting turns off.
 
+## Streaming
+
+Games are streamed with [Moonlight and Sunshine](https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide), which the user installs, pairs and configures. Mira never does any of that, and has no network API of its own.
+
+The server side is `stream::SyncSunshineApps` (`src/stream/SunshineApps.cpp`). With `stream.serve_games` on, each ready game that isn't hidden or an app has an entry in Sunshine's `apps.json` that runs `mira stream-serve <id>`; that command marks an entry as Mira's, and no other entry is changed. Sunshine reads the file again on every request for the list, so nothing restarts. It syncs shortly after any game event and after each scan, writes only on a change, keeps what the user added to an entry of Mira's for when its game is back (`stream-covers/dropped.json`), and keeps the file from before its first write as `apps.json.before-mira`. Sunshine only sends PNG covers, so they are converted into `stream-covers` beside `mira.db`.
+
+Steam's window doesn't run while the server's monitors are off, and a game started through Steam then waits for it. Sunshine can turn them on with a prep command of the user's.

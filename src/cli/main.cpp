@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <json.hpp>
 #include <optional>
@@ -570,6 +571,79 @@ int CmdStop(int argc, char** argv) {
   if (!Reply(client.Post(std::format("/v1/games/{}/stop", Seg(argv[0]))))) return 1;
   std::puts("stopping");
   return 0;
+}
+
+volatile std::sig_atomic_t g_stream_ended = 0;
+
+// What Sunshine runs for a streamed game (stream/SunshineApps): the stream lasts as long as this
+// does, and Sunshine sends SIGTERM once the player ends it. So it stays for as long as the game
+// runs, and stops the game when told to go.
+int CmdStreamServe(int argc, char** argv) {
+  if (argc != 1) {
+    std::fprintf(stderr, "usage: mira stream-serve <id>\n");
+    return 2;
+  }
+  std::signal(SIGTERM, [](int) { g_stream_ended = 1; });
+  std::signal(SIGINT, [](int) { g_stream_ended = 1; });
+  const std::string game = std::format("/v1/games/{}", Seg(argv[0]));
+  // mirad kills a game that ignores Stop. A Steam game still starting counts as running until it
+  // shows up, so this doesn't wait for that.
+  constexpr auto kStopWait = std::chrono::seconds(12);
+  using Clock = std::chrono::steady_clock;
+  auto client = Connect();
+  // Its saves are synced first, which can outlast the stream: stopped then, it never starts.
+  const auto launch = [&](const json& body) {
+    auto posted = std::async(std::launch::async, [&game, text = body.dump()] {
+      auto launcher = Connect();
+      launcher.set_read_timeout(std::chrono::minutes(10));
+      return launcher.Post(game + "/launch", text, "application/json");
+    });
+    std::optional<Clock::time_point> asked;
+    while (posted.wait_for(std::chrono::milliseconds(200)) != std::future_status::ready) {
+      if (!g_stream_ended) continue;
+      if (!asked) asked = Clock::now();
+      client.Post(game + "/stop");
+      if (Clock::now() - *asked > kStopWait) std::_Exit(0);  // `posted` would wait for the answer
+    }
+    return posted.get();
+  };
+  auto res = launch(json::object());
+  // Nobody is at this computer to choose, so it starts with the saves it has, and the conflict
+  // stays to be settled.
+  if (!Ok(res) && !g_stream_ended && ErrorCode(res) == mira::codes::kSavesConflict)
+    res = launch({{"saves", "skip"}});
+  bool tracked = true;
+  if (Ok(res)) {
+    const json reply = json::parse(res->body, nullptr, false);
+    tracked = !reply.is_object() || reply.value("tracked", true);
+  } else if (g_stream_ended && ErrorCode(res) != mira::codes::kAlreadyRunning) {
+    return 0;
+  } else if (ErrorCode(res) != mira::codes::kAlreadyRunning) {  // a running game is streamed as is
+    PrintError(res);
+    return 1;
+  }
+
+  constexpr auto kDaemonWait = std::chrono::seconds(60);  // mirad restarts under a running game
+  client.set_read_timeout(std::chrono::seconds(10));
+  std::optional<Clock::time_point> stopped;
+  Clock::time_point answered = Clock::now();
+  while (true) {
+    if (g_stream_ended && !stopped) {
+      stopped = Clock::now();
+      client.Post(game + "/stop");
+    }
+    if (stopped && Clock::now() - *stopped > kStopWait) return 0;
+    if (auto now = client.Get(game); Ok(now)) {
+      answered = Clock::now();
+      const json record = json::parse(now->body, nullptr, false);
+      const bool running = record.is_object() && record.value("running", false);
+      // Mira can't see an untracked game end; only the player ends that stream.
+      if (!running && (tracked || stopped)) return 0;
+    } else if (now || Clock::now() - answered > kDaemonWait) {
+      return 1;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  }
 }
 
 int CmdRun(int argc, char** argv) {
@@ -2336,6 +2410,7 @@ void PrintUsage() {
       "                         Steam game, depending on steam.launch_mode);\n"
       "                         --saves settles a cloud save conflict\n"
       "  stop <id>              stop a running game\n"
+      "  stream-serve <id>      launch a game and wait for it; Sunshine runs this\n"
       "  open-url <url>         open a sign-in link in the app it belongs to\n"
       "  run <id> --exe PATH [--args ARGS]        run an arbitrary exe in this\n"
       "                         game's prefix, which is how you run an installer by\n"
@@ -2404,6 +2479,7 @@ int Dispatch(int argc, char** argv) {
   if (command == "runners") return CmdRunners(rest_argc, rest);
   if (command == "launch") return CmdLaunch(rest_argc, rest);
   if (command == "stop") return CmdStop(rest_argc, rest);
+  if (command == "stream-serve") return CmdStreamServe(rest_argc, rest);
   if (command == "open-url") return CmdOpenUrl(rest_argc, rest);
   if (command == "run") return CmdRun(rest_argc, rest);
   if (command == "install") return CmdInstall(rest_argc, rest);

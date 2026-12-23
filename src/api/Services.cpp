@@ -61,6 +61,7 @@
 #include "steam/SteamDetector.h"
 #include "steam/SteamScanner.h"
 #include "steam/SteamWebApi.h"
+#include "stream/SunshineApps.h"
 
 namespace mira::api {
 namespace {
@@ -109,6 +110,9 @@ Services::Services(config::Config& config_in, store::GameStore& games_in, EventB
   });
   events.SetArtHook([this](const std::string& id) { return games.Metadata().ArtVersions(id); });
   events.SetFilter([this](std::string& type, json& payload, bool live) {
+    if (live && config.GetBool("stream.serve_games") &&
+        (type.starts_with("game.") || type.starts_with("games.")))
+      SyncServedGames();
     return FilterEvent(type, payload, live);
   });
   supervisor.SetExitHook([this](const std::string& id) {
@@ -188,9 +192,9 @@ Services::~Services() {
   if (external_watch_.joinable()) external_watch_.join();
   supervisor.Stop();  // a tool's exit callback uses members destroyed before it
   // Their tasks report to `jobs`, which is destroyed before the lanes are.
-  for (Lane* lane :
-       {&tricks, &artwork_selects, &artwork_thumbs, &operations, &steam_installs, &installs,
-        &achievements, &achievement_icons, &playtime_sends, &saves, &folder_sorts, &catalog_checks})
+  for (Lane* lane : {&tricks, &artwork_selects, &artwork_thumbs, &operations, &steam_installs,
+                     &installs, &achievements, &achievement_icons, &served_games, &playtime_sends,
+                     &saves, &folder_sorts, &catalog_checks})
     lane->Stop();
 }
 
@@ -377,6 +381,7 @@ void Services::ApplySettings(const std::vector<std::string>& keys) {
   if (std::ranges::any_of(
           keys, [](const std::string& key) { return key.starts_with("desktop_entries."); }))
     SyncDesktopEntries();
+  if (std::ranges::contains(keys, std::string("stream.serve_games"))) SyncServedGames();
   // Sorting folders are watched like the roots, and games move to match the new folders.
   if (std::ranges::any_of(keys, [](const std::string& key) {
         return key == "other_folders" || key == "mira_folders" || key == "tags.folders" ||
@@ -439,6 +444,31 @@ void Services::SyncDesktopEntry(const std::string& game_id) {
     log::Warn("could not update the application menu entry of {}: {}", game_id,
               synced.error().message);
   }
+}
+
+void Services::SyncServedGames() {
+  if (served_games_pending_.exchange(true)) return;
+  served_games.Post([this] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));  // a scan changes many at once
+    served_games_pending_ = false;
+    if (auto synced = stream::SyncSunshineApps(config, games.Metadata(), games.All(),
+                                               games.Dir() / "stream-covers");
+        !synced) {
+      log::Warn("could not update Sunshine's app list: {}", synced.error().message);
+    }
+  });
+}
+
+bool Services::StopPendingLaunch(const std::string& id) {
+  if (supervisor.ReservedFor(id) != "launched") return false;
+  const std::lock_guard lock(launch_stops_mutex_);
+  launch_stops_.insert(id);
+  return true;
+}
+
+bool Services::TakeLaunchStop(const std::string& id) {
+  const std::lock_guard lock(launch_stops_mutex_);
+  return launch_stops_.erase(id) > 0;
 }
 
 void Services::SyncSteamArt(const std::string& game_id) {
@@ -709,6 +739,7 @@ library::ScanSummary Services::Scan() {
     scanner.UseInstallLane(installs);
     scanner.UseRunningCheck([this](const std::string& id) { return supervisor.IsRunning(id); });
     library::ScanSummary summary = scanner.ScanAll();
+    SyncServedGames();  // also what changed while mirad was off
     QueueMetadata(summary.added_games);
     lock.lock();
     scan_ = {};
