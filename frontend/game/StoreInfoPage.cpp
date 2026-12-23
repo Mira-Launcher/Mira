@@ -275,7 +275,8 @@ void StoreInfoPage::AddScreenshots(const GameMetadata& metadata) {
     flow->addWidget(shot);
     // The thumbnail fills the tile; the full image is only fetched when the tile is opened.
     FetchWebImage(ImageNetwork(), QString::fromStdString(metadata.ScreenshotThumb(i)), shot,
-                  [this, shot, full = QString::fromStdString(full)](const QPixmap& loaded) {
+                  [this, shot, full = QString::fromStdString(full)](const QPixmap& loaded,
+                                                                    const QByteArray&) {
                     const qreal ratio = shot->devicePixelRatioF();
                     const QSize size = kShot * ratio;
                     QPixmap thumb = loaded.scaled(size, Qt::KeepAspectRatioByExpanding,
@@ -313,14 +314,15 @@ void StoreInfoPage::ShowLarge(const QPixmap& shown, const QString& url) {
   large->clicked = [large] { large->deleteLater(); };
   large_ = large;
   if (const auto cached = full_.find(url); cached != full_.end()) {
-    fit(*cached);
+    fit(QPixmap::fromImage(QImage::fromData(*cached)));
   } else {
     // The thumbnail meanwhile; the full image replaces it when it comes.
     fit(shown);
-    FetchWebImage(ImageNetwork(), url, large, [this, url, fit](const QPixmap& full) {
-      full_.insert(url, full);
-      fit(full);
-    });
+    FetchWebImage(ImageNetwork(), url, large,
+                  [this, url, fit](const QPixmap& full, const QByteArray& file) {
+                    full_.insert(url, file);
+                    fit(full);
+                  });
   }
   large->show();
   large->raise();

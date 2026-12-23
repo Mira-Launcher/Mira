@@ -1441,8 +1441,9 @@ void ArtPickerPanel::HandleEvent(const std::string& type, const std::string& dat
     const std::string slot = event.slot;
     const std::vector<std::int64_t> ready = event.ready;
     // Decoded at about the cells' size: a few hundred whole previews would hold over 100 MB. A
-    // cover or hero fills its cell, so it's kept large enough to crop.
-    const qreal fill = delegate_->fit ? 1.0 : 1.5;
+    // cover or hero fills its cell, which grows by up to a fifth with the window before a column is
+    // added.
+    const bool fills = !delegate_->fit;
     const QSize cell = grid_->gridSize() - QSize(2 * kInset, 2 * kInset);
     api::GetArtThumbsAsync(
         this, id_, slot, ready,
@@ -1455,7 +1456,7 @@ void ArtPickerPanel::HandleEvent(const std::string& type, const std::string& dat
           }
           MarkFailed(missing);
         },
-        (QSizeF(cell) * grid_->devicePixelRatioF() * fill).toSize());
+        (QSizeF(cell) * grid_->devicePixelRatioF() * (fills ? 1.2 : 1.0)).toSize(), fills);
     return;
   }
 

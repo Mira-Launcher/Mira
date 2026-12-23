@@ -82,6 +82,9 @@
 namespace mira_gui {
 
 namespace {
+// What a tile's placeholder was last drawn for.
+constexpr int kDrawnRole = Qt::UserRole + 100;
+
 QStringList ToQStringList(const std::vector<std::string>& values) {
   QStringList out;
   for (const std::string& value : values) out << QString::fromStdString(value);
@@ -1814,8 +1817,19 @@ void SourcePage::RebuildOwnedTiles() {
     }
     // Bundles aren't games, so there's no cover to look up.
     if (id_ == "humble") {
-      item->setData(PlaceholderCover(title, source_.id + "-" + ref, tile_, devicePixelRatioF()),
-                    Qt::DecorationRole);
+      // Drawn again only for a new size or theme, not on every download's progress.
+      const theme::Tokens& tokens = theme::Current();
+      const QString drawn = QString("%1/%2/%3/%4/%5")
+                                .arg(title)
+                                .arg(tile_.width())
+                                .arg(devicePixelRatioF())
+                                .arg(tokens.placeholder_saturation)
+                                .arg(tokens.placeholder_value);
+      if (item->data(kDrawnRole).toString() != drawn) {
+        item->setData(drawn, kDrawnRole);
+        item->setData(PlaceholderCover(title, source_.id + "-" + ref, tile_, devicePixelRatioF()),
+                      Qt::DecorationRole);
+      }
     } else {
       item->setData(QStringList{source_.id, ref}, GameTileDelegate::TitleCoverRole);
     }

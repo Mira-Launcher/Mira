@@ -1,5 +1,6 @@
 #include "GamePage.h"
 
+#include <QHideEvent>
 #include <QImageReader>
 #include <QPainter>
 #include <QPainterPath>
@@ -98,7 +99,6 @@ void GamePage::Open(const Item& item, Page* from) {
   for (QPixmap& shot : shots_) shot = QPixmap();
   own_shots_.clear();
   if (item.game) {
-    LoadOwnShots();
     api::PrepareSavesAsync(this, item.game->id);
     LoadDetails(item.key);
     const QString key = item.key;
@@ -141,7 +141,7 @@ void GamePage::FetchShots(const QString& key, const GameMetadata& meta) {
   // The tiles are small: thumbnails, never the full image.
   for (size_t i = 0; i < std::min(shots_.size(), meta.screenshots.size()); ++i) {
     FetchWebImage(StoreInfoPage::ImageNetwork(), QString::fromStdString(meta.ScreenshotThumb(i)),
-                  this, [this, key, i](const QPixmap& pixmap) {
+                  this, [this, key, i](const QPixmap& pixmap, const QByteArray&) {
                     if (key != item_.key) return;
                     shots_[i] = pixmap;
                     update();
@@ -172,6 +172,14 @@ void GamePage::LoadOwnShots() {
         update();
       }),
       async::Lane::Slow);
+}
+
+void GamePage::hideEvent(QHideEvent* event) {
+  Page::hideEvent(event);
+  if (event->spontaneous()) return;  // minimized, not left
+  // Open fetches them again, and nothing else shows this page.
+  for (QPixmap& shot : shots_) shot = QPixmap();
+  own_shots_.clear();
 }
 
 void GamePage::Shown() {

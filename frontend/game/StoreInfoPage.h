@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QHash>
 #include <QPixmap>
 #include <QPointer>
@@ -54,7 +55,9 @@ class StoreInfoPage : public QWidget {
   Card* screenshots_ = nullptr;
   Card* requirements_ = nullptr;
   QPointer<QLabel> large_;
-  QHash<QString, QPixmap> full_;  // full images opened on this page, dropped when it reloads
+  // The files of the full images opened on this page, dropped when it reloads. Not unpacked: that's
+  // 8 MB each.
+  QHash<QString, QByteArray> full_;
 };
 
 }  // namespace mira_gui

@@ -21,15 +21,16 @@ namespace {
 
 using nlohmann::json;
 
-// `max` (when not empty) bounds the decoded size, keeping the aspect ratio.
-QImage DecodeImage(const std::string& bytes, QSize max = {}) {
+// `max` (when not empty) bounds the decoded size, keeping the aspect ratio: within it, or with
+// `fill` just large enough to cover it.
+QImage DecodeImage(const std::string& bytes, QSize max = {}, bool fill = false) {
   QByteArray data = QByteArray::fromRawData(bytes.data(), static_cast<qsizetype>(bytes.size()));
   QBuffer buffer(&data);
   QImageReader reader(&buffer);
-  if (const QSize size = reader.size();
-      !max.isEmpty() && size.isValid() &&
-      (size.width() > max.width() || size.height() > max.height())) {
-    reader.setScaledSize(size.scaled(max, Qt::KeepAspectRatio));
+  if (const QSize size = reader.size(); !max.isEmpty() && size.isValid()) {
+    const QSize scaled =
+        size.scaled(max, fill ? Qt::KeepAspectRatioByExpanding : Qt::KeepAspectRatio);
+    if (scaled.width() < size.width()) reader.setScaledSize(scaled);
   }
   QImage image;
   reader.read(&image);
@@ -349,13 +350,13 @@ void FetchArtThumbsAsync(QObject* context, const std::string& id, const std::str
 void GetArtThumbsAsync(QObject* context, const std::string& id, const std::string& slot,
                        const std::vector<std::int64_t>& candidate_ids,
                        std::function<void(std::vector<std::pair<std::int64_t, QImage>>)> callback,
-                       QSize max) {
+                       QSize max, bool fill) {
   async::Run<std::vector<std::pair<std::int64_t, QImage>>>(
       context,
-      [id, slot, candidate_ids, max] {
+      [id, slot, candidate_ids, max, fill] {
         std::vector<std::pair<std::int64_t, QImage>> images;
         for (const auto& [candidate_id, bytes] : GetArtThumbsSync(id, slot, candidate_ids).images) {
-          if (QImage image = DecodeImage(bytes, max); !image.isNull())
+          if (QImage image = DecodeImage(bytes, max, fill); !image.isNull())
             images.emplace_back(candidate_id, std::move(image));
         }
         return images;
