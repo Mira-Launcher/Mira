@@ -309,7 +309,8 @@ Detector::Result Rank(Found found, const std::string& cleaned_name,
 
   // A Linux build may carry the .exe as the code its own program runs (Mono, FNA), or be packed
   // together with the Windows one (Ren'Py): what only a Windows program can score never puts it
-  // over the Linux program of its name, unless that is a script starting the .exe with Wine.
+  // over the Linux program of its name. That may be a script starting the .exe with Wine, whose
+  // variables and DLL overrides the .exe alone would miss.
   if (has_rule("build")) {
     const auto name = [](const RawCandidate& c) {
       const std::string file = strings::ToLower(c.rel_path.generic_string());
@@ -321,16 +322,13 @@ Detector::Result Rank(Found found, const std::string& cleaned_name,
         if (raw[w].kind != model::Platform::Windows || raw[w].installer ||
             name(raw[w]) != name(raw[n]))
           continue;
-        const bool starts_it =
-            !folder.empty() &&
-            strings::ToLower(ScriptText(folder / raw[n].rel_path)).contains(".exe");
-        if (!starts_it) scores[w] = std::min(scores[w], scores[n] - 0.25);
+        scores[w] = std::min(scores[w], scores[n] - 0.25);
       }
     }
   }
 
   // A starter script that runs a program below it starts it as its makers meant (its libraries, its
-  // working folder), so it ranks just above that program.
+  // working folder, what it sets for Wine), so it ranks just above that program.
   if (has_rule("starters") && !folder.empty()) {
     for (size_t s = 0; s < raw.size(); ++s) {
       if (raw[s].kind != model::Platform::Native || raw[s].installer || denied[s] ||
@@ -341,8 +339,7 @@ Detector::Result Rank(Found found, const std::string& cleaned_name,
       const fs::path dir = raw[s].rel_path.parent_path();
       for (size_t p = 0; p < raw.size(); ++p) {
         const bool below = dir.empty() || raw[p].rel_path.string().starts_with(dir.string() + "/");
-        if (p != s && raw[p].kind == model::Platform::Native && below &&
-            StarterName(raw[s].rel_path, raw[p].rel_path) &&
+        if (p != s && below && StarterName(raw[s].rel_path, raw[p].rel_path) &&
             RunsProgram(text, raw[p].rel_path.filename().string()))
           scores[s] = std::max(scores[s], scores[p] + 0.5);
       }

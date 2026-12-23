@@ -119,9 +119,13 @@ TEST_CASE("Detector picks a Linux build's program over the .exe of the same name
   CHECK(detector.Detect(dir, "Dune").candidates.front().rel_path == "Dune.sh");
   fs::remove(dir / "Dune.sh");
 
-  // A script of that name may only start the .exe with Wine.
-  Touch(dir / "Dune", "#!/bin/bash\nwine Dune.exe\n", /*executable=*/true);
-  CHECK(detector.Detect(dir, "Dune").candidates.front().rel_path == "Dune.exe");
+  // A script that starts the .exe with Wine has what the game needs, whatever it's called.
+  for (const char* script : {"Dune", "start.sh"}) {
+    Touch(dir / script, "#!/bin/bash\nWINEDLLOVERRIDES=\"winmm=n,b\" wine Dune.exe\n",
+          /*executable=*/true);
+    CHECK(detector.Detect(dir, "Dune").candidates.front().rel_path == script);
+    fs::remove(dir / script);
+  }
 }
 
 TEST_CASE("Detector takes the program the save-location list names, when it is there") {
