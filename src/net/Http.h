@@ -53,6 +53,15 @@ struct Request {
   // A GET kept on disk (see HttpCache.h): an answer this young is returned without asking, an
   // older one is revalidated, and when the request fails the stored one stands in. 0 = off.
   std::chrono::seconds cache_for{0};
+  std::string user{};  // with `password`, HTTP's basic sign-in; none when both are empty
+  std::string password{};
+  std::filesystem::path ca_file{};  // trusted instead of the system's certificates
+  // A connection holds every certificate it trusts, some 600 KB for the system's. `want_signer`
+  // fills Response::signer and closes the connection with the answer; the next requests to the host
+  // trust only that, as `trust`, and keep theirs in under 200 KB. Err certificate_untrusted when
+  // the host has changed to another signer.
+  bool want_signer = false;
+  std::string trust{};
   // Called as the body starts to arrive (not an error's), on the transfer's thread.
   std::function<void()> on_start{};
 };
@@ -64,11 +73,13 @@ struct Response {
   std::string redirect{};  // where a not-followed redirect points
   std::vector<std::pair<std::string, std::string>> headers{};  // last answer's, names lowercase
 
+  std::string signer{};  // PEM, see Request::want_signer; empty when it can't be told
+
   std::string Header(std::string_view name) const;
 };
 
-// Err codes: "fetch_failed" (no answer, or a status Request::fail_on_error rejects), "too_large",
-// "disk_full", "save_failed".
+// Err codes: "certificate_untrusted" (see Request::trust), "fetch_failed" (no answer, or a status
+// Request::fail_on_error rejects), "too_large", "disk_full", "save_failed".
 Result<Response> Fetch(const Request& request);
 
 // All of them at once over the shared pool, answers in the same order.

@@ -16,6 +16,7 @@
 #include "core/Paths.h"
 #include "core/Strings.h"
 #include "runner/Exec.h"
+#include "saves/remote/WebDav.h"
 
 namespace mira::saves::remote {
 namespace {
@@ -218,6 +219,27 @@ Result<std::vector<std::string>> Sha256(const std::vector<fs::path>& paths) {
   return sums;
 }
 
+Result<std::vector<std::string>> ListRevisionIds(const config::Config& config, const Remote& remote,
+                                                 std::string_view key) {
+  if (auto named = CheckNames(key); !named) return std::unexpected(named.error());
+  std::vector<std::string> ids;
+  const auto add = [&ids](std::string_view name) {
+    if (name.ends_with('/')) name.remove_suffix(1);
+    if (SafeName(name)) ids.emplace_back(name);
+  };
+  const std::string folder = GameFolder(remote, key);
+  if (const auto direct = ListWebDav(remote, folder)) {
+    for (const std::string& name : *direct) add(name);
+    return ids;
+  } else if (direct.error().code == "remote_not_found") {
+    return std::unexpected(direct.error());
+  }
+  const auto listing = RunRclone(config, remote, {"lsf", folder, "--dirs-only"});
+  if (!listing) return std::unexpected(listing.error());
+  for (const std::string_view line : strings::Split(*listing, '\n')) add(line);
+  return ids;
+}
+
 Result<std::vector<Revision>> ListRevisions(const config::Config& config, const Remote& remote,
                                             std::string_view key, const fs::path& known) {
   if (auto named = CheckNames(key); !named) return std::unexpected(named.error());
@@ -226,20 +248,17 @@ Result<std::vector<Revision>> ListRevisions(const config::Config& config, const 
   std::vector<std::string> ids;
   std::vector<std::string> includes;
   if (!known.empty()) {
-    auto listing = RunRclone(config, remote, {"lsf", GameFolder(remote, key), "--dirs-only"});
+    auto listing = ListRevisionIds(config, remote, key);
     if (!listing) {
       if (listing.error().code != "remote_not_found") return std::unexpected(listing.error());
       std::error_code ec;
       fs::remove_all(known, ec);  // the remote was emptied
       return std::vector<Revision>{};
     }
-    for (std::string_view line : strings::Split(*listing, '\n')) {
-      if (line.ends_with('/')) line.remove_suffix(1);
-      if (!SafeName(line)) continue;
-      ids.emplace_back(line);
-      if (!fs::exists(known / std::format("{}.json", line)))
-        includes.push_back(std::format("/{}/{}", line, kManifest));
-    }
+    ids = std::move(*listing);
+    for (const std::string& id : ids)
+      if (!fs::exists(known / std::format("{}.json", id)))
+        includes.push_back(std::format("/{}/{}", id, kManifest));
     std::error_code ec;
     for (const fs::path& file : paths::ListDir(known))
       if (!std::ranges::contains(ids, file.stem().string())) fs::remove(file, ec);

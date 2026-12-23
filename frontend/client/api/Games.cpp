@@ -481,6 +481,17 @@ void ChangeSaveFolderAsync(QObject* context, const std::string& id, bool add,
       std::move(callback));
 }
 
+void PrepareSavesAsync(QObject* context, const std::string& id) {
+  async::Run(
+      context,
+      [id] {
+        const transport::Reply reply =
+            transport::Post("/v1/games/" + PercentEncode(id) + "/saves/prepare");
+        return GameActionResult{reply.ok, reply.error};
+      },
+      std::function<void(GameActionResult)>([](const GameActionResult&) {}));  // Play checks then
+}
+
 void SyncCloudSavesAsync(QObject* context, const std::string& id, const std::string& action,
                          std::function<void(SavesJobResult)> callback) {
   RunJob<SavesJobResult>(

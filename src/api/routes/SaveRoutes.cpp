@@ -173,6 +173,13 @@ void RegisterSaveRoutes(Router& http, Services& s) {
         &s.saves);
   });
 
+  http.Post(R"(/v1/games/([^/]+)/saves/prepare)", [&s](const Request& req, Response& res) {
+    const std::string id = req.matches[1];
+    if (!s.games.Find(id)) return SendError(res, 404, codes::kGameNotFound, "no such game");
+    s.CheckSavesSoon(id);
+    SendJson(res, {{"status", "checking"}}, 202);
+  });
+
   http.Post(R"(/v1/games/([^/]+)/saves/cloud)", [&s](const Request& req, Response& res) {
     constexpr std::string_view kShape =
         R"({"action": "check" | "sync" | "download" | "upload", "leaf"?: "<revision id>"})";

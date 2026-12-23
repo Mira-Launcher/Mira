@@ -987,11 +987,42 @@ TEST_CASE("saves from another computer are pulled without a launch, and a confli
   pull();
   CHECK(calls() == before + 1);
 
+  // Checked as its page opens, a launch soon after asks nothing; the one after that does.
+  const auto prepare = [&] {
+    services.CheckSavesSoon("itch-1");
+    services.saves.WaitIdle();
+  };
+  prepare();
+  prepare();
+  CHECK(calls() == before + 2);
+  REQUIRE(services.SavesBeforeLaunch(game, ""));
+  CHECK(calls() == before + 2);
+  REQUIRE(services.SavesBeforeLaunch(game, ""));
+  CHECK(calls() == before + 3);
+  // One with saves on neither side is asked about once too.
+  model::Game empty = game;
+  empty.id = "itch-2";
+  empty.source_ref = "2";
+  empty.install_path = (dir / "g2").string();
+  fs::create_directories(dir / "g2");
+  REQUIRE(env.games.Upsert(empty));
+  REQUIRE(services.SavesBeforeLaunch(empty, ""));
+  const auto asked_before = calls();
+  services.CheckSavesSoon("itch-2");
+  services.saves.WaitIdle();
+  CHECK(calls() == asked_before + 1);
+  REQUIRE(services.SavesBeforeLaunch(empty, ""));
+  CHECK(calls() == asked_before + 1);
+  // What another computer uploaded meanwhile is here by then.
+  upload("r2a", "two a");
+  prepare();
+  CHECK(read() == "two a");
+
   // A download that failed is tried again, though its manifest was read.
   upload("r2b", "two b");
   test::Touch(dir / "nofiles");
   pull();
-  CHECK(read() == "two!");
+  CHECK(read() == "two a");
   fs::remove(dir / "nofiles");
   pull();
   CHECK(read() == "two b");
@@ -1012,7 +1043,7 @@ TEST_CASE("saves from another computer are pulled without a launch, and a confli
   // A conflict changes nothing here, is told once, and is settled at a launch with no network.
   upload("r4", "theirs");
   test::Touch(save, "ours!");
-  pull();
+  prepare();
   pull();
   CHECK(read() == "ours!");
   CHECK(conflicts() == 1);

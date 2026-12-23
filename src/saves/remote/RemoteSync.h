@@ -47,6 +47,11 @@ std::vector<std::string> Unread(const config::Config& config, const store::Metad
                                 const store::GameStore& games, const model::Game& game,
                                 const std::map<std::string, std::vector<std::string>>& listed);
 
+// Whether the game was in sync when last compared and neither side has changed since, asking the
+// remote once. False too when it can't be asked. Nothing is stored.
+bool StillSynced(const config::Config& config, const store::MetadataStore& cache,
+                 const store::GameStore& games, const model::Game& game);
+
 // Downloads the other side of the game's conflict and keeps it beside its backups, so it can be
 // settled offline. The saves here aren't touched. Nothing without a conflict, or once it's kept.
 Result<void> KeepConflict(const config::Config& config, const store::GameStore& games,

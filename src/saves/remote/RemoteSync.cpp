@@ -460,6 +460,26 @@ std::vector<std::string> Unread(const config::Config& config, const store::Metad
   return unread;
 }
 
+bool StillSynced(const config::Config& config, const store::MetadataStore& cache,
+                 const store::GameStore& games, const model::Game& game) {
+  const auto info = FindRemote(config, "primary");
+  const auto row = games.RemoteSyncOf(game.id, "primary");
+  if (!info || !row || row->remote_id != info->id || row->state != kSynced || row->pending ||
+      !row->error.empty() || row->key.empty())
+    return false;
+  if (const std::string chosen = ChosenKey(config, game); !chosen.empty() && chosen != row->key)
+    return false;
+  // With no base there were saves on neither side.
+  const std::vector<SaveFile> local = LocalFiles(SurveyFor(config, cache, game));
+  if (ApplyUnfinished(config, game) ||
+      (row->base.empty() ? !local.empty() : LocalMarker(local) != row->local_marker))
+    return false;
+  auto ids = ListRevisionIds(config, RemoteFor(config, *info), row->key);
+  if (!ids && ids.error().code == "remote_not_found") ids = std::vector<std::string>{};
+  if (!ids || (!row->base.empty() && !std::ranges::contains(*ids, row->base))) return false;
+  return Unread(config, cache, games, game, {{row->key, *ids}}).empty();
+}
+
 Result<void> KeepConflict(const config::Config& config, const store::GameStore& games,
                           const model::Game& game) {
   const auto info = FindRemote(config, "primary");

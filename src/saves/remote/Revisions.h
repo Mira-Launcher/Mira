@@ -57,6 +57,11 @@ std::vector<std::string> Prunable(const std::vector<Revision>& revisions, std::s
 // The sha256 of each of `paths`, in order.
 Result<std::vector<std::string>> Sha256(const std::vector<std::filesystem::path>& paths);
 
+// The ids of a game's revisions, unfinished uploads too, asking the remote once. Err
+// remote_not_found when it has no folder for the game.
+Result<std::vector<std::string>> ListRevisionIds(const config::Config& config, const Remote& remote,
+                                                 std::string_view key);
+
 // A game's finished revisions; empty when the remote has none. With `known`, a folder of this
 // remote and key's manifests already read: a revision never changes once its manifest is up, so
 // only the remote's list of revisions is asked for, and only new manifests are fetched (and kept

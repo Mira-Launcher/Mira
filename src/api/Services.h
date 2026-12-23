@@ -292,6 +292,9 @@ class Services {
   // (KeepConflict): the next launch asks. Left out: games in use, not ready or not checked before
   // playing (saves.sync_before_play).
   void PullRemoteSaves();
+  // As a game's page opens: compares its saves with the remote's on the saves lane, syncing what
+  // changed, so a launch within kSavesFresh has nothing to ask. Left out as for PullRemoteSaves.
+  void CheckSavesSoon(const std::string& id);
   // Syncs every game RemoteSyncs, reporting each: {synced, failed}. A game in use is left out.
   Result<nlohmann::json> SyncAllRemote(JobRegistry::Progress& progress);
   // Everything under way, as shared progress records (core/Operation.h): running jobs, installs,
@@ -388,6 +391,10 @@ class Services {
   void KeepConflict(const model::Game& game);
   // Whether the game's saves may be pulled without a launch.
   bool PullsSaves(const model::Game& game) const;
+  // Syncs one game not being played, without a launch, and keeps a conflict's other side.
+  void PullSaves(const model::Game& game, bool sync);
+  // Whether CheckSavesSoon found the game's saves in sync within kSavesFresh; asked once.
+  bool TakeSavesChecked(const std::string& id);
   // Pulls the last of pulls_, then posts itself for the rest.
   void PullNext();
   // SavesBeforeLaunch's sync, stopped after saves.cloud_timeout_s unless it's downloading.
@@ -442,6 +449,9 @@ class Services {
   // Both only touched on the saves lane. Games to pull, and whether to sync or only keep a
   // conflict.
   std::vector<std::pair<std::string, bool>> pulls_;
+  static constexpr std::chrono::seconds kSavesFresh{30};
+  std::mutex saves_checked_mutex_;
+  std::map<std::string, std::chrono::steady_clock::time_point> saves_checked_;
   std::map<std::string, int> pull_tries_;  // by "<game>/<revision>", or game for a damaged conflict
   std::mutex exit_files_mutex_;
   std::map<std::string, std::vector<std::filesystem::path>> exit_files_;

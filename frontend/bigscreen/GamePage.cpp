@@ -99,6 +99,7 @@ void GamePage::Open(const Item& item, Page* from) {
   own_shots_.clear();
   if (item.game) {
     LoadOwnShots();
+    api::PrepareSavesAsync(this, item.game->id);
     LoadDetails(item.key);
     const QString key = item.key;
     const std::string ref = item.game->runner_ref;

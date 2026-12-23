@@ -1700,6 +1700,7 @@ Result<json> Services::SyncCloud(const model::Game& game, saves::CloudAction act
                                  const std::function<Result<void>()>& before_download,
                                  const std::function<void()>& uploading, std::string_view leaf,
                                  bool offline) {
+  TakeSavesChecked(game.id);  // what this finds counts instead
   const SavesWork work(*this, game.id, "syncing");
   const auto snapshot = [&] {
     if (auto ready = before_download(); !ready) return ready;
@@ -1980,24 +1981,61 @@ void Services::PullNext() {
   pulls_.pop_back();
   // One game a task, so a backup after play waits for one download at most.
   if (!pulls_.empty()) saves.Post([this] { PullNext(); });
-  const auto game = games.Find(id);
-  if (!game || !RemoteSyncs(*game) || !PullsSaves(*game)) return;
+  if (const auto game = games.Find(id); game && RemoteSyncs(*game) && PullsSaves(*game))
+    PullSaves(*game, sync);
+}
+
+void Services::CheckSavesSoon(const std::string& id) {
+  saves.Post([this, id] {
+    const auto game = games.Find(id);
+    if (!game || supervisor.IsRunning(id) || !RemoteSyncs(*game) || !PullsSaves(*game)) return;
+    const auto now = std::chrono::steady_clock::now();
+    {
+      const std::lock_guard lock(saves_checked_mutex_);
+      std::erase_if(saves_checked_, [&](const auto& at) { return now - at.second > kSavesFresh; });
+      if (saves_checked_.contains(id)) return;
+    }
+    const auto in_sync = [&] {
+      return saves::remote::StillSynced(config, games.Metadata(), games, *game);
+    };
+    // Mostly nothing is new, which shows nothing and holds nothing up.
+    if (!in_sync()) {
+      PullSaves(*game, /*sync=*/true);
+      const auto row = games.RemoteSyncOf(id, "primary");
+      if (!row || row->state != saves::kSynced || !row->error.empty() || row->pending) return;
+    }
+    const std::lock_guard lock(saves_checked_mutex_);
+    saves_checked_[id] = now;
+  });
+}
+
+bool Services::TakeSavesChecked(const std::string& id) {
+  const std::lock_guard lock(saves_checked_mutex_);
+  const auto found = saves_checked_.find(id);
+  if (found == saves_checked_.end()) return false;
+  const bool fresh = std::chrono::steady_clock::now() - found->second <= kSavesFresh;
+  saves_checked_.erase(found);
+  return fresh;
+}
+
+void Services::PullSaves(const model::Game& game, bool sync) {
+  const std::string& id = game.id;
   if (sync) {
     const auto row = games.RemoteSyncOf(id, "primary");
     const bool told = row && row->state == saves::kConflict;
     auto claim = Claim(id, "saves");
     if (!claim) return;  // being played: next time
-    const auto synced = SyncCloud(
-        *game, saves::CloudAction::Sync, [] { return Result<void>(); }, Releasing(*claim));
+    const auto synced =
+        SyncCloud(game, saves::CloudAction::Sync, [] { return Result<void>(); }, Releasing(*claim));
     claim = std::unexpected(Error{});  // a launch needn't wait for the rest
     if (synced)
       log::Info("pulled {}'s saves: {}", id, synced->value("moved", std::string("no change")));
     else if (synced.error().code != codes::kSavesConflict)
       log::Warn("couldn't pull {}'s saves: {}", id, synced.error().message);
     else if (!told)
-      NotifySavesConflict(*game, synced.error(), "since they were last in sync");
+      NotifySavesConflict(game, synced.error(), "since they were last in sync");
   }
-  KeepConflict(*game);
+  KeepConflict(game);
 }
 
 void Services::KeepConflict(const model::Game& game) {
@@ -2014,7 +2052,11 @@ Result<void> Services::SavesBeforeLaunch(const model::Game& game, std::string_vi
   const bool check =
       !choice.empty() || config::Resolver(config, game.overrides).GetBool("saves.sync_before_play");
   if ((CloudSyncs(game) || RemoteSyncs(game)) && choice != "skip" && check) {
-    if (auto synced = SyncBeforeLaunch(game, choice, leaf); !synced) return synced;
+    if (TakeSavesChecked(game.id) && choice.empty()) {
+      log::Info("{}'s saves were just checked", game.id);
+    } else if (auto synced = SyncBeforeLaunch(game, choice, leaf); !synced) {
+      return synced;
+    }
   }
   // A first backup, so even the first session can be undone; after the sync, which tells where
   // the cloud's saves go. Looked at once a run: a game with none found then gets its first

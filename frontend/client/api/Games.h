@@ -108,6 +108,9 @@ void ChangeSaveFolderAsync(QObject* context, const std::string& id, bool add,
                            std::function<void(GameActionResult)> callback,
                            const std::string& matching = {});
 
+// POST /v1/games/{id}/saves/prepare: has mirad check its saves now, so Play needn't wait for it.
+void PrepareSavesAsync(QObject* context, const std::string& id);
+
 // POST /v1/games/{id}/saves/cloud, a job: `action` is "check", "sync", "download" or "upload".
 void SyncCloudSavesAsync(QObject* context, const std::string& id, const std::string& action,
                          std::function<void(SavesJobResult)> callback);
