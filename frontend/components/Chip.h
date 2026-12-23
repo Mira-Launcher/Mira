@@ -3,6 +3,8 @@
 #include <QAbstractButton>
 #include <QPointer>
 
+#include "ToolTip.h"
+
 class QMenu;
 
 namespace mira_gui {
@@ -11,7 +13,7 @@ namespace mira_gui {
 // dropdown (SetMenu, with a chevron), or a removable item (SetRemovable, with an ×). It can show a
 // muted count after its text and an icon before it. Marked draws an accent outline, e.g. a tag that
 // comes from a folder.
-class Chip : public QAbstractButton {
+class Chip : public QAbstractButton, public tooltip::Parts {
   Q_OBJECT
 
  public:
@@ -31,6 +33,7 @@ class Chip : public QAbstractButton {
 
   QSize sizeHint() const override;
   QSize minimumSizeHint() const override { return sizeHint(); }
+  std::optional<Tip> TipAt(const QPoint& pos) const override;
 
  signals:
   void RemoveClicked();
@@ -39,7 +42,6 @@ class Chip : public QAbstractButton {
   void paintEvent(QPaintEvent* event) override;
   void changeEvent(QEvent* event) override;
   void keyPressEvent(QKeyEvent* event) override;
-  bool event(QEvent* event) override;
   bool hitButton(const QPoint& pos) const override;
   void mousePressEvent(QMouseEvent* event) override;
   void mouseReleaseEvent(QMouseEvent* event) override;

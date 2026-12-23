@@ -80,9 +80,20 @@ QPixmap PlaceholderCover(const QString& name, const QString& seed, QSize size, q
   return pixmap;
 }
 
-QPixmap BlurredCover(const QPixmap& cover, QSize size) {
-  return cover.scaled(size / 64, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation)
-      .scaled(size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+QPixmap BlurredCover(const QPixmap& cover, QSize size, Qt::Alignment part, int shrink) {
+  QPixmap few = cover.scaled(size / 64, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+  few.setDevicePixelRatio(1);
+  QPixmap out(size / shrink);
+  // Drawn at its place in the whole wash, so what's cropped off is never held.
+  const QSizeF whole = QSizeF(few.size()).scaled(out.size(), Qt::KeepAspectRatioByExpanding);
+  const QPointF at = part.testFlag(Qt::AlignTop) ? QPointF(0, 0)
+                                                 : QPointF((out.width() - whole.width()) / 2,
+                                                           (out.height() - whole.height()) / 2);
+  out.fill(Qt::transparent);
+  QPainter painter(&out);
+  painter.setRenderHint(QPainter::SmoothPixmapTransform);
+  painter.drawPixmap(QRectF(at, whole), few, QRectF(few.rect()));
+  return out;
 }
 
 QColor MainColor(const QImage& art, bool* grey_art) {

@@ -20,7 +20,7 @@ class Sounds : public QObject {
 
  private:
   struct Sdl;
-  std::unique_ptr<Sdl> sdl_;
+  std::shared_ptr<Sdl> sdl_;  // null until opened, and without SDL3
   // Lets go of the audio device once things are quiet.
   QTimer idle_;
 };

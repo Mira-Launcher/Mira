@@ -31,7 +31,7 @@ inline constexpr QMargins kTextRowMargins(kLabelInset, 6, 12, 6);
 constexpr int kFieldColumnWidth = 240;
 // A number box in a row, wide enough for its unit, so a card's boxes line up on both edges.
 constexpr int kNumberWidth = 120;
-// The gap under a page's title, on the page and in the header that sticks while scrolling.
+// The gap under a page's title.
 constexpr int kTitleGap = 12;
 
 // A column of cards on a Settings page or a game's card, at the tuned text size, and the gap

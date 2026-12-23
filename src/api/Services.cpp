@@ -322,7 +322,8 @@ void Services::ReloadSettings() {
     log::Warn("{}", changed.error().message);
     events.PublishNotification(
         model::NotifyLevel::Error,
-        std::format("{}. {}", changed.error().message, changed.error().hint));
+        std::format("{}. {}", changed.error().message, changed.error().hint),
+        {{"persistent", true}});  // Mira runs on the old settings until the file is fixed
     return;
   }
   if (const auto problems = config.TakeEditProblems(); !problems.empty()) {
@@ -1759,6 +1760,21 @@ bool Services::RemoteSyncs(const model::Game& game) const {
          RemoteEligible(game);
 }
 
+namespace {
+
+// What a game's saves wait for, as a client shows it.
+std::string PendingText(std::string_view slot, const std::string& remote, std::string_view state,
+                        std::string_view error) {
+  if (state == saves::kConflict) return std::format("Changed here and on {}", remote);
+  if (error == codes::kSavesTooLarge) return "Too big to sync";
+  if (error == codes::kRemoteOffline) return "Waiting: offline";
+  if (error == codes::kRemoteSignIn) return "Waiting: sign in again";
+  if (error == "remote_full") return "Waiting: no room left";
+  return slot == "mirror" ? "Waiting to be copied" : "Waiting to upload";
+}
+
+}  // namespace
+
 json Services::RemoteState() {
   const auto slot = [&](const char* name) -> json {
     const auto info = saves::remote::FindRemote(config, name);
@@ -1783,7 +1799,8 @@ json Services::RemoteState() {
                            {"name", game.name},
                            {"slot", name},
                            {"state", row->state},
-                           {"error", row->error}});
+                           {"error", row->error},
+                           {"message", PendingText(name, info->name, row->state, row->error)}});
     }
   }
   const runner::ToolStatus rclone = saves::remote::DetectRclone(config);

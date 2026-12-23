@@ -78,12 +78,12 @@ void GetAchievementIconAsync(QObject* context, const std::string& id, const std:
                              bool unlocked, std::function<void(QImage)> callback);
 
 // GET .../artwork/thumb for each id, in one round of requests, decoded off
-// the UI thread, and scaled down to fit `max` when given. An id without a
-// decodable preview is left out.
+// the UI thread, and scaled down to fit `max` when given, or with `fill` to cover it. An id without
+// a decodable preview is left out.
 void GetArtThumbsAsync(QObject* context, const std::string& id, const std::string& slot,
                        const std::vector<std::int64_t>& candidate_ids,
                        std::function<void(std::vector<std::pair<std::int64_t, QImage>>)> callback,
-                       QSize max = {});
+                       QSize max = {}, bool fill = false);
 
 // POST /v1/games/metadata/refresh-missing: every game without a cover, as one job.
 void RefreshMissingArtworkAsync(QObject* context,

@@ -82,6 +82,7 @@ set(MIRA_GUI_SHARED_SOURCES ${MIRA_GUI_API_SOURCES}
   game/HeroBackdrop.cpp
   game/SavesText.cpp
   library/ArtworkStore.cpp
+  library/PaintedCovers.cpp
   library/CoverArt.cpp
   library/GameLibraryModel.cpp
   library/LibrarySort.cpp
@@ -100,8 +101,10 @@ qt_add_library(mira_gui_shared STATIC ${MIRA_GUI_SHARED_SOURCES})
 target_link_libraries(mira_gui_shared PUBLIC mira_gui_components Qt6::Widgets Qt6::DBus Qt6::Network
   mira_third_party)
 target_compile_features(mira_gui_shared PUBLIC cxx_std_20)
-# The error codes mirad answers with (src/api/ErrorCodes.h, header-only), spelled the same here.
-target_include_directories(mira_gui_shared PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../src/api)
+# Header-only parts of mirad: the error codes it answers with (src/api/ErrorCodes.h) and TrimHeap
+# (src/core/Memory.h).
+target_include_directories(mira_gui_shared PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../src/api
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src/core)
 target_compile_options(mira_gui_shared PRIVATE -Wall -Wextra)
 if(MIRA_PCH)
   target_precompile_headers(mira_gui_shared PRIVATE ${MIRA_GUI_PCH})

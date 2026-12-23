@@ -511,11 +511,12 @@ void BigScreenWindow::LoadPrefs() {
 }
 
 void BigScreenWindow::LoadSettings() {
-  api::GetConfigAsync(this, [this](ConfigResult result) {
+  if (settings_saving_ > 0) return;  // asked once they're saved, or the old value would flash back
+  api::GetConfigAsync(this, settings_reply_.Wrap([this](ConfigResult result) {
     if (!result.ok) return;
     settings_ = std::move(result.values);
     RefreshPages();
-  });
+  }));
 }
 
 void BigScreenWindow::ShowPrefs(const FrontendPrefs& prefs) {
@@ -534,10 +535,14 @@ QString BigScreenWindow::Setting(const std::string& key, const QString& fallback
 }
 
 void BigScreenWindow::SetSetting(const std::string& key, const std::string& value) {
-  settings_[key] = value;  // shown at once; config.changed brings the saved value
+  settings_[key] = value;  // shown at once; the saved value is read back after
+  settings_reply_.Skip();
+  ++settings_saving_;
   RefreshPages();
   api::PatchConfigAsync(this, {ConfigEdit{key, "a string", value}}, [this](PatchConfigResult r) {
     if (!r.ok) Toast("Couldn't save the setting: " + QString::fromStdString(r.error.message));
+    --settings_saving_;
+    LoadSettings();
   });
 }
 
@@ -784,10 +789,24 @@ void BigScreenWindow::FollowLaunch() {
 
 void BigScreenWindow::EndLaunch() {
   launching_ = {};
-  if (playing_.isEmpty()) hero_->Hold(false);  // else once the game ends
   launch_timeout_.stop();
   window_poll_.stop();
   chrome_->update();
+  if (playing_.isEmpty()) return hero_->Hold(false);  // else once the game ends
+  LetArtGo();
+}
+
+void BigScreenWindow::LetArtGo() {
+  // What's on screen stays, so the page is as it was left when the game ends. It's drawn again
+  // first, which marks its covers as still shown.
+  const qint64 mark = services_.artwork->Clock();
+  stack_->currentWidget()->update();
+  QTimer::singleShot(1500, this, [this, mark] {
+    if (playing_.isEmpty()) return;
+    hero_->Release();
+    if (services_.artwork->DrawnSince(mark)) services_.artwork->ForgetDrawnBefore(mark);
+    services_.artwork->ReturnMemory();
+  });
 }
 
 void BigScreenWindow::Stop(const Item& item) {
@@ -833,7 +852,9 @@ void BigScreenWindow::Install(const Item& item) {
   } else if (item.game && item.game->setup == "confirm") {
     // With what Mira picked; anything else is chosen on the desktop's card.
     api::ConfirmGameAsync(this, item.game->id, {}, [this, name = item.name](GameDetailResult set) {
-      if (!set.ok) notify::FailedRequest(this, "Could not set up " + name, set.error);
+      if (!set.ok)
+        notify::FailedRequest(this, "Could not set up " + name, set.error,
+                              notify::Lasts::UntilDismissed);
     });
   } else if (NeedsSetup(item)) {
     notify::Notice(this, "Set up " + item.name + " on its card in the library.");
@@ -859,22 +880,18 @@ void BigScreenWindow::Resume(const Item& item) {
 }
 
 void BigScreenWindow::CancelInstall(const Item& item) {
-  // `item` may belong to a page whose list the cancel rebuilds.
-  const QString name = item.name;
   const DownloadTracker::Entry* entry = Download(item);
   if (entry == nullptr) return;
   if (entry->state == DownloadTracker::State::Paused) {
     api::DiscardPausedInstallAsync(this, entry->source.toStdString(), entry->ref.toStdString(),
                                    [](StoreActionResult) {});
-    Toast("Canceled " + name);
   } else if (const QString job = services_.downloads->JobFor(*entry); !job.isEmpty()) {
-    const auto cancel = [this, name, job = job.toStdString()] {
+    const auto cancel = [this, job = job.toStdString()] {
       jobs::Cancel(this, job, [](ApiError) {});
-      Toast("Canceled " + name);
     };
     // As the desktop asks: mirad says when a cancel deletes what was downloaded.
     if (const QString loses = services_.downloads->CancelLoses(*entry); !loses.isEmpty())
-      return Confirm("Cancel " + name + "?", loses, "Cancel", cancel);
+      return Confirm("Cancel " + item.name + "?", loses, "Cancel", cancel);
     cancel();
   }
 }

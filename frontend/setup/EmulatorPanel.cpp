@@ -74,9 +74,11 @@ void EmulatorPanel::ShowFailure(const QString& what, const ApiError& error) {
 void EmulatorPanel::Install() {
   const QString name = QString::fromStdString(emulator_.name);
   install_->setEnabled(false);
+  installing_ = true;
   error_->setVisible(false);
   if (!emulator_.package.empty()) {
     system::EnsurePackages(this, emulator_.package, name, [this](bool ready) {
+      installing_ = false;
       install_->setEnabled(true);
       if (ready) emit Changed();
     });
@@ -84,6 +86,7 @@ void EmulatorPanel::Install() {
   }
   ShowLine(error_, "Downloading " + name + "…", text::kDetail);
   api::InstallEmulatorAsync(this, emulator_.id, [this, name](StoreActionResult result) {
+    installing_ = false;
     install_->setEnabled(true);
     // Downloaded, but it needs a library from the system's packages too.
     if (!result.ok && result.error.fix.kind == "packages") {

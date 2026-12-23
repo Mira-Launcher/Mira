@@ -1,7 +1,6 @@
 #include "GameTileDelegate.h"
 
 #include <QAbstractItemView>
-#include <QCache>
 #include <QFontMetrics>
 #include <QLinearGradient>
 #include <QListView>
@@ -23,25 +22,25 @@
 #include "../theme/Theme.h"
 #include "ArtworkStore.h"
 #include "GamePresentation.h"
+#include "PaintedCovers.h"
 #include "TitleRatings.h"
 
 namespace mira_gui {
 namespace {
-// A cover partly gray, made once per cover drawn (its cache key) and bounded, so a store's long
-// Not installed list costs about what scaling its covers does.
-QPixmap Faded(const QPixmap& cover) {
-  static QCache<qint64, QPixmap> faded(32 * 1024);  // KiB
-  if (const QPixmap* known = faded.object(cover.cacheKey())) return *known;
-  auto* made = new QPixmap(cover);
+// A cover partly gray, bounded so a store's long Not installed list costs about what scaling its
+// covers does.
+QPixmap Faded(const QString& tile, const QPixmap& cover) {
+  static PaintedCovers faded(32 * 1024);
+  const QString from = QString::number(cover.cacheKey());
+  if (const QPixmap* known = faded.Find(tile, from)) return *known;
+  QPixmap made = cover;
   {
-    QPainter blend(made);
+    QPainter blend(&made);
     blend.setOpacity(0.45);
     blend.drawImage(0, 0, cover.toImage().convertToFormat(QImage::Format_Grayscale8));
   }
-  const QPixmap result = *made;
-  faded.insert(cover.cacheKey(), made,
-               std::max<qsizetype>(1, made->width() * made->height() * 4 / 1024));
-  return result;
+  faded.Keep(tile, from, made);
+  return made;
 }
 
 // `rect` moved by under a screen pixel so it starts on one. Text drawn between pixels is drawn
@@ -80,29 +79,28 @@ QLinearGradient ScrimGradient(const QRectF& scrim) {
 }
 
 // A cover with its scrim (and a not-set-up tile's dimming) painted onto it, within its own rounded
-// edge, made once per cover and kept like Faded. Drawn over it through the tile's clip instead, the
+// edge, kept like Faded. Drawn over it through the tile's clip instead, the
 // two antialiased edges stack: at a fractional scale the cover's edge row is left half darkened, a
 // light line along a bright cover's bottom.
-QPixmap Shaded(const QPixmap& cover, int scrim_height, bool not_set_up) {
-  static QCache<QString, QPixmap> shaded(64 * 1024);  // KiB
-  const QString key = QString("%1/%2/%3/%4")
-                          .arg(cover.cacheKey())
-                          .arg(scrim_height)
-                          .arg(not_set_up)
-                          .arg(theme::Current().scrim_alpha);
-  if (const QPixmap* known = shaded.object(key)) return *known;
-  auto* made = new QPixmap(cover);
+QPixmap Shaded(const QString& tile, const QPixmap& cover, int scrim_height, bool not_set_up) {
+  static PaintedCovers shaded(64 * 1024);
+  const QString from = QString("%1/%2/%3/%4")
+                           .arg(cover.cacheKey())
+                           .arg(scrim_height)
+                           .arg(not_set_up)
+                           .arg(theme::Current().scrim_alpha);
+  if (const QPixmap* known = shaded.Find(tile, from)) return *known;
+  QPixmap made = cover;
   {
-    QPainter paint(made);
+    QPainter paint(&made);
     paint.setCompositionMode(QPainter::CompositionMode_SourceAtop);  // only over the cover
-    const QSizeF size = made->deviceIndependentSize();
+    const QSizeF size = made.deviceIndependentSize();
     if (not_set_up) paint.fillRect(QRectF(QPointF(), size), QColor(0, 0, 0, 110));
     const QRectF scrim(0, size.height() - scrim_height, size.width(), scrim_height);
     paint.fillRect(scrim, ScrimGradient(scrim));
   }
-  const QPixmap result = *made;
-  shaded.insert(key, made, std::max<qsizetype>(1, made->width() * made->height() * 4 / 1024));
-  return result;
+  shaded.Keep(tile, from, made);
+  return made;
 }
 
 // What both layers of a tile go by.
@@ -301,6 +299,10 @@ void GameTileDelegate::DrawArt(QPainter* painter, const QStyleOptionViewItem& op
                               : artwork_->CoverById(index.data(IdRole).toString(), name, size, dpr,
                                                     index.data(SourceRole).toString());
   }
+  // What a painted copy is kept by: the tile's title, or its cover when it names none.
+  const QString id = index.data(IdRole).toString();
+  const QString tile = id.isEmpty() ? QString::number(cover.cacheKey())
+                                    : index.data(SourceRole).toString() + '/' + id;
   // Not while it installs: its rail and lines are what's worth seeing.
   const bool dimmed = index.data(DimmedRole).toBool() && !hovered && !selected &&
                       !index.data(ProgressRole).isValid();
@@ -309,7 +311,7 @@ void GameTileDelegate::DrawArt(QPainter* painter, const QStyleOptionViewItem& op
   if (shaded && !cover.isNull() && !dimmed) {
     // One draw with the cover's own rounded edge, so nothing stacks on it.
     painter->restore();
-    const QPixmap shaded_cover = Shaded(cover, scrim_height, not_set_up);
+    const QPixmap shaded_cover = Shaded(tile, cover, scrim_height, not_set_up);
     painter->drawPixmap(art, shaded_cover, shaded_cover.rect());
     return;
   }
@@ -321,7 +323,7 @@ void GameTileDelegate::DrawArt(QPainter* painter, const QStyleOptionViewItem& op
       painter->setOpacity(0.75);
       // Mid-zoom each frame's cover is a new copy: only see-through until it settles.
       const bool zooming = artwork_ != nullptr && artwork_->QuickScaling();
-      const QPixmap shown = zooming ? cover : Faded(cover);
+      const QPixmap shown = zooming ? cover : Faded(tile, cover);
       painter->drawPixmap(art, shown, shown.rect());
       painter->setOpacity(1.0);
     } else {

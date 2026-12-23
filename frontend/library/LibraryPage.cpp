@@ -223,6 +223,7 @@ QWidget* LibraryPage::BuildHeader(const std::string& sort_key, bool sort_descend
     emit SortChanged();
   });
   connect(pill_, &FilterSortPill::TagsChanged, this, &LibraryPage::ApplyFilter);
+  connect(pill_, &FilterSortPill::ClearClicked, this, &LibraryPage::ClearFilters);
   connect(pill_, &FilterSortPill::HiddenToggled, this,
           [this] { library_->SetShowingHidden(!library_->ShowingHidden()); });
   tabs_->SetTrailing(pill_);
@@ -635,6 +636,7 @@ void LibraryPage::UpdateOwnedMatches() {
   } else {
     owned_matches_ = MatchOwned(titles, query);
   }
+  const QVariant current = owned_grid_->currentIndex().data(GameTileDelegate::IdRole);
   owned_model_->clear();
   std::map<std::string, std::vector<StoreTitle>> art_to_fetch;
   for (const OwnedMatch& match : owned_matches_) {
@@ -657,6 +659,9 @@ void LibraryPage::UpdateOwnedMatches() {
     // menu.
     item->setToolTip(match.title + "\n" + stores.join(", "));
     owned_model_->appendRow(item);
+    // The keyboard stays on its tile when the list is only read again.
+    if (current.isValid() && item->data(GameTileDelegate::IdRole) == current)
+      owned_grid_->setCurrentIndex(item->index());
     if (covers_asked_.insert(source + "-" + ref).second) {
       art_to_fetch[source.toStdString()].push_back({.ref = ref.toStdString(),
                                                     .title = match.title.toStdString(),

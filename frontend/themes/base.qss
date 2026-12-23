@@ -496,7 +496,7 @@ QComboBox {
 }
 
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus,
-QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {
+QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:editable:focus {
   border-color: @accent;
 }
 
@@ -773,9 +773,7 @@ QWidget#game_panel QComboBox:!editable::down-arrow {
 }
 
 mira_gui--Card QComboBox:!editable:hover,
-mira_gui--Card QComboBox:!editable:focus,
-QWidget#game_panel QComboBox:!editable:hover,
-QWidget#game_panel QComboBox:!editable:focus {
+QWidget#game_panel QComboBox:!editable:hover {
   background: @surface_alt;
 }
 

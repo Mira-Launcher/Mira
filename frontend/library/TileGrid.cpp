@@ -4,7 +4,6 @@
 #include <QMouseEvent>
 #include <QScrollArea>
 #include <QTimer>
-#include <QToolTip>
 #include <QWheelEvent>
 #include <algorithm>
 
@@ -136,16 +135,10 @@ void TileGrid::mouseReleaseEvent(QMouseEvent* event) {
   TileView::mouseReleaseEvent(event);
 }
 
-bool TileGrid::viewportEvent(QEvent* event) {
-  if (event->type() == QEvent::ToolTip) {
-    const auto* help = static_cast<QHelpEvent*>(event);
-    if (const QModelIndex hit = ActionIndexAt(help->pos()); hit.isValid()) {
-      QToolTip::showText(help->globalPos(), hit.data(GameTileDelegate::ActionRole).toString(),
-                         viewport());
-      return true;
-    }
-  }
-  return TileView::viewportEvent(event);
+std::optional<tooltip::Parts::Tip> TileGrid::TipAt(const QPoint& pos) const {
+  const QModelIndex hit = ActionIndexAt(pos);
+  if (!hit.isValid()) return std::nullopt;
+  return Tip{hit.data(GameTileDelegate::ActionRole).toString(), visualRect(hit)};
 }
 
 void TileGrid::wheelEvent(QWheelEvent* event) {

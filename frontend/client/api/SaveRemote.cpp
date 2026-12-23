@@ -30,7 +30,8 @@ void Fill(SaveRemoteState& state, const json& body) {
                              .name = mapping::Str(game, "name"),
                              .slot = mapping::Str(game, "slot"),
                              .state = mapping::Str(game, "state"),
-                             .error = mapping::Str(game, "error")});
+                             .error = mapping::Str(game, "error"),
+                             .message = mapping::Str(game, "message")});
 }
 
 SaveRemoteState StateOf(const transport::Reply& reply) {

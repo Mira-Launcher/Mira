@@ -28,6 +28,7 @@ class GamePage : public Page {
 
  protected:
   void paintEvent(QPaintEvent* event) override;
+  void hideEvent(QHideEvent* event) override;
 
  private:
   enum class Action { Play, Stop, Install, Pause, Resume, Cancel, Pin, Saves, Uninstall };

@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "../client/Async.h"
 #include "../client/Types.h"
 
 namespace mira_gui {
@@ -217,6 +218,8 @@ class GameEditForm : public QWidget {
   std::vector<QString> game_cards_;
   std::vector<Card*> cards_;  // in the order made
   mira_gui::OverridesEditor* overrides_ = nullptr;
+  async::Latest runners_reply_;
+  async::Latest game_reply_;
 };
 
 }  // namespace mira_gui

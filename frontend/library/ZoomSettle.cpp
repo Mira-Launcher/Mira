@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "ArtworkStore.h"
+#include "PaintedCovers.h"
 
 namespace mira_gui {
 
@@ -21,7 +22,11 @@ ZoomSettle::ZoomSettle(QObject* parent, ArtworkStore* artwork, int width,
   connect(timer_, &QTimer::timeout, this, [this] {
     if (std::exchange(quick_, false)) artwork_->SetQuickScaling(false);
     for (const int width : std::as_const(widths_)) {
-      if (width != width_) artwork_->ForgetWidth(width);
+      if (width != width_) artwork_->ForgetWidth(width, width_);
+    }
+    if (!widths_.isEmpty()) {
+      PaintedCovers::ForgetAll();
+      artwork_->ReturnMemory();
     }
     widths_.clear();
     settled_();

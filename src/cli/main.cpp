@@ -1497,9 +1497,8 @@ int CmdSavesRemote(int argc, char** argv) {
       std::printf("%s: not connected\n", each);
   }
   for (const json& game : state->value("pending", json::array()))
-    std::printf("  %s: %s %s\n", game.value("id", std::string()).c_str(),
-                game.value("state", std::string()).c_str(),
-                game.value("error", std::string()).c_str());
+    std::printf("  %s: %s\n", game.value("id", std::string()).c_str(),
+                game.value("message", std::string()).c_str());
   return 0;
 }
 

@@ -50,8 +50,7 @@ SourceSettingsCard::SourceSettingsCard(const SourceInfo& source, QWidget* parent
 
   if (HasRunner()) BuildRunnerRow();
   if (source_.kind == SourceInfo::Kind::Emulator) BuildEmulatorRow();
-  connect(EventHub::Instance(), &EventHub::RunnersChanged, this,
-          &SourceSettingsCard::RunnersChanged);
+  connect(EventHub::Instance(), &EventHub::RunnersChanged, this, &SourceSettingsCard::LoadRunners);
 
   // The link on its own line, the buttons apart under a divider.
   footer_ = new QWidget(this);
@@ -247,7 +246,7 @@ void SourceSettingsCard::BuildRunnerRow() {
 void SourceSettingsCard::LoadRunner() {
   if (runner_ == nullptr) return;
   api::GetSourceRunnerAsync(this, id_,
-                            [this, serial = runner_serial_.Now()](SourceRunnerResult runner) {
+                            [this, serial = runner_serial_.Next()](SourceRunnerResult runner) {
                               if (serial.Current()) ShowRunner(runner);
                             });
 }
@@ -279,40 +278,40 @@ void SourceSettingsCard::FillRunners(const RunnersResult& runners, const QString
   SelectRunner(pick);
 }
 
-void SourceSettingsCard::RunnersChanged() {
-  api::ListRunnersAsync(this, [this](RunnersResult runners) {
+void SourceSettingsCard::LoadRunners() {
+  api::ListRunnersAsync(this, runners_reply_.Wrap([this](RunnersResult runners) {
     // Keeps an unsaved pick; a removed one shows as not installed.
-    if (runner_ != nullptr && runner_->isEnabled()) {
-      FillRunners(runners, runner_->currentData().toString());
+    if (runner_ != nullptr && (runner_pick_ || runner_->isEnabled())) {
+      FillRunners(runners, runner_pick_ ? *runner_pick_ : runner_->currentData().toString());
+      runner_pick_.reset();
+      runner_->setEnabled(true);
       UpdateButtons();
     }
     for (SettingEditor& editor : settings_) {
       if (editor.combo != nullptr && editor.entry.is_runner_ref)
         FillRunnerCombo(editor.combo, runners, editor.entry);
     }
-  });
+  }));
 }
 
 void SourceSettingsCard::ShowRunner(const SourceRunnerResult& runner) {
   runner_can_apply_ = false;
   UpdateButtons();
   if (!runner.ok) {
+    runner_pick_.reset();
     runner_->setEnabled(false);
     runner_note_->setText(source_.kind == SourceInfo::Kind::Launcher
                               ? "Install " + source_.name + " to choose its runner."
                           : runner.error.code == mira::codes::kNoRunner
-                              ? "Its games don't need one."
+                              ? QString::fromStdString(runner.error.hint)
                               : "Could not ask mirad: " + error_help::Describe(runner.error));
     return;
   }
   // An unsaved pick stays (the settings editors keep typed edits too).
-  const QString pick = RunnerDirty() ? runner_->currentData().toString() : QString();
+  const bool dirty = RunnerDirty();
   runner_ref_ = QString::fromStdString(runner.runner_ref);
-  api::ListRunnersAsync(this, [this, pick](RunnersResult runners) {
-    FillRunners(runners, pick.isEmpty() ? runner_ref_ : pick);
-    runner_->setEnabled(true);
-    UpdateButtons();
-  });
+  runner_pick_ = dirty ? runner_->currentData().toString() : runner_ref_;
+  LoadRunners();
 
   const QString item = CopyFor(id_).item;
   if (source_.kind == SourceInfo::Kind::Launcher) {
@@ -375,12 +374,7 @@ void SourceSettingsCard::LoadSettings() {
         });
       }
       MoveRow(footer_, static_cast<int>(Rows().size()) - 1);  // the buttons stay last
-      api::ListRunnersAsync(this, [this](RunnersResult runners) {
-        for (SettingEditor& editor : settings_) {
-          if (editor.combo != nullptr && editor.entry.is_runner_ref)
-            FillRunnerCombo(editor.combo, runners, editor.entry);
-        }
-      });
+      LoadRunners();
     }
     api::GetConfigAsync(this, [this](ConfigResult config) {
       if (!config.ok) {

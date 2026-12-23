@@ -98,3 +98,15 @@ TEST_CASE("Tier and review colors read as text on either theme and under text on
     }
   }
 }
+
+TEST_CASE("A removable chip's tooltip over its × says what it removes") {
+  nav_test::App();
+  Chip chip("Action");
+  chip.setToolTip("Click to make this the game's folder");
+  chip.SetRemovable(true, "Remove Action");
+  chip.resize(chip.sizeHint());
+  const auto over = chip.TipAt(QPoint(chip.width() - 12, chip.height() / 2));
+  REQUIRE(over);
+  CHECK(over->text == "Remove Action");
+  CHECK_FALSE(chip.TipAt(QPoint(6, chip.height() / 2)));
+}

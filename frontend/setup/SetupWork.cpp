@@ -70,14 +70,14 @@ void SetupWork::DownloadProton() {
       return emit Changed();
     }
     const RunnerRelease& newest = catalog.releases.front();
-    api::DownloadRunnerAsync(this, "proton", newest.tag, newest.source,
-                             [this](RunnerDownloadResult result) {
-                               if (result.ok) return;  // RunnersChanged ends it
-                               notify::FailedRequest(qobject_cast<QWidget*>(parent()),
-                                                     "Could not download Proton", result.error);
-                               proton_running_ = false;
-                               emit Changed();
-                             });
+    api::DownloadRunnerAsync(
+        this, "proton", newest.tag, newest.source, [this](RunnerDownloadResult result) {
+          if (result.ok) return;  // RunnersChanged ends it
+          notify::FailedRequest(qobject_cast<QWidget*>(parent()), "Could not download Proton",
+                                result.error, notify::Lasts::UntilDismissed);
+          proton_running_ = false;
+          emit Changed();
+        });
   });
 }
 
@@ -93,7 +93,8 @@ void SetupWork::SetUpTools(const QStringList& stores) {
           const auto done = [this, store, name](StoreActionResult result) {
             if (!result.ok)
               notify::FailedRequest(qobject_cast<QWidget*>(parent()),
-                                    "Could not set up " + name + "'s tools.", result.error);
+                                    "Could not set up " + name + "'s tools.", result.error,
+                                    notify::Lasts::UntilDismissed);
             tools_running_.remove(store);
             emit Changed();
           };
@@ -153,7 +154,8 @@ void SetupWork::StartOffice() {
       office_failed_ = true;
       office_apps_.clear();
       notify::FailedRequest(qobject_cast<QWidget*>(parent()),
-                            "Could not start installing Microsoft 365", started.error);
+                            "Could not start installing Microsoft 365", started.error,
+                            notify::Lasts::UntilDismissed);
       emit Changed();
     });
   });
@@ -171,7 +173,7 @@ void SetupWork::AddOfficeApps(const std::vector<std::string>& refs) {
   api::AddOfficeAppsAsync(this, refs, [this](StoreActionResult result) {
     if (result.ok) return;
     notify::FailedRequest(qobject_cast<QWidget*>(parent()), "Could not add the Microsoft 365 apps",
-                          result.error);
+                          result.error, notify::Lasts::UntilDismissed);
     office_running_ = false;
     office_failed_ = true;
     emit Changed();
@@ -186,7 +188,7 @@ void SetupWork::ImportSteam() {
     steam_running_ = false;
     if (!result.ok)
       notify::FailedRequest(qobject_cast<QWidget*>(parent()), "Could not add Steam games",
-                            result.error);
+                            result.error, notify::Lasts::UntilDismissed);
     emit Changed();
     emit SourcesChanged();
   });
@@ -200,7 +202,7 @@ void SetupWork::ImportFrom(const QString& importer) {
     imports_running_.remove(importer);
     if (!ok)
       notify::FailedRequest(qobject_cast<QWidget*>(parent()), "Could not import from " + importer,
-                            error);
+                            error, notify::Lasts::UntilDismissed);
     emit Changed();
     emit SourcesChanged();
   };
@@ -280,7 +282,8 @@ void SetupWork::HandleEvent(const std::string& type, const std::string& data) {
       tools_running_.remove(source)) {
     if (event.state == "failed") {
       notify::FailedRequest(qobject_cast<QWidget*>(parent()),
-                            "Could not set up " + SourceName(source) + "'s tools.", event.error);
+                            "Could not set up " + SourceName(source) + "'s tools.", event.error,
+                            notify::Lasts::UntilDismissed);
     }
     emit Changed();
   }

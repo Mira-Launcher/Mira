@@ -6,6 +6,7 @@
 #include <QTimer>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 #include "NavRepeater.h"
@@ -20,6 +21,10 @@ namespace mira_gui::bigscreen {
 // don't depend on it. Without libSDL3, available() is false and nothing is
 // ever pressed; big screen then says so and runs on the keyboard. Every
 // connected controller works; the last one used is the one shown.
+// SDL_InitSubSystem and SDL_QuitSubSystem aren't thread safe, and controllers and sounds each
+// start on a worker thread.
+inline std::mutex sdl_init;
+
 class GamepadInput : public QObject {
   Q_OBJECT
 

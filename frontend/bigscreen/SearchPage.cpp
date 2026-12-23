@@ -91,13 +91,13 @@ SearchPage::SearchPage(BigScreenWindow* window) : Page(window) {
 }
 
 void SearchPage::LoadVoice() {
-  api::GetVoiceAsync(this, [this](api::VoiceStatus status) {
+  api::GetVoiceAsync(this, voice_reply_.Wrap([this](api::VoiceStatus status) {
     if (!status.ok) return;
     voice_mode_ = status.mode;
     voice_ready_ = status.ready;
     if (!voice_ready_) voice_input_->Cancel();
     update();
-  });
+  }));
 }
 
 void SearchPage::Speak() {

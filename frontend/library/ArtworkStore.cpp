@@ -1,7 +1,5 @@
 #include "ArtworkStore.h"
 
-#include <malloc.h>
-
 #include <QBuffer>
 #include <QImage>
 #include <QImageReader>
@@ -9,7 +7,6 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmapCache>
-#include <QTimer>
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -22,6 +19,8 @@
 #include "../sources/Sources.h"
 #include "../theme/Theme.h"
 #include "CoverArt.h"
+#include "Memory.h"
+#include "PaintedCovers.h"
 
 namespace mira_gui {
 namespace {
@@ -43,6 +42,7 @@ constexpr qint64 kStaleMs = 500;
 
 struct Decoded {
   QImage image;
+  bool failed = false;   // mirad didn't answer, which says nothing about the art
   bool reduced = false;  // decoded at the asked sizes only, smaller than the file
   QImage thumb;
   QImage sidebar;              // for a game the sidebar shows
@@ -171,6 +171,9 @@ QString SlotKey(const QString& id, const std::string& slot) {
 
 ArtworkStore::ArtworkStore(QObject* parent) : QObject(parent) {
   clock_.start();
+  return_memory_.setSingleShot(true);
+  return_memory_.setInterval(2000);
+  connect(&return_memory_, &QTimer::timeout, this, [] { mira::core::TrimHeap(); });
   const theme::Tokens& tokens = theme::Current();
   drawn_with_ =
       std::tuple(tokens.radius_tile, tokens.placeholder_saturation, tokens.placeholder_value);
@@ -195,10 +198,24 @@ bool ArtworkStore::Drop(const QString& key) {
 
 QPixmap ArtworkStore::Held(const QString& key) const {
   if (const auto kept = sidebar_.constFind(key); kept != sidebar_.constEnd()) return *kept;
-  // A kept game's sidebar copy still on its way: nothing, for its placeholder, rather than the
-  // small copy stretched.
-  if (kept_.contains(key.section('#', 0, 0))) return QPixmap();
+  // A sidebar copy still on its way: nothing, for its placeholder, rather than the small copy
+  // stretched.
+  if (WantsSidebarCopy(key)) return QPixmap();
   return thumbs_.value(key);
+}
+
+bool ArtworkStore::WantsSidebarCopy(const QString& key) const {
+  return key.contains('#') ? kept_.contains(key.section('#', 0, 0)) : banner_covers_.contains(key);
+}
+
+QPixmap ArtworkStore::BannerCover(const std::string& id) {
+  const QString key = QString::fromStdString(id);
+  if (kept_.contains(key) && !banner_covers_.contains(key)) {
+    banner_covers_.insert(key);
+    if (thumbs_.contains(key)) refetching_.insert(key);
+    if (thumbs_.contains(key) || !answered_.contains(key)) Request(key);
+  }
+  return Held(key);
 }
 
 void ArtworkStore::Keep(const QSet<QString>& ids) {
@@ -208,20 +225,14 @@ void ArtworkStore::Keep(const QSet<QString>& ids) {
   }
   if (ids == kept_) return;
   kept_ = ids;
-  for (auto it = sidebar_.begin(); it != sidebar_.end();) {
-    if (kept_.contains(it.key().section('#', 0, 0))) {
-      ++it;
-    } else {
-      it = sidebar_.erase(it);
-    }
-  }
-  // Newly kept: their sidebar copies, fetched again where only the small copy is held.
+  banner_covers_.intersect(kept_);
+  sidebar_.removeIf([this](const auto& copy) { return !WantsSidebarCopy(copy.key()); });
+  // Newly kept: their banners, fetched again where only the small copy is held.
   for (const QString& id : kept_) {
-    for (const QString& key : {id, SlotKey(id, kSlots[0])}) {
-      if (thumbs_.contains(key) && !sidebar_.contains(key)) {
-        refetching_.insert(key);
-        Request(key);
-      }
+    const QString key = SlotKey(id, kSlots[0]);
+    if (thumbs_.contains(key) && !sidebar_.contains(key)) {
+      refetching_.insert(key);
+      Request(key);
     }
   }
 }
@@ -230,15 +241,22 @@ void ArtworkStore::LetGoWidth(int width) {
   if (--held_widths_[width] <= 0) held_widths_.remove(width);
 }
 
-void ArtworkStore::ForgetWidth(int width) {
+void ArtworkStore::ForgetWidth(int width, int now) {
   if (held_widths_.contains(width)) return;  // another view draws at it
   const QString size = QString::number(width) + 'x';
-  for (auto it = scaled_.begin(); it != scaled_.end();) {
-    if (it.key().section('@', 1, 1).startsWith(size)) {
-      it = scaled_.erase(it);
-    } else {
-      ++it;
-    }
+  const auto at_width = [&size](const auto& copy) {
+    return copy.key().section('@', 1, 1).startsWith(size);
+  };
+  scaled_.removeIf(at_width);
+  loading_.removeIf(at_width);
+  if (now >= width) return;
+  // What a game out of sight shows until it's fetched at the new size: no bigger than that.
+  for (QPixmap& last : last_drawn_) {
+    if (qRound(last.deviceIndependentSize().width()) != width) continue;
+    const qreal ratio = last.devicePixelRatio();
+    last.setDevicePixelRatio(1);
+    last = last.scaledToWidth(std::max(1, qRound(now * ratio)), Qt::SmoothTransformation);
+    last.setDevicePixelRatio(ratio);
   }
 }
 
@@ -251,13 +269,20 @@ void ArtworkStore::Release() {
   thumbs_.clear();
   drawn_.clear();
   animations_.clear();
-  // Asked again when next drawn. What's in flight lands and stays answered.
-  answered_.intersect(queued_);
+  // Asked again when next drawn. What's queued isn't fetched, and what's in flight is dropped.
+  ++generation_;
+  pending_.clear();
+  ahead_.clear();
+  queued_.clear();
+  wanted_.clear();
+  refetching_.clear();
+  ask_again_.clear();
+  answered_.clear();
+  failed_.clear();
+  PaintedCovers::ForgetAll();
   released_kept_ = std::exchange(kept_, {});
   QPixmapCache::clear();
-  // Once the pages closed for the tray are deleted and in-flight decodes have landed. The images
-  // were decoded on worker threads, so most of the memory is in their malloc arenas.
-  QTimer::singleShot(2000, [] { malloc_trim(0); });
+  ReturnMemory();
 }
 
 void ArtworkStore::Restore() {
@@ -332,8 +357,9 @@ QPixmap ArtworkStore::Draw(const QString& id, const QString& name, QSize tile,
   }
   if (thumbs_.contains(id)) {
     // Fetched again for this size, the last sharp copy stretched meanwhile (a settled zoom), else
-    // the placeholder; never kept as its cover.
-    if (!quick) Refetch(id, tile, device_pixel_ratio);
+    // the placeholder; never kept as its cover. One that failed waits for RetryFailed, or every
+    // repaint would ask.
+    if (!quick && !failed_.contains(id)) Refetch(id, tile, device_pixel_ratio);
     if (const auto loading = loading_.constFind(scaled_key); loading != loading_.constEnd())
       return *loading;
     const auto last = last_drawn_.constFind(id);
@@ -381,7 +407,8 @@ void ArtworkStore::KeepScaled(const QString& key, const QPixmap& cover) {
 }
 
 void ArtworkStore::Touch(const QString& id) {
-  drawn_.insert(id, clock_.elapsed());
+  last_draw_ = clock_.elapsed();
+  drawn_.insert(id, last_draw_);
   if (drawn_.size() <= kMaxDrawn || trim_queued_) return;
   // After the paint, so every tile it drew is marked first.
   trim_queued_ = true;
@@ -397,6 +424,28 @@ void ArtworkStore::Trim() {
 
 void ArtworkStore::ForgetDrawnBefore(qint64 mark) {
   TrimTo(0, mark);
+  PaintedCovers::ForgetAll();
+  ReturnMemory();
+}
+
+void ArtworkStore::ReturnMemory() {
+  return_memory_.start();
+}
+
+void ArtworkStore::RetryFailed() {
+  for (const QString& key : std::exchange(failed_, {})) {
+    if (!thumbs_.contains(key)) {
+      answered_.remove(key);
+    } else if (WantsSidebarCopy(key) && !sidebar_.contains(key)) {
+      refetching_.insert(key);
+      Request(key);
+    }
+    if (key.contains('#')) {
+      emit SlotArtChanged(key.section('#', 0, 0));
+    } else {
+      emit CoverChanged(key);
+    }
+  }
 }
 
 void ArtworkStore::TrimTo(int keep, qint64 recent) {
@@ -453,6 +502,13 @@ QPixmap ArtworkStore::SlotArt(const std::string& id, const std::string& slot) {
   if (!answered_.contains(key) && (version == slot_versions_.constEnd() || !version->isEmpty()))
     Request(key);
   return QPixmap();
+}
+
+bool ArtworkStore::LacksSlotArt(const std::string& id, const std::string& slot) const {
+  const QString key = SlotKey(QString::fromStdString(id), slot);
+  if (thumbs_.contains(key)) return false;
+  const auto version = slot_versions_.constFind(key);
+  return (version != slot_versions_.constEnd() && version->isEmpty()) || answered_.contains(key);
 }
 
 bool ArtworkStore::HasArtwork(const std::string& id) const {
@@ -633,12 +689,13 @@ void ArtworkStore::Pump() {
     const QList<std::pair<QSize, qreal>> sizes =
         hash < 0 ? wanted_.value(id) : QList<std::pair<QSize, qreal>>();
     const int radius = theme::Current().radius_tile;
-    const bool sidebar = kept_.contains(hash < 0 ? id : id.left(hash));
+    const bool sidebar = WantsSidebarCopy(id);
     const bool hash_slot_cover = hash < 0;
     auto fetch = [game, slot, title, sizes, radius, sidebar, hash_slot_cover] {
       const ArtworkResult result = title ? api::GetTitleArtworkBlocking(title->first, title->second)
                                          : api::GetArtworkBlocking(game, slot);
       Decoded decoded;
+      decoded.failed = !result.ok && !result.missing;
       if (!result.ok) return decoded;
       QByteArray bytes =
           QByteArray::fromRawData(result.bytes.data(), static_cast<qsizetype>(result.bytes.size()));
@@ -683,78 +740,102 @@ void ArtworkStore::Pump() {
       }
       return decoded;
     };
-    async::Run<Decoded>(this, std::move(fetch), [this, id, hash, sizes](Decoded decoded) {
-      --in_flight_;
-      queued_.remove(id);
-      // Answered covers all three outcomes on purpose: re-asking on every
-      // repaint would turn an empty library into a request loop. Only
-      // Invalidate reopens the question.
-      answered_.insert(id);
-      // Read before the image is moved out, which leaves it null.
-      const bool found = !decoded.image.isNull();
-      // Fetched again only for a size or for the sidebar: the same art, so what's drawn stays.
-      const bool same_art = refetching_.remove(id) && !ask_again_.contains(id) && found;
-      const QString game = hash < 0 ? id : id.left(hash);
-      const bool had = thumbs_.contains(id);
-      const QList<std::pair<QSize, qreal>> wanted = wanted_.take(id);
-      QList<std::pair<QSize, qreal>> missing;
-      if (found) {
-        const QPixmap full = QPixmap::fromImage(std::move(decoded.image));
-        // The same art fetched again for a size keeps its small copies: a new pixmap would read as
-        // a new cover to the sidebar, which rebuilds its rows for one.
-        if (!same_art || !thumbs_.contains(id))
-          thumbs_.insert(id, QPixmap::fromImage(std::move(decoded.thumb)));
-        if (kept_.contains(game) && (!same_art || !sidebar_.contains(id))) {
-          sidebar_.insert(
-              id, decoded.sidebar.isNull()
-                      ? full.scaled(kSidebarArt, Qt::KeepAspectRatio, Qt::SmoothTransformation)
-                      : QPixmap::fromImage(std::move(decoded.sidebar)));
-        }
-        if (hash < 0) {
-          if (!same_art) InvalidateRendering(id.toStdString());
-          if (!decoded.animated.isEmpty()) Animate(id, std::move(decoded.animated));
-          for (const auto& size : wanted) {
-            const auto& [tile, dpr] = size;
-            const qsizetype fitted = sizes.indexOf(size);
-            if (fitted >= 0 && fitted < static_cast<qsizetype>(decoded.fitted.size())) {
-              KeepScaled(ScaledKey(id, tile, dpr),
-                         QPixmap::fromImage(std::move(decoded.fitted[fitted])));
-            } else if (decoded.reduced) {
-              missing.append(size);  // asked for after the fetch began: too small here
+    const int generation = generation_;
+    async::Run<Decoded>(
+        this, std::move(fetch), [this, id, hash, sizes, generation](Decoded decoded) {
+          --in_flight_;
+          if (generation != generation_) return Pump();  // asked before Release
+          queued_.remove(id);
+          // Answered covers all three outcomes on purpose: re-asking on every
+          // repaint would turn an empty library into a request loop. Only
+          // Invalidate reopens the question.
+          answered_.insert(id);
+          if (decoded.failed) {
+            // What's held still stands: asked again once mirad is back, or now if it said there's
+            // new art.
+            wanted_.remove(id);
+            refetching_.remove(id);
+            if (ask_again_.remove(id)) {
+              answered_.remove(id);
+              Request(id);
             } else {
-              KeepScaled(ScaledKey(id, tile, dpr), FitToTile(full, tile, dpr));
+              failed_.insert(id);
             }
+            return Pump();
           }
-        }
-      } else {
-        Drop(id);  // a refetch found it gone
-        animations_.erase(id);
-      }
-      if (had || thumbs_.contains(id)) {
-        if (hash >= 0) {
-          emit SlotArtChanged(game);
-        } else if (same_art && quick_) {
-          // A zoom's next step draws from it anyway; a repaint now would only delay that step.
-          drawn_quickly_.insert(id);  // announced once the zoom stops
-        } else {
-          if (!found) InvalidateRendering(id.toStdString());
-          emit CoverChanged(id);
-        }
-      }
-      if (ask_again_.remove(id)) {
-        answered_.remove(id);
-        Request(id);
-      } else if (!missing.isEmpty()) {
-        // Added to, not replacing: a view drawing it at another size on CoverChanged may have
-        // asked again already, and losing that size would ask for it forever.
-        QList<std::pair<QSize, qreal>>& sizes = wanted_[id];
-        for (const auto& size : missing)
-          if (!sizes.contains(size)) sizes.append(size);
-        refetching_.insert(id);
-        Request(id);
-      }
-      Pump();
-    });
+          failed_.remove(id);
+          // Read before the image is moved out, which leaves it null.
+          const bool found = !decoded.image.isNull();
+          // Fetched again only for a size or for the sidebar: the same art, so what's drawn stays.
+          const bool same_art = refetching_.remove(id) && !ask_again_.contains(id) && found;
+          const QString game = hash < 0 ? id : id.left(hash);
+          const bool had = thumbs_.contains(id);
+          bool sidebar_missing = false;
+          const QList<std::pair<QSize, qreal>> wanted = wanted_.take(id);
+          QList<std::pair<QSize, qreal>> missing;
+          if (found) {
+            const QPixmap full = QPixmap::fromImage(std::move(decoded.image));
+            // The same art fetched again for a size keeps its small copies: a new pixmap would read
+            // as a new cover to the sidebar, which rebuilds its rows for one.
+            if (!same_art || !thumbs_.contains(id))
+              thumbs_.insert(id, QPixmap::fromImage(std::move(decoded.thumb)));
+            if (WantsSidebarCopy(id) && (!same_art || !sidebar_.contains(id))) {
+              if (!decoded.sidebar.isNull()) {
+                sidebar_.insert(id, QPixmap::fromImage(std::move(decoded.sidebar)));
+              } else if (decoded.reduced) {
+                sidebar_missing = true;  // wanted after the fetch began: too small here
+              } else {
+                sidebar_.insert(
+                    id, full.scaled(kSidebarArt, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+              }
+            }
+            if (hash < 0) {
+              if (!same_art) InvalidateRendering(id.toStdString());
+              if (!decoded.animated.isEmpty()) Animate(id, std::move(decoded.animated));
+              for (const auto& size : wanted) {
+                const auto& [tile, dpr] = size;
+                const qsizetype fitted = sizes.indexOf(size);
+                if (fitted >= 0 && fitted < static_cast<qsizetype>(decoded.fitted.size())) {
+                  KeepScaled(ScaledKey(id, tile, dpr),
+                             QPixmap::fromImage(std::move(decoded.fitted[fitted])));
+                } else if (decoded.reduced) {
+                  missing.append(size);  // asked for after the fetch began: too small here
+                } else {
+                  KeepScaled(ScaledKey(id, tile, dpr), FitToTile(full, tile, dpr));
+                }
+              }
+            }
+          } else {
+            Drop(id);  // a refetch found it gone
+            animations_.erase(id);
+          }
+          if (had || thumbs_.contains(id)) {
+            if (hash >= 0) {
+              emit SlotArtChanged(game);
+            } else if (same_art && quick_) {
+              // A zoom's next step draws from it anyway; a repaint now would only delay that step.
+              drawn_quickly_.insert(id);  // announced once the zoom stops
+            } else {
+              if (!found) InvalidateRendering(id.toStdString());
+              emit CoverChanged(id);
+            }
+          } else if (hash >= 0) {
+            emit SlotArtChanged(game);  // it has none: what stands in for it can show
+          }
+          if (ask_again_.remove(id)) {
+            answered_.remove(id);
+            Request(id);
+          } else if (!missing.isEmpty() || sidebar_missing) {
+            // Added to, not replacing: a view drawing it at another size on CoverChanged may have
+            // asked again already, and losing that size would ask for it forever.
+            QList<std::pair<QSize, qreal>>& sizes = wanted_[id];
+            for (const auto& size : missing)
+              if (!sizes.contains(size)) sizes.append(size);
+            refetching_.insert(id);
+            Request(id);
+          }
+          Pump();
+        });
   }
 }
 

@@ -125,7 +125,8 @@ void GetInstalledTricksAsync(QObject* context, const std::string& id,
                              std::function<void(InstalledTricksResult)> callback);
 
 // GET /v1/removed-games: the removed games that left something on disk, or every one with `all`.
-void GetRemovedGamesAsync(QObject* context, bool all,
+// `sizes` measures each kept prefix, which is slow.
+void GetRemovedGamesAsync(QObject* context, bool all, bool sizes,
                           std::function<void(RemovedGamesResult)> callback);
 // POST /v1/removed-games/{id}/download: queues a removed game's download links again.
 void DownloadRemovedGameAsync(QObject* context, const std::string& id,

@@ -2,6 +2,7 @@
 
 #include <vector>
 
+#include "../client/Async.h"
 #include "Page.h"
 
 class QTimer;
@@ -59,6 +60,7 @@ class SearchPage : public Page {
   bool voice_setting_up_ = false;
   VoiceInput* voice_input_ = nullptr;
   QTimer* listening_pulse_ = nullptr;
+  async::Latest voice_reply_;
 };
 
 }  // namespace mira_gui::bigscreen

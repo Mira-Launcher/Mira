@@ -221,13 +221,19 @@ class LibraryWindow : public QMainWindow,
   // Shows a prompt card now, or once Settings, a game's card and other cards have closed.
   // One per `key`; a second ask while it waits is dropped.
   void QueueCard(const std::string& key, std::function<void()> show);
+  struct QueuedCard {
+    std::string key;
+    std::function<void()> show;  // ends in ShowQueuedCard, at once or when it has loaded
+  };
+  // Asks for a queued card now.
+  void AskCard(QueuedCard card);
   void ShowNextCard();
   // Whether a card has to wait, for what's open or for the window to show.
   bool CardsWait() const;
   // Takes the card off the queue, or closes it: nothing is left to ask.
   void DropCard(const std::string& key);
-  // Shows the card QueueCard started loading, null when there's nothing to ask after all.
-  void ShowLoadedCard(const std::string& key, QWidget* card);
+  // Shows the card a queued `show` made, null when there's nothing to ask after all.
+  void ShowQueuedCard(const std::string& key, QWidget* card);
   void LaunchGame(const std::string& id, const std::string& option = {});
   void OpenGameDialog(const std::string& id);
   // The same card for a store title that isn't installed: its cover only.
@@ -347,10 +353,9 @@ class LibraryWindow : public QMainWindow,
   QGridLayout* sidebar_card_layout_ = nullptr;
   QWidget* sidebar_card_ = nullptr;
   // Cards waiting for Settings, a game's card or another card to close, or the window to show.
-  std::deque<std::pair<std::string, std::function<void()>>> pending_cards_;  // key, show
-  std::string card_key_;             // the queued card shown or loading; empty for any other
-  std::function<void()> card_show_;  // shows it again, when it has to wait after loading
-  bool card_loading_ = false;        // it's being read, to show whole
+  std::deque<QueuedCard> pending_cards_;
+  std::optional<QueuedCard> coming_card_;  // asked for, being read to show whole
+  QueuedCard shown_card_;                  // the card shown, with no key when it wasn't queued
   QElapsedTimer last_row_click_;
   bool drag_select_ = true;
   bool double_click_play_ = true;

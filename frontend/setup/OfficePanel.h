@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "../client/Async.h"
 #include "../client/Types.h"
 
 class QButtonGroup;
@@ -73,6 +74,7 @@ class OfficePanel : public QWidget {
   QPushButton* add_ = nullptr;
   QLabel* error_ = nullptr;
   SetupLog* log_ = nullptr;
+  async::Latest status_reply_;
 };
 
 }  // namespace mira_gui

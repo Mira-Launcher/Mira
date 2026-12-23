@@ -169,8 +169,9 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
               api::MoveGameToEmulatorAsync(
                   parent_, id, to, [this, name, emulator](StoreActionResult moved) {
                     if (!moved.ok)
-                      notify::FailedRequest(
-                          parent_, "Could not move " + name + " to " + emulator + ".", moved.error);
+                      notify::FailedRequest(parent_,
+                                            "Could not move " + name + " to " + emulator + ".",
+                                            moved.error, notify::Lasts::UntilDismissed);
                   });
             });
           }

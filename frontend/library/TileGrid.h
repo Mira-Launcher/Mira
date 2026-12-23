@@ -2,8 +2,10 @@
 
 #include <QSize>
 #include <functional>
+#include <optional>
 
 #include "../components/TileView.h"
+#include "../components/ToolTip.h"
 
 namespace mira_gui {
 
@@ -13,7 +15,7 @@ class GameTileDelegate;
 // A wrapping grid of cover tiles over any model, that grows to fit them
 // instead of scrolling, for a page that scrolls as a whole. Tiles are
 // painted by GameTileDelegate from the model's roles.
-class TileGrid : public TileView {
+class TileGrid : public TileView, public tooltip::Parts {
  public:
   TileGrid(QSize tile, ArtworkStore* artwork, QWidget* parent = nullptr);
 
@@ -31,14 +33,14 @@ class TileGrid : public TileView {
   // The grid is as tall as its tiles, so the page's scroll area around it moves to show the tile,
   // as the arrow keys move the current one.
   void scrollTo(const QModelIndex& index, ScrollHint hint = EnsureVisible) override;
+  // The tile's download button is named by its tooltip.
+  std::optional<Tip> TipAt(const QPoint& pos) const override;
 
  protected:
   void paintEvent(QPaintEvent* event) override;
   void resizeEvent(QResizeEvent* event) override;
   void mouseMoveEvent(QMouseEvent* event) override;
   void mouseReleaseEvent(QMouseEvent* event) override;
-  // The tile's download button is named by its tooltip.
-  bool viewportEvent(QEvent* event) override;
   // Left to the page's own scroll area.
   void wheelEvent(QWheelEvent* event) override;
   void rowsInserted(const QModelIndex& parent, int start, int end) override;

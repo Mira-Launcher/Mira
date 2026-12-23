@@ -10,6 +10,7 @@
 #include "../app/Notify.h"
 #include "../client/api/Stores.h"
 #include "../components/Button.h"
+#include "../components/FlatCombo.h"
 #include "../components/Format.h"
 #include "../components/PopupDialog.h"
 #include "../components/Switch.h"
@@ -115,7 +116,7 @@ void RemoveSource(QWidget* parent, const SourceInfo& source, std::function<void(
         QComboBox* roms = nullptr;
         Switch* rom_folder = nullptr;
         if (plan.roms > 0) {
-          roms = new QComboBox(dialog);
+          roms = new FlatCombo(dialog);
           roms->setAccessibleName("Its games");
           roms->addItem("Keep " + Counted(plan.roms, item) + " in Mira's folder", QString());
           roms->addItem(plan.rom_folder.empty()
@@ -150,7 +151,8 @@ void RemoveSource(QWidget* parent, const SourceInfo& source, std::function<void(
               rom_choice == "delete" || (rom_folder != nullptr && rom_folder->isChecked()),
               [parent, name, uninstall, on_removed](RemoveSourceResult r) {
                 if (!r.ok) {
-                  notify::FailedRequest(parent, "Could not remove " + name + ".", r.error);
+                  notify::FailedRequest(parent, "Could not remove " + name + ".", r.error,
+                                        notify::Lasts::UntilDismissed);
                   return;
                 }
                 if (!r.problems.empty()) {

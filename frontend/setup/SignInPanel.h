@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "../client/Async.h"
 #include "../client/Types.h"
 #include "SignInGuide.h"
 
@@ -99,6 +100,7 @@ class SignInPanel : public QWidget {
   QLabel* error_ = nullptr;
   QPointer<ProgressRail> install_rail_;  // a launcher's, while it installs
   SetupLog* log_ = nullptr;
+  async::Latest status_reply_;
 };
 
 }  // namespace mira_gui

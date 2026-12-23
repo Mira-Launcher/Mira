@@ -121,6 +121,7 @@ struct Overrides {
   std::optional<int> radius_panel;
   std::optional<int> radius_control;
   std::optional<qreal> text_points;  // unset follows the desktop
+  bool operator==(const Overrides&) const = default;
 };
 
 // Re-applies the current theme, so a change shows without a restart.

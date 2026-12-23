@@ -157,6 +157,7 @@ void GameCard::Build(const GameSummary* title) {
         if (live && form_ != nullptr &&
             ((type == "config.changed" && events::SettingsChanged(data)) || type == "stream.gap"))
           form_->Reload();
+        if (live && form_ != nullptr && type == "stream.gap") LoadSaves();
         if (live && form_ != nullptr &&
             ((type == "game.saves_changed" && events::ParseGameId(data) == id_) ||
              type == "saves.manifest_changed"))
@@ -236,7 +237,8 @@ void GameCard::Build(const GameSummary* title) {
     saving_ = false;
     bar_->SetBusy(false);
     if (!ok) {
-      notify::Failed(window(), QString("Could not save this %1").arg(Noun()), error);
+      notify::Failed(window(), QString("Could not save this %1").arg(Noun()), error,
+                     notify::Lasts::UntilDismissed);
       return;
     }
     // The change bar going away is the feedback; no notice for a save the user just made.
@@ -248,14 +250,15 @@ void GameCard::Build(const GameSummary* title) {
 }
 
 bool GameCard::IsDirty() const {
-  return form_ != nullptr &&
-         (form_->IsDirty() || (picker_ != nullptr && !picker_->PendingSlots().empty()));
+  // A title that isn't installed has art to pick but no form.
+  return (form_ != nullptr && form_->IsDirty()) ||
+         (picker_ != nullptr && !picker_->PendingSlots().empty());
 }
 
 void GameCard::Save() {
-  if (saving_ || form_ == nullptr) return;
+  if (saving_) return;
   if (picker_ != nullptr && !picker_->PendingSlots().empty()) picker_->Apply();
-  if (!form_->IsDirty()) {  // only art picks: Apply sent them
+  if (form_ == nullptr || !form_->IsDirty()) {  // only art picks: Apply sent them
     const std::function<void()> then = std::exchange(after_close_, nullptr);
     if (std::exchange(close_after_save_, false)) {
       emit CloseRequested();
@@ -608,8 +611,11 @@ void GameCard::LoadSaves() {
     if (!request.Current()) return;
     // Activity events arrive in order and may be newer than this answer's `doing`.
     result.doing = library_->SavesDoing(id_);
+    if (!result.ok && saves_) {  // what was read before stays
+      open_saves_when_loaded_ = false;
+      return;
+    }
     if (!result.ok) {
-      saves_.reset();
       panel_->SetSavesShown(false);
       open_saves_when_loaded_ = false;
       CloseSaves();

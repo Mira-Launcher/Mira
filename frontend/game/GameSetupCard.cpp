@@ -403,8 +403,7 @@ void GameSetupCard::OpenTitles() {
   titles_ = NewPage();
   SheetCard* page = titles_;
   page->SetBack([this] { CloseTitles(); });
-  page->SetHeading("Which title is it?",
-                   "Sets the art, the store page, game fixes and cloud saves.");
+  page->SetHeading("Which title is it?");
   auto* around = new QWidget(page);
   auto* box = new QVBoxLayout(around);
   box->setContentsMargins(kRowPaddingX, 0, kRowPaddingX, 10);
@@ -683,13 +682,14 @@ void GameSetupCard::Refresh() {
   }
   installer_line_->setText(facts.join(kDot));
   installer_row_->setVisible(!facts.isEmpty());
-  if (installs && installer_.ok &&
-      target_->count() != static_cast<int>(installer_.targets.size())) {
+  if (installs && installer_.ok) {
+    const QVariant chosen = target_->currentData();
     target_->clear();
     for (const InstallerInfoResult::Target& target : installer_.targets)
       target_->addItem(HomeRelative(QString::fromStdString(target.path)) + kDot +
                            SizeText(target.free_bytes) + " free",
                        QString::fromStdString(target.path));
+    if (const int kept = target_->findData(chosen); kept >= 0) target_->setCurrentIndex(kept);
   }
   target_row_->setVisible(installs && target_->count() > 0);
 

@@ -326,7 +326,9 @@ void SaveRemoteCard::Show(const api::SaveRemoteState& state) {
     api::SyncAllSavesAsync(this, [this](api::SaveRemoteState done) {
       syncing_ = false;
       Load();
-      if (!done.ok) notify::FailedRequest(this, "Could not sync the saves", done.error);
+      if (!done.ok)
+        notify::FailedRequest(this, "Could not sync the saves", done.error,
+                              notify::Lasts::UntilDismissed);
     });
   });
   sync->setEnabled(!syncing_);
@@ -348,14 +350,8 @@ void SaveRemoteCard::Show(const api::SaveRemoteState& state) {
 
   for (const api::PendingSave& game : state.pending) {
     auto* waiting = new SettingRow(QString::fromStdString(game.name), QString(), this);
-    const QString why = game.state == "conflict"          ? "Changed here and on " + name
-                        : game.slot == "mirror"           ? QString("Waiting to be copied")
-                        : game.error == "remote_offline"  ? QString("Waiting: offline")
-                        : game.error == "remote_sign_in"  ? QString("Waiting: sign in again")
-                        : game.error == "remote_full"     ? QString("Waiting: no room left")
-                        : game.error == "saves_too_large" ? QString("Too big to sync")
-                                                          : QString("Waiting to upload");
-    waiting->AddControl(MakeLabel(waiting, why, text::kSubtle, /*wrap=*/false));
+    waiting->AddControl(
+        MakeLabel(waiting, QString::fromStdString(game.message), text::kSubtle, /*wrap=*/false));
     AddRow(waiting);
   }
   emit Rearranged();

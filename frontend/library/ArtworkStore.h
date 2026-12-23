@@ -11,6 +11,7 @@
 #include <QSet>
 #include <QSize>
 #include <QString>
+#include <QTimer>
 #include <map>
 #include <memory>
 #include <optional>
@@ -67,6 +68,9 @@ class ArtworkStore : public QObject {
   // until real artwork arrives), for tinting small things like sidebar rows.
   QColor CoverColor(const QString& id);
 
+  // True once it's known the game has no art in this slot, rather than not asked or on its way.
+  bool LacksSlotArt(const std::string& id, const std::string& slot) const;
+
   // A game's other art slot ("hero"), sidebar-sized for a kept game and the small
   // copy for any other. Null until fetched, or when the game has none; the
   // first call queues the fetch, and SlotArtChanged says when it landed.
@@ -78,10 +82,13 @@ class ArtworkStore : public QObject {
   bool HasArtwork(const std::string& id) const;
 
   // The unscaled artwork for this id, for a caller that wants to fit it
-  // itself rather than Cover()'s tile-shaped crop: the sidebar-sized copy for a kept
-  // game (null while it's fetched), the small copy for any other. Null until fetched, call
+  // itself rather than Cover()'s tile-shaped crop: the sidebar-sized copy where BannerCover asked
+  // for one (null while it's fetched), the small copy for any other. Null until fetched, call
   // EnsureRequested() first.
   QPixmap RawArtwork(const std::string& id) const;
+  // RawArtwork, large enough for a kept game's banner when it has no hero. Only a cover asked for
+  // here keeps a copy that big.
+  QPixmap BannerCover(const std::string& id);
   // A copy at most 128 px on a side, kept for every cover held, for drawing it small.
   QPixmap SmallArtwork(const std::string& id) const {
     return thumbs_.value(QString::fromStdString(id));
@@ -131,8 +138,9 @@ class ArtworkStore : public QObject {
   // A view draws covers at this width (a ZoomSettle's), until it lets go; ForgetWidth keeps those.
   void HoldWidth(int width) { ++held_widths_[width]; }
   void LetGoWidth(int width);
-  // Drops the covers drawn at this tile width, unless a view still holds it.
-  void ForgetWidth(int width);
+  // Drops the covers drawn at this tile width, unless a view still holds it, for a view now drawing
+  // at `now`.
+  void ForgetWidth(int width, int now);
 
   // With the window in the tray: every image goes, small copies too. Restore fetches the
   // sidebar's covers again, and a cover drawn again is fetched, its placeholder shown meanwhile.
@@ -141,7 +149,13 @@ class ArtworkStore : public QObject {
   // Drops the covers not drawn since `mark` (a Clock() reading), once another page has taken the
   // grid's place.
   void ForgetDrawnBefore(qint64 mark);
+  // mirad is back: covers whose fetch failed are announced, and asked again when drawn.
+  void RetryFailed();
   qint64 Clock() const { return clock_.elapsed(); }
+  // After dropping images: hands their memory back to the system, which glibc keeps otherwise.
+  // Waits for pages being closed and fetches under way, and for a zoom or scroll still going.
+  void ReturnMemory();
+  bool DrawnSince(qint64 mark) const { return last_draw_ >= mark; }
 
  signals:
   // An animated cover moved to its next frame: drawn again at the sizes it's shown at.
@@ -163,7 +177,10 @@ class ArtworkStore : public QObject {
   void Pump();
   // Forgets the image held for a key; true if there was one.
   bool Drop(const QString& key);
-  // The sidebar-sized copy for a kept key, else the small copy, else null.
+  // Whether a sidebar-sized copy of this key is kept: a kept game's hero, or its cover when
+  // that's its banner.
+  bool WantsSidebarCopy(const QString& key) const;
+  // The sidebar-sized copy where one is kept, else the small copy, else null.
   QPixmap Held(const QString& key) const;
   // Fetches a held image again to draw it at this size.
   void Refetch(const QString& id, QSize tile, qreal device_pixel_ratio);
@@ -182,8 +199,9 @@ class ArtworkStore : public QObject {
   static constexpr int kMaxInFlight = 8;
 
   // Keys are a cover's id or a slot's "id#slot" (which also key answered_/queued_/pending_).
-  QHash<QString, QPixmap> sidebar_;             // at up to kSidebarArt, for kept_ games only
+  QHash<QString, QPixmap> sidebar_;             // at up to kSidebarArt, see WantsSidebarCopy
   QSet<QString> kept_;                          // game ids
+  QSet<QString> banner_covers_;                 // those of kept_ whose cover is their banner
   std::optional<QSet<QString>> released_kept_;  // kept_ while Released
   QSet<QString> library_;           // ids drawn as library games, whose small copies always stay
   QHash<QString, QPixmap> thumbs_;  // a small copy of every image held
@@ -203,6 +221,7 @@ class ArtworkStore : public QObject {
   int zooming_ = 0;                   // views whose zoom turned quick scaling on
   QSet<QString> drawn_quickly_;       // stand-ins drawn while quick_, announced once it's off
   QSet<QString> answered_;            // asked and heard back, either way
+  QSet<QString> failed_;              // of answered_, those mirad didn't answer
   QSet<QString> queued_;              // in `pending_` or in flight
   QSet<QString> ask_again_;           // in flight when mirad said it has art now
   QHash<QString, QString> versions_;  // cover version by id, from NoteArt; empty for none
@@ -210,8 +229,10 @@ class ArtworkStore : public QObject {
   QQueue<QString> ahead_;                                       // PrefetchTitle's
   QHash<QString, std::pair<std::string, std::string>> titles_;  // id -> {source, ref}
   QHash<QString, qint64> drawn_;  // covers drawn at tile size, by when last drawn (clock_ ms)
+  qint64 last_draw_ = -1;         // the newest of those
   QHash<int, int> held_widths_;   // cover width -> views drawing at it
   QElapsedTimer clock_;
+  QTimer return_memory_;
   // An animated cover (a GIF) plays while it's drawn, at the sizes it's drawn at.
   struct Animation {
     QByteArray bytes;
@@ -231,6 +252,7 @@ class ArtworkStore : public QObject {
   bool trim_queued_ = false;
   bool drop_signal_queued_ = false;
   int in_flight_ = 0;
+  int generation_ = 0;  // raised by Release, which drops the fetches begun before it
 };
 
 }  // namespace mira_gui

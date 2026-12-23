@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QList>
+#include <QPointer>
 #include <QString>
 #include <QWidget>
 #include <string>
@@ -42,7 +43,7 @@ icons::Glyph CategoryGlyph(const QString& category);
 // Left-nav-plus-search chrome shared by the Settings screen and a game's own
 // settings: grouped category rows and search on the left, every category's
 // page in one scroll on the right. The nav jumps to a page and follows the
-// scroll; the current page's title sticks to the top. Knows nothing about config schemas:
+// scroll; the nav's entry is lit for the page in view. Knows nothing about config schemas:
 // each consumer's own gate (the overridable filter) composes with the live
 // search via SetRowGateVisible instead of both fighting over a row's visibility.
 class SettingsNavWidget : public QWidget {
@@ -63,6 +64,8 @@ class SettingsNavWidget : public QWidget {
   // the search box can find it. Every query word must appear, in any order
   // (ui/SettingsSearch).
   void RegisterRow(QWidget* row_widget, const QString& searchable_text);
+  // After a card moved to another page: its rows are found there.
+  void RehomeRows(Card* card);
 
   // A second visibility gate under the search filter, e.g. the overridable
   // flag in a game's settings. Defaults to true.
@@ -117,6 +120,11 @@ class SettingsNavWidget : public QWidget {
   void ApplyFilter();
   // Ends a search as `expander` opens its window, which would leave out the rows it hides.
   void ShowWhole(ExpanderRow* expander);
+  // Scrolls a row to the top, and keeps it there while cards above it fill in, until the user
+  // scrolls.
+  void HoldAtTop(QWidget* row_widget);
+  QPointer<QWidget> held_row_;
+  int held_at_ = 0;
   void RefreshIcons();
   // The nav's current group and the room under the last page,
   // after a scroll or a change in the pages' size.

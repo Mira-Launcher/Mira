@@ -196,7 +196,7 @@ void SettingsPage::Build() {
          }},
         {"",
          "Switch to Steam Big Picture",
-         "Opens Steam's Big Picture. Mira is in its library to come back.",
+         "Opens Steam's Big Picture",
          {},
          {},
          [w] { w->OpenSteamBigPicture(); }}}},
@@ -339,6 +339,10 @@ std::vector<SettingsPage::Row> SettingsPage::rows() const {
   return shown;
 }
 
+int SettingsPage::FocusIn(const std::vector<Row>& rows) const {
+  return std::clamp(focus_, 0, std::max(0, int(rows.size()) - 1));
+}
+
 void SettingsPage::OpenTitled(const QString& title) {
   const auto page = std::ranges::find(pages_, title, &SubPage::title);
   const auto row = std::ranges::find(main_rows_, title, &Row::label);
@@ -367,7 +371,8 @@ bool SettingsPage::Navigate(Nav nav) {
     }
     return true;
   }
-  const std::vector<Row>& rows = this->rows();
+  const std::vector<Row> rows = this->rows();
+  focus_ = FocusIn(rows);
   const Row& row = rows[size_t(focus_)];
   switch (nav) {
     case Nav::Up:
@@ -402,7 +407,8 @@ bool SettingsPage::Navigate(Nav nav) {
 
 QList<Hint> SettingsPage::Hints() const {
   if (testing_) return {};
-  const Row row = rows()[size_t(focus_)];
+  const std::vector<Row> rows = this->rows();
+  const Row& row = rows[size_t(FocusIn(rows))];
   const QString accept = row.page >= 0                    ? "Open"
                          : !row.act                       ? "Change"
                          : row.label == "Exit big screen" ? "Exit"
@@ -499,6 +505,7 @@ void SettingsPage::paintEvent(QPaintEvent*) {
   const auto heads = [&rows](size_t i) {
     return !rows[i].section.isEmpty() && (i == 0 || rows[i].section != rows[i - 1].section);
   };
+  const int focus = FocusIn(rows);
   std::vector<double> tops;
   double y = kTop + 3.2;
   for (size_t i = 0; i < rows.size(); ++i) {
@@ -508,7 +515,7 @@ void SettingsPage::paintEvent(QPaintEvent*) {
   }
   // Scrolled so the focused row stays above the hints, with its heading in view at the top.
   const double bottom = height() / u - 4.5;
-  const double scroll = std::max(0.0, tops[size_t(focus_)] + kRowH - bottom);
+  const double scroll = std::max(0.0, tops[size_t(focus)] + kRowH - bottom);
   const double list_w = std::min(kListW * u, width() * 0.55);
   painter.save();
   painter.setClipRect(QRectF(0, (kTop + 2.6) * u, width(), height()));
@@ -522,7 +529,7 @@ void SettingsPage::paintEvent(QPaintEvent*) {
       painter.drawText(QPointF(kMargin * u, top - u * 0.8), row.section.toUpper());
     }
     const QRectF box(kMargin * u, top, list_w, kRowH * u);
-    const bool focused = int(i) == focus_;
+    const bool focused = int(i) == focus;
     painter.setPen(focused ? QPen(Accent(), u * 0.12) : Qt::NoPen);
     painter.setBrush(focused ? tokens.surface_alt : tokens.surface);
     painter.drawRoundedRect(box, u * 0.5, u * 0.5);
@@ -543,7 +550,7 @@ void SettingsPage::paintEvent(QPaintEvent*) {
   }
   painter.restore();
   // What the focused setting does.
-  const Row& row = rows[size_t(focus_)];
+  const Row& row = rows[size_t(focus)];
   const QRectF help((kMargin * 2) * u + list_w, (kTop + 3.2) * u,
                     width() - list_w - kMargin * 3 * u, 12 * u);
   painter.setPen(Qt::NoPen);

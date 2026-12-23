@@ -10,8 +10,9 @@ class QWidget;
 
 namespace mira_gui::notify {
 
-// Failed/Warn: desktop notification that stays until dismissed. Notice: one
-// that times out; skip it when the result is already on screen. Popups are
+// Failed: a desktop notification that times out, or stays until dismissed for
+// a failure that would be missed or needs acting on (Lasts). Warn: one that
+// stays. Notice: one that times out; skip it when the result is already on screen. Popups are
 // only for questions (Confirm) and content (Info). When the notification
 // service doesn't take one (none running, or rate-limiting Mira), Failed, Warn
 // and a warning or error Notice go to SetFallback's handler (a popup while
@@ -31,17 +32,24 @@ using Fallback = std::function<void(Level level, const QString& what, const QStr
                                     const ApiError& cause)>;
 void SetFallback(Fallback fallback);
 
+// UntilDismissed: work that ran on in the background (an install, a move, a sync), changes that
+// weren't saved, or something Mira can't go on without. Briefly: a click that didn't take, which
+// the user is there to try again.
+enum class Lasts { Briefly, UntilDismissed };
+
 // The standard failure. `what` names what failed, as a sentence the user
 // could have said themselves; `detail` is mirad's own message, verbatim.
-void Failed(QWidget* parent, const QString& what, const QString& detail);
+void Failed(QWidget* parent, const QString& what, const QString& detail,
+            Lasts lasts = Lasts::Briefly);
 
 // Same, plus one line of what to do about it.
 void FailedWithHint(QWidget* parent, const QString& what, const QString& detail,
-                    const QString& hint);
+                    const QString& hint, Lasts lasts = Lasts::Briefly);
 
 // Same, plus an `action` button that raises the window and runs `activate`.
 void FailedWithAction(QWidget* parent, const QString& what, const QString& detail,
-                      const QString& hint, const QString& action, std::function<void()> activate);
+                      const QString& hint, const QString& action, std::function<void()> activate,
+                      Lasts lasts = Lasts::Briefly);
 
 // A question for while the window is hidden or minimized: a persistent
 // notification whose `action` raises the window and runs `activate`. `undelivered` runs when no
@@ -53,7 +61,8 @@ void AskOutOfSight(QWidget* parent, const QString& title, const QString& body,
 
 // A failed mirad request: its message and hint, plus a button for its fix
 // (ui/ErrorHelp). Prefer this over Failed for any result.error.
-void FailedRequest(QWidget* parent, const QString& what, const ApiError& error);
+void FailedRequest(QWidget* parent, const QString& what, const ApiError& error,
+                   Lasts lasts = Lasts::Briefly);
 
 // A persistent one-liner with no separate detail, used for mirad's own warnings.
 void Warn(QWidget* parent, const QString& text);

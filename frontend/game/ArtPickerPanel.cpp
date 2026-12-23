@@ -42,6 +42,7 @@
 #include "../client/Events.h"
 #include "../client/api/Artwork.h"
 #include "../components/Chip.h"
+#include "../components/FlatCombo.h"
 #include "../components/FlowLayout.h"
 #include "../components/Motion.h"
 #include "../components/Scrolling.h"
@@ -313,7 +314,7 @@ ArtPickerPanel::ArtPickerPanel(std::string game_id, QWidget* parent, bool title)
   auto* match_label = new QLabel("Art from", match_row_);
   SetTextStyle(match_label, text::kDetail);
   match_layout->addWidget(match_label);
-  match_ = new QComboBox(match_row_);
+  match_ = new FlatCombo(match_row_);
   connect(match_, &QComboBox::activated, this, &ArtPickerPanel::ChooseMatch);
   match_layout->addWidget(match_, 1);
   match_search_ = new SearchField("Game name, then Enter", match_row_);
@@ -473,12 +474,14 @@ void ArtPickerPanel::Open(const std::string& slot) {
     matches_loaded_ = true;
     LoadMatches(QString());
   }
-  api::GetMetadataAsync(this, id_, [this, slot](GameMetadataResult result) {
-    if (slot != slot_) return;
-    Populate(result);
-    // Asked once the page shown has come: together they'd crowd SteamGridDB's answer to it out.
-    if (!counts_requested_) counts_from_ = result;
-  });
+  api::GetMetadataAsync(this, id_,
+                        [this, request = open_request_.Next()](GameMetadataResult result) {
+                          if (!request.Current()) return;
+                          Populate(result);
+                          // Asked once the page shown has come: together they'd crowd SteamGridDB's
+                          // answer to it out.
+                          if (!counts_requested_) counts_from_ = result;
+                        });
 }
 
 void ArtPickerPanel::RequestCounts(const GameMetadataResult& result) {
@@ -1441,8 +1444,9 @@ void ArtPickerPanel::HandleEvent(const std::string& type, const std::string& dat
     const std::string slot = event.slot;
     const std::vector<std::int64_t> ready = event.ready;
     // Decoded at about the cells' size: a few hundred whole previews would hold over 100 MB. A
-    // cover or hero fills its cell, so it's kept large enough to crop.
-    const qreal fill = delegate_->fit ? 1.0 : 1.5;
+    // cover or hero fills its cell, which grows by up to a fifth with the window before a column is
+    // added.
+    const bool fills = !delegate_->fit;
     const QSize cell = grid_->gridSize() - QSize(2 * kInset, 2 * kInset);
     api::GetArtThumbsAsync(
         this, id_, slot, ready,
@@ -1455,7 +1459,7 @@ void ArtPickerPanel::HandleEvent(const std::string& type, const std::string& dat
           }
           MarkFailed(missing);
         },
-        (QSizeF(cell) * grid_->devicePixelRatioF() * fill).toSize());
+        (QSizeF(cell) * grid_->devicePixelRatioF() * (fills ? 1.2 : 1.0)).toSize(), fills);
     return;
   }
 

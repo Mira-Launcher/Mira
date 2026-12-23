@@ -205,10 +205,16 @@ void HeroBackground::LoadHero() {
       [this, key](QImage image) {
         if (heroes_.size() >= kKeepHeroes) heroes_.clear();
         const QPixmap hero = image.isNull() ? QPixmap() : QPixmap::fromImage(std::move(image));
+        if (hero.isNull() && Listed(key, "hero")) return;  // failed: asked again next time
         heroes_.insert(key, hero);
         if (key == key_ && !hero.isNull()) Fade(hero);
       },
       ScreenSize());
+}
+
+bool HeroBackground::Listed(const QString& key, const std::string& slot) const {
+  const Item item = window_->Find(key);
+  return item.game && item.game->art && item.game->art->contains(slot);
 }
 
 void HeroBackground::LoadLogo(const QString& key) {
@@ -217,6 +223,7 @@ void HeroBackground::LoadLogo(const QString& key) {
   api::GetArtworkImageAsync(
       this, key.toStdString(), "logo",
       [this, key](QImage image) {
+        if (image.isNull() && Listed(key, "logo")) return;
         if (logos_.size() >= kKeepLogos) logos_.clear();
         logos_.insert(key, image.isNull() ? QPixmap() : QPixmap::fromImage(std::move(image)));
         emit ArtChanged();
@@ -287,8 +294,14 @@ QSize HeroBackground::ScreenSize() const {
 
 void HeroBackground::Release() {
   heroes_.clear();
-  logos_.clear();
+  logos_.removeIf([this](const auto& logo) { return logo.key() != key_; });
   previous_ = QPixmap();
+  scene_ = QPixmap();
+  if (player_ == nullptr) return;
+  // Stopping keeps the trailer's file open and its frames buffered.
+  volume_fade_.stop();
+  player_->stop();
+  player_->setSource(QUrl());
 }
 
 void HeroBackground::SetRowsDrop(double drop) {
@@ -305,7 +318,7 @@ QPixmap HeroBackground::Blurred(const Item& item) const {
   if (item.key.isEmpty()) return {};
   // A slice of a portrait cover reads as noise; a wash of its colors doesn't.
   const QPixmap cover = window_->Cover(item, QSize(200, 300));
-  return cover.isNull() ? QPixmap() : BlurredCover(cover, QSize(1600, 900));
+  return cover.isNull() ? QPixmap() : BlurredCover(cover, QSize(1600, 900), Qt::AlignCenter, 2);
 }
 
 void HeroBackground::paintEvent(QPaintEvent* event) {

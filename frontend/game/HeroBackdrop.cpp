@@ -75,8 +75,8 @@ void HeroBackdrop::LoadHero() {
       screen != nullptr ? qRound(screen->geometry().width() * devicePixelRatioF()) : 1920;
   api::GetArtworkImageAsync(
       this, id, "hero",
-      [this, id](QImage image) {
-        if (game_.id != id || image.isNull()) return;
+      [this, id, request = hero_reply_.Next()](QImage image) {
+        if (!request.Current() || game_.id != id || image.isNull()) return;
         hero_ = QPixmap::fromImage(std::move(image));
         hero_preview_ = QPixmap();
         rendered_ = QPixmap();
@@ -202,7 +202,8 @@ void CardBackdrop::paintEvent(QPaintEvent*) {
     const qint64 key = source.cacheKey() ^ (qint64(width()) << 32) ^ (qint64(height()) << 16) ^
                        (qint64(qRound(dpr * 100)) << 48) ^ (Resizing() ? 1 : 0);
     if (wash_key_ != key) {
-      wash_ = BlurredCover(source, size() * dpr);  // down to a few pixels and back up
+      wash_ = BlurredCover(source, size() * dpr,
+                           Qt::AlignTop | Qt::AlignLeft);  // down to a few pixels and back up
       wash_.setDevicePixelRatio(dpr);
       wash_key_ = key;
     }

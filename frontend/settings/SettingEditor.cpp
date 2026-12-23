@@ -134,8 +134,8 @@ void NameSaveRemote(SettingRow* row, Switch* toggle) {
   auto* connect = new QPushButton("Connect…", row);
   connect->hide();
   row->AddControlBefore(connect, toggle);
-  const auto load = [row, toggle, connect, note] {
-    api::GetSaveRemoteAsync(row, [toggle, connect, note](api::SaveRemoteState state) {
+  const auto load = [row, toggle, connect, note, reply = std::make_shared<async::Latest>()] {
+    api::GetSaveRemoteAsync(row, reply->Wrap([toggle, connect, note](api::SaveRemoteState state) {
       if (!state.ok) return;
       const std::optional<api::SaveRemote>& remote = state.primary ? state.primary : state.mirror;
       // With none, Connect… says it already.
@@ -144,7 +144,7 @@ void NameSaveRemote(SettingRow* row, Switch* toggle) {
       note->setVisible(remote.has_value());
       toggle->setEnabled(remote.has_value());
       connect->setVisible(!remote);
-    });
+    }));
   };
   QObject::connect(connect, &QPushButton::clicked, row,
                    [row] { OpenConnectRemote(row, "primary", {}); });
@@ -534,6 +534,7 @@ QString RunnerRef(const QComboBox* combo) {
 
 void FillRunnerCombo(QComboBox* combo, const RunnersResult& runners,
                      const ConfigSchemaEntry& entry) {
+  if (!runners.ok && combo->count() > 1) return;  // the list read before stays
   const QString current = RunnerRef(combo);
   combo->blockSignals(true);
   combo->clear();

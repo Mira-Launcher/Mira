@@ -257,7 +257,8 @@ GameEditForm::GameEditForm(std::string id, QWidget* parent) : QWidget(parent), i
                                    if (!moved.ok) {
                                      emulator_combo_->setCurrentIndex(0);
                                      notify::FailedRequest(
-                                         this, "Could not move it to " + name + ".", moved.error);
+                                         this, "Could not move it to " + name + ".", moved.error,
+                                         notify::Lasts::UntilDismissed);
                                    }
                                  });
   });
@@ -404,7 +405,8 @@ GameEditForm::GameEditForm(std::string id, QWidget* parent) : QWidget(parent), i
   setEnabled(false);
   Load();
   connect(EventHub::Instance(), &EventHub::RunnersChanged, this, [this] {
-    api::ListRunnersAsync(this, [this](RunnersResult result) { PopulateRunnerCombo(result); });
+    api::ListRunnersAsync(
+        this, runners_reply_.Wrap([this](RunnersResult result) { PopulateRunnerCombo(result); }));
   });
 }
 
@@ -577,22 +579,24 @@ void GameEditForm::Load(bool runners) {
   stale_ = false;
   if (runners) {
     mira_gui::api::ListRunnersAsync(
-        this, [this](mira_gui::RunnersResult result) { PopulateRunnerCombo(result); });
+        this, runners_reply_.Wrap(
+                  [this](mira_gui::RunnersResult result) { PopulateRunnerCombo(result); }));
   }
-  mira_gui::api::GetGameAsync(this, id_, [this](mira_gui::GameDetailResult result) {
-    if (!result.ok) {
-      emit LoadFailed(error_help::Describe(result.error), !loaded_);
-      return;
-    }
-    if (loaded_ && IsDirty()) {  // keep the typing; Discard loads it again
-      stale_ = true;
-      return;
-    }
-    setEnabled(true);
-    if (!arranged_) Arrange(result.game);
-    Populate(result.game);
-    overrides_->Load();  // after Arrange said where its rows go
-  });
+  mira_gui::api::GetGameAsync(
+      this, id_, game_reply_.Wrap([this](mira_gui::GameDetailResult result) {
+        if (!result.ok) {
+          emit LoadFailed(error_help::Describe(result.error), !loaded_);
+          return;
+        }
+        if (loaded_ && IsDirty()) {  // keep the typing; Discard loads it again
+          stale_ = true;
+          return;
+        }
+        setEnabled(true);
+        if (!arranged_) Arrange(result.game);
+        Populate(result.game);
+        overrides_->Load();  // after Arrange said where its rows go
+      }));
 }
 
 void GameEditForm::MeasureSize() {
@@ -883,6 +887,7 @@ void GameEditForm::PopulateExeCombo(const std::vector<mira_gui::GameDetail::Cand
 }
 
 void GameEditForm::PopulateRunnerCombo(const mira_gui::RunnersResult& result) {
+  if (!result.ok && runners_.ok) return;  // the list read before stays
   runners_ = result;
   const QString current = RunnerRef(runner_combo_);
   runner_combo_->blockSignals(true);
@@ -940,7 +945,7 @@ void GameEditForm::ChangeFolder(bool prefix) {
           notify::FailedRequest(this,
                                 prefix ? "Could not change the prefix folder"
                                        : "Could not change the " + noun_ + "'s folder",
-                                result.error);
+                                result.error, notify::Lasts::UntilDismissed);
           return;
         }
         if (prefix) {

@@ -115,6 +115,10 @@ UpdatesPanel::UpdatesPanel(UpdateChecker* checker, MiraUpdater* mira, RunnerUpda
   });
   connect(EventHub::Instance(), &EventHub::Received, this,
           [this, rebuild](const std::string& type, const std::string& data, bool) {
+            if (type == "stream.gap") {  // an update's end may be among what was missed
+              running_.clear();
+              return rebuild();
+            }
             if (type != "job.started" && type != "job.progress" && type != "job.finished" &&
                 type != "job.failed")
               return;
@@ -368,7 +372,9 @@ void UpdatesPanel::Update(const UpdateRow& update) {
   const auto done = [this, key = StartedKey(update), name = update.name](bool ok,
                                                                          const ApiError& error) {
     started_.erase(key);
-    if (!ok) notify::FailedRequest(this, "Could not update " + name + ".", error);
+    if (!ok)
+      notify::FailedRequest(this, "Could not update " + name + ".", error,
+                            notify::Lasts::UntilDismissed);
     if (isVisible()) Rebuild();
   };
   if (update.kind == "runner") {

@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "../client/Async.h"
 #include "../client/Types.h"
 #include "SetupWindow.h"
 
@@ -104,6 +105,7 @@ class FoundPage : public SetupStep {
   SystemPackagesResult vulkan_;  // what Vulkan still needs
 
   QVBoxLayout* body_ = nullptr;
+  async::Latest runners_reply_;
 };
 
 // Which stores the user buys games on. Each picked one gets a sign-in page.

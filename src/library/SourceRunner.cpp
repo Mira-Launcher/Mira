@@ -33,7 +33,8 @@ bool IsLauncherGame(const model::Game& game, const model::Game& host) {
 Result<model::Game> LauncherHost(const store::GameStore& games, std::string_view source) {
   const launchers::Launcher* launcher = launchers::Find(source);
   if (launcher == nullptr) {
-    return Err(codes::kNoRunner, std::format("{} has no runner of its own", source));
+    return Err(codes::kNoRunner, std::format("{} has no runner of its own", source),
+               "Its games don't need one.");
   }
   const auto host = games.Find(launchers::GameId(*launcher));
   if (!host || host->data_dir.empty()) {

@@ -184,6 +184,15 @@ bool SettingsNavWidget::eventFilter(QObject* watched, QEvent* event) {
     sections_->SetViewHeight(scroll_->viewport()->height() - kTitleClearance);
   if ((watched == canvas_ || watched == scroll_->viewport()) && event->type() == QEvent::Resize)
     SyncToScroll();
+  if (watched == canvas_ && event->type() == QEvent::Resize && held_row_ != nullptr) {
+    QTimer::singleShot(0, this, [this] {
+      if (held_row_ == nullptr) return;
+      if (scroll_->verticalScrollBar()->value() == held_at_ && search_->text().isEmpty())
+        HoldAtTop(held_row_);
+      else
+        held_row_ = nullptr;
+    });
+  }
   return QWidget::eventFilter(watched, event);
 }
 
@@ -336,6 +345,18 @@ void SettingsNavWidget::RegisterRow(QWidget* row_widget, const QString& searchab
   connect(row_widget, &QObject::destroyed, this, [this, row_widget] { UnregisterRow(row_widget); });
 }
 
+void SettingsNavWidget::RehomeRows(Card* card) {
+  const auto category =
+      std::ranges::find(categories_, AncestorOf<SettingsPage>(card), &Category::page);
+  if (category == categories_.end()) return;
+  for (RowEntry& row : rows_) {
+    if (row.card != card) continue;
+    categories_[size_t(row.category_index)].total_rows--;
+    row.category_index = static_cast<int>(category - categories_.begin());
+    category->total_rows++;
+  }
+}
+
 SettingsNavWidget::~SettingsNavWidget() {
   for (const RowEntry& row : rows_) disconnect(row.row_widget, nullptr, this, nullptr);
 }
@@ -477,11 +498,16 @@ void SettingsNavWidget::RevealRow(QWidget* row_widget, QWidget* focus) {
   // After the unfolded card has its size, at the top: scrolling
   // only until it's in view leaves it at the bottom, under the rows above it.
   QTimer::singleShot(0, this, [this, row_widget = QPointer<QWidget>(row_widget)] {
-    if (row_widget == nullptr) return;
-    SettleLayout(canvas_);
-    const int top = row_widget->mapTo(canvas_, QPoint(0, 0)).y();
-    scroll_->verticalScrollBar()->setValue(top - kTitleClearance);
+    if (row_widget != nullptr) HoldAtTop(row_widget);
   });
+}
+
+void SettingsNavWidget::HoldAtTop(QWidget* row_widget) {
+  SettleLayout(canvas_);
+  scroll_->verticalScrollBar()->setValue(row_widget->mapTo(canvas_, QPoint(0, 0)).y() -
+                                         kTitleClearance);
+  held_row_ = row_widget;
+  held_at_ = scroll_->verticalScrollBar()->value();
 }
 
 void SettingsNavWidget::RevealPage(SettingsPage* page) {

@@ -509,9 +509,11 @@ void RegisterGameRoutes(Router& http, Services& s) {
   // A game whose files can't be deleted stays in the library.
   // What removing each game can delete, for a client to show before asking.
   // Removed games that left something on disk (a prefix, save backups, or files to add back), or
-  // every one with all=true. Hidden ones stay out while hidden games are locked.
+  // every one with all=true. Prefix sizes only with sizes=true, as each prefix is walked. Hidden
+  // ones stay out while hidden games are locked.
   http.Get("/v1/removed-games", [&s](const Request& req, Response& res) {
     const bool all = BoolParam(req, "all");
+    const bool sizes = BoolParam(req, "sizes");
     json list = json::array();
     for (const store::RemovedGame& game : s.games.Removed()) {
       if (s.Conceals(game)) continue;
@@ -523,20 +525,21 @@ void RegisterGameRoutes(Router& http, Services& s) {
           std::filesystem::exists(std::filesystem::path(game.install_path) / game.exe_path, ec);
       if (!all && prefix.empty() && backup_bytes == 0 && !files && game.download_links.empty())
         continue;
-      list.push_back({{"id", game.id},
-                      {"name", game.name},
-                      {"source", game.source},
-                      {"tags", game.tags},
-                      {"removed_at", game.removed_at},
-                      {"play_seconds", game.play_seconds},
-                      {"last_played_at", game.last_played_at},
-                      {"art", s.games.Metadata().ArtVersions(game.id)},
-                      {"install_path", files ? game.install_path : std::string()},
-                      {"exe_path", files ? game.exe_path : std::string()},
-                      {"prefix", prefix},
-                      {"prefix_bytes", prefix.empty() ? 0 : paths::TreeBytes(prefix)},
-                      {"saves_bytes", backup_bytes},
-                      {"download_links", game.download_links}});
+      json entry = {{"id", game.id},
+                    {"name", game.name},
+                    {"source", game.source},
+                    {"tags", game.tags},
+                    {"removed_at", game.removed_at},
+                    {"play_seconds", game.play_seconds},
+                    {"last_played_at", game.last_played_at},
+                    {"art", s.games.Metadata().ArtVersions(game.id)},
+                    {"install_path", files ? game.install_path : std::string()},
+                    {"exe_path", files ? game.exe_path : std::string()},
+                    {"prefix", prefix},
+                    {"saves_bytes", backup_bytes},
+                    {"download_links", game.download_links}};
+      if (sizes) entry["prefix_bytes"] = prefix.empty() ? 0 : paths::TreeBytes(prefix);
+      list.push_back(std::move(entry));
     }
     SendJson(res, list);
   });
@@ -604,6 +607,8 @@ void RegisterGameRoutes(Router& http, Services& s) {
                      failed.push_back(BatchFailure(id, deleted.error()));
                      continue;
                    }
+                   std::error_code ec;
+                   std::filesystem::remove_all(paths::ShaderCacheDir(id), ec);
                    s.games.Metadata().Remove(id);
                    if (auto forgot = s.games.ForgetRemoved(id, history); !forgot) {
                      failed.push_back(BatchFailure(id, forgot.error()));
