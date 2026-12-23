@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QPointer>
 #include <QPushButton>
 #include <QString>
 #include <string>
@@ -96,16 +97,19 @@ class ShelfCover : public QPushButton {
   // `trailing` ("Yesterday", "Playing") is drawn over the cover's foot; empty for none.
   ShelfCover(const GameSummary& game, ArtworkStore* artwork, const QString& trailing,
              QWidget* parent);
+  ~ShelfCover() override;
 
  protected:
   void paintEvent(QPaintEvent* event) override;
+  void resizeEvent(QResizeEvent* event) override;
 
  private:
   QString id_;
   QString name_;
   bool running_;
   QString trailing_;
-  ArtworkStore* artwork_;
+  QPointer<ArtworkStore> artwork_;  // the window may delete it first
+  int width_ = 0;                   // the cover width held in the store
 };
 
 // Lays its covers (ShelfCovers) out ShelfColumns

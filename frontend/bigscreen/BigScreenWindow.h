@@ -207,6 +207,8 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
   // Ends the launch overlay once the game runs, and comes back when it exits.
   void FollowLaunch();
   void EndLaunch();
+  // The game has the screen: every image but those showing goes, its RAM being worth more.
+  void LetArtGo();
   // ManageSaves' menu, read fresh from mirad.
   void ShowSaves(const Item& item);
   void ShowBackups(const Item& item, const std::vector<SaveSnapshot>& snapshots);

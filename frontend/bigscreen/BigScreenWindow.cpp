@@ -784,10 +784,24 @@ void BigScreenWindow::FollowLaunch() {
 
 void BigScreenWindow::EndLaunch() {
   launching_ = {};
-  if (playing_.isEmpty()) hero_->Hold(false);  // else once the game ends
   launch_timeout_.stop();
   window_poll_.stop();
   chrome_->update();
+  if (playing_.isEmpty()) return hero_->Hold(false);  // else once the game ends
+  LetArtGo();
+}
+
+void BigScreenWindow::LetArtGo() {
+  // What's on screen stays, so the page is as it was left when the game ends. It's drawn again
+  // first, which marks its covers as still shown.
+  const qint64 mark = services_.artwork->Clock();
+  stack_->currentWidget()->update();
+  QTimer::singleShot(1500, this, [this, mark] {
+    if (playing_.isEmpty()) return;
+    hero_->Release();
+    if (services_.artwork->DrawnSince(mark)) services_.artwork->ForgetDrawnBefore(mark);
+    services_.artwork->ReturnMemory();
+  });
 }
 
 void BigScreenWindow::Stop(const Item& item) {

@@ -287,8 +287,14 @@ QSize HeroBackground::ScreenSize() const {
 
 void HeroBackground::Release() {
   heroes_.clear();
-  logos_.clear();
+  logos_.removeIf([this](const auto& logo) { return logo.key() != key_; });
   previous_ = QPixmap();
+  scene_ = QPixmap();
+  if (player_ == nullptr) return;
+  // Stopping keeps the trailer's file open and its frames buffered.
+  volume_fade_.stop();
+  player_->stop();
+  player_->setSource(QUrl());
 }
 
 void HeroBackground::SetRowsDrop(double drop) {
@@ -305,7 +311,7 @@ QPixmap HeroBackground::Blurred(const Item& item) const {
   if (item.key.isEmpty()) return {};
   // A slice of a portrait cover reads as noise; a wash of its colors doesn't.
   const QPixmap cover = window_->Cover(item, QSize(200, 300));
-  return cover.isNull() ? QPixmap() : BlurredCover(cover, QSize(1600, 900));
+  return cover.isNull() ? QPixmap() : BlurredCover(cover, QSize(1600, 900), Qt::AlignCenter, 2);
 }
 
 void HeroBackground::paintEvent(QPaintEvent* event) {

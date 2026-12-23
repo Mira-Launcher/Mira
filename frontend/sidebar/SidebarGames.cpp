@@ -6,9 +6,11 @@
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
+#include <QResizeEvent>
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <utility>
 
 #include "../components/Labels.h"
 #include "../components/NavRow.h"
@@ -226,7 +228,10 @@ QPixmap CoverArtOf(const PreviewGame& game, ArtworkStore* artwork) {
 
 QPixmap HeroArtOf(const PreviewGame& game, ArtworkStore* artwork) {
   const QPixmap art = game.example ? game.hero : artwork->SlotArt(game.id, "hero");
-  return art.isNull() ? CoverArtOf(game, artwork) : art;
+  if (!art.isNull()) return art;
+  // Banner-sized only for a game known to have no hero, not while its hero is on its way.
+  return game.example || !artwork->LacksSlotArt(game.id, "hero") ? CoverArtOf(game, artwork)
+                                                                 : artwork->BannerCover(game.id);
 }
 
 void PaintRealPreview(QPainter* painter, const QRect& rect, Style style,
@@ -392,7 +397,8 @@ void HeroRow::paintEvent(QPaintEvent*) {
   painter.setClipPath(clip);
 
   QPixmap art = artwork_->SlotArt(id_, "hero");
-  if (art.isNull()) art = artwork_->RawArtwork(id_);  // no hero: the cover, cropped wide
+  if (art.isNull() && artwork_->LacksSlotArt(id_, "hero"))
+    art = artwork_->BannerCover(id_);  // the cover, cropped wide
   if (art.isNull()) {
     artwork_->EnsureRequested(id_);
     painter.fillRect(rect(), PlaceholderBase(QString::fromStdString(id_)));
@@ -452,6 +458,21 @@ ShelfCover::ShelfCover(const GameSummary& game, ArtworkStore* artwork, const QSt
   connect(artwork, &ArtworkStore::CoverChanged, this, [this](const QString& id) {
     if (id == id_) update();
   });
+}
+
+ShelfCover::~ShelfCover() {
+  if (artwork_ != nullptr && width_ > 0) artwork_->LetGoWidth(width_);
+}
+
+void ShelfCover::resizeEvent(QResizeEvent* event) {
+  QPushButton::resizeEvent(event);
+  const int was = std::exchange(width_, width());
+  if (was == width_) return;
+  artwork_->HoldWidth(width_);
+  if (was <= 0) return;
+  // Else dragging the sidebar's edge leaves a copy of the cover at every width it passed.
+  artwork_->LetGoWidth(was);
+  artwork_->ForgetWidth(was, width_);
 }
 
 void ShelfCover::paintEvent(QPaintEvent*) {
@@ -517,18 +538,18 @@ void Shelf::resizeEvent(QResizeEvent*) {
 }
 
 QString ArtSignature(const GameSummary& game, Style style, ArtworkStore* artwork) {
-  // Each image's cacheKey, so a replaced cover or hero, or a sidebar copy just fetched, rebuilds
-  // the row.
-  const QString cover = QString("%1 %2")
-                            .arg(artwork->SmallArtwork(game.id).cacheKey())
-                            .arg(artwork->RawArtwork(game.id).cacheKey());
+  // Each image's cacheKey, so a replaced cover or hero, or a banner just fetched, rebuilds the row.
+  const QString cover = QString::number(artwork->SmallArtwork(game.id).cacheKey());
   switch (style) {
     case Style::Covers:
       return QString("%1 %2")
           .arg(artwork->CoverColor(QString::fromStdString(game.id)).name())
           .arg(cover);
     case Style::Hero:
-      return QString("%1 %2").arg(artwork->SlotArt(game.id, "hero").cacheKey()).arg(cover);
+      return QString("%1 %2 %3")
+          .arg(artwork->SlotArt(game.id, "hero").cacheKey())
+          .arg(artwork->RawArtwork(game.id).cacheKey())
+          .arg(artwork->LacksSlotArt(game.id, "hero"));
     case Style::Shelf:
       return cover;
   }

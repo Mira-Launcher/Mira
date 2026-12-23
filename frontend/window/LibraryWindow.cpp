@@ -1,7 +1,5 @@
 #include "LibraryWindow.h"
 
-#include <malloc.h>
-
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
@@ -1908,7 +1906,7 @@ void LibraryWindow::CloseGameEdit() {
     game_card_->deleteLater();
     game_card_ = nullptr;
     // The picker's previews are freed once the card is deleted; glibc keeps that memory otherwise.
-    QTimer::singleShot(2000, [] { malloc_trim(0); });
+    artwork_->ReturnMemory();
   }
   ShowNextCard();
 }
@@ -2721,6 +2719,7 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
   if (type == "stream.gap") {
     // This stream fell behind mirad's buffer, so what changed meanwhile has to be asked for.
     RefreshGames();
+    artwork_->RetryFailed();
     sidebar_->RefreshSources();
     downloads_->RecheckJobs();
     downloads_->LoadPaused();

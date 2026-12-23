@@ -202,7 +202,8 @@ void CardBackdrop::paintEvent(QPaintEvent*) {
     const qint64 key = source.cacheKey() ^ (qint64(width()) << 32) ^ (qint64(height()) << 16) ^
                        (qint64(qRound(dpr * 100)) << 48) ^ (Resizing() ? 1 : 0);
     if (wash_key_ != key) {
-      wash_ = BlurredCover(source, size() * dpr);  // down to a few pixels and back up
+      wash_ = BlurredCover(source, size() * dpr,
+                           Qt::AlignTop | Qt::AlignLeft);  // down to a few pixels and back up
       wash_.setDevicePixelRatio(dpr);
       wash_key_ = key;
     }

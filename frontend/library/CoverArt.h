@@ -29,8 +29,11 @@ QPixmap PlaceholderCover(const QString& name, const QString& seed, QSize size, q
                          const QPixmap& logo = {});
 
 // A cover scaled down to a few pixels and back up to `size`: a wash of its
-// colors, for backdrops where a slice of a portrait cover would read as noise.
-QPixmap BlurredCover(const QPixmap& cover, QSize size);
+// colors, for backdrops where a slice of a portrait cover would read as noise. What doesn't fit
+// `size` is cropped, around the middle or keeping the top left corner. `shrink` makes it that much
+// smaller than `size`, for the painter to stretch: the wash looks the same.
+QPixmap BlurredCover(const QPixmap& cover, QSize size, Qt::Alignment part = Qt::AlignCenter,
+                     int shrink = 1);
 
 // The mean of the most colorful hue that covers a fair share of `art`, not the whole average:
 // averaging most real art gives grey or brown. `grey_art` says the art had no such hue and this is

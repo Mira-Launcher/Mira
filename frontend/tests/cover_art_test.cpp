@@ -2,9 +2,12 @@
 
 #include <QImage>
 #include <QPainter>
+#include <algorithm>
 #include <cstdlib>
 
+#include "NavWindow.h"
 #include "library/CoverArt.h"
+#include "library/PaintedCovers.h"
 
 using namespace mira_gui;
 
@@ -60,4 +63,61 @@ TEST_CASE("A cover's flat frame is trimmed, but not a flat band of the picture")
   sky.fill(QColor(40, 90, 200));
   QPainter(&sky).fillRect(QRect(0, 90, 600, 810), QColor(30, 140, 40));
   CHECK(TrimFrame(sky).size() == sky.size());
+}
+
+TEST_CASE("A blurred cover is only as big as asked, and a smaller one stretched looks the same") {
+  nav_test::App();
+  QImage art(600, 900, QImage::Format_RGB32);
+  {
+    QPainter painter(&art);
+    QLinearGradient gradient(0, 0, 600, 900);
+    gradient.setColorAt(0, QColor(220, 40, 40));
+    gradient.setColorAt(0.5, QColor(40, 200, 60));
+    gradient.setColorAt(1, QColor(40, 40, 220));
+    painter.fillRect(art.rect(), gradient);
+  }
+  const QSize size(1600, 900);
+  const QPixmap cover = QPixmap::fromImage(art);
+  const QImage whole = BlurredCover(cover, size).toImage();
+  REQUIRE(whole.size() == size);  // a portrait cover's overflow is cropped, not kept
+  const QPixmap half = BlurredCover(cover, size, Qt::AlignCenter, 2);
+  REQUIRE(half.size() == size / 2);
+
+  const QImage stretched =
+      half.toImage().scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+  int furthest = 0;
+  for (int y = 0; y < size.height(); y += 7) {
+    for (int x = 0; x < size.width(); x += 7) {
+      const QColor a = whole.pixelColor(x, y), b = stretched.pixelColor(x, y);
+      furthest = std::max({furthest, std::abs(a.red() - b.red()), std::abs(a.green() - b.green()),
+                           std::abs(a.blue() - b.blue())});
+    }
+  }
+  CHECK(furthest <= 3);
+
+  // Kept from the top left, it starts on the art's top left color.
+  const QColor corner =
+      BlurredCover(cover, size, Qt::AlignTop | Qt::AlignLeft).toImage().pixelColor(4, 4);
+  CHECK(corner.red() > 150);
+  CHECK(corner.blue() < 90);
+}
+
+TEST_CASE("A tile keeps one painted copy of its cover, until it changes or images are dropped") {
+  nav_test::App();
+  PaintedCovers covers(64 * 1024);
+  QPixmap first(10, 15), second(20, 30);
+  covers.Keep("a", "one", first);
+  covers.Keep("b", "one", first);
+  REQUIRE(covers.Find("a", "one") != nullptr);
+  CHECK(covers.Find("a", "one")->size() == first.size());
+
+  covers.Keep("a", "two", second);  // the next frame of an animated cover, or a new size
+  CHECK(covers.Find("a", "one") == nullptr);
+  REQUIRE(covers.Find("a", "two") != nullptr);
+  CHECK(covers.Find("a", "two")->size() == second.size());
+  CHECK(covers.Find("b", "one") != nullptr);
+
+  PaintedCovers::ForgetAll();
+  CHECK(covers.Find("a", "two") == nullptr);
+  CHECK(covers.Find("b", "one") == nullptr);
 }
