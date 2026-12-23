@@ -51,6 +51,7 @@
 #include "runner/WindowsTheme.h"
 #include "runner/Winetricks.h"
 #include "steam/SteamDetector.h"
+#include "stream/Moonlight.h"
 #include "system/Packages.h"
 
 namespace mira::api {
@@ -555,7 +556,8 @@ json WithAntiCheatWarning(Services& s, const model::Game& game, json reply) {
 
 void LaunchUnderWrapper(Services& s, httplib::Response& res, const model::Game& game,
                         const Command& command, const std::string& pre_script,
-                        const std::string& post_script, const library::LaunchExtras& extras = {}) {
+                        const std::string& post_script, const library::LaunchExtras& extras = {},
+                        bool streamed = false) {
   // A start that fails leaves no store files behind; a tracked one removes them at exit.
   struct Leftovers {
     std::vector<std::filesystem::path> files;
@@ -580,10 +582,13 @@ void LaunchUnderWrapper(Services& s, httplib::Response& res, const model::Game& 
   }
   const config::Resolver resolver(s.config, game.overrides);
   // The monitor in the game's HDR and resolution before it starts, put back if it doesn't.
-  if (const std::string said = s.display.Start(game.id, resolver.GetBool("display.hdr"),
-                                               resolver.GetString("display.resolution"));
-      !said.empty()) {
-    log::Warn("{}: {}", game.id, said);
+  // A stream's picture is Moonlight's to set.
+  if (!streamed) {
+    if (const std::string said = s.display.Start(game.id, resolver.GetBool("display.hdr"),
+                                                 resolver.GetString("display.resolution"));
+        !said.empty()) {
+      log::Warn("{}: {}", game.id, said);
+    }
   }
   struct Display {
     Services& s;
@@ -634,7 +639,7 @@ void LaunchUnderWrapper(Services& s, httplib::Response& res, const model::Game& 
     wrapped.argv.push_back("--post");
     wrapped.argv.push_back(post_script);
   }
-  if (resolver.GetBool("launch.gamemode")) wrapped.argv.push_back("--gamemode");
+  if (!streamed && resolver.GetBool("launch.gamemode")) wrapped.argv.push_back("--gamemode");
   for (const std::string& prefix : extras.redact) {
     wrapped.argv.push_back("--redact");
     wrapped.argv.push_back(prefix);
@@ -707,6 +712,7 @@ void LaunchUnderWrapper(Services& s, httplib::Response& res, const model::Game& 
   }
   // Before tracking starts, so a game that exits at once still finds them.
   s.RemoveAfterExit(game.id, std::exchange(leftovers.files, {}));
+  s.NoteStreamed(game.id, streamed);
   if (auto launched = s.supervisor.LaunchWrapped(game, *wrapper_pid, session_started_at);
       !launched) {
     return SendError(res, 409, launched.error());
@@ -714,7 +720,33 @@ void LaunchUnderWrapper(Services& s, httplib::Response& res, const model::Game& 
   shared.tracked = true;
   display.tracked = true;
   // always true: Mira spawned it
-  SendJson(res, WithAntiCheatWarning(s, game, {{"status", "running"}, {"tracked", true}}));
+  const json reply = {{"status", "running"}, {"tracked", true}};
+  SendJson(res, streamed ? reply : WithAntiCheatWarning(s, game, reply));
+}
+
+// Plays the game from the stream server. Nothing of the copy here is touched: no saves, scripts or
+// runner.
+void Stream(Services& s, httplib::Response& res, const model::Game& game) {
+  const auto app = s.server_games.AppFor(s.config, game);
+  if (!app) {
+    return SendError(
+        res, 409,
+        Error{"not_on_stream_server",
+              std::format("\"{}\" isn't among the streaming computer's games", game.name),
+              "Turn on streaming in Mira there, or set the name it has there.",
+              Fix::Setting("stream.server")});
+  }
+  const auto reservation = s.supervisor.Reserve(game.id);
+  if (!reservation) {
+    const std::string busy = s.supervisor.ReservedFor(game.id);
+    if (!busy.empty() && busy != "launched")
+      return SendError(res, 409, GameBusyError(game.id, busy));
+    return SendError(res, 409, codes::kAlreadyRunning,
+                     std::format("\"{}\" is already running", game.id));
+  }
+  auto command = stream::StreamCommand(s.config, *app);
+  if (!command) return SendError(res, 409, command.error());
+  LaunchUnderWrapper(s, res, game, *command, "", "", {}, /*streamed=*/true);
 }
 
 }  // namespace
@@ -725,6 +757,28 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
   http.Post(R"(/v1/games/([^/]+)/launch)", [&s](const Request& req, Response& res) {
     auto game = s.games.Find(req.matches[1]);
     if (!game) return SendError(res, 404, codes::kGameNotFound, "no such game");
+    const json asked = req.body.empty() ? json::object() : json::parse(req.body, nullptr, false);
+    const std::string where = core::JsonString(asked, "where");
+    if (asked.is_object() && asked.contains("where") && where != "here" && where != "stream")
+      return SendError(res, 400, "invalid_body", R"("where" must be "here" or "stream")");
+    if (stream::OnlyOnServer(*game)) {
+      // A server asked to play a game it doesn't have never streams it on from another.
+      if (where == "here")
+        return SendError(res, 409, "not_installed",
+                         std::format("\"{}\" isn't installed on this computer", game->name));
+      return Stream(s, res, *game);
+    }
+    const bool last = config::Resolver(s.config, game->overrides).GetBool("stream.play");
+    // Play without a choice keeps to the copy here while the server is out of reach.
+    if (where == "stream" || (where.empty() && last && !asked.contains("option") &&
+                              !asked.contains("files") && s.server_games.AppFor(s.config, *game))) {
+      Stream(s, res, *game);
+      if (res.status < 400 && !last) s.KeepPlayChoice(game->id, true);
+      return;
+    }
+    // Only a choice someone made here counts, not one from a stream (`mira stream-serve`).
+    if (where == "here" && last && !core::JsonBool(asked, "served"))
+      s.KeepPlayChoice(game->id, false);
     if (model::WaitsFor(*game, model::SetupStep::Failed) &&
         library::RetryBrokenProvisioning(s.config, s.games, s.events, game->id)) {
       game = s.games.Find(game->id);

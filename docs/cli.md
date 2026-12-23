@@ -86,8 +86,8 @@ mira set celeste --tag hidden
 
 ## Playing
 
-### `mira launch <id> [--saves keep_local|use_cloud|skip] [file...]` / `mira stop <id>`
-`POST /v1/games/{id}/launch` / `stop`. A Steam game under the default `steam.launch_mode` is started through `steam -silent -applaunch <appid>` and isn't tracked. A game a missing runner kept from being set up is provisioned again first. Files are passed to a Microsoft 365 app to open. When a GOG or Epic game's saves changed both here and in the cloud, the launch is refused and prints the three ways to start it; `--saves` picks one (`keep_local` uploads this computer's saves, `use_cloud` downloads the cloud's after a backup, `skip` starts without syncing).
+### `mira launch <id> [--here|--stream] [--saves keep_local|use_cloud|skip] [file...]` / `mira stop <id>`
+`POST /v1/games/{id}/launch` / `stop`. A Steam game under the default `steam.launch_mode` is started through `steam -silent -applaunch <appid>` and isn't tracked. A game a missing runner kept from being set up is provisioned again first. Files are passed to a Microsoft 365 app to open. When a GOG or Epic game's saves changed both here and in the cloud, the launch is refused and prints the three ways to start it; `--saves` picks one (`keep_local` uploads this computer's saves, `use_cloud` downloads the cloud's after a backup, `skip` starts without syncing). `--here` and `--stream` pick whether a game that can be streamed runs on this computer or on the one in `stream.server`; without either it runs where it last did.
 
 ### `mira stream-serve <id>`
 What Sunshine runs on the server side of a stream (`stream.serve_games`): launches the game, then stays until it exits. SIGTERM, which Sunshine sends when the player ends the stream, stops the game. A game that's already running is streamed as it is and stopped the same way. When its saves changed both here and in the cloud, it starts with the ones here and leaves the conflict to be settled.

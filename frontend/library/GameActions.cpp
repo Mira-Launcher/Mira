@@ -160,7 +160,12 @@ bool LaunchUnderWay(const std::string& id) {
 void ChoosePlay(QWidget* parent, const GameSummary& game,
                 const std::function<void(const std::string& option)>& launch) {
   const bool all = QGuiApplication::keyboardModifiers().testFlag(Qt::ControlModifier);
-  const std::vector<PlayChoice> choices = PlayChoices(game, all);
+  std::vector<PlayChoice> choices = PlayChoices(game, all);
+  // Where it runs isn't asked each time: Play keeps to the last choice.
+  if (!all && !game.stream.server.empty()) {
+    if (game.stream.play) return launch(kStreamOption);
+    std::erase_if(choices, [](const PlayChoice& choice) { return choice.option == kStreamOption; });
+  }
   const std::vector<PlayChoice> tools = all ? ToolChoices(game) : std::vector<PlayChoice>();
   if (choices.size() == 1 && tools.empty()) return launch(choices.front().option);
   auto* menu = new QMenu(parent);

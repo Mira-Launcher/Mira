@@ -526,9 +526,12 @@ void GameCard::UpdateIdentity() {
   const SourceInfo* info = FindSourceInfo(QString::fromStdString(game->source));
   const QString source = info != nullptr ? info->name : StatusLabel(game->source);
   QStringList facts;
-  if (!source.isEmpty()) facts << source;
+  if (game->stream.only)
+    facts << "On " + QString::fromStdString(game->stream.server);
+  else if (!source.isEmpty())
+    facts << source;
   if (game->owned_by_other_account) facts << "Owned by another account";
-  if (!game->platform.empty()) facts << PlatformLabel(game->platform);
+  if (!game->platform.empty() && !game->stream.only) facts << PlatformLabel(game->platform);
   const bool played = game->play_seconds > 0 && !IsApp(*game);
   panel_->Played()->setText(played ? FormatPlaytime(game->play_seconds) + " played" : QString());
   panel_->Played()->setVisible(played);
@@ -602,6 +605,9 @@ bool GameCard::AchievementsOpen() const {
 }
 
 void GameCard::LoadSaves() {
+  // The computer a game streams from keeps its saves.
+  if (const GameSummary* game = library_->Find(id_); game != nullptr && game->stream.only)
+    return panel_->SetSavesShown(false);
   const auto request = saves_request_.Next();
   api::GetSavesAsync(this, id_, [this, request](SavesResult result) {
     if (!request.Current()) return;

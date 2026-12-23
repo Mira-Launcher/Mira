@@ -91,8 +91,9 @@ void HoverCard::ShowGame(const GameSummary& game, bool running, const QString& h
                        .arg(StatusColor(running ? "running" : game.status).name(),
                             running ? RunningLabel(game) : StatusLabel(game.status)));
 
-  SetLine(platform_line_, game.platform == "native" ? QString("Native, no Proton involved")
-                          : game.platform == "web"  ? QString("HTML, opens in a browser")
+  SetLine(platform_line_, game.stream.only ? "Runs on " + QString::fromStdString(game.stream.server)
+                          : game.platform == "native" ? QString("Native, no Proton involved")
+                          : game.platform == "web"    ? QString("HTML, opens in a browser")
                           : game.platform == "folder"
                               ? QString("Files, opens their folder")
                               : QString("Platform: %1").arg(PlatformLabel(game.platform)));

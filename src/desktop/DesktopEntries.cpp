@@ -112,7 +112,7 @@ bool DesktopEntries::IsWanted(const model::Game& game) const {
   // entry that stops being "wanted", so this also cleans up an entry a
   // Steam game already had from before this exclusion existed.
   if (game.runner_ref.starts_with("steam:")) return false;
-  if (game.exe_path.empty()) return false;
+  if (game.exe_path.empty()) return false;  // a game streamed from another computer has none
   // Microsoft 365 itself has nothing to open; its apps have entries of their own.
   if (game.source == "launcher" && game.source_ref == "office") return false;
   // A menu entry would show a hidden game to anyone at the desktop.

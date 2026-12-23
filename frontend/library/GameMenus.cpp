@@ -60,7 +60,9 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
     setup->setEnabled(!installing);
     setup->setToolTip("Choose the program that starts or installs it");
   } else {
-    play = menu->addAction(running ? "Stop" : MenuRunVerb(game));
+    play = menu->addAction(running            ? QString("Stop")
+                           : game.stream.play ? PlayChoices(game, false).front().label
+                                              : QString(MenuRunVerb(game)));
     play->setEnabled(CanPlayOrStop(game));
   }
   // A store's game ("<source>-<ref>") can be updated through its store.
@@ -177,6 +179,11 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
           run_with->setEnabled(true);
         });
   }
+  // It has no files or program here, and is gone once the other computer stops offering it.
+  if (game.stream.only) {
+    for (QAction* action : {run_in_prefix, relocate})
+      if (action != nullptr) action->setVisible(false);
+  }
   // Taking a mod manager off undoes what it did for the game; the card asks first.
   for (const LaunchOption& option : game.launch.options) {
     const SourceInfo* manager = FindSourceInfo(QString::fromStdString(option.id));
@@ -190,6 +197,7 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
   menu->addSeparator();
   QAction* remove =
       menu->addAction(UninstallsThroughStore(game, source) ? "Uninstall…" : "Remove…");
+  remove->setVisible(!game.stream.only);
 
   // Everything the answer needs is copied in: the library may change while the menu is open.
   connect(menu, &QMenu::triggered, this, [=, this](QAction* chosen) {

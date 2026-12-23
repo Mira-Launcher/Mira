@@ -401,7 +401,9 @@ void RegisterGameRoutes(Router& http, Services& s) {
     for (const config::Entry& entry : config::Schema::Instance().Entries()) {
       if (entry.scope != config::Scope::Global && body.contains(entry.key)) {
         body[entry.key]["applies"] =
-            entry.applies.Matches(game->source, platform, game->runner_ref);
+            entry.applies.Matches(game->source, platform, game->runner_ref) &&
+            // Nothing to match it to without a computer to stream from.
+            (entry.key != "stream.app" || !s.config.GetString("stream.server").empty());
       }
       if (!entry.is_secret || !body.contains(entry.key)) continue;
       json& setting = body[entry.key];

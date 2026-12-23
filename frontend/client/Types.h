@@ -63,6 +63,15 @@ struct GameLaunch {
   bool operator==(const GameLaunch&) const = default;
 };
 
+// A game's `stream`: the computer it can be streamed from (stream.server).
+struct GameStream {
+  std::string server;  // empty when it can't be streamed
+  bool only = false;   // it isn't installed here
+  bool play = false;   // Play streams it
+
+  bool operator==(const GameStream&) const = default;
+};
+
 // Mirrors the subset of the `Game` fields (docs/api.md, GET /v1/games) a
 // library list needs, not the full record.
 struct GameSummary {
@@ -104,6 +113,7 @@ struct GameSummary {
   // The folder tag picked for this game over the folder tags' order; empty to follow that order.
   std::string folder_tag;
   GameLaunch launch;
+  GameStream stream;
 
   bool operator==(const GameSummary&) const = default;
 };

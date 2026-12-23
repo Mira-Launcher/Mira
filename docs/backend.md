@@ -26,7 +26,7 @@ src/
   runner/     IRunner with Native, Proton, Wine and Steam runners, RunnerRegistry, Downloader,
               Exec, GameMode, Winetricks
   proc/       ProcessSupervisor, Session, ExitReason, Stats, ProcessIndex
-  stream/     SunshineApps: the server side of streaming, this computer's games in Sunshine's app list
+  stream/     SunshineApps: the server side of streaming, this computer's games in Sunshine's app list; Moonlight: the client side, the server's games listed and played
   desktop/    DesktopEntries (menu entries for games) and DesktopEntryScanner (import existing entries)
   steam/      Vdf parser, SteamDetector, SteamScanner, SteamSource, SteamWebApi, FriendsStatus,
               Achievements (Steam's stats files), GridArt (picks into Steam's library)
@@ -191,5 +191,7 @@ The launch route syncs before starting the game (`Services::SavesBeforeLaunch`),
 Games are streamed with [Moonlight and Sunshine](https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide), which the user installs, pairs and configures. Mira never does any of that, and has no network API of its own.
 
 The server side is `stream::SyncSunshineApps` (`src/stream/SunshineApps.cpp`). With `stream.serve_games` on, each ready game that isn't hidden or an app has an entry in Sunshine's `apps.json` that runs `mira stream-serve <id>`; that command marks an entry as Mira's, and no other entry is changed. Sunshine reads the file again on every request for the list, so nothing restarts. It syncs wherever the menu entries do, writes only on a change, and keeps the file from before its first write as `apps.json.before-mira`. Sunshine only sends PNG covers, so they are converted into `stream-covers` beside `mira.db`.
+
+The client side is `src/stream/Moonlight.cpp`. With `stream.server` set, `moonlight list` says which games the server has: when mirad starts, when the setting changes, on a scan and when Mira's window comes to the front, at most once a minute. `stream::ServerGames` matches them to the library by title, ignoring case, spaces and punctuation, or by the game's `stream.app`. One with no copy here is a game of source `stream`, without files or settings of its own, that goes once a list that worked no longer has it; when a copy is installed here, that copy takes over its tags and playtime. A launch that streams runs `moonlight stream <server> <app> --quit-after` under `mira-run`, so it's tracked and stopped like any game, but its exit leaves the saves here alone.
 
 Steam's window doesn't run while the server's monitors are off, and a game started through Steam then waits for it. Sunshine can turn them on with a prep command of the user's.

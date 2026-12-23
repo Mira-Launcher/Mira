@@ -21,6 +21,8 @@ namespace mira_gui::api {
 // `saves` settles a cloud save conflict ("keep_local", "use_cloud", "use_cloud:<leaf id>" or
 // "skip"); empty syncs as usual, which is 409 saves_conflict when its saves changed both here and
 // in the cloud.
+// Asks for the stream server's games again; mirad does so at most once a minute.
+void RefreshStreamGames(QObject* context);
 void LaunchGameAsync(QObject* context, const std::string& id, const std::string& option,
                      const std::string& saves, std::function<void(LaunchResult)> callback);
 

@@ -39,6 +39,7 @@ const FilterEntry kFilters[] = {
     {"Missing", "missing", icons::Glyph::CircleX},
     {"Never played", "never", icons::Glyph::Moon},
     {"Needs attention", "attention", icons::Glyph::Warning},
+    {"Can be streamed", "streamed", icons::Glyph::Monitor},
     {"Apps", "apps", icons::Glyph::Wrench},
     {"Games", "games", icons::Glyph::Target},
 };

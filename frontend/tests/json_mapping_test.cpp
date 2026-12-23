@@ -257,6 +257,21 @@ TEST_CASE("Play offers the default launch option first, and only it when asked")
   CHECK(PlayChoices(game, true).size() == 2);
 }
 
+TEST_CASE("Streaming is offered beside the copy here, first when Play streams it") {
+  GameSummary game = mapping::ToGameSummary(json::parse(R"({"id": "celeste",
+    "stream": {"server": "desk", "app": "Celeste", "only": false, "play": false}})"));
+  std::vector<PlayChoice> choices = PlayChoices(game, false);
+  REQUIRE(choices.size() == 2);
+  CHECK(choices[0].option == "game");
+  CHECK(choices[0].label == "Play here");
+  CHECK(choices[1].option == kStreamOption);
+  CHECK(choices[1].label == "Stream from desk");
+  game.stream.play = true;
+  CHECK(PlayChoices(game, false).front().option == kStreamOption);
+  game.stream.only = true;
+  CHECK(PlayChoices(game, true).size() == 1);
+}
+
 TEST_CASE("ToSaves reads a game's backups, locations and cloud, null entry and all") {
   const SavesResult saves = mapping::ToSaves(json::parse(R"({
     "enabled": true, "status": "kept", "entry": null, "match": null,

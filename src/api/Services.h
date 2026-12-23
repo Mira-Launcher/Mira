@@ -39,6 +39,7 @@
 #include "saves/Cloud.h"
 #include "saves/remote/RemoteSync.h"
 #include "store/GameStore.h"
+#include "stream/Moonlight.h"
 #include "voice/Voice.h"
 
 namespace httplib {
@@ -144,6 +145,16 @@ class Services {
   void SyncDesktopEntry(const std::string& game_id);
   // Matches the games Sunshine offers other computers to the library; both of the above do it too.
   void SyncServedGames();
+  // Asks the stream server for its games and brings the library in line; at most one at a time.
+  // Unless `asked`, not again within a minute, so a client can call it whenever its window opens.
+  Result<void> RefreshServerGames(bool asked);
+  // The same in the background; failures are only logged.
+  void RefreshServerGamesLater(bool asked);
+  stream::ServerGames server_games;
+  // Notes that the game `id` is streamed this time, so its exit leaves the saves here alone.
+  void NoteStreamed(const std::string& id, bool streamed);
+  // Remembers whether Play streams the game (stream.play).
+  void KeepPlayChoice(const std::string& id, bool stream);
   // Fetches the game's art and store info again when what they're found by changed: its name, or
   // which Steam or SteamGridDB game it is.
   void RefetchIfIdentityChanged(const model::Game& before, const model::Game& after);
@@ -380,6 +391,10 @@ class Services {
                                 std::string_view leaf);
   // The after-play backup, keeping its failure for the game's saves.
   void BackUpAfterPlay(const model::Game& game);
+  std::mutex server_refresh_mutex_;
+  std::atomic<std::int64_t> server_refreshed_at_{0};
+  std::mutex streamed_mutex_;
+  std::set<std::string> streamed_;  // ids of running games that are streamed
   // A persistent notification of a cloud save conflict found `when`, with its fix, for a launch
   // from outside the GUI or one found after play.
   void NotifySavesConflict(const model::Game& game, const Error& error, std::string_view when);

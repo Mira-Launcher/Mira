@@ -1655,7 +1655,8 @@ std::string SourceIdOf(const std::string& game_source) {
       game_source == "local") {
     return "local";
   }
-  if (game_source == "launcher") return "";
+  // A launcher isn't one of its games, and a streamed game belongs to another computer.
+  if (game_source == "launcher" || game_source == "stream") return "";
   return game_source;
 }
 

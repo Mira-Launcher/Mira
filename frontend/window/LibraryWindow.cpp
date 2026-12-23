@@ -817,6 +817,8 @@ void LibraryWindow::ClosePagesForTray() {
 
 void LibraryWindow::changeEvent(QEvent* event) {
   if (event->type() == QEvent::WindowStateChange) ScheduleSavePrefs();
+  if (event->type() == QEvent::ActivationChange && isActiveWindow())
+    mira_gui::api::RefreshStreamGames(this);
   QMainWindow::changeEvent(event);
 }
 

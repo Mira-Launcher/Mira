@@ -59,7 +59,7 @@ class GameTileDelegate : public QStyledItemDelegate, public LayeredTileDelegate 
     // Optional: the ActionRole button's icons::Glyph, Download when unset.
     ActionGlyphRole,
     // Optional: the site a title not installed comes from when its store doesn't host it, on the
-    // status line after the store's name.
+    // status line after the store's name; or the computer a game that isn't here streams from.
     HostRole,
   };
 

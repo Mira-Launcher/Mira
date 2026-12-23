@@ -209,14 +209,17 @@ std::vector<GamePage::Button> GamePage::Buttons() const {
     const std::vector<PlayChoice> choices = PlayChoices(*item_.game, /*all=*/false);
     for (const PlayChoice& choice : choices) {
       buttons.push_back(
-          {Action::Play, buttons.empty() ? QString("Play") : choice.label, choice.option});
+          {Action::Play,
+           buttons.empty() && choice.option != kStreamOption ? QString("Play") : choice.label,
+           choice.option});
     }
   }
   if (item_.game) {
     buttons.push_back({Action::Pin, IsPinned(*item_.game) ? "Unpin" : "Pin"});
-    if (download == nullptr && !item_.game->running && !NeedsSetup(item_))
+    const bool here = !item_.game->stream.only;  // else it has no files or saves on this computer
+    if (here && download == nullptr && !item_.game->running && !NeedsSetup(item_))
       buttons.push_back({Action::Saves, "Saves"});
-    if (download == nullptr && !item_.game->running)
+    if (here && download == nullptr && !item_.game->running)
       buttons.push_back({Action::Uninstall, "Uninstall"});
   }
   return buttons;

@@ -75,6 +75,11 @@ GameSummary ToGameSummary(const json& entry) {
   game.art = ToArtVersions(entry);
   ReadSorting(entry, game.sort_root, game.folder_tags, game.folder_tag);
   game.launch = ToGameLaunch(entry);
+  if (const auto stream = entry.find("stream"); stream != entry.end() && stream->is_object()) {
+    game.stream = {.server = mapping::Str(*stream, "server"),
+                   .only = mapping::Bool(*stream, "only"),
+                   .play = mapping::Bool(*stream, "play")};
+  }
   return game;
 }
 
