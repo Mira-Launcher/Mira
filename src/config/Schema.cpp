@@ -691,9 +691,8 @@ Schema::Schema() {
          .label = "Stream games from",
          .type = Type::String,
          .default_value = "",
-         .doc = "The name or address of the computer to stream from, as Moonlight knows it. Its "
-                "games then show in your library and play here through Moonlight. Install and pair "
-                "Moonlight yourself first, and set the resolution and quality there.",
+         .doc = "Play another computer's games here, listed with your own. Pick from the computers "
+                "you paired in Moonlight, and set the resolution and quality there.",
          .link = "https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide",
          .keywords = "sunshine moonlight remote play client host desktop"});
 

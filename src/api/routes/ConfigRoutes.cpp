@@ -7,6 +7,7 @@
 #include "config/Schema.h"
 #include "display/Display.h"
 #include "runner/GameMode.h"
+#include "stream/Moonlight.h"
 #include "system/Packages.h"
 #include "updates/Updates.h"
 
@@ -15,6 +16,19 @@ namespace {
 using httplib::Request;
 using httplib::Response;
 using nlohmann::json;
+
+// The computers paired in Moonlight, as an enum; one value that says why when there are none.
+void OfferComputers(json& entry) {
+  stream::Setup setup = stream::ReadSetup();
+  std::vector<std::string> labels = setup.computers;
+  labels.insert(labels.begin(), !labels.empty()   ? "Off"
+                                : setup.installed ? "No computer paired in Moonlight"
+                                                  : "Moonlight isn't installed");
+  setup.computers.insert(setup.computers.begin(), "");
+  entry["one_of"] = setup.computers;
+  entry["option_labels"] = labels;
+}
+
 }  // namespace
 
 void RegisterConfigRoutes(Router& http, Services& s) {
@@ -113,6 +127,7 @@ void RegisterConfigRoutes(Router& http, Services& s) {
       });
       // Present only when there's a shape to describe.
       if (!entry.constraint.one_of.empty()) entries.back()["one_of"] = entry.constraint.one_of;
+      if (entry.key == "stream.server") OfferComputers(entries.back());
       for (const config::Choice& choice : entry.constraint.choices) {
         json item = {{"value", choice.value}, {"label", choice.label}, {"doc", choice.doc}};
         if (!choice.pair.empty()) item["pair"] = choice.pair;

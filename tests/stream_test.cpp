@@ -349,6 +349,29 @@ TEST_CASE("Moonlight's app list is read past its progress lines, without Sunshin
   CHECK_FALSE(stream::ParseAppList("Failed to connect to desk\n"));
 }
 
+TEST_CASE("The computers to stream from are the ones paired in Moonlight") {
+  test::TestEnv env("stream-computers");
+  const test::EnvVar xdg("XDG_CONFIG_HOME", (env.dir / "xdg").c_str());
+  test::Touch(env.dir / "bin" / "moonlight", "#!/bin/sh\n", /*executable=*/true);
+  const test::PathPrepend path(env.dir / "bin");
+  CHECK(stream::ReadSetup().installed);
+  CHECK(stream::ReadSetup().computers.empty());
+  test::Touch(env.dir / "xdg" / "Moonlight Game Streaming Project" / "Moonlight.conf",
+              "[General]\n1\\hostname=no\n1\\srvcert=CERTIFICATE\n[hosts]\n"
+              "1\\apps\\1\\name=Desktop\n1\\hostname=desk\n"
+              "1\\srvcert=@ByteArray(-----BEGIN CERTIFICATE-----\\nx)\n"
+              "2\\hostname=attic\n2\\srvcert=@ByteArray()\n"
+              "3\\hostname=\"den, old\"\n3\\srvcert=@ByteArray(-----BEGIN CERTIFICATE-----)\n"
+              "size=3\n");
+  CHECK(stream::ReadSetup().computers == std::vector<std::string>{"desk", "den, old"});
+
+  test::LiveServer server(env.dir / "mira");
+  auto http = server.Client();
+  for (const nlohmann::json& entry : test::GetJson(http, "/v1/config/schema"))
+    if (entry["key"] == "stream.server")
+      CHECK(entry["one_of"] == nlohmann::json{"", "desk", "den, old"});
+}
+
 TEST_CASE("A game has the same title key however its name is written") {
   CHECK(stream::TitleKey("Assassin's Creed® II™") == stream::TitleKey("Assassins Creed II"));
   CHECK(stream::TitleKey("Portal") != stream::TitleKey("Portal 2"));

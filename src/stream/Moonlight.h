@@ -28,6 +28,15 @@ inline bool OnlyOnServer(const model::Game& game) {
   return game.source == kSource;
 }
 
+// What Moonlight says of itself in its settings file, read without starting it.
+struct Setup {
+  bool installed = false;
+  std::vector<std::string> computers;  // paired with it, by name
+};
+Setup ReadSetup();
+// The paired computers in Moonlight's settings file.
+std::vector<std::string> PairedComputers(std::string_view settings);
+
 // The app names in what `moonlight list --csv` printed, without the ones Sunshine starts with
 // ("Desktop" and such); nullopt when it printed no list.
 std::optional<std::vector<std::string>> ParseAppList(std::string_view output);

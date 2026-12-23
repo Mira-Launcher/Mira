@@ -1,10 +1,14 @@
 #include "stream/Moonlight.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <filesystem>
 #include <format>
+#include <map>
 #include <set>
 
 #include "config/Resolver.h"
+#include "core/Files.h"
 #include "core/Log.h"
 #include "core/Strings.h"
 #include "runner/Exec.h"
@@ -36,7 +40,7 @@ Result<Command> MoonlightCommand(const config::Config& config, std::vector<std::
   const std::string server = config.GetString("stream.server");
   if (server.empty())
     return std::unexpected(Error{"no_stream_server", "no computer to stream from is set",
-                                 "Name it in Settings.", Fix::Setting("stream.server")});
+                                 "Pick one in Settings.", Fix::Setting("stream.server")});
   auto argv = Moonlight();
   if (!argv)
     return std::unexpected(SetUpMoonlight("moonlight_missing", "Moonlight isn't installed"));
@@ -64,6 +68,55 @@ std::optional<std::string> FirstField(std::string_view line) {
 }
 
 }  // namespace
+
+std::vector<std::string> PairedComputers(std::string_view settings) {
+  struct Host {
+    std::string name;
+    bool paired = false;
+  };
+  std::map<std::string, Host> hosts;  // by its number in the [hosts] array
+  bool in_hosts = false;
+  for (const std::string& line : strings::Split(settings, '\n')) {
+    if (line.starts_with('[')) in_hosts = line.starts_with("[hosts]");
+    const auto slash = line.find('\\');
+    if (!in_hosts || slash == std::string::npos) continue;
+    const std::string_view field = std::string_view(line).substr(slash + 1);
+    if (field.starts_with("hostname=")) {
+      std::string_view name = field.substr(field.find('=') + 1);
+      if (name.size() > 1 && name.starts_with('"') && name.ends_with('"'))
+        name = name.substr(1, name.size() - 2);
+      hosts[line.substr(0, slash)].name = name;
+    } else if (field.starts_with("srvcert=")) {  // the certificate pairing exchanged
+      hosts[line.substr(0, slash)].paired = field.contains("CERTIFICATE");
+    }
+  }
+  std::vector<std::string> names;
+  for (const auto& [number, host] : hosts)
+    if (host.paired && !host.name.empty() && !std::ranges::contains(names, host.name))
+      names.push_back(host.name);
+  return names;
+}
+
+Setup ReadSetup() {
+  namespace fs = std::filesystem;
+  const char* home_env = std::getenv("HOME");
+  const char* xdg = std::getenv("XDG_CONFIG_HOME");
+  const fs::path home = home_env ? home_env : "";
+  fs::path config = xdg && *xdg ? fs::path(xdg) : home / ".config";
+  Setup setup;
+  setup.installed = runner::FindOnPath("moonlight") || runner::FindOnPath("moonlight-qt");
+  if (!setup.installed) {
+    config = home / ".var/app" / kFlatpak / "config";
+    std::error_code ec;
+    for (const fs::path& root : {home / ".local/share/flatpak", fs::path("/var/lib/flatpak")})
+      setup.installed = setup.installed || fs::exists(root / "app" / kFlatpak, ec);
+  }
+  if (!setup.installed) return setup;
+  if (const auto text =
+          files::ReadFile(config / "Moonlight Game Streaming Project" / "Moonlight.conf"))
+    setup.computers = PairedComputers(*text);
+  return setup;
+}
 
 std::optional<std::vector<std::string>> ParseAppList(std::string_view output) {
   bool listing = false;  // Moonlight prints its progress first
