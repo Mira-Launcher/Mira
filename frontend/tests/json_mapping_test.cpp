@@ -259,7 +259,7 @@ TEST_CASE("Play offers the default launch option first, and only it when asked")
 
 TEST_CASE("Streaming is offered beside the copy here, first when Play streams it") {
   GameSummary game = mapping::ToGameSummary(json::parse(R"({"id": "celeste",
-    "stream": {"server": "desk", "app": "Celeste", "only": false, "play": false}})"));
+    "status": "ready", "stream": {"server": "desk", "app": "Celeste", "only": false, "play": false}})"));
   std::vector<PlayChoice> choices = PlayChoices(game, false);
   REQUIRE(choices.size() == 2);
   CHECK(choices[0].option == "game");
