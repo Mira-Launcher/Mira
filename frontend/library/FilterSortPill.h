@@ -21,6 +21,8 @@ class Popover;
 // opens a popover with the filter list (each with a live count) and the
 // sort rows. The popover is a Qt::Popup, so it closes itself on an outside
 // click or Escape.
+class TagToggle;
+
 class FilterSortPill : public QWidget {
   Q_OBJECT
 
@@ -62,6 +64,8 @@ class FilterSortPill : public QWidget {
   void FilterChanged();
   void SortChanged();
   void TagsChanged();
+  // A middle click: every filter goes, and the search with them.
+  void ClearClicked();
   void HiddenToggled();
 
  protected:
@@ -93,6 +97,7 @@ class FilterSortPill : public QWidget {
   QWidget* tags_divider_ = nullptr;
   QToolButton* clear_tags_ = nullptr;
   QList<TagCount> tags_;
+  QList<TagToggle*> toggles_;  // one per tag listed, in order
   QStringList picked_;
   void RebuildTags();
 };

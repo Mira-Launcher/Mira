@@ -252,13 +252,16 @@ const Item* HomePage::Focused() const {
 }
 
 void HomePage::FocusChanged() {
-  lift_ = 0;
+  const Item* focused = Focused();
+  // The tile rises when focus gets to it, not when its row is only rebuilt.
+  const QString tile = focused == nullptr ? QString() : rows_[size_t(row_)].id + "/" + focused->key;
+  if (std::exchange(lifted_, tile) != tile) lift_ = 0;
   // A new game's name and details slide in.
-  if (const Item* item = Focused(); item != nullptr && item->key != info_key_) {
+  if (const Item* item = focused; item != nullptr && item->key != info_key_) {
     info_key_ = item->key;
     info_ = 0;
   }
-  if (const Item* item = Focused()) window_->ShowHero(*item, this);
+  if (focused != nullptr) window_->ShowHero(*focused, this);
   animation_.start();
   update();
   emit HintsChanged();

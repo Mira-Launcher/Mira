@@ -311,7 +311,7 @@ void AchievementsPage::resizeEvent(QResizeEvent* event) {
 
 void AchievementsPage::Arrange() {
   // From the page's own width: the viewport's lags behind until the page has been shown.
-  const int room = width() - 36;
+  const int room = width() - kPageContentMargins.left() - kPageContentMargins.right();
   const int columns = std::max(1, (room + grid_->spacing()) / (kTileWidth + grid_->spacing()));
   if (columns == columns_ && grid_->count() == static_cast<int>(tiles_.size())) return;
   columns_ = columns;

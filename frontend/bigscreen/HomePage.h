@@ -68,6 +68,7 @@ class HomePage : public Page {
   int row_ = 0;
   double row_scroll_ = 0;  // shown, in rows
   double lift_ = 1;        // the focused tile's rise, 0 to 1
+  QString lifted_;         // the tile it is for, by row and game
   double drop_ = 0;        // how far the rows have moved down for a trailer, 0 to 1
   double info_ = 1;        // the focused game's name and details sliding in, 0 to 1
   QString info_key_;

@@ -115,6 +115,10 @@ UpdatesPanel::UpdatesPanel(UpdateChecker* checker, MiraUpdater* mira, RunnerUpda
   });
   connect(EventHub::Instance(), &EventHub::Received, this,
           [this, rebuild](const std::string& type, const std::string& data, bool) {
+            if (type == "stream.gap") {  // an update's end may be among what was missed
+              running_.clear();
+              return rebuild();
+            }
             if (type != "job.started" && type != "job.progress" && type != "job.finished" &&
                 type != "job.failed")
               return;

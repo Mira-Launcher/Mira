@@ -6,7 +6,6 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QToolTip>
 #include <algorithm>
 
 #include "../theme/Icons.h"
@@ -179,16 +178,12 @@ void Chip::keyPressEvent(QKeyEvent* event) {
   QAbstractButton::keyPressEvent(event);
 }
 
-bool Chip::event(QEvent* event) {
-  // Over the ×, the tooltip says what it removes.
-  if (event->type() == QEvent::ToolTip && removable_) {
-    const auto* help = static_cast<QHelpEvent*>(event);
-    if (LayOut().end.contains(help->pos()) && !remove_tip_.isEmpty()) {
-      QToolTip::showText(help->globalPos(), remove_tip_, this);
-      return true;
-    }
-  }
-  return QAbstractButton::event(event);
+std::optional<tooltip::Parts::Tip> Chip::TipAt(const QPoint& pos) const {
+  // Over the ×, what it removes.
+  if (!removable_ || remove_tip_.isEmpty()) return std::nullopt;
+  const QRect cross = QRectF(LayOut().end).toAlignedRect();
+  if (!cross.contains(pos)) return std::nullopt;
+  return Tip{remove_tip_, cross};
 }
 
 bool Chip::hitButton(const QPoint& pos) const {

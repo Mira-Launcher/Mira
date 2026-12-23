@@ -193,6 +193,11 @@ LogWindow::LogWindow(QWidget* parent, QString channel, QString title)
   connect(theme::Notifier::Instance(), &theme::Notifier::Changed, this, [this] {
     ApplyIcons();
     UpdateStatus();
+    // Each line holds the color it was written in.
+    const int at = view_->verticalScrollBar()->value();
+    const bool at_end = at >= view_->verticalScrollBar()->maximum() - 4;
+    Render();
+    if (!at_end) view_->verticalScrollBar()->setValue(at);
   });
 
   timer_ = new QTimer(this);

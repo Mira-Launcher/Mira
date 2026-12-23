@@ -55,6 +55,8 @@ class SettingsPage : public Page {
   void Close();
   // The rows of the page shown that apply now.
   std::vector<Row> rows() const;
+  // focus_ within `rows`: a setting changed elsewhere can leave the page with fewer.
+  int FocusIn(const std::vector<Row>& rows) const;
 
   std::vector<Row> main_rows_;
   std::vector<SubPage> pages_;

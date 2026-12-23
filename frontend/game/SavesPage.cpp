@@ -161,7 +161,7 @@ void SavesPage::resizeEvent(QResizeEvent* event) {
 
 void SavesPage::Arrange() {
   // From the page's own width: the viewport's lags behind until the page has been shown.
-  const int room = width() - 36;
+  const int room = width() - kPageContentMargins.left() - kPageContentMargins.right();
   const int columns = room >= 2 * kColumnWidth + grid_->spacing() ? 2 : 1;
   if (columns == columns_) return;
   columns_ = columns;

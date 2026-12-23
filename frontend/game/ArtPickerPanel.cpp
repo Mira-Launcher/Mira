@@ -42,6 +42,7 @@
 #include "../client/Events.h"
 #include "../client/api/Artwork.h"
 #include "../components/Chip.h"
+#include "../components/FlatCombo.h"
 #include "../components/FlowLayout.h"
 #include "../components/Motion.h"
 #include "../components/Scrolling.h"
@@ -313,7 +314,7 @@ ArtPickerPanel::ArtPickerPanel(std::string game_id, QWidget* parent, bool title)
   auto* match_label = new QLabel("Art from", match_row_);
   SetTextStyle(match_label, text::kDetail);
   match_layout->addWidget(match_label);
-  match_ = new QComboBox(match_row_);
+  match_ = new FlatCombo(match_row_);
   connect(match_, &QComboBox::activated, this, &ArtPickerPanel::ChooseMatch);
   match_layout->addWidget(match_, 1);
   match_search_ = new SearchField("Game name, then Enter", match_row_);

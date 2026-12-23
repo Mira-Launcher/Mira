@@ -788,6 +788,7 @@ std::vector<SourceEntry> Sidebar::SourceEntries() const {
   const std::map<std::string, int>& owned = OwnedCounts();
   std::map<std::string, int> counts;
   for (const GameSummary& game : library_->Games()) {
+    if (!library_->Shown(game)) continue;
     for (const std::string& source : SourcesOf(game)) ++counts[source];
   }
   std::vector<SourceEntry> entries;

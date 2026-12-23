@@ -304,8 +304,7 @@ class PlusButton : public QAbstractButton {
  protected:
   void paintEvent(QPaintEvent*) override {
     const theme::Tokens& t = theme::Current();
-    const bool lit =
-        isDown() || (parentWidget() != nullptr && parentWidget()->underMouse()) || hasFocus();
+    const bool lit = isDown() || (parentWidget() != nullptr && parentWidget()->underMouse());
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(lit ? t.accent : t.border);

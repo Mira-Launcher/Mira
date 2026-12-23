@@ -21,6 +21,7 @@
 #include "../client/api/Config.h"
 #include "../client/api/Stores.h"
 #include "../components/Button.h"
+#include "../components/FlatCombo.h"
 #include "../components/Labels.h"
 #include "../components/ProgressRail.h"
 #include "../components/Segmented.h"
@@ -149,7 +150,7 @@ SignInPanel::SignInPanel(const QString& id, QWidget* parent, bool header, bool s
   account_ = MakeLabel(account_row_, QString(), text::kDetail);
   account_->setTextFormat(Qt::RichText);
   account->addWidget(account_, /*stretch=*/1);
-  account_choice_ = new QComboBox(account_row_);
+  account_choice_ = new FlatCombo(account_row_);
   account_choice_->setVisible(false);
   account->addWidget(account_choice_);
   account_row_->setVisible(false);

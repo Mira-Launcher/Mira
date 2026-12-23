@@ -198,6 +198,7 @@ int DownloadList::HeightFor(int width, int rows) const {
 }
 
 bool DownloadList::UpdateRow(const QString& key) {
+  if (key.isEmpty()) return false;  // anything may have changed
   const DownloadTracker::Entry* entry = tracker_->Find(key);
   const auto shown = [this, &key] {
     for (int i = 0; i < rows_->count(); ++i) {

@@ -59,8 +59,8 @@ void ShortcutEdit::paintEvent(QPaintEvent*) {
   QPainter painter(this);
   painter.setRenderHint(QPainter::Antialiasing);
   const QRectF frame = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-  if (recording_ || hasFocus() || underMouse()) {
-    painter.setPen(QPen(recording_ || hasFocus() ? tokens.accent : tokens.border, 1));
+  if (recording_ || underMouse()) {
+    painter.setPen(QPen(recording_ ? tokens.accent : tokens.border, 1));
     painter.setBrush(Qt::NoBrush);
     painter.drawRoundedRect(frame, tokens.radius_control, tokens.radius_control);
   }

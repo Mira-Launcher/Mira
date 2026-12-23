@@ -137,7 +137,15 @@ class ToolTipFilter : public QObject {
     QRect anchor;
     bool beside = false;
     std::optional<int> left;
-    if (auto* menu = qobject_cast<QMenu*>(widget)) {
+    auto* parts = dynamic_cast<const Parts*>(widget);
+    if (parts == nullptr) {
+      auto* view = qobject_cast<QAbstractItemView*>(widget->parentWidget());
+      if (view != nullptr && view->viewport() == widget) parts = dynamic_cast<const Parts*>(view);
+    }
+    if (const auto tip = parts != nullptr ? parts->TipAt(help->pos()) : std::nullopt) {
+      text = tip->text;
+      anchor = GlobalRect(widget, tip->rect);
+    } else if (auto* menu = qobject_cast<QMenu*>(widget)) {
       QAction* action = menu->actionAt(help->pos());
       if (action != nullptr) {
         text = ExplicitToolTip(action);

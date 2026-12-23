@@ -63,6 +63,8 @@ QWidget* MakeFilterRow(icons::Glyph glyph, const QString& label, QWidget* parent
   return row;
 }
 
+}  // namespace
+
 // One tag in the Tags section: its name and how many games have it, picked or not.
 // The grid gives every toggle the same width; a long name is cut short with an ellipsis.
 class TagToggle : public QAbstractButton {
@@ -75,6 +77,13 @@ class TagToggle : public QAbstractButton {
     setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     setText(tag.tag);
     setToolTip(tag.tag);
+  }
+
+  void SetCount(int count) {
+    if (count == tag_.count) return;
+    tag_.count = count;
+    updateGeometry();
+    update();
   }
 
   QSize sizeHint() const override {
@@ -121,8 +130,6 @@ class TagToggle : public QAbstractButton {
 
   FilterSortPill::TagCount tag_;
 };
-
-}  // namespace
 
 FilterSortPill::FilterSortPill(const std::string& sort_key, bool sort_descending, QWidget* parent)
     : QWidget(parent), sort_key_(sort_key), sort_descending_(sort_descending) {
@@ -325,15 +332,25 @@ void FilterSortPill::SetPickedTags(const QStringList& tags) {
 }
 
 void FilterSortPill::RebuildTags() {
-  auto* grid = static_cast<QGridLayout*>(tags_box_->layout());
-  for (QWidget* old : tags_box_->findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) {
-    grid->removeWidget(old);
-    old->deleteLater();
-  }
   QList<TagCount> shown = tags_;
   for (const QString& tag : picked_) {
     if (std::ranges::none_of(shown, [&](const TagCount& t) { return t.tag == tag; }))
       shown.append({tag, 0});
+  }
+  clear_tags_->setVisible(!picked_.isEmpty());
+  // The same tags keep their toggles, and the keyboard's place among them.
+  if (std::ranges::equal(shown, toggles_, {}, &TagCount::tag, &TagToggle::text)) {
+    for (qsizetype i = 0; i < shown.size(); ++i) {
+      toggles_[i]->SetCount(shown[i].count);
+      toggles_[i]->setChecked(picked_.contains(shown[i].tag));
+    }
+    return;
+  }
+  toggles_.clear();
+  auto* grid = static_cast<QGridLayout*>(tags_box_->layout());
+  for (QWidget* old : tags_box_->findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) {
+    grid->removeWidget(old);
+    old->deleteLater();
   }
   for (int i = 0; i < shown.size(); ++i) {
     const TagCount& tag = shown[i];
@@ -345,13 +362,13 @@ void FilterSortPill::RebuildTags() {
       if (!on) picked.removeAll(name);
       SetPickedTags(picked);
     });
+    toggles_.append(toggle);
     grid->addWidget(toggle, i / 2, i % 2);
   }
   const bool any = !shown.isEmpty();
   tags_heading_->setVisible(any);
   tags_box_->setVisible(any);
   tags_divider_->setVisible(any);
-  clear_tags_->setVisible(!picked_.isEmpty());
   if (popover_ != nullptr) popover_->adjustSize();
 }
 
@@ -361,7 +378,7 @@ void FilterSortPill::ClearFilters() {
 }
 
 void FilterSortPill::mousePressEvent(QMouseEvent* event) {
-  if (event->button() == Qt::MiddleButton) return ClearFilters();
+  if (event->button() == Qt::MiddleButton) return emit ClearClicked();
   if (event->button() != Qt::LeftButton) return QWidget::mousePressEvent(event);
   OpenPopover();
 }
