@@ -527,8 +527,10 @@ TEST_CASE("Play streams a game or starts it here, whichever was last picked") {
   test::Touch(client.bin / "off");
   REQUIRE_FALSE(client.server.services().RefreshServerGames(true).has_value());
   CHECK(client.Play("celeste", "{}") == "here");
+  CHECK(client.Play("celeste", R"({"where": "here"})") == "here");  // as the interface asks
   fs::remove(client.bin / "off");
   client.From("desk");
+  CHECK(client.Stream("celeste")["play"] == true);
   // A stream from this computer doesn't change what was picked at it.
   CHECK(client.Play("celeste", R"({"where": "here", "served": true})") == "here");
   CHECK(client.Stream("celeste")["play"] == true);

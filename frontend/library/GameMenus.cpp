@@ -65,6 +65,16 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
                                               : QString(MenuRunVerb(game)));
     play->setEnabled(CanPlayOrStop(game));
   }
+  const bool playable_here = status == "ready" || status == "updating";
+  if (!running && !game.stream.server.empty() && !game.stream.only) {
+    // The computer Play doesn't use, and the server too where Set up took Play's place.
+    if (!game.stream.play || setup != nullptr)
+      menu->addAction("Stream from " + QString::fromStdString(game.stream.server), this,
+                      [this, id] { host_.launch(id, kStreamOption); });
+    else if (playable_here)
+      menu->addAction(QString(RunVerb(game)) + " here", this,
+                      [this, id] { host_.launch(id, "game"); });
+  }
   // A store's game ("<source>-<ref>") can be updated through its store.
   const QString source_id = QString::fromStdString(game.source);
   const QString store_prefix = source_id + "-";
@@ -77,10 +87,10 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
   }
   if (host_.install_actions) host_.install_actions(*menu, id);
   // The game's other ways to start, and its tools.
-  if (!running && (status == "ready" || status == "updating" ||
-                   (status == "not_set_up" && !game.stream.server.empty()))) {
-    if (const std::vector<PlayChoice> choices = PlayChoices(game, /*all=*/true);
-        choices.size() > 1 || status == "not_set_up") {
+  if (!running && playable_here) {
+    std::vector<PlayChoice> choices = PlayChoices(game, /*all=*/true);
+    std::erase_if(choices, [](const PlayChoice& choice) { return choice.option == kStreamOption; });
+    if (choices.size() > 1) {
       QMenu* with = menu->addMenu("Play with");
       for (const PlayChoice& choice : choices) {
         with->addAction(choice.label, this,

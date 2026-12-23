@@ -409,11 +409,13 @@ class Services {
                                 std::string_view leaf);
   // The after-play backup, keeping its failure for the game's saves.
   void BackUpAfterPlay(const model::Game& game);
-  void ApplyServerGames(const std::vector<std::string>& apps);
+  // `apps` is what the server has now; nullopt matches the last list again.
+  void ApplyServerGames(std::optional<std::vector<std::string>> apps);
   std::mutex server_apply_mutex_;
   std::mutex server_refresh_mutex_;
   std::atomic<std::int64_t> server_refreshed_at_{0};
   mutable std::mutex streamed_mutex_;
+  void KeepLastStreamed();     // with streamed_mutex_ held
   std::string last_streamed_;  // the game that may have been left running on the server
   // A persistent notification of a cloud save conflict found `when`, with its fix, for a launch
   // from outside the GUI or one found after play.

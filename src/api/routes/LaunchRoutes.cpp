@@ -775,8 +775,9 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
       if (res.status < 400 && !last && where == "stream") s.KeepPlayChoice(game->id, true);
       return;
     }
-    // Only a choice someone made here counts, not one from a stream (`mira stream-serve`).
-    if (where == "here" && last && !core::JsonBool(asked, "served"))
+    // Only a choice someone made here counts: not one from a stream (`mira stream-serve`), nor
+    // playing here because the server is out of reach.
+    if (where == "here" && last && !core::JsonBool(asked, "served") && s.server_games.Reachable())
       s.KeepPlayChoice(game->id, false);
     if (model::WaitsFor(*game, model::SetupStep::Failed) &&
         library::RetryBrokenProvisioning(s.config, s.games, s.events, game->id)) {
