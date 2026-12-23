@@ -503,11 +503,11 @@ void LibraryWindow::BuildShortcuts() {
 
   add_action(this, "focus_search", "Focus the search box", QKeySequence(QKeySequence::Find), {},
              [this] {
-               if (SourcePageShown()) {
-                 source_page_->FocusFilter();
-               } else {
-                 grid_page_->FocusSearch();
-               }
+               // The page's own search; none under a card, or on a page without one.
+               if (SettingsOpen()) return settings_panel_->FocusSearch();
+               if (settings_loading_ || GameEditOpen() || SidebarCardOpen()) return;
+               if (SourcePageShown()) return source_page_->FocusFilter();
+               if (GridShown()) grid_page_->FocusSearch();
              });
 
   // One key, three jobs, in the order a user expects to undo them: leave
@@ -556,7 +556,7 @@ void LibraryWindow::BuildShortcuts() {
                  return;
                }
                if (SourcePageShown() && source_page_->ClearFilter()) return;
-               grid_page_->ClearSearchOrSelection();
+               if (GridShown()) grid_page_->ClearSearchOrSelection();
              });
 
   add_action(this, "zoom_in", "Bigger tiles", QKeySequence(QKeySequence::ZoomIn),
@@ -1017,8 +1017,9 @@ mira_gui::Sidebar* LibraryWindow::BuildSidebar(const mira_gui::FrontendPrefs& pr
   sidebar->SetOwnedTitles(owned_titles_);
   sidebar->SetRemovedGames(removed_games_);
   connect(sidebar, &Sidebar::LibraryClicked, this, &LibraryWindow::ShowLibrary);
-  connect(sidebar, &Sidebar::RunnersClicked, this, &LibraryWindow::OpenRunners);
   // A second click goes back to the library.
+  connect(sidebar, &Sidebar::RunnersClicked, this,
+          [this] { runners_page_ != nullptr ? ShowLibrary() : OpenRunners(); });
   connect(sidebar, &Sidebar::DownloadsClicked, this,
           [this] { downloads_page_ != nullptr ? ShowLibrary() : OpenDownloadsPage(); });
   connect(sidebar, &Sidebar::SettingsRequested, this, &LibraryWindow::OpenSettings);
@@ -1559,11 +1560,11 @@ void LibraryWindow::UpsertGames(const std::vector<mira_gui::GameSummary>& games)
     HideHoverCardOf(game.id);
     // Its open setup card goes once it's set up, and follows it to another folder.
     if (auto* card = qobject_cast<mira_gui::GameSetupCard*>(sidebar_card_);
-        card != nullptr && card_key_ == "setup:" + game.id) {
+        card != nullptr && shown_card_.key == "setup:" + game.id) {
       if (game.status != "not_set_up")
         CloseSidebarCard();
       else if (card->InstallPath() != game.install_path) {
-        const std::string key = card_key_;
+        const std::string key = shown_card_.key;
         CloseSidebarCard();
         QueueCard(key, [this, id = game.id, key] { LoadSetupCard(id, key); });
       }
@@ -1606,53 +1607,59 @@ void LibraryWindow::ShowHoverCardFor(const mira_gui::GameSummary& game, const QR
 }
 
 bool LibraryWindow::CardsWait() const {
-  return !isVisible() || card_loading_ || SettingsOpen() || GameEditOpen() || SidebarCardOpen();
+  return !isVisible() || coming_card_ || settings_loading_ || SettingsOpen() || GameEditOpen() ||
+         SidebarCardOpen();
 }
 
 void LibraryWindow::QueueCard(const std::string& key, std::function<void()> show) {
-  if (key == card_key_ && (card_loading_ || SidebarCardOpen())) return;
+  if (shown_card_.key == key || (coming_card_ && coming_card_->key == key)) return;
   // Never over Settings, a game's card or another card, nor unseen: it waits.
   if (CardsWait()) {
-    if (std::ranges::none_of(pending_cards_,
-                             [&](const auto& queued) { return queued.first == key; })) {
-      pending_cards_.emplace_back(key, std::move(show));
-    }
+    if (std::ranges::find(pending_cards_, key, &QueuedCard::key) == pending_cards_.end())
+      pending_cards_.push_back({key, std::move(show)});
     return;
   }
-  card_key_ = key;
-  card_show_ = show;
-  show();
+  AskCard({key, std::move(show)});
+}
+
+void LibraryWindow::AskCard(QueuedCard card) {
+  std::erase_if(pending_cards_, [&](const QueuedCard& queued) { return queued.key == card.key; });
+  coming_card_ = card;
+  card.show();
 }
 
 void LibraryWindow::ShowNextCard() {
   // Later, so a card closing itself is fully gone first.
   QTimer::singleShot(0, this, [this] {
     if (pending_cards_.empty() || CardsWait()) return;
-    auto [key, show] = std::move(pending_cards_.front());
-    pending_cards_.pop_front();
-    card_key_ = key;
-    card_show_ = show;
-    show();
+    AskCard(QueuedCard(pending_cards_.front()));
   });
 }
 
 void LibraryWindow::DropCard(const std::string& key) {
-  std::erase_if(pending_cards_, [&](const auto& queued) { return queued.first == key; });
-  if (key != card_key_) return;
-  if (SidebarCardOpen()) CloseSidebarCard();
-  card_key_.clear();
+  std::erase_if(pending_cards_, [&](const QueuedCard& queued) { return queued.key == key; });
+  if (shown_card_.key == key) CloseSidebarCard();
+  if (coming_card_ && coming_card_->key == key) {
+    coming_card_.reset();
+    ShowNextCard();
+  }
 }
 
-void LibraryWindow::ShowLoadedCard(const std::string& key, QWidget* card) {
-  card_loading_ = false;
-  // Something opened over it while it loaded (it waits its turn), or what it asks about is gone.
-  if (card == nullptr || card_key_ != key || CardsWait()) {
-    if (card != nullptr && card_key_ == key) pending_cards_.emplace_front(key, card_show_);
+void LibraryWindow::ShowQueuedCard(const std::string& key, QWidget* card) {
+  if (!coming_card_ || coming_card_->key != key) {  // dropped while it loaded
     delete card;
-    ShowNextCard();
+    return;
+  }
+  QueuedCard asked = std::move(*coming_card_);
+  coming_card_.reset();
+  if (card == nullptr) return ShowNextCard();  // what it asks about is gone
+  if (CardsWait()) {  // something opened over it while it loaded: it waits its turn
+    pending_cards_.push_front(std::move(asked));
+    delete card;
     return;
   }
   ShowSidebarCard(card);
+  shown_card_ = std::move(asked);
 }
 
 void LibraryWindow::OpenGameSetup(const std::string& id) {
@@ -1680,23 +1687,22 @@ void LibraryWindow::OfferSetup(const std::string& id) {
 }
 
 void LibraryWindow::LoadSetupCard(const std::string& id, const std::string& key) {
-  card_loading_ = true;
   const auto show = [this, id, key](const mira_gui::GameDetail& game,
                                     const mira_gui::InstallerInfoResult& installer) {
     // Asked again later, it may have been set up or removed meanwhile.
     const mira_gui::GameSummary* now = FindGame(id);
-    if (now == nullptr || now->status != "not_set_up") return ShowLoadedCard(key, nullptr);
+    if (now == nullptr || now->status != "not_set_up") return ShowQueuedCard(key, nullptr);
     auto* card = new mira_gui::GameSetupCard(game, installer, artwork_);
     connect(card, &mira_gui::GameSetupCard::CloseRequested, this, &LibraryWindow::CloseSidebarCard);
-    ShowLoadedCard(key, card);
+    ShowQueuedCard(key, card);
   };
   mira_gui::api::GetInstallProgressAsync(
       this, id, [this, id, key, show](mira_gui::InstallProgressResult progress) {
         if (progress.state == "queued" || progress.state == "running")
-          return ShowLoadedCard(key, nullptr);
+          return ShowQueuedCard(key, nullptr);
         mira_gui::api::GetGameAsync(
             this, id, [this, id, key, show](mira_gui::GameDetailResult game) {
-              if (!game.ok || game.game.status != "not_set_up") return ShowLoadedCard(key, nullptr);
+              if (!game.ok || game.game.status != "not_set_up") return ShowQueuedCard(key, nullptr);
               if (game.game.setup != "install") return show(game.game, {});
               // Read first, so the card shows whole: a disc's installer adds its "Install onto"
               // row.
@@ -1719,16 +1725,15 @@ void LibraryWindow::OfferArchive(const mira_gui::FoundArchive& archive) {
   const std::string key = "archive:" + archive.path;
   const auto queue = [this, path = archive.path, key] {
     QueueCard(key, [this, path, key] {
-      card_loading_ = true;
       mira_gui::api::InspectArchiveAsync(
           this, path, std::string(), [this, key](mira_gui::ArchiveContentsResult contents) {
             if (!contents.ok && contents.error.code != mira::codes::kArchiveNotFound)
               mira_gui::notify::FailedRequest(this, "Could not read an archive", contents.error);
-            if (!contents.ok) return ShowLoadedCard(key, nullptr);
+            if (!contents.ok) return ShowQueuedCard(key, nullptr);
             auto* card = new mira_gui::GameSetupCard(contents, artwork_);
             connect(card, &mira_gui::GameSetupCard::CloseRequested, this,
                     &LibraryWindow::CloseSidebarCard);
-            ShowLoadedCard(key, card);
+            ShowQueuedCard(key, card);
           });
     });
   };
@@ -1743,36 +1748,33 @@ void LibraryWindow::OfferArchive(const mira_gui::FoundArchive& archive) {
 }
 
 void LibraryWindow::OfferInstallerDelete(const mira_gui::InstallerLeftoverEvent& event) {
-  QueueCard("installer-leftover:" + event.id, [this, event] {
+  const std::string key = "installer-leftover:" + event.id;
+  QueueCard(key, [this, event, key] {
     const mira_gui::GameSummary* game = FindGame(event.id);
-    if (game == nullptr) {
-      ShowNextCard();
-      return;
-    }
+    if (game == nullptr) return ShowQueuedCard(key, nullptr);
     auto* card =
         new mira_gui::InstallerLeftoverCard(*game, event.installer_dir, event.bytes, artwork_);
     connect(card, &mira_gui::InstallerLeftoverCard::CloseRequested, this,
             &LibraryWindow::CloseSidebarCard);
-    ShowSidebarCard(card);
+    ShowQueuedCard(key, card);
   });
 }
 
 void LibraryWindow::OfferPrograms(const mira_gui::ProgramsFoundEvent& event) {
-  QueueCard("programs-found:" + event.id, [this, event] {
+  const std::string key = "programs-found:" + event.id;
+  QueueCard(key, [this, event, key] {
     const mira_gui::GameSummary* game = FindGame(event.id);
-    if (game == nullptr) {
-      ShowNextCard();
-      return;
-    }
+    if (game == nullptr) return ShowQueuedCard(key, nullptr);
     auto* card = new mira_gui::ProgramsFoundCard(*game, event, artwork_);
     connect(card, &mira_gui::ProgramsFoundCard::CloseRequested, this,
             &LibraryWindow::CloseSidebarCard);
-    ShowSidebarCard(card);
+    ShowQueuedCard(key, card);
   });
 }
 
 void LibraryWindow::AskUnclearMove(const mira_gui::UnclearMove& move) {
-  QueueCard("unclear:" + move.folder, [this, move] {
+  const std::string key = "unclear:" + move.folder;
+  QueueCard(key, [this, move, key] {
     auto* card = new mira_gui::UnclearMoveCard(move, library_, artwork_);
     connect(card, &mira_gui::UnclearMoveCard::CloseRequested, this,
             &LibraryWindow::CloseSidebarCard);
@@ -1786,12 +1788,13 @@ void LibraryWindow::AskUnclearMove(const mira_gui::UnclearMove& move) {
                                                       result.error);
                   });
             });
-    ShowSidebarCard(card);
+    ShowQueuedCard(key, card);
   });
 }
 
 void LibraryWindow::AskUnclearDrop(const mira_gui::UnclearDrop& drop) {
-  QueueCard("drop:" + drop.path, [this, drop] {
+  const std::string key = "drop:" + drop.path;
+  QueueCard(key, [this, drop, key] {
     auto* card = new mira_gui::UnclearDropCard(drop);
     connect(card, &mira_gui::UnclearDropCard::CloseRequested, this,
             &LibraryWindow::CloseSidebarCard);
@@ -1804,7 +1807,7 @@ void LibraryWindow::AskUnclearDrop(const mira_gui::UnclearDrop& drop) {
                       mira_gui::notify::FailedRequest(this, "Could not sort that", result.error);
                   });
             });
-    ShowSidebarCard(card);
+    ShowQueuedCard(key, card);
   });
 }
 
@@ -2153,6 +2156,7 @@ void LibraryWindow::ShowSidebarCard(QWidget* card) {
     root_stack_->addWidget(sidebar_card_overlay_);
   }
   if (sidebar_card_ != nullptr) sidebar_card_->deleteLater();
+  shown_card_ = {};
   sidebar_card_ = card;
   sidebar_card_layout_->addWidget(card, 0, 0, Qt::AlignCenter);
   SetGridControlsEnabled(false);
@@ -2219,7 +2223,7 @@ void LibraryWindow::CloseSidebarCard() {
     sidebar_card_ = nullptr;
   }
   sources_page_ = nullptr;
-  card_key_.clear();
+  shown_card_ = {};
   UpdateLibraryNavActive();
   ShowNextCard();
 }
@@ -2302,10 +2306,12 @@ void LibraryWindow::SizeGameEditCard(QWidget* card) {
   if (needs(panel, column, 2) > room) {
     panel = kNarrowPanel;
     column = narrow_column;
-    if (needs(kCompactPanel, column, 2) <= room)
-      panel = kCompactPanel;
-    else if (needs(panel, column, 2) > room)
-      columns = 1;
+    if (needs(panel, column, 2) > room) {
+      if (needs(kCompactPanel, column, 2) <= room)
+        panel = kCompactPanel;
+      else
+        columns = 1;
+    }
   }
   const int card_height = qRound(height() * 0.88);
   card->setFixedSize(std::min(room, needs(panel, column, columns)), card_height);
@@ -2314,6 +2320,8 @@ void LibraryWindow::SizeGameEditCard(QWidget* card) {
 }
 
 bool LibraryWindow::LeaveOverlays(std::function<void()> retry) {
+  // A question closed unanswered is asked again once whatever took its place closes.
+  if (!shown_card_.key.empty()) pending_cards_.push_front(shown_card_);
   CloseSidebarCard();                      // nothing unsaved: every choice is stored as it's made
   if (settings_loading_) CloseSettings();  // asked for, not shown yet: going elsewhere wins
   // Each asks on its own: the retry comes back here for the other.
@@ -2892,16 +2900,12 @@ void LibraryWindow::HandleGameEvent(const std::string& type, const std::string& 
   if (type == "game.artwork_selected") {
     mira_gui::ArtworkSelectEvent event;
     if (!live || !mira_gui::events::ParseArtworkSelectEvent(data, &event)) return;
-    if (event.slot == "cover") {
-      // A store title's cover is held without its versions to compare: it's fetched again.
-      if (library_->Find(event.id) != nullptr) {
-        artwork_->NoteArt(event.id, event.art);
-      } else {
-        artwork_->Invalidate(event.id);
-      }
-    } else if (event.slot == "hero") {
-      if (game_card_ != nullptr) game_card_->RefreshHero(event.id);
-    }
+    // A store title's cover is held without its versions to compare: it's fetched again.
+    if (library_->Find(event.id) != nullptr)
+      artwork_->NoteArt(event.id, event.art);
+    else if (event.slot == "cover")
+      artwork_->Invalidate(event.id);
+    if (event.slot == "hero" && game_card_ != nullptr) game_card_->RefreshHero(event.id);
     return;
   }
 

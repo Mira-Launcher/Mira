@@ -248,14 +248,15 @@ void GameCard::Build(const GameSummary* title) {
 }
 
 bool GameCard::IsDirty() const {
-  return form_ != nullptr &&
-         (form_->IsDirty() || (picker_ != nullptr && !picker_->PendingSlots().empty()));
+  // A title that isn't installed has art to pick but no form.
+  return (form_ != nullptr && form_->IsDirty()) ||
+         (picker_ != nullptr && !picker_->PendingSlots().empty());
 }
 
 void GameCard::Save() {
-  if (saving_ || form_ == nullptr) return;
+  if (saving_) return;
   if (picker_ != nullptr && !picker_->PendingSlots().empty()) picker_->Apply();
-  if (!form_->IsDirty()) {  // only art picks: Apply sent them
+  if (form_ == nullptr || !form_->IsDirty()) {  // only art picks: Apply sent them
     const std::function<void()> then = std::exchange(after_close_, nullptr);
     if (std::exchange(close_after_save_, false)) {
       emit CloseRequested();
