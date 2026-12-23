@@ -41,6 +41,35 @@ bool IsGif(const std::filesystem::path& file) {
 // Art is far smaller; a header claiming more is a decompression bomb (50M pixels decode to 200 MB).
 constexpr long long kMaxPixels = 50'000'000;
 
+using Pixels = std::unique_ptr<stbi_uc, decltype(&stbi_image_free)>;
+
+// RGBA pixels scaled down to fit a box: the picture's own while it fits, else `scaled`.
+struct Scaled {
+  int width = 0;
+  int height = 0;
+  std::vector<stbi_uc> scaled = {};
+  const stbi_uc* pixels = nullptr;
+};
+
+std::optional<Scaled> ScaleToFit(const stbi_uc* pixels, int width, int height, Box box) {
+  const double scale = std::min(
+      {1.0, static_cast<double>(box.width) / width, static_cast<double>(box.height) / height});
+  Scaled out;
+  out.width = std::max(1, static_cast<int>(std::lround(width * scale)));
+  out.height = std::max(1, static_cast<int>(std::lround(height * scale)));
+  out.pixels = pixels;
+  if (out.width != width || out.height != height) {
+    out.scaled.resize(static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height) *
+                      4);
+    if (!stbir_resize_uint8_srgb(pixels, width, height, 0, out.scaled.data(), out.width, out.height,
+                                 0, STBIR_RGBA)) {
+      return std::nullopt;
+    }
+    out.pixels = out.scaled.data();  // a moved vector keeps its buffer
+  }
+  return out;
+}
+
 }  // namespace
 
 Box SlotBox(std::string_view slot, bool title, ArtSize size) {
@@ -95,8 +124,7 @@ std::optional<Fitted> FitImage(const std::filesystem::path& file, Box box) {
   // A GIF is kept whole, so an animated cover stays animated.
   if (IsGif(file)) return std::nullopt;
 
-  std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
-      stbi_load(file.c_str(), &width, &height, &channels, 4), &stbi_image_free);
+  const Pixels pixels(stbi_load(file.c_str(), &width, &height, &channels, 4), &stbi_image_free);
   if (!pixels) return std::nullopt;
   const std::size_t count = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
   bool transparent = false;
@@ -104,29 +132,31 @@ std::optional<Fitted> FitImage(const std::filesystem::path& file, Box box) {
     transparent = pixels.get()[i] != 255;
   if (fits && transparent) return std::nullopt;  // a PNG already, and lossless
 
-  const double scale = std::min(
-      {1.0, static_cast<double>(box.width) / width, static_cast<double>(box.height) / height});
-  const int out_width = std::max(1, static_cast<int>(std::lround(width * scale)));
-  const int out_height = std::max(1, static_cast<int>(std::lround(height * scale)));
-  std::vector<stbi_uc> scaled;
-  const stbi_uc* out = pixels.get();
-  if (out_width != width || out_height != height) {
-    scaled.resize(static_cast<std::size_t>(out_width) * static_cast<std::size_t>(out_height) * 4);
-    if (!stbir_resize_uint8_srgb(pixels.get(), width, height, 0, scaled.data(), out_width,
-                                 out_height, 0, STBIR_RGBA)) {
-      return std::nullopt;
-    }
-    out = scaled.data();
-  }
+  const auto out = ScaleToFit(pixels.get(), width, height, box);
+  if (!out) return std::nullopt;
 
   Fitted fitted;
   fitted.ext = transparent ? ".png" : ".jpg";
-  const int written =
-      transparent ? stbi_write_png_to_func(Append, &fitted.bytes, out_width, out_height, 4, out, 0)
-                  : stbi_write_jpg_to_func(Append, &fitted.bytes, out_width, out_height, 4, out,
-                                           box.quality);
+  const int written = transparent
+                          ? stbi_write_png_to_func(Append, &fitted.bytes, out->width, out->height,
+                                                   4, out->pixels, 0)
+                          : stbi_write_jpg_to_func(Append, &fitted.bytes, out->width, out->height,
+                                                   4, out->pixels, box.quality);
   if (written == 0 || fitted.bytes.empty()) return std::nullopt;
   return fitted;
+}
+
+std::optional<std::string> AsPng(const std::filesystem::path& file, Box box) {
+  if (IsTooLarge(file)) return std::nullopt;
+  int width = 0, height = 0, channels = 0;
+  const Pixels pixels(stbi_load(file.c_str(), &width, &height, &channels, 4), &stbi_image_free);
+  if (!pixels) return std::nullopt;
+  const auto out = ScaleToFit(pixels.get(), width, height, box);
+  std::string bytes;
+  if (!out ||
+      stbi_write_png_to_func(Append, &bytes, out->width, out->height, 4, out->pixels, 0) == 0)
+    return std::nullopt;
+  return bytes;
 }
 
 }  // namespace mira::metadata

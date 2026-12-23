@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
 #include <format>
 #include <json.hpp>
 #include <optional>
@@ -19,7 +18,7 @@
 #include "launchers/Office.h"
 #include "metadata/MetadataFetcher.h"
 #include "runner/Exec.h"
-#include "setup/Setup.h"
+#include "setup/Binary.h"
 #include "store/GameStore.h"
 
 namespace mira::desktop {
@@ -53,24 +52,6 @@ std::optional<fs::path> CachedArtwork(const store::MetadataStore& cache,
                                       const std::string& game_id) {
   const auto art = cache.ArtFor(game_id, "cover");
   return art ? std::make_optional(art->file) : std::nullopt;
-}
-
-// `mira` or `mira-gui` by full path, since a desktop session's PATH often lacks ~/.local/bin: from
-// an AppImage, the wrapper `mira setup` writes and the AppImage itself; from a package, the one on
-// PATH
-// (/usr/bin's scripts set up its environment); otherwise the one next to mirad.
-std::string Binary(std::string_view name) {
-  std::error_code ec;
-  fs::path found;
-  if (const char* appimage = std::getenv("APPIMAGE"); appimage != nullptr && *appimage != '\0') {
-    found = name == "mira-gui" ? fs::path(appimage) : setup::DefaultPaths().bin_dir / name;
-  } else if (const auto on_path = runner::FindOnPath(name); on_path && on_path->starts_with('/')) {
-    found = *on_path;
-  } else {
-    found = fs::read_symlink("/proc/self/exe", ec).parent_path() / name;
-  }
-  if (ec || !fs::is_regular_file(found, ec)) return std::string(name);
-  return found.string();
 }
 
 // The file types a Microsoft 365 app opens; empty for anything else.
@@ -109,7 +90,7 @@ std::string UrlHandler() {
   return std::format(
       "[Desktop Entry]\nType=Application\nName=Mira\nComment=Opens app sign-in links\n"
       "Exec={} open-url %u\nNoDisplay=true\nTerminal=false\nMimeType={}\n",
-      strings::DesktopExecArg(Binary("mira")), mime);
+      strings::DesktopExecArg(setup::BinaryPath("mira")), mime);
 }
 
 }  // namespace
@@ -146,8 +127,9 @@ std::string DesktopEntries::Render(const model::Game& game) const {
   const std::string_view mime = MimeTypes(game);
   // `mira launch` opens Mira in the tray first when it isn't running. An app that opens files is
   // handed them.
-  const std::string exec = std::format("{} launch {}{}", strings::DesktopExecArg(Binary("mira")),
-                                       game.id, mime.empty() ? "" : " %F");
+  const std::string exec =
+      std::format("{} launch {}{}", strings::DesktopExecArg(setup::BinaryPath("mira")), game.id,
+                  mime.empty() ? "" : " %F");
   const std::optional<fs::path> artwork = CachedArtwork(cache_, game.id);
   const bool app = std::ranges::contains(game.tags, "app");
   const std::string icon = artwork ? artwork->string()

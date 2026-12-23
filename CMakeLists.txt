@@ -201,6 +201,9 @@ target_link_libraries(mira_tests PRIVATE mira_core mira_flags_test)
 add_executable(mira_test_sleeper tests/support/stand-in/sleeper.cpp)
 add_dependencies(mira_tests mira_test_sleeper)
 target_compile_definitions(mira_tests PRIVATE MIRA_TEST_SLEEPER="$<TARGET_FILE:mira_test_sleeper>")
+# The real CLI, for the commands other programs run.
+add_dependencies(mira_tests mira)
+target_compile_definitions(mira_tests PRIVATE MIRA_TEST_CLI="$<TARGET_FILE:mira>")
 # whisper.cpp's server, on the unix socket mirad starts it with.
 add_executable(mira_test_whisper_server tests/support/stand-in/whisper_server.cpp)
 target_link_libraries(mira_test_whisper_server PRIVATE mira_third_party Threads::Threads)

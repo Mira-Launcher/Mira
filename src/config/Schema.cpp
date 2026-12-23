@@ -674,6 +674,19 @@ Schema::Schema() {
          .keywords = "fps counter overlay hud",
          .depends_on = {.key = "launch.mangohud"}});
 
+  s.Group("Streaming");
+
+  s.Add({.key = "stream.serve_games",
+         .label = "Stream this computer's games to others",
+         .type = Type::Bool,
+         .default_value = false,
+         .scope = Scope::PerGame,
+         .doc = "Add this computer's games to Sunshine, so Moonlight on another computer can start "
+                "them. Install and pair Sunshine and Moonlight yourself first: Mira only adds and "
+                "removes its own games. Hidden games and apps are left out.",
+         .game_doc = "Offer this game to other computers through Sunshine.",
+         .keywords = "sunshine moonlight remote play host server"});
+
   s.Group("Environment", Sections::Shown::InCard, Sections::Page::Advanced);
   s.ResetTogether();
 

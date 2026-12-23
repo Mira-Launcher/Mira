@@ -61,6 +61,7 @@
 #include "steam/SteamDetector.h"
 #include "steam/SteamScanner.h"
 #include "steam/SteamWebApi.h"
+#include "stream/SunshineApps.h"
 
 namespace mira::api {
 namespace {
@@ -377,6 +378,7 @@ void Services::ApplySettings(const std::vector<std::string>& keys) {
   if (std::ranges::any_of(
           keys, [](const std::string& key) { return key.starts_with("desktop_entries."); }))
     SyncDesktopEntries();
+  if (std::ranges::contains(keys, std::string("stream.serve_games"))) SyncServedGames();
   // Sorting folders are watched like the roots, and games move to match the new folders.
   if (std::ranges::any_of(keys, [](const std::string& key) {
         return key == "other_folders" || key == "mira_folders" || key == "tags.folders" ||
@@ -430,6 +432,7 @@ void Services::SyncDesktopEntries() {
   if (auto synced = desktop::DesktopEntries(config, games.Metadata()).Sync(games.All()); !synced) {
     log::Warn("could not update application menu entries: {}", synced.error().message);
   }
+  SyncServedGames();
 }
 
 void Services::SyncDesktopEntry(const std::string& game_id) {
@@ -438,6 +441,15 @@ void Services::SyncDesktopEntry(const std::string& game_id) {
       !synced) {
     log::Warn("could not update the application menu entry of {}: {}", game_id,
               synced.error().message);
+  }
+  SyncServedGames();
+}
+
+void Services::SyncServedGames() {
+  if (auto synced = stream::SyncSunshineApps(config, games.Metadata(), games.All(),
+                                             games.Dir() / "stream-covers");
+      !synced) {
+    log::Warn("could not update Sunshine's app list: {}", synced.error().message);
   }
 }
 

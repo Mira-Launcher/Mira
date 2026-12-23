@@ -142,6 +142,8 @@ class Services {
   void ReloadSettings();
   // The same for one game, after a change to just that game (also once it is deleted).
   void SyncDesktopEntry(const std::string& game_id);
+  // Matches the games Sunshine offers other computers to the library; both of the above do it too.
+  void SyncServedGames();
   // Fetches the game's art and store info again when what they're found by changed: its name, or
   // which Steam or SteamGridDB game it is.
   void RefetchIfIdentityChanged(const model::Game& before, const model::Game& after);
