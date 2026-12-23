@@ -33,6 +33,7 @@
 #include "launchers/Launchers.h"
 #include "library/AutoInstall.h"
 #include "library/FolderTags.h"
+#include "library/GamePatch.h"
 #include "library/LaunchOptions.h"
 #include "library/PrefixNaming.h"
 #include "library/SafeFs.h"
@@ -96,6 +97,9 @@ void AddSorting(json& record, const library::SortRules& rules, const model::Game
     record["folder"] = folder;
 }
 
+constexpr const char* kLastStreamed = "stream.last";
+constexpr const char* kLastListed = "stream.listed";
+
 }  // namespace
 
 Services::Services(config::Config& config_in, store::GameStore& games_in, EventBus& events_in)
@@ -128,6 +132,8 @@ Services::Services(config::Config& config_in, store::GameStore& games_in, EventB
     }
     StopSharedIfIdle(id);
     RefreshAchievementsAfterPlay(id);
+    // It ran on the server, whose Mira looks after its saves and sends its playtime.
+    if (NoteStreamed(id, false)) return SortByTags({id});
     if (config.GetBool("epic.sync_playtime") && id.starts_with("epic-"))
       playtime_sends.Post([this, id] { epic::SendPlaytime(config, games, id); });
     // Its tags may have changed while it ran.
@@ -140,6 +146,7 @@ Services::Services(config::Config& config_in, store::GameStore& games_in, EventB
   });
   library_roots_ = config::LibraryRoots(config);
   mira_folders_ = config.GetPathArray("mira_folders");
+  last_streamed_ = games.Secret(kLastStreamed);
 }
 
 void Services::TagFromSteam(const std::string& id) {
@@ -382,6 +389,19 @@ void Services::ApplySettings(const std::vector<std::string>& keys) {
           keys, [](const std::string& key) { return key.starts_with("desktop_entries."); }))
     SyncDesktopEntries();
   if (std::ranges::contains(keys, std::string("stream.serve_games"))) SyncServedGames();
+  if (std::ranges::contains(keys, std::string("stream.server"))) {
+    // Someone just named it, so they're told when it doesn't work.
+    operations.Post([this] {
+      ApplyServerGames(std::vector<std::string>());  // the last server's
+      server_games.SetReachable(true);
+      if (auto refreshed = RefreshServerGames(true); !refreshed)
+        events.PublishNotification(
+            model::NotifyLevel::Warning,
+            std::format("Mira can't stream from {}: {}.", config.GetString("stream.server"),
+                        refreshed.error().message),
+            api::FailedEvent(json::object(), refreshed.error()));
+    });
+  }
   // Sorting folders are watched like the roots, and games move to match the new folders.
   if (std::ranges::any_of(keys, [](const std::string& key) {
         return key == "other_folders" || key == "mira_folders" || key == "tags.folders" ||
@@ -471,6 +491,131 @@ bool Services::TakeLaunchStop(const std::string& id) {
   return launch_stops_.erase(id) > 0;
 }
 
+Result<void> Services::RefreshServerGames(bool asked) {
+  if (!asked && config.GetString("stream.server").empty()) return {};
+  std::unique_lock lock(server_refresh_mutex_, std::defer_lock);
+  if (asked)
+    lock.lock();
+  else if (!lock.try_lock())
+    return {};  // one is under way
+  const std::int64_t every_s = server_games.Reachable() ? 60 : 15;
+  if (!asked && model::NowSeconds() - server_refreshed_at_ < every_s) return {};
+  const std::string server = config.GetString("stream.server");
+  if (server.empty()) {
+    ApplyServerGames(std::vector<std::string>());
+    return {};
+  }
+  if (!server_games.Listed()) {  // the last run's, for while the server is off
+    const json kept = json::parse(games.Secret(kLastListed), nullptr, false);
+    if (core::JsonString(kept, "server") == server)
+      ApplyServerGames(kept.value("apps", std::vector<std::string>()));
+  }
+  server_refreshed_at_ = model::NowSeconds();
+  auto listed = stream::ListServer(config);
+  if (config.GetString("stream.server") != server) return {};  // renamed meanwhile, asked again
+  const bool changed = server_games.SetReachable(listed.has_value());
+  if (listed) {
+    ApplyServerGames(*listed);
+    if (auto kept =
+            games.SetSecret(kLastListed, json{{"server", server}, {"apps", *listed}}.dump());
+        !kept)
+      log::Warn("couldn't keep the stream server's list: {}", kept.error().message);
+  }
+  if (changed) {
+    for (const model::Game& game : games.All())
+      if (server_games.AppFor(config, game)) events.Publish("game.updated", Record(game));
+  }
+  // Off or out of reach: its games stay in the library.
+  if (!listed) return std::unexpected(listed.error());
+  return {};
+}
+
+void Services::ApplyServerGames(std::optional<std::vector<std::string>> apps) {
+  const std::lock_guard lock(server_apply_mutex_);
+  if (!apps) apps = server_games.Listed();
+  if (!apps) return;
+  const auto changes = server_games.Apply(config, games, *apps, [this](const std::string& id) {
+    return supervisor.IsRunning(id) || !supervisor.ReservedFor(id).empty();
+  });
+  if (!changes.removed.empty()) events.Publish("games.removed", {{"ids", changes.removed}});
+  for (const model::Game& game : changes.added) events.Publish("game.updated", Record(game));
+  for (const model::Game& game : changes.updated) {
+    SyncDesktopEntry(game.id);  // it may be hidden now
+    events.Publish("game.updated", Record(game));
+  }
+  if (!changes.added.empty()) QueueMetadata(changes.added);
+  for (const std::string& id : changes.matched)
+    if (const auto game = games.Find(id)) events.Publish("game.updated", Record(*game));
+}
+
+void Services::MatchServerGames() {
+  ApplyServerGames(std::nullopt);
+}
+
+void Services::RefreshServerGamesLater(bool asked) {
+  operations.Post([this, asked] {
+    if (auto refreshed = RefreshServerGames(asked); !refreshed)
+      log::Info("couldn't list the stream server's games: {}", refreshed.error().message);
+  });
+}
+
+void Services::KeepPlayChoice(const std::string& id, bool stream) {
+  auto kept = games.Update(id, [&](model::Game& game) {
+    library::ApplyOverridesPatch(game, {{"stream.play", stream ? json(true) : json(nullptr)}});
+  });
+  if (kept) events.Publish("game.updated", Record(*kept));
+}
+
+bool Services::PlayStreams(const model::Game& game) const {
+  if (stream::OnlyOnServer(game)) return true;
+  if (!server_games.Reachable() || !server_games.AppFor(config, game)) return false;
+  return game.status == model::GameStatus::Missing ||
+         config::Resolver(config, game.overrides).GetBool("stream.play");
+}
+
+bool Services::NoteStreamed(const std::string& id, bool streamed) {
+  constexpr const char* kKey = "stream.running";  // kept, as a game outlives mirad
+  std::string before;
+  if (streamed) {
+    const std::lock_guard lock(streamed_mutex_);
+    before = std::exchange(last_streamed_, id);
+    if (before != id) KeepLastStreamed();
+  }
+  if (streamed && before != id) {
+    for (const std::string& changed : {before, id})  // the last one streamed, until now and now
+      if (const auto game = games.Find(changed)) events.Publish("game.updated", Record(*game));
+  }
+  const std::lock_guard lock(streamed_mutex_);
+  json ids = json::parse(games.Secret(kKey), nullptr, false);
+  if (!ids.is_object()) ids = json::object();
+  const bool was = ids.contains(id);
+  if (was == streamed) return was;
+  if (streamed)
+    ids[id] = true;
+  else
+    ids.erase(id);
+  if (auto kept = games.SetSecret(kKey, ids.empty() ? "" : ids.dump()); !kept)
+    log::Warn("couldn't note that {} is streamed: {}", id, kept.error().message);
+  return was;
+}
+
+void Services::KeepLastStreamed() {
+  if (auto kept = games.SetSecret(kLastStreamed, last_streamed_); !kept)
+    log::Warn("couldn't note the game streamed last: {}", kept.error().message);
+}
+
+Result<void> Services::QuitOnServer() {
+  if (auto quit = stream::QuitOnServer(config); !quit) return quit;
+  std::string id;
+  {
+    const std::lock_guard lock(streamed_mutex_);
+    id = std::exchange(last_streamed_, {});
+    KeepLastStreamed();
+  }
+  if (const auto game = games.Find(id)) events.Publish("game.updated", Record(*game));
+  return {};
+}
+
 void Services::SyncSteamArt(const std::string& game_id) {
   constexpr std::string_view kPrefix = "steam-";
   if (!game_id.starts_with(kPrefix) || !config.GetBool("steam.sync_art")) return;
@@ -494,6 +639,7 @@ void Services::SyncSteamArt(const std::string& game_id) {
 
 void Services::AfterImport(const std::vector<model::Game>& added) {
   SyncDesktopEntries();
+  MatchServerGames();
   QueueMetadata(added);
 }
 
@@ -608,6 +754,19 @@ void Services::AddRecordFields(json& record, const model::Game& game,
   if (std::string page = library::StorePage(games, game); !page.empty())
     record["store_url"] = std::move(page);
   AddSorting(record, settings.rules, game);
+  if (const auto app = server_games.AppFor(config, game)) {
+    std::string last;
+    {
+      const std::lock_guard lock(streamed_mutex_);
+      last = last_streamed_;
+    }
+    record["stream"] = {{"server", config.GetString("stream.server")},
+                        {"app", *app},
+                        {"only", stream::OnlyOnServer(game)},
+                        {"reachable", server_games.Reachable()},
+                        {"play", PlayStreams(game)},
+                        {"last", last == game.id}};
+  }
   if (game.source == "steam") {
     const std::lock_guard lock(steam_others_mutex_);
     if (steam_others_.contains(game.id)) record["owned_by_other_account"] = true;
@@ -738,7 +897,8 @@ library::ScanSummary Services::Scan() {
     scanner.UseInstallLane(installs);
     scanner.UseRunningCheck([this](const std::string& id) { return supervisor.IsRunning(id); });
     library::ScanSummary summary = scanner.ScanAll();
-    SyncServedGames();  // also what changed while mirad was off
+    SyncServedGames();   // also what changed while mirad was off
+    MatchServerGames();  // a game found here may be one of the server's
     QueueMetadata(summary.added_games);
     lock.lock();
     scan_ = {};

@@ -30,11 +30,11 @@ std::optional<Action> ActionFor(const ApiError& error) {
     return Action{"Install packages", [feature = fix.target] { Nav().install_packages(feature); }};
   }
   if (fix.kind == "runners" && nav.open_runners) return Action{"Open Runners", nav.open_runners};
-  // The only page mirad points at is a game's, where its download is.
   if (fix.kind == "link" && !fix.target.empty()) {
-    return Action{"Open download page", [url = QString::fromStdString(fix.target)] {
-                    QDesktopServices::openUrl(QUrl(url));
-                  }};
+    // Otherwise it's a game's page, where its download is.
+    return Action{
+        fix.step == "setup" ? "Open setup guide" : "Open download page",
+        [url = QString::fromStdString(fix.target)] { QDesktopServices::openUrl(QUrl(url)); }};
   }
   // TorBox is the one download service.
   if (fix.kind == "download" && fix.step == "service" && nav.download_through_service) {

@@ -468,7 +468,7 @@ void GameCard::UpdatePlay() {
   play_->setText(game == nullptr          ? "Play"
                  : running                ? "Stop"
                  : !saves_doing.isEmpty() ? saves_doing
-                                          : RunVerb(*game));
+                                          : PlayVerb(*game));
   // A second click before the game shows would only be refused as already running.
   play_->setEnabled(game != nullptr && saves_doing.isEmpty() && CanPlayOrStop(*game) &&
                     (running || !library_->IsLaunching(id_)));
@@ -526,9 +526,12 @@ void GameCard::UpdateIdentity() {
   const SourceInfo* info = FindSourceInfo(QString::fromStdString(game->source));
   const QString source = info != nullptr ? info->name : StatusLabel(game->source);
   QStringList facts;
-  if (!source.isEmpty()) facts << source;
+  if (game->stream.only)
+    facts << ServerLine(*game);
+  else if (!source.isEmpty())
+    facts << source;
   if (game->owned_by_other_account) facts << "Owned by another account";
-  if (!game->platform.empty()) facts << PlatformLabel(game->platform);
+  if (!game->platform.empty() && !game->stream.only) facts << PlatformLabel(game->platform);
   const bool played = game->play_seconds > 0 && !IsApp(*game);
   panel_->Played()->setText(played ? FormatPlaytime(game->play_seconds) + " played" : QString());
   panel_->Played()->setVisible(played);
@@ -602,6 +605,11 @@ bool GameCard::AchievementsOpen() const {
 }
 
 void GameCard::LoadSaves() {
+  // The computer a game streams from keeps its saves.
+  if (const GameSummary* game = library_->Find(id_); game != nullptr && game->stream.only) {
+    saves_request_.Skip();
+    return panel_->SetSavesShown(false);
+  }
   const auto request = saves_request_.Next();
   api::GetSavesAsync(this, id_, [this, request](SavesResult result) {
     if (!request.Current()) return;

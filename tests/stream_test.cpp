@@ -13,11 +13,14 @@
 #include <string_view>
 #include <vector>
 
+#include "config/Resolver.h"
 #include "core/Files.h"
 #include "metadata/ImageFit.h"
 #include "metadata/MetadataFetcher.h"
 #include "runner/Exec.h"
+#include "store/GameStore.h"
 #include "store/MetadataStore.h"
+#include "stream/Moonlight.h"
 #include "stream/SunshineApps.h"
 #include "support/LiveServer.h"
 #include "support/TestEnv.h"
@@ -330,4 +333,239 @@ TEST_CASE("mira stream-serve lasts as long as the game and stops it when the str
     CHECK(Serve(server, "nothing").ExitCode() == 1);
   }
   test::Touch(dir / "quit");  // whatever a failed check left running
+}
+
+TEST_CASE("Moonlight's app list is read without Sunshine's own apps") {
+  CHECK(stream::ParseAppList("Desktop\nLow Res Desktop\nSteam Big Picture\n"
+                             "Say \"Hi\", Bob\nCeleste\r\n") ==
+        std::vector<std::string>{"Say \"Hi\", Bob", "Celeste"});
+}
+
+TEST_CASE("The computers to stream from are the ones paired in Moonlight") {
+  test::TestEnv env("stream-computers");
+  const test::EnvVar xdg("XDG_CONFIG_HOME", (env.dir / "xdg").c_str());
+  test::Touch(env.dir / "bin" / "moonlight", "#!/bin/sh\n", /*executable=*/true);
+  const test::PathPrepend path(env.dir / "bin");
+  CHECK(stream::ReadSetup().installed);
+  CHECK(stream::ReadSetup().computers.empty());
+  test::Touch(env.dir / "xdg" / "Moonlight Game Streaming Project" / "Moonlight.conf",
+              "[General]\n1\\hostname=no\n1\\srvcert=CERTIFICATE\n[hosts]\n"
+              "1\\apps\\1\\name=Desktop\n1\\hostname=desk\n"
+              "1\\srvcert=@ByteArray(-----BEGIN CERTIFICATE-----\\nx)\n"
+              "2\\hostname=attic\n2\\srvcert=@ByteArray()\n"
+              "3\\hostname=\"den, old\"\n3\\srvcert=@ByteArray(-----BEGIN CERTIFICATE-----)\n"
+              "size=3\n");
+  CHECK(stream::ReadSetup().computers == std::vector<std::string>{"desk", "den, old"});
+
+  test::LiveServer server(env.dir / "mira");
+  auto http = server.Client();
+  const auto offered = [&] {
+    for (const nlohmann::json& entry : test::GetJson(http, "/v1/config/schema"))
+      if (entry["key"] == "stream.server") return entry["one_of"];
+    return nlohmann::json();
+  };
+  CHECK(offered() == nlohmann::json{"", "desk", "den, old"});
+  // One saved but no longer paired is still there to see and turn off.
+  REQUIRE(http.Patch("/v1/config", R"({"stream": {"server": "attic"}})", "application/json"));
+  CHECK(offered() == nlohmann::json{"", "desk", "den, old", "attic"});
+}
+
+TEST_CASE("A game has the same title key however its name is written") {
+  CHECK(stream::TitleKey("Assassin's Creed® II™") == stream::TitleKey("Assassins Creed II"));
+  CHECK(stream::TitleKey("Portal") != stream::TitleKey("Portal 2"));
+  CHECK(stream::TitleKey("Ведьмак 3") == stream::TitleKey("ВЕДЬМАК 3"));
+  CHECK(stream::TitleKey("Ведьмак 3") != stream::TitleKey("Witcher 3"));
+  CHECK(stream::TitleKey("!!!") != stream::TitleKey("???"));
+}
+
+TEST_CASE("The stream server's games join the library, merge with copies here and leave again") {
+  test::TestEnv env("stream-library");
+  store::GameStore& games = env.games;
+  REQUIRE(env.config.Set("stream.server", "desk").has_value());
+  REQUIRE(games.Upsert(Ready("celeste", "Celeste")).has_value());
+  model::Game renamed = Ready("hk", "HK");
+  renamed.overrides = {{"stream.app", "Hollow Knight"}};
+  REQUIRE(games.Upsert(renamed).has_value());
+
+  stream::ServerGames server;
+  std::string busy;
+  const auto apply = [&](const std::vector<std::string>& apps) {
+    return server.Apply(env.config, games, apps, [&](const std::string& id) { return id == busy; });
+  };
+  auto changes = apply({"CELESTE", "Hollow Knight", "Portal"});
+  REQUIRE(changes.added.size() == 1);
+  CHECK(changes.matched == std::vector<std::string>{"celeste", "hk"});
+  const std::string portal = changes.added[0].id;
+  CHECK(portal == "stream-portal");
+  CHECK(server.AppFor(env.config, *games.Find("celeste")) == "CELESTE");
+  CHECK(server.AppFor(env.config, *games.Find("hk")) == "Hollow Knight");
+  CHECK(server.AppFor(env.config, *games.Find(portal)) == "Portal");
+  // It isn't offered on to other computers.
+  CHECK_FALSE(stream::IsServed(*games.Find(portal)));
+
+  changes = apply({"CELESTE", "Hollow Knight", "Portal"});
+  CHECK(changes.added.empty());
+  CHECK(changes.removed.empty());
+  CHECK(changes.matched.empty());
+
+  // Gone from the server, but not while it's played; its tags are back when it is.
+  REQUIRE(games.Update(portal, [](model::Game& game) { game.tags = {"Puzzle"}; }).has_value());
+  busy = portal;
+  CHECK(apply({"CELESTE"}).removed.empty());
+  busy.clear();
+  CHECK(apply({"CELESTE"}).removed == std::vector<std::string>{portal});
+  CHECK_FALSE(games.Find(portal));
+  REQUIRE(apply({"Portal"}).added.size() == 1);
+  CHECK(games.Find(portal)->tags == std::vector<std::string>{"Puzzle"});
+
+  // Installed here: the copy here takes over.
+  REQUIRE(games.Update(portal, [](model::Game& game) { game.play_seconds = 60; }).has_value());
+  const store::PlaySession played{.game_id = portal,
+                                  .started_at = 100,
+                                  .ended_at = 160,
+                                  .duration_seconds = 60,
+                                  .exit_code = 0};
+  REQUIRE(games.FinishSession(played, [](model::Game&) {}).has_value());
+  REQUIRE(games.Upsert(Ready("steam-400", "Portal")).has_value());
+  changes = apply({"Portal"});
+  CHECK(changes.removed == std::vector<std::string>{portal});
+  CHECK(games.Find("steam-400")->tags == std::vector<std::string>{"Puzzle"});
+  CHECK(games.Find("steam-400")->play_seconds == 60);
+  CHECK(games.Sessions("steam-400", -1).size() == 1);
+  CHECK(games.Sessions(portal, -1).empty());  // else it would count twice once it's back
+}
+
+namespace {
+
+// A stand-in for Moonlight, first on PATH, and a library that streams from "desk", which has
+// Celeste (here too) and Portal. `ran` names what was played, in order.
+struct Client {
+  explicit Client(const char* name)
+      : bin(test::TempDir(name)), path(bin), server(bin / "mira"), http(server.Client()) {
+    // Fails while `off` exists, as Moonlight does for a server it can't reach.
+    test::Touch(
+        bin / "moonlight",
+        std::format(
+            "#!/bin/sh\n"
+            "[ -e '{0}/off' ] && {{ echo 'Failed to connect to desk'; exit 255; }}\n"
+            "case $1 in\n"
+            "list) echo 'qt: a warning' >&2; [ \"$2\" = -- ] && printf 'Celeste\\nPortal\\n';;\n"
+            "stream) echo \"$@\" >> '{0}/ran'; exec sleep 600;;\n"
+            "quit) echo \"$@\" >> '{0}/ran';;\n"
+            "esac\n",
+            bin.string()),
+        /*executable=*/true);
+    test::Touch(bin / "celeste" / "game",
+                std::format("#!/bin/sh\necho here >> '{}/ran'\nexec sleep 600\n", bin.string()),
+                /*executable=*/true);
+    model::Game celeste = Ready("celeste", "Celeste");
+    celeste.install_path = (bin / "celeste").string();
+    REQUIRE(server.games().Upsert(celeste).has_value());
+    From("desk");
+  }
+
+  void From(const char* computer) {
+    REQUIRE(server.MutableConfig().Set("stream.server", computer).has_value());
+    REQUIRE(server.services().RefreshServerGames(true).has_value());
+  }
+  nlohmann::json Stream(const std::string& id) {
+    return test::GetJson(http, "/v1/games/" + id).value("stream", nlohmann::json());
+  }
+  int Launch(const std::string& id, const char* body) {
+    const auto res = http.Post("/v1/games/" + id + "/launch", body, "application/json");
+    REQUIRE(res);
+    return res->status;
+  }
+  // Launches the game, stops it once it runs, and returns what ran: "here" or Moonlight's
+  // arguments.
+  std::string Play(const std::string& id, const char* body) {
+    fs::remove(bin / "ran");
+    CHECK(Launch(id, body) == 200);
+    std::string ran;
+    CHECK(test::WaitUntil([&] {
+      ran = files::ReadFile(bin / "ran").value_or("");
+      return ran.ends_with('\n');
+    }));
+    REQUIRE(http.Post("/v1/games/" + id + "/stop"));
+    REQUIRE(test::WaitUntil([&] {
+      return !server.services().supervisor.IsRunning(id) &&
+             server.services().supervisor.ReservedFor(id).empty();
+    }));
+    return ran.substr(0, ran.find('\n'));
+  }
+
+  fs::path bin;
+  test::PathPrepend path;
+  test::LiveServer server;
+  httplib::Client http;
+};
+
+}  // namespace
+
+TEST_CASE("The stream server's games are listed, and stay while it's out of reach") {
+  Client client("stream-list");
+  CHECK(client.Stream("stream-portal")["only"] == true);
+  CHECK(client.Stream("celeste")["app"] == "Celeste");
+  CHECK(client.Stream("celeste")["play"] == false);
+  // Never streamed on for a computer that asked this one to play it.
+  CHECK(client.Launch("stream-portal", R"({"where": "here"})") == 409);
+  CHECK(client.Launch("celeste", R"({"where": "moon"})") == 400);
+
+  test::Touch(client.bin / "off");
+  const auto failed = client.server.services().RefreshServerGames(true);
+  REQUIRE_FALSE(failed.has_value());
+  CHECK(failed.error().code == "stream_server_unreachable");
+  CHECK(client.server.games().Find("stream-portal"));
+  CHECK(client.Stream("stream-portal")["reachable"] == false);
+
+  // Another computer that doesn't answer: the last one's games aren't its own.
+  const auto named =
+      client.http.Patch("/v1/config", R"({"stream": {"server": "attic"}})", "application/json");
+  REQUIRE(named);
+  CHECK(test::WaitUntil([&] { return !client.server.games().Find("stream-portal"); }));
+  CHECK(client.Stream("celeste").is_null());
+
+  fs::remove(client.bin / "off");
+  client.From("desk");
+  CHECK(client.server.games().Find("stream-portal"));
+  client.From("");
+  CHECK_FALSE(client.server.games().Find("stream-portal"));
+  CHECK(client.Stream("celeste").is_null());
+}
+
+TEST_CASE("Play streams a game or starts it here, whichever was last picked") {
+  if (!test::Has(test::SystemdUserSession(), "systemd user session")) return;
+  Client client("stream-play");
+  CHECK(client.Play("stream-portal", "{}") == "stream --quit-after -- desk Portal");
+
+  CHECK(client.Play("celeste", "{}") == "here");  // until told otherwise
+  CHECK(client.Play("celeste", R"({"where": "stream"})") == "stream --quit-after -- desk Celeste");
+  CHECK(client.Play("celeste", "{}") == "stream --quit-after -- desk Celeste");
+  CHECK(client.Stream("celeste")["last"] == true);
+  fs::remove(client.bin / "ran");
+  REQUIRE(client.http.Post("/v1/stream/quit"));
+  CHECK(files::ReadFile(client.bin / "ran") == "quit -- desk\n");
+  CHECK(client.Stream("celeste")["last"] == false);
+  // The copy here is played while the server is out of reach, and the choice stays.
+  test::Touch(client.bin / "off");
+  REQUIRE_FALSE(client.server.services().RefreshServerGames(true).has_value());
+  CHECK(client.Play("celeste", "{}") == "here");
+  CHECK(client.Play("celeste", R"({"where": "here"})") == "here");  // as the interface asks
+  fs::remove(client.bin / "off");
+  client.From("desk");
+  CHECK(client.Stream("celeste")["play"] == true);
+  // A stream from this computer doesn't change what was picked at it.
+  CHECK(client.Play("celeste", R"({"where": "here", "served": true})") == "here");
+  CHECK(client.Stream("celeste")["play"] == true);
+  CHECK(client.Play("celeste", R"({"where": "here"})") == "here");
+  CHECK(client.Stream("celeste")["play"] == false);
+  // Its files are gone, so only the server can play it.
+  REQUIRE(client.server.games()
+              .Update("celeste", [](model::Game& g) { g.status = model::GameStatus::Missing; })
+              .has_value());
+  CHECK(client.Play("celeste", "{}") == "stream --quit-after -- desk Celeste");
+  CHECK(client.Play("celeste", R"({"where": "stream"})") == "stream --quit-after -- desk Celeste");
+  CHECK_FALSE(config::Resolver(client.server.services().config,
+                               client.server.games().Find("celeste")->overrides)
+                  .GetBool("stream.play"));  // there was nothing here to choose instead
 }

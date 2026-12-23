@@ -209,6 +209,8 @@ class GameStore {
   // session already recorded (same game and start) is not added again.
   Result<model::Game> FinishSession(const PlaySession& session,
                                     std::function<void(model::Game&)> mutator);
+  // Hands `from`'s sessions to `to`, which takes its place.
+  Result<void> MoveSessions(const std::string& from, const std::string& to);
   // A game's sessions, newest first, at most `limit` (-1: all).
   std::vector<PlaySession> Sessions(const std::string& id, int limit) const;
 

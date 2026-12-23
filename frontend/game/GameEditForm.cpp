@@ -491,6 +491,8 @@ void GameEditForm::Arrange(const mira_gui::GameDetail& game) {
     return card;
   };
   const bool emulated = game.runner_ref.starts_with("emulator:");
+  // Only on the computer it streams from, which has its program, files and settings.
+  const bool on_server = game.source == "stream";
   const auto place_store_keys = [this, &store_keys](Card* card) {
     for (size_t i = 0; i < store_keys.size(); ++i)
       overrides_->PlaceRow(store_keys[i], card, static_cast<int>(i));
@@ -522,7 +524,7 @@ void GameEditForm::Arrange(const mira_gui::GameDetail& game) {
     Card* emulator = add_card("Emulator", {emulator_row_, args_row_});
     overrides_->PlaceGroup("Environment", emulator);
     install_row_->Label()->setText("Game file");
-  } else {
+  } else if (!on_server) {
     Card* launch = add_card("Launch", {exe_row_, args_row_, working_dir_row_, launch_options_row_,
                                        play_starts_row_, only_choice_row_});
     overrides_->PlaceGroup("Environment", launch);
@@ -548,7 +550,7 @@ void GameEditForm::Arrange(const mira_gui::GameDetail& game) {
   overrides_->HideWhenEmpty(scripts);
   if (emulated)
     add_card("Files", {install_row_, size_row_});
-  else
+  else if (!on_server)
     add_card("Files", {install_row_, data_dir_row_, size_row_});
   // Every other group of settings the game can use is a card of its own.
   overrides_->SetCardMaker([this](const std::string& group_label) {

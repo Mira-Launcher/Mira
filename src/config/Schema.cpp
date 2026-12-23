@@ -687,6 +687,33 @@ Schema::Schema() {
          .game_doc = "Offer this game to other computers through Sunshine.",
          .keywords = "sunshine moonlight remote play host server"});
 
+  s.Add({.key = "stream.server",
+         .label = "Stream games from",
+         .type = Type::String,
+         .default_value = "",
+         .doc = "Play another computer's games here, listed with your own. Pick from the computers "
+                "you paired in Moonlight, and set the resolution and quality there.",
+         .link = "https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide",
+         .keywords = "sunshine moonlight remote play client host desktop"});
+
+  s.Add({.key = "stream.app",
+         .label = "Name on the streaming computer",
+         .type = Type::String,
+         .default_value = "",
+         .scope = Scope::GameOnly,
+         .doc = "What this game is called on the computer you stream from, when the names differ. "
+                "Empty matches it by this game's own name.",
+         .keywords = "sunshine moonlight remote play link match"});
+
+  s.Add({.key = "stream.play",
+         .label = "Play streams it",
+         .type = Type::Bool,
+         .default_value = false,
+         .scope = Scope::GameOnly,
+         .doc = "Whether Play streams this game rather than starting the copy here. Follows the "
+                "one last picked.",
+         .config_only = true});
+
   s.Group("Environment", Sections::Shown::InCard, Sections::Page::Advanced);
   s.ResetTogether();
 
@@ -2316,6 +2343,8 @@ bool Applies::Matches(std::string_view source, std::string_view platform,
     return std::ranges::contains(list, value);
   };
   const std::string_view runner_kind = runner_ref.substr(0, runner_ref.find(':'));
+  // A game that's only on the stream server runs there, by that computer's settings.
+  if (source == "stream" && !in(sources, source)) return false;
   return (sources.empty() || in(sources, source)) && !in(except_sources, source) &&
          (platforms.empty() || in(platforms, platform)) &&
          (runners.empty() || in(runners, runner_kind));

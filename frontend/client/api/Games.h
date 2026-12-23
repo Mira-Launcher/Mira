@@ -14,6 +14,8 @@
 // (client/Async.h), so the UI never blocks on the socket. See docs/api.md.
 namespace mira_gui::api {
 
+// Asks for the stream server's games again; mirad skips it when it just did.
+void RefreshStreamGames(QObject* context);
 // POST /v1/games/{id}/launch. Returns once the process exists, not once
 // it exits. 409 if the game isn't `ready` (message explains why, e.g.
 // not_set_up) or 400 if the runner reference doesn't resolve.
@@ -28,6 +30,9 @@ void LaunchGameAsync(QObject* context, const std::string& id, const std::string&
 // isn't currently running.
 void StopGameAsync(QObject* context, const std::string& id,
                    std::function<void(StopResult)> callback);
+
+// Quits whatever Moonlight has running on the streaming computer.
+void QuitStreamAsync(QObject* context, std::function<void(StopResult)> callback);
 
 // GET /v1/games/{id}, for the detail/edit view.
 void GetGameAsync(QObject* context, const std::string& id,

@@ -137,6 +137,7 @@ void PatchGame(Services& s, const std::string& id, const json& b, Response& res,
       before->source != "steam" && !before->runner_ref.starts_with("steam:"))
     s.DropPrefixLater(*before);
   if (before) s.RefetchIfIdentityChanged(*before, *result);
+  if (b.contains("name")) s.MatchServerGames();
   // A new folder too: a game sorted by a link needs its link pointed at it.
   if (before &&
       (before->tags != result->tags || before->folder_tag != result->folder_tag ||
@@ -401,7 +402,9 @@ void RegisterGameRoutes(Router& http, Services& s) {
     for (const config::Entry& entry : config::Schema::Instance().Entries()) {
       if (entry.scope != config::Scope::Global && body.contains(entry.key)) {
         body[entry.key]["applies"] =
-            entry.applies.Matches(game->source, platform, game->runner_ref);
+            entry.applies.Matches(game->source, platform, game->runner_ref) &&
+            // Nothing to match it to without a computer to stream from.
+            (entry.key != "stream.app" || !s.config.GetString("stream.server").empty());
       }
       if (!entry.is_secret || !body.contains(entry.key)) continue;
       json& setting = body[entry.key];
@@ -435,6 +438,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
     s.SyncDesktopEntry(id);
     SendJson(res, s.events.Publish("game.updated", s.Record(*result)).payload);
     if (before) s.RefetchIfIdentityChanged(*before, *result);
+    if (body->contains("stream.app")) s.MatchServerGames();
   });
 
   http.Delete(R"(/v1/games/([^/]+))", [&s](const Request& req, Response& res) {
@@ -482,6 +486,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
                           s.SyncDesktopEntry(id);
                           s.downloads.CancelForGame(id);
                           s.events.Publish("game.removed", {{"id", id}});
+                          s.MatchServerGames();
                           return json::object();
                         });
     }
@@ -502,6 +507,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
     s.SyncDesktopEntry(req.matches[1]);
     s.downloads.CancelForGame(req.matches[1]);
     s.events.Publish("game.removed", {{"id", req.matches[1].str()}});
+    s.MatchServerGames();
     SendJson(res, json::object());
   });
 
@@ -792,6 +798,7 @@ void RegisterGameRoutes(Router& http, Services& s) {
               s.downloads.CancelForGame(removed_id);
             }
             s.events.Publish("games.removed", {{"ids", *removed}});
+            s.MatchServerGames();  // a copy on the server is a game of its own now
           }
           return json{{"removed", *removed},
                       {"handed_to_steam", std::move(handed_to_steam)},

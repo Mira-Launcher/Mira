@@ -63,6 +63,17 @@ struct GameLaunch {
   bool operator==(const GameLaunch&) const = default;
 };
 
+// A game's `stream`: the computer it can be streamed from (stream.server).
+struct GameStream {
+  std::string server;     // empty when it can't be streamed
+  bool only = false;      // it isn't installed here
+  bool play = false;      // Play streams it
+  bool reachable = true;  // it answered when last asked
+  bool last = false;      // streamed last, so it may have been left running there
+
+  bool operator==(const GameStream&) const = default;
+};
+
 // Mirrors the subset of the `Game` fields (docs/api.md, GET /v1/games) a
 // library list needs, not the full record.
 struct GameSummary {
@@ -104,6 +115,7 @@ struct GameSummary {
   // The folder tag picked for this game over the folder tags' order; empty to follow that order.
   std::string folder_tag;
   GameLaunch launch;
+  GameStream stream;
 
   bool operator==(const GameSummary&) const = default;
 };
@@ -184,6 +196,10 @@ inline const char* RunVerb(const GameSummary& game) {
 inline const char* MenuRunVerb(const GameSummary& game) {
   return game.play_updates ? (IsApp(game) ? "Update and Open" : "Update and Play") : RunVerb(game);
 }
+// What the Play button does: Stream when the game would run on the server.
+inline const char* PlayVerb(const GameSummary& game) {
+  return game.stream.play || game.stream.only ? "Stream" : RunVerb(game);
+}
 inline const char* RunningLabel(const GameSummary& game) {
   return IsApp(game) ? "Running" : "Playing";
 }
@@ -212,7 +228,7 @@ inline bool IsPinned(const GameSummary& game) {
 // 409.
 inline bool CanPlayOrStop(const GameSummary& game) {
   return game.running || game.status == "ready" || game.status == "updating" ||
-         game.status == "not_set_up";
+         game.status == "not_set_up" || game.stream.play;
 }
 
 struct GamesResult {

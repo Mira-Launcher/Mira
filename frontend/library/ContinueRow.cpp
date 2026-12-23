@@ -79,7 +79,7 @@ void ContinueRow::UpdatePlays() {
     const auto play = plays_.find(game.id);
     if (play == plays_.end()) continue;
     const QString doing = game.running ? QString() : SavesDoingLabel(library_->SavesDoing(game.id));
-    play->second->setText(game.running ? "Stop" : !doing.isEmpty() ? doing : RunVerb(game));
+    play->second->setText(game.running ? "Stop" : !doing.isEmpty() ? doing : PlayVerb(game));
     play->second->setEnabled(doing.isEmpty() && CanPlayOrStop(game) &&
                              (game.running || !library_->IsLaunching(game.id)));
   }
@@ -127,7 +127,7 @@ QWidget* ContinueRow::MakeCard(const GameSummary& game, bool running) {
   text->addWidget(meta);
   text->addStretch(1);
 
-  auto* play = new QPushButton(running ? "Stop" : RunVerb(game), card);
+  auto* play = new QPushButton(running ? "Stop" : PlayVerb(game), card);
   icons::Follow(play, running ? icons::Glyph::Stop : icons::Glyph::Play,
                 running ? &theme::Tokens::error : &theme::Tokens::text);
   plays_[game.id] = play;

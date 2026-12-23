@@ -507,7 +507,7 @@ int CmdRunners(int argc, char** argv) {
 
 int CmdLaunch(int argc, char** argv) {
   constexpr const char* kUsage =
-      "usage: mira launch <id> [--saves keep_local|use_cloud|skip] [file...]\n";
+      "usage: mira launch <id> [--here|--stream] [--saves keep_local|use_cloud|skip] [file...]\n";
   if (argc < 1) {
     std::fprintf(stderr, "%s", kUsage);
     return 2;
@@ -521,6 +521,14 @@ int CmdLaunch(int argc, char** argv) {
         return 2;
       }
       body["saves"] = argv[++i];
+      continue;
+    }
+    if (std::string_view(argv[i]) == "--here" || std::string_view(argv[i]) == "--stream") {
+      if (body.contains("where")) {
+        std::fprintf(stderr, "%s", kUsage);
+        return 2;
+      }
+      body["where"] = argv[i] + 2;
       continue;
     }
     if (std::string_view(argv[i]).starts_with("--")) {
@@ -607,11 +615,12 @@ int CmdStreamServe(int argc, char** argv) {
     }
     return posted.get();
   };
-  auto res = launch(json::object());
+  // Here and nowhere else: a game this computer streams itself must not go round in circles.
+  auto res = launch({{"where", "here"}, {"served", true}});
   // Nobody is at this computer to choose, so it starts with the saves it has, and the conflict
   // stays to be settled.
   if (!Ok(res) && !g_stream_ended && ErrorCode(res) == mira::codes::kSavesConflict)
-    res = launch({{"saves", "skip"}});
+    res = launch({{"where", "here"}, {"served", true}, {"saves", "skip"}});
   bool tracked = true;
   if (Ok(res)) {
     const json reply = json::parse(res->body, nullptr, false);
@@ -2405,9 +2414,10 @@ void PrintUsage() {
       "  runners download --kind K --tag TAG [--source ID]   download and install one\n"
       "  runners updates | update <kind:name>     list or install newer builds\n"
       "  runners tools [install umu|winetricks|rclone]   check or install runner helpers\n"
-      "  launch <id> [--saves keep_local|use_cloud|skip]\n"
+      "  launch <id> [--here|--stream] [--saves keep_local|use_cloud|skip]\n"
       "                         launch a game (or hand it to Steam for a\n"
       "                         Steam game, depending on steam.launch_mode);\n"
+      "                         --here or --stream picks which computer it runs on;\n"
       "                         --saves settles a cloud save conflict\n"
       "  stop <id>              stop a running game\n"
       "  stream-serve <id>      launch a game and wait for it; Sunshine runs this\n"

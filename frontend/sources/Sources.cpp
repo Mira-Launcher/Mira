@@ -131,6 +131,7 @@ std::string SourceIdOf(const GameSummary& game) {
   // A store's own launcher is how its games run, not one of them, unless it's an app (Creative
   // Cloud).
   if (game_source == "launcher") return IsApp(game) ? game.source_ref : std::string();
+  if (game_source == "stream") return {};  // on another computer
   if (game_source != "local" && FindSourceInfo(QString::fromStdString(game_source)) != nullptr)
     return game_source;
   return "local";

@@ -203,6 +203,7 @@ int main(int argc, char** argv) {
     // On a lane, so shutdown stops a download instead of waiting for it.
     services.operations.Post([&services] { services.EnsureWindowsRunner(); });
     services.operations.Post([&services] { services.EnsureEosOverlay(); });
+    services.RefreshServerGamesLater(true);
     services.operations.Post([&config] {
       mira::runner::RefreshUmuDatabase(config);
       mira::runner::RefreshAntiCheatDatabase(config);

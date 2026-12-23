@@ -60,8 +60,20 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
     setup->setEnabled(!installing);
     setup->setToolTip("Choose the program that starts or installs it");
   } else {
-    play = menu->addAction(running ? "Stop" : MenuRunVerb(game));
+    play = menu->addAction(running            ? QString("Stop")
+                           : game.stream.play ? PlayChoices(game, false).front().label
+                                              : QString(MenuRunVerb(game)));
     play->setEnabled(CanPlayOrStop(game));
+  }
+  const bool playable_here = status == "ready" || status == "updating";
+  if (!running && !game.stream.server.empty() && !game.stream.only) {
+    // The computer Play doesn't use, and the server too where Set up took Play's place.
+    if (!game.stream.play || setup != nullptr)
+      menu->addAction("Stream from " + QString::fromStdString(game.stream.server), this,
+                      [this, id] { host_.launch(id, kStreamOption); });
+    else if (playable_here)
+      menu->addAction(QString(RunVerb(game)) + " here", this,
+                      [this, id] { host_.launch(id, "game"); });
   }
   // A store's game ("<source>-<ref>") can be updated through its store.
   const QString source_id = QString::fromStdString(game.source);
@@ -75,15 +87,25 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
   }
   if (host_.install_actions) host_.install_actions(*menu, id);
   // The game's other ways to start, and its tools.
-  if (!running && (status == "ready" || status == "updating")) {
-    if (const std::vector<PlayChoice> choices = PlayChoices(game, /*all=*/true);
-        choices.size() > 1) {
+  if (!running && playable_here) {
+    std::vector<PlayChoice> choices = PlayChoices(game, /*all=*/true);
+    std::erase_if(choices, [](const PlayChoice& choice) { return choice.option == kStreamOption; });
+    if (choices.size() > 1) {
       QMenu* with = menu->addMenu("Play with");
       for (const PlayChoice& choice : choices) {
         with->addAction(choice.label, this,
                         [this, id, option = choice.option] { host_.launch(id, option); });
       }
     }
+  }
+  if (!running && game.stream.last) {
+    const QString server = QString::fromStdString(game.stream.server);
+    menu->addAction("Quit what's running on " + server, this, [this, server] {
+      api::QuitStreamAsync(parent_, [this, server](StopResult result) {
+        if (!result.ok)
+          notify::FailedRequest(parent_, "Could not quit the game on " + server, result.error);
+      });
+    });
   }
   for (const PlayChoice& tool : ToolChoices(game)) {
     menu->addAction("Open " + tool.label, this,
@@ -177,6 +199,11 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
           run_with->setEnabled(true);
         });
   }
+  // It has no files or program here, and is gone once the other computer stops offering it.
+  if (game.stream.only) {
+    for (QAction* action : {run_in_prefix, relocate})
+      if (action != nullptr) action->setVisible(false);
+  }
   // Taking a mod manager off undoes what it did for the game; the card asks first.
   for (const LaunchOption& option : game.launch.options) {
     const SourceInfo* manager = FindSourceInfo(QString::fromStdString(option.id));
@@ -190,6 +217,7 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
   menu->addSeparator();
   QAction* remove =
       menu->addAction(UninstallsThroughStore(game, source) ? "Uninstall…" : "Remove…");
+  remove->setVisible(!game.stream.only);
 
   // Everything the answer needs is copied in: the library may change while the menu is open.
   connect(menu, &QMenu::triggered, this, [=, this](QAction* chosen) {
@@ -240,12 +268,14 @@ void GameMenus::ShowBatchMenu(const std::vector<std::string>& ids, const QPoint&
   int hidden = 0;
   int apps = 0;
   int store_games = 0;
+  int elsewhere = 0;  // only on the stream server, so nothing to move or remove
   for (const std::string& id : ids) {
     const GameSummary* game = host_.find(id);
     if (game == nullptr) continue;
     if (IsPinned(*game)) ++pinned;
     if (IsHidden(*game)) ++hidden;
     if (IsApp(*game)) ++apps;
+    if (game->stream.only) ++elsewhere;
     if (UninstallsThroughStore(*game, FindSourceInfo(QString::fromStdString(game->source))))
       ++store_games;
   }
@@ -271,10 +301,18 @@ void GameMenus::ShowBatchMenu(const std::vector<std::string>& ids, const QPoint&
   QAction* add_desktop_entry = desktop_menu->addAction("Add");
   QAction* remove_desktop_entry = desktop_menu->addAction("Remove");
   menu->addSeparator();
-  QAction* relocate = menu->addAction(QString("Move to Mira's folders… (%1)").arg(count));
+  const int here = count - elsewhere;
+  if (elsewhere > 0)
+    std::erase_if(named, [this](const auto& game) {
+      const GameSummary* found = host_.find(game.first);
+      return found != nullptr && found->stream.only;
+    });
+  QAction* relocate = menu->addAction(QString("Move to Mira's folders… (%1)").arg(here));
+  relocate->setEnabled(here > 0);
   menu->addSeparator();
   QAction* remove = menu->addAction(
-      QString("%1… (%2)").arg(store_games == count ? "Uninstall" : "Remove").arg(count));
+      QString("%1… (%2)").arg(here > 0 && store_games == here ? "Uninstall" : "Remove").arg(here));
+  remove->setEnabled(here > 0);
 
   connect(menu, &QMenu::triggered, this, [=, this](QAction* chosen) {
     if (chosen == pin || chosen == unpin) {

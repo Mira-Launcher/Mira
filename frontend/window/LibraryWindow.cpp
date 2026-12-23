@@ -817,6 +817,8 @@ void LibraryWindow::ClosePagesForTray() {
 
 void LibraryWindow::changeEvent(QEvent* event) {
   if (event->type() == QEvent::WindowStateChange) ScheduleSavePrefs();
+  if (event->type() == QEvent::ActivationChange && isActiveWindow())
+    mira_gui::api::RefreshStreamGames(this);
   QMainWindow::changeEvent(event);
 }
 
@@ -1824,7 +1826,7 @@ void LibraryWindow::ToggleRunning(const std::string& id) {
   const mira_gui::GameSummary* game = FindGame(id);
   if (game != nullptr && game->running) {
     mira_gui::actions::Stop(this, id);
-  } else if (game != nullptr && game->status == "not_set_up") {
+  } else if (game != nullptr && game->status == "not_set_up" && !game->stream.play) {
     OpenGameSetup(id);
   } else if (game != nullptr) {
     mira_gui::actions::ChoosePlay(
@@ -2187,12 +2189,20 @@ void LibraryWindow::AskRemove(const std::vector<std::string>& ids) {
     }
     std::vector<mira_gui::GameSummary> games;
     std::vector<mira_gui::RemovalPlan> plans;
+    QString server;
     for (mira_gui::RemovalPlan& plan : result.plans) {
       const mira_gui::GameSummary* game = FindGame(plan.id);
       if (game == nullptr) continue;  // removed while asking
+      if (game->stream.only) {        // nothing of it is here, and it would come back
+        server = QString::fromStdString(game->stream.server);
+        continue;
+      }
       games.push_back(*game);
       plans.push_back(std::move(plan));
     }
+    if (plans.empty() && !server.isEmpty())
+      mira_gui::notify::Info(this, "Nothing to remove",
+                             "It's only on " + server + ". Hide it to keep it out of the library.");
     if (plans.empty() || !LeaveOverlays([this, ids] { AskRemove(ids); })) return;
     std::vector<std::string> measured;
     for (const mira_gui::RemovalPlan& plan : plans) measured.push_back(plan.id);

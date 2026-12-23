@@ -39,6 +39,7 @@
 #include "saves/Cloud.h"
 #include "saves/remote/RemoteSync.h"
 #include "store/GameStore.h"
+#include "stream/Moonlight.h"
 #include "voice/Voice.h"
 
 namespace httplib {
@@ -149,6 +150,24 @@ class Services {
   // Soon matches the games Sunshine offers other computers to the library, once for all the
   // changes made meanwhile. Every game event does it while stream.serve_games is on.
   void SyncServedGames();
+  // Asks the stream server for its games and brings the library in line; at most one at a time.
+  // Unless `asked`, not again within a minute, so a client can call it whenever its window opens.
+  Result<void> RefreshServerGames(bool asked);
+  // The same in the background; failures are only logged.
+  void RefreshServerGamesLater(bool asked);
+  stream::ServerGames server_games;
+  // Matches the server's games as last listed to the library again, after games were added here.
+  void MatchServerGames();
+  // Notes whether the game `id` is streamed this time, so its exit leaves the saves here alone.
+  // Returns whether it was until now.
+  bool NoteStreamed(const std::string& id, bool streamed);
+  // Whether Play streams the game: it's only on the server, its copy here is gone, or it was the
+  // last choice. A copy here is played while the server is out of reach.
+  bool PlayStreams(const model::Game& game) const;
+  // Quits whatever Moonlight has running on the server.
+  Result<void> QuitOnServer();
+  // Remembers whether Play streams the game (stream.play).
+  void KeepPlayChoice(const std::string& id, bool stream);
   // Has a launch of the game that's still under way (its saves syncing) stop before the game
   // starts. False when there is none.
   bool StopPendingLaunch(const std::string& id);
@@ -390,6 +409,14 @@ class Services {
                                 std::string_view leaf);
   // The after-play backup, keeping its failure for the game's saves.
   void BackUpAfterPlay(const model::Game& game);
+  // `apps` is what the server has now; nullopt matches the last list again.
+  void ApplyServerGames(std::optional<std::vector<std::string>> apps);
+  std::mutex server_apply_mutex_;
+  std::mutex server_refresh_mutex_;
+  std::atomic<std::int64_t> server_refreshed_at_{0};
+  mutable std::mutex streamed_mutex_;
+  void KeepLastStreamed();     // with streamed_mutex_ held
+  std::string last_streamed_;  // the game that may have been left running on the server
   // A persistent notification of a cloud save conflict found `when`, with its fix, for a launch
   // from outside the GUI or one found after play.
   void NotifySavesConflict(const model::Game& game, const Error& error, std::string_view when);

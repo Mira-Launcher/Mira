@@ -8,6 +8,7 @@
 #include <string_view>
 #include <utility>
 
+#include "../../library/PlayChoices.h"
 #include "../Async.h"
 #include "../Jobs.h"
 #include "../JsonMapping.h"
@@ -24,7 +25,12 @@ LaunchResult LaunchGameSync(const std::string& id, const std::string& option,
                             const std::string& saves) {
   const std::string path = "/v1/games/" + PercentEncode(id) + "/launch";
   json body = json::object();
-  if (!option.empty()) body["option"] = option;
+  if (option == kStreamOption) {
+    body["where"] = "stream";
+  } else if (!option.empty()) {
+    body["where"] = "here";
+    body["option"] = option;
+  }
   // "use_cloud:<leaf>" takes one device's saves when several saved apart.
   if (const auto colon = saves.find(':'); colon != std::string::npos) {
     body["saves"] = saves.substr(0, colon);
@@ -49,6 +55,11 @@ LaunchResult LaunchGameSync(const std::string& id, const std::string& option,
 
 StopResult StopGameSync(const std::string& id) {
   const transport::Reply reply = transport::Post("/v1/games/" + PercentEncode(id) + "/stop");
+  return {reply.ok, reply.error};
+}
+
+StopResult QuitStreamSync() {
+  const transport::Reply reply = transport::Post("/v1/stream/quit");
   return {reply.ok, reply.error};
 }
 
@@ -291,6 +302,12 @@ void FillDeleteGames(DeleteGamesResult& result, const json& body) {
 
 }  // namespace
 
+void RefreshStreamGames(QObject* context) {
+  async::Run(
+      context, [] { return transport::Post("/v1/stream/refresh"); },
+      std::function<void(transport::Reply)>());
+}
+
 void LaunchGameAsync(QObject* context, const std::string& id, const std::string& option,
                      const std::string& saves, std::function<void(LaunchResult)> callback) {
   async::Run(
@@ -301,6 +318,10 @@ void LaunchGameAsync(QObject* context, const std::string& id, const std::string&
 void StopGameAsync(QObject* context, const std::string& id,
                    std::function<void(StopResult)> callback) {
   async::Run(context, [id] { return StopGameSync(id); }, std::move(callback));
+}
+
+void QuitStreamAsync(QObject* context, std::function<void(StopResult)> callback) {
+  async::Run(context, [] { return QuitStreamSync(); }, std::move(callback));
 }
 
 void GetGameAsync(QObject* context, const std::string& id,

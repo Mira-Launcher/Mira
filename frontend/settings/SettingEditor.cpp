@@ -155,6 +155,15 @@ void NameSaveRemote(SettingRow* row, Switch* toggle) {
   load();
 }
 
+QToolButton* LinkButton(const std::string& address, QWidget* parent) {
+  const QUrl url(QString::fromStdString(address));
+  auto* link = new IconButton(icons::Glyph::External, QString("Open %1").arg(url.host()), parent,
+                              &theme::Tokens::accent);
+  link->setCursor(Qt::PointingHandCursor);
+  QObject::connect(link, &QToolButton::clicked, link, [url] { QDesktopServices::openUrl(url); });
+  return link;
+}
+
 }  // namespace
 
 SettingRow* SettingEditor::Build(QWidget* parent, const QString& doc) {
@@ -201,6 +210,8 @@ SettingRow* SettingEditor::Build(QWidget* parent, const QString& doc) {
         combo->addItem(option_label(i), QString::fromStdString(entry.one_of[i]));
       row->AddControl(combo);
     }
+    if (segments != nullptr && entry.one_of.size() == 1) segments->setEnabled(false);
+    if (!entry.link.empty()) row->AddControl(LinkButton(entry.link, row));
   } else if (entry.minimum && entry.maximum &&
              (entry.type == "an integer" || entry.type == "a number")) {
     spin = new NumberBox(QString::fromStdString(entry.zero_text), row);
@@ -277,13 +288,7 @@ SettingRow* SettingEditor::Build(QWidget* parent, const QString& doc) {
       buttons.push_back(browse);
     }
     if (!entry.link.empty()) {
-      const QUrl url(QString::fromStdString(entry.link));
-      auto* link = new IconButton(icons::Glyph::External, QString("Open %1").arg(url.host()), row,
-                                  &theme::Tokens::accent);
-      link->setCursor(Qt::PointingHandCursor);
-      QObject::connect(link, &QToolButton::clicked, link,
-                       [url] { QDesktopServices::openUrl(url); });
-      buttons.push_back(link);
+      buttons.push_back(LinkButton(entry.link, row));
     }
     if (buttons.empty()) {
       line->setFixedWidth(kFieldColumnWidth);

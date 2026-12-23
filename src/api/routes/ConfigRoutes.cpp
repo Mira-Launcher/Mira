@@ -7,6 +7,7 @@
 #include "config/Schema.h"
 #include "display/Display.h"
 #include "runner/GameMode.h"
+#include "stream/Moonlight.h"
 #include "system/Packages.h"
 #include "updates/Updates.h"
 
@@ -15,6 +16,24 @@ namespace {
 using httplib::Request;
 using httplib::Response;
 using nlohmann::json;
+
+// The computers paired in Moonlight, as an enum; one value that says why when there are none.
+// `saved` is offered even when it's no longer paired, so it shows and can be turned off.
+void OfferComputers(json& entry, const std::string& saved) {
+  stream::Setup setup = stream::ReadSetup();
+  std::vector<std::string> labels = setup.computers;
+  if (!saved.empty() && !std::ranges::contains(setup.computers, saved)) {
+    setup.computers.push_back(saved);
+    labels.push_back(saved + (setup.installed ? " (not paired)" : " (Moonlight isn't installed)"));
+  }
+  labels.insert(labels.begin(), !labels.empty()   ? "Off"
+                                : setup.installed ? "No computer paired in Moonlight"
+                                                  : "Moonlight isn't installed");
+  setup.computers.insert(setup.computers.begin(), "");
+  entry["one_of"] = setup.computers;
+  entry["option_labels"] = labels;
+}
+
 }  // namespace
 
 void RegisterConfigRoutes(Router& http, Services& s) {
@@ -97,7 +116,7 @@ void RegisterConfigRoutes(Router& http, Services& s) {
     SendJson(res, std::move(body));
   });
 
-  http.Get("/v1/config/schema", [](const Request&, Response& res) {
+  http.Get("/v1/config/schema", [&s](const Request&, Response& res) {
     json entries = json::array();
     for (const config::Entry& entry : config::Schema::Instance().Entries()) {
       entries.push_back({
@@ -113,6 +132,8 @@ void RegisterConfigRoutes(Router& http, Services& s) {
       });
       // Present only when there's a shape to describe.
       if (!entry.constraint.one_of.empty()) entries.back()["one_of"] = entry.constraint.one_of;
+      if (entry.key == "stream.server")
+        OfferComputers(entries.back(), s.config.GetString("stream.server"));
       for (const config::Choice& choice : entry.constraint.choices) {
         json item = {{"value", choice.value}, {"label", choice.label}, {"doc", choice.doc}};
         if (!choice.pair.empty()) item["pair"] = choice.pair;

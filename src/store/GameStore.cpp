@@ -1463,6 +1463,11 @@ Result<void> GameStore::Merge(const std::optional<model::Game>& base, model::Gam
   return {};
 }
 
+Result<void> GameStore::MoveSessions(const std::string& from, const std::string& to) {
+  std::lock_guard lock(mutex_);
+  return db_.Run("UPDATE OR IGNORE sessions SET game_id = ? WHERE game_id = ?", to, from);
+}
+
 Result<void> GameStore::Rekey(const std::string& from, const std::string& to) {
   if (auto valid = CheckId(to); !valid) return valid;
   std::lock_guard lock(mutex_);
@@ -1655,7 +1660,8 @@ std::string SourceIdOf(const std::string& game_source) {
       game_source == "local") {
     return "local";
   }
-  if (game_source == "launcher") return "";
+  // A launcher isn't one of its games, and a streamed game belongs to another computer.
+  if (game_source == "launcher" || game_source == "stream") return "";
   return game_source;
 }
 

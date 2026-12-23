@@ -19,6 +19,7 @@
 #include "metadata/ImageFit.h"
 #include "setup/Binary.h"
 #include "store/GameStore.h"
+#include "stream/Moonlight.h"
 
 namespace mira::stream {
 namespace {
@@ -142,6 +143,7 @@ std::optional<ordered_json> WithGames(ordered_json document, const std::vector<S
 bool IsServed(const model::Game& game) {
   if (game.status != model::GameStatus::Ready) return false;
   if (game.platform == model::Platform::Folder) return false;  // nothing runs
+  if (OnlyOnServer(game)) return false;                        // two computers could go in circles
   if (std::ranges::contains(game.tags, "app") || game.source == "launcher") return false;
   // Its name would show on the other computer.
   return !store::IsHidden(game);
