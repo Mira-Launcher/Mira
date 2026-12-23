@@ -524,6 +524,10 @@ int CmdLaunch(int argc, char** argv) {
       continue;
     }
     if (std::string_view(argv[i]) == "--here" || std::string_view(argv[i]) == "--stream") {
+      if (body.contains("where")) {
+        std::fprintf(stderr, "%s", kUsage);
+        return 2;
+      }
       body["where"] = argv[i] + 2;
       continue;
     }

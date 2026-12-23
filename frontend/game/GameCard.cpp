@@ -468,7 +468,7 @@ void GameCard::UpdatePlay() {
   play_->setText(game == nullptr          ? "Play"
                  : running                ? "Stop"
                  : !saves_doing.isEmpty() ? saves_doing
-                                          : RunVerb(*game));
+                                          : PlayVerb(*game));
   // A second click before the game shows would only be refused as already running.
   play_->setEnabled(game != nullptr && saves_doing.isEmpty() && CanPlayOrStop(*game) &&
                     (running || !library_->IsLaunching(id_)));
@@ -606,8 +606,10 @@ bool GameCard::AchievementsOpen() const {
 
 void GameCard::LoadSaves() {
   // The computer a game streams from keeps its saves.
-  if (const GameSummary* game = library_->Find(id_); game != nullptr && game->stream.only)
+  if (const GameSummary* game = library_->Find(id_); game != nullptr && game->stream.only) {
+    saves_request_.Skip();
     return panel_->SetSavesShown(false);
+  }
   const auto request = saves_request_.Next();
   api::GetSavesAsync(this, id_, [this, request](SavesResult result) {
     if (!request.Current()) return;

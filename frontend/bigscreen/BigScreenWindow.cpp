@@ -1105,7 +1105,10 @@ void BigScreenWindow::OpenSteamBigPicture() {
 }
 
 bool BigScreenWindow::event(QEvent* event) {
-  if (event->type() == QEvent::WindowActivate) handed_off_ = false;
+  if (event->type() == QEvent::WindowActivate) {
+    handed_off_ = false;
+    api::RefreshStreamGames(this);
+  }
   if (event->type() == QEvent::WindowDeactivate) {
     if (!launching_.key.isEmpty() && playing_ == launching_.key) EndLaunch();
     // Something like Steam's own window came over big screen while no game

@@ -268,12 +268,14 @@ void GameMenus::ShowBatchMenu(const std::vector<std::string>& ids, const QPoint&
   int hidden = 0;
   int apps = 0;
   int store_games = 0;
+  int elsewhere = 0;  // only on the stream server, so nothing to move or remove
   for (const std::string& id : ids) {
     const GameSummary* game = host_.find(id);
     if (game == nullptr) continue;
     if (IsPinned(*game)) ++pinned;
     if (IsHidden(*game)) ++hidden;
     if (IsApp(*game)) ++apps;
+    if (game->stream.only) ++elsewhere;
     if (UninstallsThroughStore(*game, FindSourceInfo(QString::fromStdString(game->source))))
       ++store_games;
   }
@@ -299,10 +301,18 @@ void GameMenus::ShowBatchMenu(const std::vector<std::string>& ids, const QPoint&
   QAction* add_desktop_entry = desktop_menu->addAction("Add");
   QAction* remove_desktop_entry = desktop_menu->addAction("Remove");
   menu->addSeparator();
-  QAction* relocate = menu->addAction(QString("Move to Mira's folders… (%1)").arg(count));
+  const int here = count - elsewhere;
+  if (elsewhere > 0)
+    std::erase_if(named, [this](const auto& game) {
+      const GameSummary* found = host_.find(game.first);
+      return found != nullptr && found->stream.only;
+    });
+  QAction* relocate = menu->addAction(QString("Move to Mira's folders… (%1)").arg(here));
+  relocate->setEnabled(here > 0);
   menu->addSeparator();
   QAction* remove = menu->addAction(
-      QString("%1… (%2)").arg(store_games == count ? "Uninstall" : "Remove").arg(count));
+      QString("%1… (%2)").arg(here > 0 && store_games == here ? "Uninstall" : "Remove").arg(here));
+  remove->setEnabled(here > 0);
 
   connect(menu, &QMenu::triggered, this, [=, this](QAction* chosen) {
     if (chosen == pin || chosen == unpin) {

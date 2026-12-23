@@ -29,7 +29,7 @@ std::optional<std::vector<std::string>> Moonlight() {
 
 Error SetUpMoonlight(std::string code, std::string message) {
   return {std::move(code), std::move(message), "Set it up first, then try again.",
-          Fix::Link(std::string(kSetupGuide))};
+          Fix::Link(std::string(kSetupGuide), "setup")};
 }
 
 Result<Command> MoonlightCommand(const config::Config& config, std::vector<std::string> args) {
@@ -94,10 +94,11 @@ Result<std::vector<std::string>> ListServer(const config::Config& config) {
   command->timeout_s = kListTimeoutS;
   command->env = {{"QT_QPA_PLATFORM", "offscreen"}, {"LC_ALL", "C.UTF-8"}, {"LANGUAGE", "C"}};
   const auto ran = runner::RunAndWait(*command);
-  if (!ran) return std::unexpected(ran.error());
-  if (auto names = ParseAppList(ran->output); names && ran->exit_code == 0) return *names;
+  if (!ran && ran.error().code != "exec_timeout") return std::unexpected(ran.error());
+  if (ran && ran->exit_code == 0)
+    if (auto names = ParseAppList(ran->output)) return *names;
   const std::string server = config.GetString("stream.server");
-  if (ran->output.contains("has not been paired"))
+  if (ran && ran->output.contains("has not been paired"))
     return std::unexpected(SetUpMoonlight("moonlight_not_paired",
                                           std::format("Moonlight isn't paired with {}", server)));
   return std::unexpected(Error{"stream_server_unreachable",
@@ -118,8 +119,8 @@ Result<void> QuitOnServer(const config::Config& config) {
   command->timeout_s = kListTimeoutS;
   command->env = {{"QT_QPA_PLATFORM", "offscreen"}};
   const auto ran = runner::RunAndWait(*command);
-  if (!ran) return std::unexpected(ran.error());
-  if (ran->exit_code == 0) return {};
+  if (!ran && ran.error().code != "exec_timeout") return std::unexpected(ran.error());
+  if (ran && ran->exit_code == 0) return {};
   return std::unexpected(
       Error{"stream_quit_failed",
             std::format("couldn't quit what's running on {}", config.GetString("stream.server")),
@@ -132,8 +133,10 @@ std::optional<std::string> ServerGames::AppFor(const config::Config& config,
   if (config.GetString("stream.server").empty()) return std::nullopt;
   if (OnlyOnServer(game)) return game.source_ref;
   const std::string picked = config::Resolver(config, game.overrides).GetString("stream.app");
+  const std::string& name = picked.empty() ? game.name : picked;
   const std::lock_guard lock(mutex_);
-  const auto found = apps_.find(TitleKey(picked.empty() ? game.name : picked));
+  if (listed_ && std::ranges::contains(*listed_, name)) return name;
+  const auto found = apps_.find(TitleKey(name));
   return found == apps_.end() ? std::nullopt : std::optional(found->second);
 }
 

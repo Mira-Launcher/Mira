@@ -98,6 +98,7 @@ void AddSorting(json& record, const library::SortRules& rules, const model::Game
 }
 
 constexpr const char* kLastStreamed = "stream.last";
+constexpr const char* kLastListed = "stream.listed";
 
 }  // namespace
 
@@ -132,7 +133,7 @@ Services::Services(config::Config& config_in, store::GameStore& games_in, EventB
     StopSharedIfIdle(id);
     RefreshAchievementsAfterPlay(id);
     // It ran on the server, whose Mira looks after its saves and sends its playtime.
-    if (NoteStreamed(id, false)) return;
+    if (NoteStreamed(id, false)) return SortByTags({id});
     if (config.GetBool("epic.sync_playtime") && id.starts_with("epic-"))
       playtime_sends.Post([this, id] { epic::SendPlaytime(config, games, id); });
     // Its tags may have changed while it ran.
@@ -491,24 +492,35 @@ bool Services::TakeLaunchStop(const std::string& id) {
 }
 
 Result<void> Services::RefreshServerGames(bool asked) {
-  constexpr std::int64_t kEveryS = 60;
   if (!asked && config.GetString("stream.server").empty()) return {};
   std::unique_lock lock(server_refresh_mutex_, std::defer_lock);
   if (asked)
     lock.lock();
   else if (!lock.try_lock())
     return {};  // one is under way
-  if (!asked && model::NowSeconds() - server_refreshed_at_ < kEveryS) return {};
+  const std::int64_t every_s = server_games.Reachable() ? 60 : 15;
+  if (!asked && model::NowSeconds() - server_refreshed_at_ < every_s) return {};
   const std::string server = config.GetString("stream.server");
   if (server.empty()) {
     ApplyServerGames(std::vector<std::string>());
     return {};
   }
+  if (!server_games.Listed()) {  // the last run's, for while the server is off
+    const json kept = json::parse(games.Secret(kLastListed), nullptr, false);
+    if (core::JsonString(kept, "server") == server)
+      ApplyServerGames(kept.value("apps", std::vector<std::string>()));
+  }
   server_refreshed_at_ = model::NowSeconds();
   auto listed = stream::ListServer(config);
   if (config.GetString("stream.server") != server) return {};  // renamed meanwhile, asked again
   const bool changed = server_games.SetReachable(listed.has_value());
-  if (listed) ApplyServerGames(*listed);
+  if (listed) {
+    ApplyServerGames(*listed);
+    if (auto kept =
+            games.SetSecret(kLastListed, json{{"server", server}, {"apps", *listed}}.dump());
+        !kept)
+      log::Warn("couldn't keep the stream server's list: {}", kept.error().message);
+  }
   if (changed) {
     for (const model::Game& game : games.All())
       if (server_games.AppFor(config, game)) events.Publish("game.updated", Record(game));

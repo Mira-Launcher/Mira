@@ -14,6 +14,8 @@
 // (client/Async.h), so the UI never blocks on the socket. See docs/api.md.
 namespace mira_gui::api {
 
+// Asks for the stream server's games again; mirad skips it when it just did.
+void RefreshStreamGames(QObject* context);
 // POST /v1/games/{id}/launch. Returns once the process exists, not once
 // it exits. 409 if the game isn't `ready` (message explains why, e.g.
 // not_set_up) or 400 if the runner reference doesn't resolve.
@@ -21,8 +23,6 @@ namespace mira_gui::api {
 // `saves` settles a cloud save conflict ("keep_local", "use_cloud", "use_cloud:<leaf id>" or
 // "skip"); empty syncs as usual, which is 409 saves_conflict when its saves changed both here and
 // in the cloud.
-// Asks for the stream server's games again; mirad does so at most once a minute.
-void RefreshStreamGames(QObject* context);
 void LaunchGameAsync(QObject* context, const std::string& id, const std::string& option,
                      const std::string& saves, std::function<void(LaunchResult)> callback);
 

@@ -6,6 +6,7 @@
 
 #include "../components/paint/Pill.h"
 #include "../library/GamePresentation.h"
+#include "../library/PlayChoices.h"
 #include "../sources/Sources.h"
 #include "../theme/Theme.h"
 
@@ -322,6 +323,7 @@ QString StatusText(const Item& item, double progress, bool paused) {
   if (progress >= 0) return QString("Installing · %1%").arg(qRound(progress * 100));
   if (!item.installed()) return "Not installed";
   if (item.game->running) return "Running";
+  if (item.game->stream.only) return ServerLine(*item.game);
   return StatusLabel(item.game->status);
 }
 
@@ -343,6 +345,7 @@ QColor StatusColor(const Item& item, double progress) {
 
 QString GameSourceName(const QString& source) {
   if (const SourceInfo* info = FindSourceInfo(source)) return info->name;
+  if (source == "stream") return "Streamed";
   return mira_gui::SourceName("local");  // a scan, a manual add
 }
 

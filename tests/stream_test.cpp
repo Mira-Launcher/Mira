@@ -541,4 +541,8 @@ TEST_CASE("Play streams a game or starts it here, whichever was last picked") {
               .Update("celeste", [](model::Game& g) { g.status = model::GameStatus::Missing; })
               .has_value());
   CHECK(client.Play("celeste", "{}") == "stream --quit-after -- desk Celeste");
+  CHECK(client.Play("celeste", R"({"where": "stream"})") == "stream --quit-after -- desk Celeste");
+  CHECK_FALSE(config::Resolver(client.server.services().config,
+                               client.server.games().Find("celeste")->overrides)
+                  .GetBool("stream.play"));  // there was nothing here to choose instead
 }

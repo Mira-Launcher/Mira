@@ -715,6 +715,7 @@ void LaunchUnderWrapper(Services& s, httplib::Response& res, const model::Game& 
   s.NoteStreamed(game.id, streamed);
   if (auto launched = s.supervisor.LaunchWrapped(game, *wrapper_pid, session_started_at);
       !launched) {
+    s.NoteStreamed(game.id, false);  // no exit will
     return SendError(res, 409, launched.error());
   }
   shared.tracked = true;
@@ -729,11 +730,13 @@ void LaunchUnderWrapper(Services& s, httplib::Response& res, const model::Game& 
 void Stream(Services& s, httplib::Response& res, const model::Game& game) {
   const auto app = s.server_games.AppFor(s.config, game);
   if (!app) {
+    if (s.config.GetString("stream.server").empty())
+      return SendError(res, 409, stream::StreamCommand(s.config, "").error());
     return SendError(
         res, 409,
         Error{"not_on_stream_server",
               std::format("\"{}\" isn't among the streaming computer's games", game.name),
-              "Turn on streaming in Mira there, or set the name it has there.",
+              "Turn on streaming in Mira there, or set the name it has there on this game's card.",
               Fix::Setting("stream.server")});
   }
   const auto reservation = s.supervisor.Reserve(game.id);
@@ -772,7 +775,10 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
     if (where == "stream" || (where.empty() && !asked.contains("option") &&
                               !asked.contains("files") && s.PlayStreams(*game))) {
       Stream(s, res, *game);
-      if (res.status < 400 && !last && where == "stream") s.KeepPlayChoice(game->id, true);
+      // With no copy here to play, streaming wasn't a choice between the two.
+      if (res.status < 400 && !last && where == "stream" &&
+          game->status == model::GameStatus::Ready)
+        s.KeepPlayChoice(game->id, true);
       return;
     }
     // Only a choice someone made here counts: not one from a stream (`mira stream-serve`), nor

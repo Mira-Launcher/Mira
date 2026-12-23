@@ -196,6 +196,10 @@ inline const char* RunVerb(const GameSummary& game) {
 inline const char* MenuRunVerb(const GameSummary& game) {
   return game.play_updates ? (IsApp(game) ? "Update and Open" : "Update and Play") : RunVerb(game);
 }
+// What the Play button does: Stream when the game would run on the server.
+inline const char* PlayVerb(const GameSummary& game) {
+  return game.stream.play || game.stream.only ? "Stream" : RunVerb(game);
+}
 inline const char* RunningLabel(const GameSummary& game) {
   return IsApp(game) ? "Running" : "Playing";
 }

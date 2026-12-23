@@ -25,8 +25,10 @@ struct Fix {
   static Fix Game(std::string id, std::string step) {
     return {"game", std::move(id), std::move(step)};
   }
-  // A web page to do it on, such as a game's store page.
-  static Fix Link(std::string url) { return {"link", std::move(url), {}}; }
+  // A web page to do it on: a game's store page, or with step "setup" a guide.
+  static Fix Link(std::string url, std::string step = {}) {
+    return {"link", std::move(url), std::move(step)};
+  }
   // Something to do to one of the downloads: "service" gets it through the download service.
   static Fix Download(std::string id, std::string step) {
     return {"download", std::move(id), std::move(step)};

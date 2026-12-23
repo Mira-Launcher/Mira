@@ -165,6 +165,7 @@ void ChoosePlay(QWidget* parent, const GameSummary& game,
   if (!all && !game.stream.server.empty()) {
     if (game.stream.play) return launch(kStreamOption);
     std::erase_if(choices, [](const PlayChoice& choice) { return choice.option == kStreamOption; });
+    if (choices.empty()) return launch({});  // can't be played here now: mirad says why
   }
   const std::vector<PlayChoice> tools = all ? ToolChoices(game) : std::vector<PlayChoice>();
   if (choices.size() == 1 && tools.empty()) return launch(choices.front().option);
