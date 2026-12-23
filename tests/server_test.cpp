@@ -508,6 +508,8 @@ TEST_CASE("Removing games keeps and deletes what each option says") {
     };
     const nlohmann::json removed_celeste = entry("celeste");
     CHECK(removed_celeste["source"] == "scan");
+    CHECK_FALSE(removed_celeste.contains("prefix_bytes"));
+    CHECK(list("?sizes=true")[0].contains("prefix_bytes"));
     CHECK(removed_celeste["play_seconds"] == 600);
     CHECK(removed_celeste["last_played_at"] == 1700000600);
     CHECK(removed_celeste["install_path"] == celeste.install_path);
@@ -601,6 +603,8 @@ TEST_CASE("Removing games keeps and deletes what each option says") {
     REQUIRE(client.Delete("/v1/downloads/" + download["id"].get<std::string>()));
 
     // Forgotten together: Hollow Knight with its play history, Satisfactory keeping it.
+    const fs::path shaders = paths::ShaderCacheDir("hollow-knight");
+    test::Touch(shaders / "cache.bin", "compiled");
     const auto forget = [&](const nlohmann::json& body) {
       return AwaitJob(client, client.Post("/v1/removed-games/forget", body.dump(),
                                           "application/json"))["result"];
@@ -608,6 +612,7 @@ TEST_CASE("Removing games keeps and deletes what each option says") {
     nlohmann::json result =
         forget({{"ids", {"hollow-knight", "celeste-classic"}}, {"history", true}});
     CHECK(result["forgotten"] == nlohmann::json::array({"hollow-knight"}));
+    CHECK_FALSE(fs::exists(shaders));
     REQUIRE(result["failed"].size() == 1);
     CHECK(result["failed"][0]["error"]["code"] == "not_removed");
     result = forget({{"ids", {"satisfactory"}}});

@@ -303,7 +303,7 @@ void SourceSettingsCard::ShowRunner(const SourceRunnerResult& runner) {
     runner_note_->setText(source_.kind == SourceInfo::Kind::Launcher
                               ? "Install " + source_.name + " to choose its runner."
                           : runner.error.code == mira::codes::kNoRunner
-                              ? "Its games don't need one."
+                              ? QString::fromStdString(runner.error.hint)
                               : "Could not ask mirad: " + error_help::Describe(runner.error));
     return;
   }

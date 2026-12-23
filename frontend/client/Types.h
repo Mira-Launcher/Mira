@@ -1439,7 +1439,8 @@ struct RemovedGame {
   std::optional<std::int64_t> last_played_at;
   std::string install_path;  // "" unless its files are still there to add back
   std::string exe_path;
-  std::uint64_t prefix_bytes = 0;           // its kept prefix, 0 when none
+  std::string prefix;                       // its kept prefix, "" when none
+  std::uint64_t prefix_bytes = 0;           // only when asked for
   std::uint64_t saves_bytes = 0;            // its save backups
   std::vector<std::string> download_links;  // where it was downloaded from, to download again
 };
@@ -1451,7 +1452,7 @@ inline bool CanDownloadAgain(const RemovedGame& game) {
 
 // It kept a prefix or save backups, which forgetting it deletes.
 inline bool KeptData(const RemovedGame& game) {
-  return game.prefix_bytes > 0 || game.saves_bytes > 0;
+  return !game.prefix.empty() || game.saves_bytes > 0;
 }
 
 struct RemovedGamesResult {

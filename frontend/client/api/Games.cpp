@@ -579,12 +579,13 @@ void DeleteGamesAsync(QObject* context, const std::vector<std::string>& ids, boo
       FillDeleteGames, std::move(callback));
 }
 
-void GetRemovedGamesAsync(QObject* context, bool all,
+void GetRemovedGamesAsync(QObject* context, bool all, bool sizes,
                           std::function<void(RemovedGamesResult)> callback) {
   async::Run(
       context,
-      [all] {
-        const std::string path = all ? "/v1/removed-games?all=true" : "/v1/removed-games";
+      [all, sizes] {
+        const std::string path = std::string("/v1/removed-games?all=") + (all ? "true" : "false") +
+                                 "&sizes=" + (sizes ? "true" : "false");
         return ReadReply<RemovedGamesResult>(
             transport::Get(path), "GET /v1/removed-games", Shape::Array,
             [](RemovedGamesResult& result, const json& body) {
@@ -598,6 +599,7 @@ void GetRemovedGamesAsync(QObject* context, bool all,
                                  .last_played_at = std::nullopt,
                                  .install_path = entry.value("install_path", std::string()),
                                  .exe_path = entry.value("exe_path", std::string()),
+                                 .prefix = entry.value("prefix", std::string()),
                                  .prefix_bytes = entry.value("prefix_bytes", std::uint64_t{0}),
                                  .saves_bytes = entry.value("saves_bytes", std::uint64_t{0}),
                                  .download_links = mapping::Strings(entry, "download_links")};

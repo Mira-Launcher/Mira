@@ -24,6 +24,7 @@ struct PendingSave {
   std::string slot;
   std::string state;
   std::string error;
+  std::string message;  // what it waits for, to show
 };
 
 struct SaveRemoteState {

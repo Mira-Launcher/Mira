@@ -782,8 +782,9 @@ TEST_CASE("a remote connected through the API syncs a game before and after play
   test::Touch(dir / "offline");
   server.services().SavesAfterPlay("itch-1", [] {});
   server.services().saves.WaitIdle();
-  CHECK(test::GetJson(client, "/v1/saves/remote")["pending"][0].value("error", "") ==
-        "remote_offline");
+  const auto owed = test::GetJson(client, "/v1/saves/remote")["pending"][0];
+  CHECK(owed.value("error", "") == "remote_offline");
+  CHECK_FALSE(owed.value("message", "").empty());
   // Listed, not popped up: the desktop hears of an outage only once it has lasted a day.
   const auto told = WaitingNotices(server);
   REQUIRE(told.size() == 1);

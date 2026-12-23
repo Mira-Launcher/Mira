@@ -41,7 +41,7 @@ void RemovedGames::Refresh() {
     return;
   }
   loading_ = true;
-  api::GetRemovedGamesAsync(this, /*all=*/true, [this](RemovedGamesResult result) {
+  api::GetRemovedGamesAsync(this, /*all=*/true, /*sizes=*/false, [this](RemovedGamesResult result) {
     loading_ = false;
     // Asked again meanwhile: only the newer answer is handed on.
     if (std::exchange(again_, false)) return Refresh();
