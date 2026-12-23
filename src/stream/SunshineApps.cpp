@@ -1,6 +1,7 @@
 #include "stream/SunshineApps.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <format>
 #include <map>
@@ -14,6 +15,7 @@
 #include "core/Files.h"
 #include "core/Log.h"
 #include "core/Paths.h"
+#include "core/Strings.h"
 #include "metadata/ImageFit.h"
 #include "setup/Binary.h"
 #include "store/GameStore.h"
@@ -39,6 +41,15 @@ std::optional<std::string> ServedId(const ordered_json& app) {
   const auto at = text.rfind(kCommand);
   if (at == std::string::npos) return std::nullopt;
   return text.substr(at + kCommand.size());
+}
+
+// Whether the user added something to one of Mira's entries, as a prep command.
+bool HasTheirs(const ordered_json& app) {
+  return std::ranges::any_of(app.items(), [](const auto& field) {
+    return !std::ranges::contains(
+        std::array<std::string_view, 5>{"name", "cmd", "auto-detach", "exit-timeout", "image-path"},
+        field.key());
+  });
 }
 
 // Sunshine expands $(NAME) in every value, and reads "$$" as one "$".
@@ -82,30 +93,37 @@ fs::path SunshineAppsFile() {
 }
 
 std::optional<ordered_json> WithGames(ordered_json document, const std::vector<ServedGame>& games,
-                                      const std::string& mira) {
+                                      const std::string& mira, ordered_json& dropped) {
   if (!document.is_object() || !document.contains("apps") || !document["apps"].is_array())
     return std::nullopt;
 
-  std::set<std::string> taken;  // Moonlight starts an app by its name, so no two share one
+  // Moonlight starts an app by its name whatever its case, so no two share one.
+  std::set<std::string> taken;
   std::map<std::string, ordered_json> ours;
   ordered_json apps = ordered_json::array();
   for (ordered_json& app : document["apps"]) {
-    if (const auto id = ServedId(app)) {
+    // Another entry for the same game is the user's own.
+    if (const auto id = ServedId(app); id && !ours.contains(*id)) {
       ours.emplace(*id, std::move(app));
       continue;
     }
     if (app.is_object() && app.contains("name") && app["name"].is_string())
-      taken.insert(app["name"].get<std::string>());
+      taken.insert(strings::IdSlug(app["name"].get<std::string>()));
     apps.push_back(std::move(app));
   }
 
   for (const ServedGame& game : games) {
     const std::string plain = Escaped(game.name);
     std::string name = plain;
-    for (int n = 2; !taken.insert(name).second; ++n) name = std::format("{} ({})", plain, n);
+    for (int n = 2; !taken.insert(strings::IdSlug(name)).second; ++n)
+      name = std::format("{} ({})", plain, n);
 
     ordered_json app = ordered_json::object();
-    if (const auto had = ours.find(game.id); had != ours.end()) app = std::move(had->second);
+    if (auto had = ours.extract(game.id))
+      app = std::move(had.mapped());
+    else if (const auto kept = dropped.find(game.id); kept != dropped.end())
+      app = *kept;
+    dropped.erase(game.id);
     app["name"] = name;
     app["cmd"] = std::format("\"{}\"{}{}", Escaped(mira), kCommand, game.id);
     app["auto-detach"] = false;  // a game that quits at once ends the stream
@@ -116,6 +134,8 @@ std::optional<ordered_json> WithGames(ordered_json document, const std::vector<S
       app["image-path"] = Escaped(game.cover.string());
     apps.push_back(std::move(app));
   }
+  for (auto& [id, app] : ours)
+    if (HasTheirs(app)) dropped[id] = std::move(app);
   document["apps"] = std::move(apps);
   return document;
 }
@@ -160,23 +180,32 @@ Result<void> SyncSunshineApps(const config::Config& config, const store::Metadat
   }
 
   const ordered_json document = ordered_json::parse(*before, nullptr, false);
-  const auto after = WithGames(document, served, setup::BinaryPath("mira"));
+  const fs::path dropped_file = covers / "dropped.json";
+  ordered_json dropped =
+      ordered_json::parse(files::ReadFile(dropped_file).value_or("{}"), nullptr, false);
+  if (!dropped.is_object()) dropped = ordered_json::object();
+  const ordered_json dropped_before = dropped;
+  const auto after = WithGames(document, served, setup::BinaryPath("mira"), dropped);
   if (!after)
     return Err(
         "sunshine_apps_unreadable",
         std::format("{} isn't an app list Mira can read, so it was left alone", file.string()));
+  const auto text = [](const ordered_json& json) {
+    return json.dump(4, ' ', false, ordered_json::error_handler_t::replace) + "\n";
+  };
+  if (dropped != dropped_before) {  // before the entries go
+    if (auto kept = WriteFileAtomic(dropped_file, text(dropped), "sunshine_apps_write_failed");
+        !kept)
+      return kept;
+  }
   if (*after != document) {
     const fs::path backup = file.string() + ".before-mira";
     if (!fs::exists(backup, ec)) fs::copy_file(file, backup, ec);
-    if (auto written = WriteFileAtomic(
-            file, after->dump(4, ' ', false, ordered_json::error_handler_t::replace) + "\n",
-            "sunshine_apps_write_failed");
-        !written) {
+    if (auto written = WriteFileAtomic(file, text(*after), "sunshine_apps_write_failed"); !written)
       return written;
-    }
   }
   for (const fs::path& cover : paths::ListDir(covers))
-    if (!used.contains(cover)) fs::remove(cover, ec);
+    if (cover != dropped_file && !used.contains(cover)) fs::remove(cover, ec);
   return {};
 }
 

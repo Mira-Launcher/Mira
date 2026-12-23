@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <json.hpp>
 #include <optional>
@@ -589,30 +590,44 @@ int CmdStreamServe(int argc, char** argv) {
   std::signal(SIGTERM, [](int) { g_stream_ended = 1; });
   std::signal(SIGINT, [](int) { g_stream_ended = 1; });
   const std::string game = std::format("/v1/games/{}", Seg(argv[0]));
+  // mirad kills a game that ignores Stop. A Steam game still starting counts as running until it
+  // shows up, so this doesn't wait for that.
+  constexpr auto kStopWait = std::chrono::seconds(12);
+  using Clock = std::chrono::steady_clock;
   auto client = Connect();
-  client.set_read_timeout(std::chrono::minutes(10));  // its saves are synced first
+  // Its saves are synced first, which can outlast the stream: stopped then, it never starts.
   const auto launch = [&](const json& body) {
-    return client.Post(game + "/launch", body.dump(), "application/json");
+    auto posted = std::async(std::launch::async, [&game, text = body.dump()] {
+      auto launcher = Connect();
+      launcher.set_read_timeout(std::chrono::minutes(10));
+      return launcher.Post(game + "/launch", text, "application/json");
+    });
+    std::optional<Clock::time_point> asked;
+    while (posted.wait_for(std::chrono::milliseconds(200)) != std::future_status::ready) {
+      if (!g_stream_ended) continue;
+      if (!asked) asked = Clock::now();
+      client.Post(game + "/stop");
+      if (Clock::now() - *asked > kStopWait) std::_Exit(0);  // `posted` would wait for the answer
+    }
+    return posted.get();
   };
   // Here and nowhere else: a game this computer streams itself must not go round in circles.
   auto res = launch({{"where", "here"}, {"served", true}});
   // Nobody is at this computer to choose, so it starts with the saves it has, and the conflict
   // stays to be settled.
-  if (!Ok(res) && ErrorCode(res) == mira::codes::kSavesConflict)
+  if (!Ok(res) && !g_stream_ended && ErrorCode(res) == mira::codes::kSavesConflict)
     res = launch({{"where", "here"}, {"served", true}, {"saves", "skip"}});
   bool tracked = true;
   if (Ok(res)) {
     const json reply = json::parse(res->body, nullptr, false);
     tracked = !reply.is_object() || reply.value("tracked", true);
+  } else if (g_stream_ended && ErrorCode(res) != mira::codes::kAlreadyRunning) {
+    return 0;
   } else if (ErrorCode(res) != mira::codes::kAlreadyRunning) {  // a running game is streamed as is
     PrintError(res);
     return 1;
   }
 
-  using Clock = std::chrono::steady_clock;
-  // mirad kills a game that ignores Stop. A Steam game still starting counts as running until it
-  // shows up, so this doesn't wait for that.
-  constexpr auto kStopWait = std::chrono::seconds(12);
   constexpr auto kDaemonWait = std::chrono::seconds(60);  // mirad restarts under a running game
   client.set_read_timeout(std::chrono::seconds(10));
   std::optional<Clock::time_point> stopped;

@@ -84,6 +84,9 @@ class Services {
   std::mutex scan_mutex_;
   std::shared_future<library::ScanSummary> scan_;  // the running scan's, guarded by scan_mutex_
   std::uint64_t scan_settings_ = 0;                // config.Revision() as scan_ began
+  std::atomic<bool> served_games_pending_ = false;
+  std::mutex launch_stops_mutex_;
+  std::set<std::string> launch_stops_;  // launches asked to stop before their game started
 
  public:
   proc::ProcessSupervisor supervisor;
@@ -96,6 +99,7 @@ class Services {
   Lane installs{"installs", 1};              // installers a scan runs on its own
   Lane achievements{"achievements", 2};
   Lane achievement_icons{"achievement-icons", 4};
+  Lane served_games{"served-games", 1};      // Sunshine's app list
   Lane playtime_sends{"playtime-sends", 1};  // a store's playtime, after a session
   Lane saves{"saves", 1};                    // the save-location list's updates
   // One at a time: a sort that overlapped the last skipped the games it still held.
@@ -143,7 +147,8 @@ class Services {
   void ReloadSettings();
   // The same for one game, after a change to just that game (also once it is deleted).
   void SyncDesktopEntry(const std::string& game_id);
-  // Matches the games Sunshine offers other computers to the library; both of the above do it too.
+  // Soon matches the games Sunshine offers other computers to the library, once for all the
+  // changes made meanwhile. Every game event does it while stream.serve_games is on.
   void SyncServedGames();
   // Asks the stream server for its games and brings the library in line; at most one at a time.
   // Unless `asked`, not again within a minute, so a client can call it whenever its window opens.
@@ -155,6 +160,11 @@ class Services {
   void NoteStreamed(const std::string& id, bool streamed);
   // Remembers whether Play streams the game (stream.play).
   void KeepPlayChoice(const std::string& id, bool stream);
+  // Has a launch of the game that's still under way (its saves syncing) stop before the game
+  // starts. False when there is none.
+  bool StopPendingLaunch(const std::string& id);
+  // At a launch's start and before its game starts: whether it was stopped in between.
+  bool TakeLaunchStop(const std::string& id);
   // Fetches the game's art and store info again when what they're found by changed: its name, or
   // which Steam or SteamGridDB game it is.
   void RefetchIfIdentityChanged(const model::Game& before, const model::Game& after);
