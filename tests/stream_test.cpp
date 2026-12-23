@@ -183,13 +183,19 @@ TEST_CASE("Sunshine's app list follows stream.serve_games and is written only wh
   REQUIRE(sync().has_value());
   CHECK(fs::last_write_time(sunshine.file) == written);
 
+  // What the user added to Mira's entry is back with it.
+  ordered_json list = sunshine.List();
+  list["apps"].back()["prep-cmd"] = {{{"do", "x"}, {"undo", "y"}}};
+  test::Touch(sunshine.file, list.dump());
   serve(false);
   REQUIRE(sync().has_value());
   CHECK(sunshine.List() == ordered_json::parse(kTheirs));
   CHECK_FALSE(fs::exists(cover));
+  serve(true);
+  REQUIRE(sync().has_value());
+  CHECK(Named(sunshine.List(), "Celeste")["prep-cmd"] == list["apps"].back()["prep-cmd"]);
 
   // One Mira can't read is left as it is.
-  serve(true);
   test::Touch(sunshine.file, "{ not json");
   CHECK_FALSE(sync().has_value());
   CHECK(files::ReadFile(sunshine.file) == "{ not json");

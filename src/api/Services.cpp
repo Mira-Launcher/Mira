@@ -192,9 +192,9 @@ Services::~Services() {
   if (external_watch_.joinable()) external_watch_.join();
   supervisor.Stop();  // a tool's exit callback uses members destroyed before it
   // Their tasks report to `jobs`, which is destroyed before the lanes are.
-  for (Lane* lane :
-       {&tricks, &artwork_selects, &artwork_thumbs, &operations, &steam_installs, &installs,
-        &achievements, &achievement_icons, &playtime_sends, &saves, &folder_sorts, &catalog_checks})
+  for (Lane* lane : {&tricks, &artwork_selects, &artwork_thumbs, &operations, &steam_installs,
+                     &installs, &achievements, &achievement_icons, &served_games, &playtime_sends,
+                     &saves, &folder_sorts, &catalog_checks})
     lane->Stop();
 }
 

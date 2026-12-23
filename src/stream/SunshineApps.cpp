@@ -191,17 +191,22 @@ Result<void> SyncSunshineApps(const config::Config& config, const store::Metadat
   const auto text = [](const ordered_json& json) {
     return json.dump(4, ' ', false, ordered_json::error_handler_t::replace) + "\n";
   };
-  if (dropped != dropped_before) {  // before the entries go
-    if (auto kept = WriteFileAtomic(dropped_file, text(dropped), "sunshine_apps_write_failed");
-        !kept)
-      return kept;
-  }
+  const auto keep = [&](const ordered_json& entries) {
+    return WriteFileAtomic(dropped_file, text(entries), "sunshine_apps_write_failed");
+  };
+  // First with the entries that go, and without those that came back only once they're in the list.
+  ordered_json either = dropped_before;
+  either.update(dropped);
+  if (either != dropped_before)
+    if (auto kept = keep(either); !kept) return kept;
   if (*after != document) {
     const fs::path backup = file.string() + ".before-mira";
     if (!fs::exists(backup, ec)) fs::copy_file(file, backup, ec);
     if (auto written = WriteFileAtomic(file, text(*after), "sunshine_apps_write_failed"); !written)
       return written;
   }
+  if (dropped != either)
+    if (auto kept = keep(dropped); !kept) return kept;
   for (const fs::path& cover : paths::ListDir(covers))
     if (cover != dropped_file && !used.contains(cover)) fs::remove(cover, ec);
   return {};
