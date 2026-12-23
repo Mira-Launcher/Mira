@@ -42,9 +42,8 @@ Result<Command> MoonlightCommand(const config::Config& config, std::vector<std::
     return std::unexpected(SetUpMoonlight("moonlight_missing", "Moonlight isn't installed"));
   Command command;
   command.argv = std::move(*argv);
-  command.argv.push_back(args.front());
-  command.argv.push_back(server);
-  command.argv.insert(command.argv.end(), args.begin() + 1, args.end());
+  command.argv.insert(command.argv.end(), args.begin(), args.end());
+  command.argv.insert(command.argv.end(), {"--", server});  // a name may start with a dash
   return command;
 }
 
@@ -75,7 +74,8 @@ std::optional<std::vector<std::string>> ParseAppList(std::string_view output) {
       continue;
     }
     auto name = FirstField(line);
-    if (name && !name->empty() && *name != "Desktop" && *name != "Steam Big Picture")
+    if (name && !name->empty() && *name != "Desktop" && *name != "Low Res Desktop" &&
+        *name != "Steam Big Picture")
       names.push_back(std::move(*name));
   }
   if (!listing) return std::nullopt;
@@ -83,17 +83,9 @@ std::optional<std::vector<std::string>> ParseAppList(std::string_view output) {
 }
 
 std::string TitleKey(std::string_view name) {
-  std::string text(name);
-  for (const std::string_view mark : {"™", "®", "©", "’"}) {
-    for (std::size_t at = 0; (at = text.find(mark, at)) != std::string::npos;)
-      text.erase(at, mark.size());
-  }
-  std::string key;
-  for (const char c : strings::ToLower(text)) {
-    const bool ascii = static_cast<unsigned char>(c) < 0x80;
-    if (!ascii || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) key += c;
-  }
-  return key.empty() ? text : key;  // a name that is all punctuation
+  std::string key = strings::IdSlug(name);
+  std::erase(key, '-');
+  return key;
 }
 
 Result<std::vector<std::string>> ListServer(const config::Config& config) {
@@ -115,7 +107,24 @@ Result<std::vector<std::string>> ListServer(const config::Config& config) {
 }
 
 Result<Command> StreamCommand(const config::Config& config, const std::string& app) {
-  return MoonlightCommand(config, {"stream", app, "--quit-after"});
+  auto command = MoonlightCommand(config, {"stream", "--quit-after"});
+  if (command) command->argv.push_back(app);
+  return command;
+}
+
+Result<void> QuitOnServer(const config::Config& config) {
+  auto command = MoonlightCommand(config, {"quit"});
+  if (!command) return std::unexpected(command.error());
+  command->timeout_s = kListTimeoutS;
+  command->env = {{"QT_QPA_PLATFORM", "offscreen"}};
+  const auto ran = runner::RunAndWait(*command);
+  if (!ran) return std::unexpected(ran.error());
+  if (ran->exit_code == 0) return {};
+  return std::unexpected(
+      Error{"stream_quit_failed",
+            std::format("couldn't quit what's running on {}", config.GetString("stream.server")),
+            "Check that it's on and on the same network.",
+            {}});
 }
 
 std::optional<std::string> ServerGames::AppFor(const config::Config& config,
@@ -128,6 +137,11 @@ std::optional<std::string> ServerGames::AppFor(const config::Config& config,
   return found == apps_.end() ? std::nullopt : std::optional(found->second);
 }
 
+std::optional<std::vector<std::string>> ServerGames::Listed() const {
+  const std::lock_guard lock(mutex_);
+  return listed_;
+}
+
 ServerGames::Changes ServerGames::Apply(const config::Config& config, store::GameStore& games,
                                         const std::vector<std::string>& apps,
                                         const std::function<bool(const std::string&)>& busy) {
@@ -137,6 +151,7 @@ ServerGames::Changes ServerGames::Apply(const config::Config& config, store::Gam
   {
     const std::lock_guard lock(mutex_);
     apps_ = std::move(listed);
+    listed_ = apps;
   }
 
   const std::vector<model::Game> library = games.All();
@@ -172,6 +187,8 @@ ServerGames::Changes ServerGames::Apply(const config::Config& config, store::Gam
       continue;
     }
     // Installed here since: that copy takes over what the user set on this one.
+    if (auto moved = games.MoveSessions(game.id, local->second); !moved)
+      log::Warn("couldn't move {}'s play history: {}", game.name, moved.error().message);
     auto merged = games.Update(local->second, [&](model::Game& to) {
       for (const std::string& tag : game.tags)
         if (!std::ranges::contains(to.tags, tag)) to.tags.push_back(tag);

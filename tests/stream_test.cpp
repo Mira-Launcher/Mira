@@ -333,6 +333,7 @@ TEST_CASE("Moonlight's app list is read past its progress lines, without Sunshin
       "Establishing connection to PC...\nLoading app list...\n"
       "Name, ID, HDR Support, App Collection Game, Hidden, Direct Launch, Boxart URL\n"
       "\"Desktop\",1,true,false,false,false,\"file:///a.png\"\n"
+      "\"Low Res Desktop\",5,true,false,false,false,\"\"\n"
       "\"Steam Big Picture\",2,true,false,false,false,\"\"\n"
       "\"Say \"\"Hi\"\", Bob\",3,true,false,false,false,\"\"\n"
       "\"Celeste\",4,false,false,false,false,\"\"\n");
@@ -344,6 +345,7 @@ TEST_CASE("Moonlight's app list is read past its progress lines, without Sunshin
 TEST_CASE("A game has the same title key however its name is written") {
   CHECK(stream::TitleKey("Assassin's Creed® II™") == stream::TitleKey("Assassins Creed II"));
   CHECK(stream::TitleKey("Portal") != stream::TitleKey("Portal 2"));
+  CHECK(stream::TitleKey("Ведьмак 3") == stream::TitleKey("ВЕДЬМАК 3"));
   CHECK(stream::TitleKey("Ведьмак 3") != stream::TitleKey("Witcher 3"));
   CHECK(stream::TitleKey("!!!") != stream::TitleKey("???"));
 }
@@ -390,11 +392,19 @@ TEST_CASE("The stream server's games join the library, merge with copies here an
 
   // Installed here: the copy here takes over.
   REQUIRE(games.Update(portal, [](model::Game& game) { game.play_seconds = 60; }).has_value());
+  const store::PlaySession played{.game_id = portal,
+                                  .started_at = 100,
+                                  .ended_at = 160,
+                                  .duration_seconds = 60,
+                                  .exit_code = 0};
+  REQUIRE(games.FinishSession(played, [](model::Game&) {}).has_value());
   REQUIRE(games.Upsert(Ready("steam-400", "Portal")).has_value());
   changes = apply({"Portal"});
   CHECK(changes.removed == std::vector<std::string>{portal});
   CHECK(games.Find("steam-400")->tags == std::vector<std::string>{"Puzzle"});
   CHECK(games.Find("steam-400")->play_seconds == 60);
+  CHECK(games.Sessions("steam-400", -1).size() == 1);
+  CHECK(games.Sessions(portal, -1).empty());  // else it would count twice once it's back
 }
 
 namespace {
@@ -412,6 +422,7 @@ struct Client {
                     "case $1 in\n"
                     "list) printf 'Name, ID, x\\n\"Celeste\",1,\\n\"Portal\",2,\\n';;\n"
                     "stream) echo \"$@\" >> '{0}/ran'; exec sleep 600;;\n"
+                    "quit) echo \"$@\" >> '{0}/ran';;\n"
                     "esac\n",
                     bin.string()),
         /*executable=*/true);
@@ -476,7 +487,18 @@ TEST_CASE("The stream server's games are listed, and stay while it's out of reac
   REQUIRE_FALSE(failed.has_value());
   CHECK(failed.error().code == "stream_server_unreachable");
   CHECK(client.server.games().Find("stream-portal"));
+  CHECK(client.Stream("stream-portal")["reachable"] == false);
 
+  // Another computer that doesn't answer: the last one's games aren't its own.
+  const auto named =
+      client.http.Patch("/v1/config", R"({"stream": {"server": "attic"}})", "application/json");
+  REQUIRE(named);
+  CHECK(test::WaitUntil([&] { return !client.server.games().Find("stream-portal"); }));
+  CHECK(client.Stream("celeste").is_null());
+
+  fs::remove(client.bin / "off");
+  client.From("desk");
+  CHECK(client.server.games().Find("stream-portal"));
   client.From("");
   CHECK_FALSE(client.server.games().Find("stream-portal"));
   CHECK(client.Stream("celeste").is_null());
@@ -485,14 +507,30 @@ TEST_CASE("The stream server's games are listed, and stay while it's out of reac
 TEST_CASE("Play streams a game or starts it here, whichever was last picked") {
   if (!test::Has(test::SystemdUserSession(), "systemd user session")) return;
   Client client("stream-play");
-  CHECK(client.Play("stream-portal", "{}") == "stream desk Portal --quit-after");
+  CHECK(client.Play("stream-portal", "{}") == "stream --quit-after -- desk Portal");
 
   CHECK(client.Play("celeste", "{}") == "here");  // until told otherwise
-  CHECK(client.Play("celeste", R"({"where": "stream"})") == "stream desk Celeste --quit-after");
-  CHECK(client.Play("celeste", "{}") == "stream desk Celeste --quit-after");
+  CHECK(client.Play("celeste", R"({"where": "stream"})") == "stream --quit-after -- desk Celeste");
+  CHECK(client.Play("celeste", "{}") == "stream --quit-after -- desk Celeste");
+  CHECK(client.Stream("celeste")["last"] == true);
+  fs::remove(client.bin / "ran");
+  REQUIRE(client.http.Post("/v1/stream/quit"));
+  CHECK(files::ReadFile(client.bin / "ran") == "quit -- desk\n");
+  CHECK(client.Stream("celeste")["last"] == false);
+  // The copy here is played while the server is out of reach, and the choice stays.
+  test::Touch(client.bin / "off");
+  REQUIRE_FALSE(client.server.services().RefreshServerGames(true).has_value());
+  CHECK(client.Play("celeste", "{}") == "here");
+  fs::remove(client.bin / "off");
+  client.From("desk");
   // A stream from this computer doesn't change what was picked at it.
   CHECK(client.Play("celeste", R"({"where": "here", "served": true})") == "here");
   CHECK(client.Stream("celeste")["play"] == true);
   CHECK(client.Play("celeste", R"({"where": "here"})") == "here");
   CHECK(client.Stream("celeste")["play"] == false);
+  // Its files are gone, so only the server can play it.
+  REQUIRE(client.server.games()
+              .Update("celeste", [](model::Game& g) { g.status = model::GameStatus::Missing; })
+              .has_value());
+  CHECK(client.Play("celeste", "{}") == "stream --quit-after -- desk Celeste");
 }

@@ -25,7 +25,8 @@ std::vector<PlayChoice> PlayChoices(const GameSummary& game, bool all) {
   if (game.stream.server.empty()) return ChoicesHere(game, all);
   const PlayChoice stream{kStreamOption,
                           "Stream from " + QString::fromStdString(game.stream.server)};
-  if (game.stream.only) return {stream};
+  // A copy here that isn't set up, or whose files are gone, can't be played.
+  if (game.stream.only || (game.status != "ready" && game.status != "updating")) return {stream};
   std::vector<PlayChoice> choices = ChoicesHere(game, all);
   for (PlayChoice& choice : choices)
     if (choice.option == "game") choice.label = QString(RunVerb(game)) + " here";
@@ -39,6 +40,11 @@ std::vector<PlayChoice> ToolChoices(const GameSummary& game) {
     if (option.mode == "tool") tools.push_back({option.id, QString::fromStdString(option.name)});
   }
   return tools;
+}
+
+QString ServerLine(const GameSummary& game) {
+  const QString server = QString::fromStdString(game.stream.server);
+  return game.stream.reachable ? "On " + server : server + " can't be reached";
 }
 
 }  // namespace mira_gui

@@ -12,6 +12,7 @@
 #include "GamePresentation.h"
 #include "GameTileDelegate.h"
 #include "LibrarySort.h"
+#include "PlayChoices.h"
 
 namespace mira_gui {
 
@@ -291,7 +292,7 @@ QVariant GameLibraryModel::data(const QModelIndex& index, int role) const {
     case GameTileDelegate::AppRole:
       return IsApp(game);
     case GameTileDelegate::HostRole:
-      return game.stream.only ? "On " + QString::fromStdString(game.stream.server) : QString();
+      return game.stream.only ? ServerLine(game) : QString();
     case GameTileDelegate::ToolsRole:
       return QString::fromStdString(OpenToolsLabel(game));
     default:
@@ -338,6 +339,7 @@ bool GameFilterProxy::MatchesKey(const GameSummary& game, const QString& key, Ap
   if (key == "attention") {
     return game.status == "not_set_up" || game.status == "missing";
   }
+  if (key == "ready" && game.stream.only) return false;  // not installed here
   return key == QLatin1StringView(game.status.data(), static_cast<qsizetype>(game.status.size()));
 }
 

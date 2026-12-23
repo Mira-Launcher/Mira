@@ -527,7 +527,7 @@ void GameCard::UpdateIdentity() {
   const QString source = info != nullptr ? info->name : StatusLabel(game->source);
   QStringList facts;
   if (game->stream.only)
-    facts << "On " + QString::fromStdString(game->stream.server);
+    facts << ServerLine(*game);
   else if (!source.isEmpty())
     facts << source;
   if (game->owned_by_other_account) facts << "Owned by another account";

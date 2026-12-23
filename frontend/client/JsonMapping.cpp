@@ -78,7 +78,9 @@ GameSummary ToGameSummary(const json& entry) {
   if (const auto stream = entry.find("stream"); stream != entry.end() && stream->is_object()) {
     game.stream = {.server = mapping::Str(*stream, "server"),
                    .only = mapping::Bool(*stream, "only"),
-                   .play = mapping::Bool(*stream, "play")};
+                   .play = mapping::Bool(*stream, "play"),
+                   .reachable = stream->value("reachable", true),
+                   .last = mapping::Bool(*stream, "last")};
   }
   return game;
 }

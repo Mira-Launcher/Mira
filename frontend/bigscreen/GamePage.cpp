@@ -205,6 +205,9 @@ std::vector<GamePage::Button> GamePage::Buttons() const {
     buttons = {{Action::Stop, "Stop"}};
   } else if (NeedsSetup(item_)) {
     buttons = {{Action::Install, SetupLabel(item_)}};
+    if (!item_.game->stream.server.empty())
+      buttons.push_back(
+          {Action::Play, PlayChoices(*item_.game, /*all=*/false).front().label, kStreamOption});
   } else {
     const std::vector<PlayChoice> choices = PlayChoices(*item_.game, /*all=*/false);
     for (const PlayChoice& choice : choices) {

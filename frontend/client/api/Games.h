@@ -31,6 +31,9 @@ void LaunchGameAsync(QObject* context, const std::string& id, const std::string&
 void StopGameAsync(QObject* context, const std::string& id,
                    std::function<void(StopResult)> callback);
 
+// Quits whatever Moonlight has running on the streaming computer.
+void QuitStreamAsync(QObject* context, std::function<void(StopResult)> callback);
+
 // GET /v1/games/{id}, for the detail/edit view.
 void GetGameAsync(QObject* context, const std::string& id,
                   std::function<void(GameDetailResult)> callback);

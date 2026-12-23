@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -27,12 +28,12 @@ inline bool OnlyOnServer(const model::Game& game) {
   return game.source == kSource;
 }
 
-// The app names in what `moonlight list --csv` printed, without the two Sunshine starts with
-// ("Desktop", "Steam Big Picture"); nullopt when it printed no list.
+// The app names in what `moonlight list --csv` printed, without the ones Sunshine starts with
+// ("Desktop" and such); nullopt when it printed no list.
 std::optional<std::vector<std::string>> ParseAppList(std::string_view output);
 
-// What two copies of a game have in common: its name without case, spaces, punctuation or marks
-// such as (TM).
+// What two copies of a game have in common: its name without case, accents, spaces, punctuation or
+// marks such as (TM).
 std::string TitleKey(std::string_view name);
 
 // Asks the server for its games. Takes a second or so, up to 20 when it's off.
@@ -42,11 +43,22 @@ Result<std::vector<std::string>> ListServer(const config::Config& config);
 // connection leaves it running.
 Result<Command> StreamCommand(const config::Config& config, const std::string& app);
 
+// Quits whatever Moonlight has running on the server, as a game a lost connection left there.
+Result<void> QuitOnServer(const config::Config& config);
+
 // The server's games as last listed, matched to the library's.
 class ServerGames {
  public:
   // The server's name for `game`, or nullopt when the server doesn't have it.
   std::optional<std::string> AppFor(const config::Config& config, const model::Game& game) const;
+
+  // The last list taken; nullopt before the first.
+  std::optional<std::vector<std::string>> Listed() const;
+
+  // Whether the server answered when last asked. True until it's asked.
+  bool Reachable() const { return reachable_; }
+  // Returns whether that changed.
+  bool SetReachable(bool reachable) { return reachable_.exchange(reachable) != reachable; }
 
   struct Changes {
     std::vector<model::Game> added;
@@ -61,7 +73,9 @@ class ServerGames {
                 const std::function<bool(const std::string&)>& busy);
 
  private:
+  std::atomic<bool> reachable_ = true;
   mutable std::mutex mutex_;
+  std::optional<std::vector<std::string>> listed_;
   std::map<std::string, std::string> apps_;     // TitleKey -> the server's name
   std::map<std::string, std::string> matched_;  // a game here -> the server and its name there
 };

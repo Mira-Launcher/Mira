@@ -24,5 +24,7 @@ struct PlayChoice {
 std::vector<PlayChoice> PlayChoices(const GameSummary& game, bool all);
 // Its tool options, which open by themselves.
 std::vector<PlayChoice> ToolChoices(const GameSummary& game);
+// Where a game that's only on the server is: "On desk", or that desk can't be reached.
+QString ServerLine(const GameSummary& game);
 
 }  // namespace mira_gui

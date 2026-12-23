@@ -270,6 +270,13 @@ TEST_CASE("Streaming is offered beside the copy here, first when Play streams it
   CHECK(PlayChoices(game, false).front().option == kStreamOption);
   game.stream.only = true;
   CHECK(PlayChoices(game, true).size() == 1);
+  game.stream.only = false;
+  game.status = "missing";
+  REQUIRE(PlayChoices(game, false).size() == 1);
+  CHECK(PlayChoices(game, false).front().option == kStreamOption);
+  CHECK(ServerLine(game) == "On desk");
+  game.stream.reachable = false;
+  CHECK(ServerLine(game) == "desk can't be reached");
 }
 
 TEST_CASE("ToSaves reads a game's backups, locations and cloud, null entry and all") {

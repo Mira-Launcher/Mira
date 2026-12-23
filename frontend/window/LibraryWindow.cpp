@@ -2191,7 +2191,8 @@ void LibraryWindow::AskRemove(const std::vector<std::string>& ids) {
     std::vector<mira_gui::RemovalPlan> plans;
     for (mira_gui::RemovalPlan& plan : result.plans) {
       const mira_gui::GameSummary* game = FindGame(plan.id);
-      if (game == nullptr) continue;  // removed while asking
+      if (game == nullptr) continue;    // removed while asking
+      if (game->stream.only) continue;  // nothing of it is here, and it would come back
       games.push_back(*game);
       plans.push_back(std::move(plan));
     }

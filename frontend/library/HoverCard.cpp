@@ -13,6 +13,7 @@
 #include "../components/Text.h"
 #include "../theme/Theme.h"
 #include "GamePresentation.h"
+#include "PlayChoices.h"
 #include "TitleRatings.h"
 
 namespace mira_gui {
@@ -91,7 +92,7 @@ void HoverCard::ShowGame(const GameSummary& game, bool running, const QString& h
                        .arg(StatusColor(running ? "running" : game.status).name(),
                             running ? RunningLabel(game) : StatusLabel(game.status)));
 
-  SetLine(platform_line_, game.stream.only ? "Runs on " + QString::fromStdString(game.stream.server)
+  SetLine(platform_line_, game.stream.only            ? ServerLine(game)
                           : game.platform == "native" ? QString("Native, no Proton involved")
                           : game.platform == "web"    ? QString("HTML, opens in a browser")
                           : game.platform == "folder"

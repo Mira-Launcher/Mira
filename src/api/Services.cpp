@@ -129,11 +129,8 @@ Services::Services(config::Config& config_in, store::GameStore& games_in, EventB
     }
     StopSharedIfIdle(id);
     RefreshAchievementsAfterPlay(id);
-    {
-      const std::lock_guard lock(streamed_mutex_);
-      // It ran on the server, whose Mira looks after its saves and sends its playtime.
-      if (streamed_.erase(id) > 0) return;
-    }
+    // It ran on the server, whose Mira looks after its saves and sends its playtime.
+    if (NoteStreamed(id, false)) return;
     if (config.GetBool("epic.sync_playtime") && id.starts_with("epic-"))
       playtime_sends.Post([this, id] { epic::SendPlaytime(config, games, id); });
     // Its tags may have changed while it ran.
@@ -198,9 +195,9 @@ Services::~Services() {
   if (external_watch_.joinable()) external_watch_.join();
   supervisor.Stop();  // a tool's exit callback uses members destroyed before it
   // Their tasks report to `jobs`, which is destroyed before the lanes are.
-  for (Lane* lane :
-       {&tricks, &artwork_selects, &artwork_thumbs, &operations, &steam_installs, &installs,
-        &achievements, &achievement_icons, &playtime_sends, &saves, &folder_sorts, &catalog_checks})
+  for (Lane* lane : {&tricks, &artwork_selects, &artwork_thumbs, &operations, &steam_installs,
+                     &installs, &achievements, &achievement_icons, &served_games, &playtime_sends,
+                     &saves, &folder_sorts, &catalog_checks})
     lane->Stop();
 }
 
@@ -391,6 +388,8 @@ void Services::ApplySettings(const std::vector<std::string>& keys) {
   if (std::ranges::contains(keys, std::string("stream.server"))) {
     // Someone just named it, so they're told when it doesn't work.
     operations.Post([this] {
+      ApplyServerGames({});  // the last server's
+      server_games.SetReachable(true);
       if (auto refreshed = RefreshServerGames(true); !refreshed)
         events.PublishNotification(
             model::NotifyLevel::Warning,
@@ -497,24 +496,44 @@ Result<void> Services::RefreshServerGames(bool asked) {
   else if (!lock.try_lock())
     return {};  // one is under way
   if (!asked && model::NowSeconds() - server_refreshed_at_ < kEveryS) return {};
-  std::vector<std::string> apps;
-  if (!config.GetString("stream.server").empty()) {
-    server_refreshed_at_ = model::NowSeconds();
-    auto listed = stream::ListServer(config);
-    // Off or out of reach: its games stay in the library.
-    if (!listed) return std::unexpected(listed.error());
-    apps = std::move(*listed);
+  const std::string server = config.GetString("stream.server");
+  if (server.empty()) {
+    ApplyServerGames({});
+    return {};
   }
+  server_refreshed_at_ = model::NowSeconds();
+  auto listed = stream::ListServer(config);
+  if (config.GetString("stream.server") != server) return {};  // renamed meanwhile, asked again
+  const bool changed = server_games.SetReachable(listed.has_value());
+  if (listed) ApplyServerGames(*listed);
+  if (changed) {
+    for (const model::Game& game : games.All())
+      if (server_games.AppFor(config, game)) events.Publish("game.updated", Record(game));
+  }
+  // Off or out of reach: its games stay in the library.
+  if (!listed) return std::unexpected(listed.error());
+  return {};
+}
+
+void Services::ApplyServerGames(const std::vector<std::string>& apps) {
+  const std::lock_guard lock(server_apply_mutex_);
   const auto changes = server_games.Apply(config, games, apps, [this](const std::string& id) {
     return supervisor.IsRunning(id) || !supervisor.ReservedFor(id).empty();
   });
   if (!changes.removed.empty()) events.Publish("games.removed", {{"ids", changes.removed}});
   for (const model::Game& game : changes.added) events.Publish("game.updated", Record(game));
-  for (const model::Game& game : changes.updated) events.Publish("game.updated", Record(game));
+  for (const model::Game& game : changes.updated) {
+    SyncDesktopEntry(game.id);  // it may be hidden now
+    events.Publish("game.updated", Record(game));
+  }
   if (!changes.added.empty()) QueueMetadata(changes.added);
   for (const std::string& id : changes.matched)
     if (const auto game = games.Find(id)) events.Publish("game.updated", Record(*game));
-  return {};
+}
+
+void Services::MatchServerGames() {
+  if (const auto listed = server_games.Listed(); listed && !listed->empty())
+    ApplyServerGames(*listed);
 }
 
 void Services::RefreshServerGamesLater(bool asked) {
@@ -531,12 +550,47 @@ void Services::KeepPlayChoice(const std::string& id, bool stream) {
   if (kept) events.Publish("game.updated", Record(*kept));
 }
 
-void Services::NoteStreamed(const std::string& id, bool streamed) {
+bool Services::PlayStreams(const model::Game& game) const {
+  if (stream::OnlyOnServer(game)) return true;
+  if (!server_games.Reachable() || !server_games.AppFor(config, game)) return false;
+  return game.status == model::GameStatus::Missing ||
+         config::Resolver(config, game.overrides).GetBool("stream.play");
+}
+
+bool Services::NoteStreamed(const std::string& id, bool streamed) {
+  constexpr const char* kKey = "stream.running";  // kept, as a game outlives mirad
+  std::string before;
+  if (streamed) {
+    const std::lock_guard lock(streamed_mutex_);
+    before = std::exchange(last_streamed_, id);
+  }
+  if (streamed && before != id) {
+    for (const std::string& changed : {before, id})  // the last one streamed, until now and now
+      if (const auto game = games.Find(changed)) events.Publish("game.updated", Record(*game));
+  }
   const std::lock_guard lock(streamed_mutex_);
+  json ids = json::parse(games.Secret(kKey), nullptr, false);
+  if (!ids.is_object()) ids = json::object();
+  const bool was = ids.contains(id);
+  if (was == streamed) return was;
   if (streamed)
-    streamed_.insert(id);
+    ids[id] = true;
   else
-    streamed_.erase(id);
+    ids.erase(id);
+  if (auto kept = games.SetSecret(kKey, ids.empty() ? "" : ids.dump()); !kept)
+    log::Warn("couldn't note that {} is streamed: {}", id, kept.error().message);
+  return was;
+}
+
+Result<void> Services::QuitOnServer() {
+  if (auto quit = stream::QuitOnServer(config); !quit) return quit;
+  std::string id;
+  {
+    const std::lock_guard lock(streamed_mutex_);
+    id = std::exchange(last_streamed_, {});
+  }
+  if (const auto game = games.Find(id)) events.Publish("game.updated", Record(*game));
+  return {};
 }
 
 void Services::SyncSteamArt(const std::string& game_id) {
@@ -562,6 +616,7 @@ void Services::SyncSteamArt(const std::string& game_id) {
 
 void Services::AfterImport(const std::vector<model::Game>& added) {
   SyncDesktopEntries();
+  MatchServerGames();
   QueueMetadata(added);
 }
 
@@ -677,12 +732,17 @@ void Services::AddRecordFields(json& record, const model::Game& game,
     record["store_url"] = std::move(page);
   AddSorting(record, settings.rules, game);
   if (const auto app = server_games.AppFor(config, game)) {
-    const bool only = stream::OnlyOnServer(game);
-    record["stream"] = {
-        {"server", config.GetString("stream.server")},
-        {"app", *app},
-        {"only", only},
-        {"play", only || config::Resolver(config, game.overrides).GetBool("stream.play")}};
+    std::string last;
+    {
+      const std::lock_guard lock(streamed_mutex_);
+      last = last_streamed_;
+    }
+    record["stream"] = {{"server", config.GetString("stream.server")},
+                        {"app", *app},
+                        {"only", stream::OnlyOnServer(game)},
+                        {"reachable", server_games.Reachable()},
+                        {"play", PlayStreams(game)},
+                        {"last", last == game.id}};
   }
   if (game.source == "steam") {
     const std::lock_guard lock(steam_others_mutex_);
@@ -814,7 +874,8 @@ library::ScanSummary Services::Scan() {
     scanner.UseInstallLane(installs);
     scanner.UseRunningCheck([this](const std::string& id) { return supervisor.IsRunning(id); });
     library::ScanSummary summary = scanner.ScanAll();
-    SyncServedGames();  // also what changed while mirad was off
+    SyncServedGames();   // also what changed while mirad was off
+    MatchServerGames();  // a game found here may be one of the server's
     QueueMetadata(summary.added_games);
     lock.lock();
     scan_ = {};

@@ -250,6 +250,11 @@ void RegisterLibraryRoutes(Router& http, Services& s) {
     SendJson(res, {{"status", "refreshing"}}, 202);
   });
 
+  http.Post("/v1/stream/quit", [&s](const Request&, Response& res) {
+    if (auto quit = s.QuitOnServer(); !quit) return SendError(res, 502, quit.error());
+    SendJson(res, {{"status", "quit"}});
+  });
+
   http.Post("/v1/library/scan", [&s](const Request& req, Response& res) {
     s.RefreshServerGamesLater(/*asked=*/true);
     s.StartJob(req, res, "scan", "", "Scanning your library",

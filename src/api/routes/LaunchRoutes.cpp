@@ -769,11 +769,10 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
       return Stream(s, res, *game);
     }
     const bool last = config::Resolver(s.config, game->overrides).GetBool("stream.play");
-    // Play without a choice keeps to the copy here while the server is out of reach.
-    if (where == "stream" || (where.empty() && last && !asked.contains("option") &&
-                              !asked.contains("files") && s.server_games.AppFor(s.config, *game))) {
+    if (where == "stream" || (where.empty() && !asked.contains("option") &&
+                              !asked.contains("files") && s.PlayStreams(*game))) {
       Stream(s, res, *game);
-      if (res.status < 400 && !last) s.KeepPlayChoice(game->id, true);
+      if (res.status < 400 && !last && where == "stream") s.KeepPlayChoice(game->id, true);
       return;
     }
     // Only a choice someone made here counts, not one from a stream (`mira stream-serve`).

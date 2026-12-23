@@ -58,6 +58,11 @@ StopResult StopGameSync(const std::string& id) {
   return {reply.ok, reply.error};
 }
 
+StopResult QuitStreamSync() {
+  const transport::Reply reply = transport::Post("/v1/stream/quit");
+  return {reply.ok, reply.error};
+}
+
 void FillGameDetail(GameDetailResult& result, const json& body) {
   result.game = mapping::ToGameDetail(body);
 }
@@ -313,6 +318,10 @@ void LaunchGameAsync(QObject* context, const std::string& id, const std::string&
 void StopGameAsync(QObject* context, const std::string& id,
                    std::function<void(StopResult)> callback) {
   async::Run(context, [id] { return StopGameSync(id); }, std::move(callback));
+}
+
+void QuitStreamAsync(QObject* context, std::function<void(StopResult)> callback) {
+  async::Run(context, [] { return QuitStreamSync(); }, std::move(callback));
 }
 
 void GetGameAsync(QObject* context, const std::string& id,

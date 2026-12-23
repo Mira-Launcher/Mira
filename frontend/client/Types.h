@@ -65,9 +65,11 @@ struct GameLaunch {
 
 // A game's `stream`: the computer it can be streamed from (stream.server).
 struct GameStream {
-  std::string server;  // empty when it can't be streamed
-  bool only = false;   // it isn't installed here
-  bool play = false;   // Play streams it
+  std::string server;     // empty when it can't be streamed
+  bool only = false;      // it isn't installed here
+  bool play = false;      // Play streams it
+  bool reachable = true;  // it answered when last asked
+  bool last = false;      // streamed last, so it may have been left running there
 
   bool operator==(const GameStream&) const = default;
 };
@@ -222,7 +224,7 @@ inline bool IsPinned(const GameSummary& game) {
 // 409.
 inline bool CanPlayOrStop(const GameSummary& game) {
   return game.running || game.status == "ready" || game.status == "updating" ||
-         game.status == "not_set_up";
+         game.status == "not_set_up" || game.stream.play;
 }
 
 struct GamesResult {

@@ -77,15 +77,25 @@ void GameMenus::ShowGameMenu(const std::string& id, const QPoint& global_pos) {
   }
   if (host_.install_actions) host_.install_actions(*menu, id);
   // The game's other ways to start, and its tools.
-  if (!running && (status == "ready" || status == "updating")) {
+  if (!running && (status == "ready" || status == "updating" ||
+                   (status == "not_set_up" && !game.stream.server.empty()))) {
     if (const std::vector<PlayChoice> choices = PlayChoices(game, /*all=*/true);
-        choices.size() > 1) {
+        choices.size() > 1 || status == "not_set_up") {
       QMenu* with = menu->addMenu("Play with");
       for (const PlayChoice& choice : choices) {
         with->addAction(choice.label, this,
                         [this, id, option = choice.option] { host_.launch(id, option); });
       }
     }
+  }
+  if (!running && game.stream.last) {
+    const QString server = QString::fromStdString(game.stream.server);
+    menu->addAction("Quit what's running on " + server, this, [this, server] {
+      api::QuitStreamAsync(parent_, [this, server](StopResult result) {
+        if (!result.ok)
+          notify::FailedRequest(parent_, "Could not quit the game on " + server, result.error);
+      });
+    });
   }
   for (const PlayChoice& tool : ToolChoices(game)) {
     menu->addAction("Open " + tool.label, this,
