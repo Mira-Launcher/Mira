@@ -291,6 +291,7 @@ class SourcePage : public QWidget {
   TileGrid* dragging_grid_ = nullptr;       // a drag-select pressed on the page's background
 
   // The last lists, kept so a switch of hidden mode shows the other part at once.
+  std::set<std::string> covers_asked_;  // titles of owned_result_ queued for their covers
   StoreLibraryResult owned_result_;
   HumbleLibraryResult bundles_result_;
   QHash<QString, RemovedGame> removed_;  // id -> a removed game listed on Local, by owned_'s ref

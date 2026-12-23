@@ -231,7 +231,9 @@ void SettingsPanel::Load() {
     BuildSchemaPages();
 
     const auto list_runners = [this] {
-      api::ListRunnersAsync(this, [this](RunnersResult result) { PopulateRunnerCombos(result); });
+      api::ListRunnersAsync(this, runners_reply_.Wrap([this](RunnersResult result) {
+        PopulateRunnerCombos(result);
+      }));
     };
     list_runners();
     connect(EventHub::Instance(), &EventHub::RunnersChanged, this, list_runners);
@@ -972,9 +974,7 @@ void SettingsPanel::SaveMiraFolders(const QStringList& folders) {
           notify::FailedRequest(this, "Could not change the Mira folders", result.error);
           return;
         }
-        api::GetConfigAsync(this, [this](ConfigResult config) {
-          if (config.ok) ShowMiraFolders(config);
-        });
+        ReloadValues();
       });
 }
 

@@ -1619,7 +1619,10 @@ void SourcePage::OfferSteamFix(const ApiError& error) {
 void SourcePage::ShowOwned(const StoreLibraryResult& result) {
   // Signed out since it was asked: the sign-in line stays.
   if (status_known_ && !owned_available_) return;
-  if (&result != &owned_result_) owned_result_ = result;
+  if (&result != &owned_result_) {
+    owned_result_ = result;
+    covers_asked_.clear();
+  }
   check_failed_ = false;
   // Signed out fails the list too: the status, still on its way, says that better.
   if (!result.ok && IsStore() && !status_known_) return;
@@ -1691,7 +1694,8 @@ void SourcePage::ShowOwned(const StoreLibraryResult& result) {
       }
       if (title.review_percent >= 0)
         review_percents_.insert(QString::fromStdString(title.ref), title.review_percent);
-      uninstalled.push_back(title);
+      // Once per list: picking a category shows the same titles again.
+      if (covers_asked_.insert(title.ref).second) uninstalled.push_back(title);
     }
   }
   // Covers already fetched are skipped; the rest arrive as events.

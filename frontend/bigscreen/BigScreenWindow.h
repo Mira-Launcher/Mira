@@ -225,6 +225,8 @@ class BigScreenWindow : public QWidget, public actions::SavesChooser {
   bool prefs_loaded_ = false;
   int prefs_request_ = 0;
   int prefs_applied_ = 0;
+  async::Latest settings_reply_;
+  int settings_saving_ = 0;        // SetSetting's saves under way
   std::string prefs_fingerprint_;  // the last config.changed table applied, layout keys left out
   GamepadInput* input_ = nullptr;
   HeroBackground* hero_ = nullptr;

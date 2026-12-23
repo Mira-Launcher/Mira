@@ -193,6 +193,7 @@ class ArtPickerPanel : public QWidget {
   QWidget* match_row_ = nullptr;
   QComboBox* match_ = nullptr;
   QLineEdit* match_search_ = nullptr;
+  async::Latest open_request_;   // the slot opened last
   async::Latest match_request_;  // the latest SteamGridDB search, so an older answer is dropped
   QStackedWidget* stack_ = nullptr;
   QListWidget* grid_ = nullptr;

@@ -157,6 +157,7 @@ void GameCard::Build(const GameSummary* title) {
         if (live && form_ != nullptr &&
             ((type == "config.changed" && events::SettingsChanged(data)) || type == "stream.gap"))
           form_->Reload();
+        if (live && form_ != nullptr && type == "stream.gap") LoadSaves();
         if (live && form_ != nullptr &&
             ((type == "game.saves_changed" && events::ParseGameId(data) == id_) ||
              type == "saves.manifest_changed"))
@@ -609,8 +610,11 @@ void GameCard::LoadSaves() {
     if (!request.Current()) return;
     // Activity events arrive in order and may be newer than this answer's `doing`.
     result.doing = library_->SavesDoing(id_);
+    if (!result.ok && saves_) {  // what was read before stays
+      open_saves_when_loaded_ = false;
+      return;
+    }
     if (!result.ok) {
-      saves_.reset();
       panel_->SetSavesShown(false);
       open_saves_when_loaded_ = false;
       CloseSaves();

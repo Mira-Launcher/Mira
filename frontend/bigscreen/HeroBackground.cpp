@@ -205,10 +205,16 @@ void HeroBackground::LoadHero() {
       [this, key](QImage image) {
         if (heroes_.size() >= kKeepHeroes) heroes_.clear();
         const QPixmap hero = image.isNull() ? QPixmap() : QPixmap::fromImage(std::move(image));
+        if (hero.isNull() && Listed(key, "hero")) return;  // failed: asked again next time
         heroes_.insert(key, hero);
         if (key == key_ && !hero.isNull()) Fade(hero);
       },
       ScreenSize());
+}
+
+bool HeroBackground::Listed(const QString& key, const std::string& slot) const {
+  const Item item = window_->Find(key);
+  return item.game && item.game->art && item.game->art->contains(slot);
 }
 
 void HeroBackground::LoadLogo(const QString& key) {
@@ -217,6 +223,7 @@ void HeroBackground::LoadLogo(const QString& key) {
   api::GetArtworkImageAsync(
       this, key.toStdString(), "logo",
       [this, key](QImage image) {
+        if (image.isNull() && Listed(key, "logo")) return;
         if (logos_.size() >= kKeepLogos) logos_.clear();
         logos_.insert(key, image.isNull() ? QPixmap() : QPixmap::fromImage(std::move(image)));
         emit ArtChanged();

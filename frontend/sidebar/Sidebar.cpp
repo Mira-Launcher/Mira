@@ -603,30 +603,32 @@ void Sidebar::LoadSources(Recheck recheck) {
     const QString id = source.id;
     // A store's status asks its account over the network; sign-ins and outs arrive as events.
     if (recheck != Recheck::All && source_ready_.contains(id)) continue;
-    api::GetStoreStatusAsync(this, id.toStdString(), [this, id, request](StoreStatusResult status) {
-      // A failed request says nothing about the account; an older one may be from before a
-      // sign-out.
-      if (!status.ok || !request.Current()) return;
-      source_ready_[id] = status.authenticated;
-      source_account_[id] = QString::fromStdString(status.account);
-      UpdateSourcesSoon();
-    });
+    api::GetStoreStatusAsync(
+        this, id.toStdString(),
+        [this, id, request = store_status_[id].Next()](StoreStatusResult status) {
+          // A failed request says nothing about the account; an older one may be from before a
+          // sign-out.
+          if (!status.ok || !request.Current()) return;
+          source_ready_[id] = status.authenticated;
+          source_account_[id] = QString::fromStdString(status.account);
+          UpdateSourcesSoon();
+        });
   }
-  api::GetLaunchersAsync(this, [this](LaunchersResult result) {
+  api::GetLaunchersAsync(this, launchers_reply_.Wrap([this](LaunchersResult result) {
     if (!result.ok) return;
     for (const LauncherInfo& launcher : result.launchers) {
       source_ready_[QString::fromStdString(launcher.id)] = launcher.installed;
     }
     UpdateSourcesSoon();
-  });
+  }));
   // An emulator once it's there to run.
-  api::GetEmulatorsAsync(this, [this](EmulatorsResult result) {
+  api::GetEmulatorsAsync(this, emulators_reply_.Wrap([this](EmulatorsResult result) {
     if (!result.ok) return;
     for (const EmulatorInfo& emulator : result.emulators) {
       source_ready_[QString::fromStdString(emulator.id)] = emulator.installed;
     }
     UpdateSourcesSoon();
-  });
+  }));
 }
 
 void Sidebar::SetRemovedGames(RemovedGames* removed) {

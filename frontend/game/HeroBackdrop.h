@@ -6,6 +6,7 @@
 #include <QWidget>
 #include <string>
 
+#include "../client/Async.h"
 #include "../client/Types.h"
 
 class QTimer;
@@ -73,6 +74,7 @@ class HeroBackdrop : public QWidget {
   qint64 rendered_key_ = 0;
   QColor tone_;  // DominantColor of Source(), at tone_key_
   qint64 tone_key_ = 0;
+  async::Latest hero_reply_;
 };
 
 // The game card's backdrop: a blurred wash of the hero (or the cover) over the whole card, the

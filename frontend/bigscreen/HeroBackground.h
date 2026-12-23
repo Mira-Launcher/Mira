@@ -60,6 +60,8 @@ class HeroBackground : public QWidget {
   QPixmap Blurred(const Item& item) const;
   void Fade(const QPixmap& art);
   void LoadHero();
+  // Whether the game's record says it has art for `slot`.
+  bool Listed(const QString& key, const std::string& slot) const;
   void LoadLogo(const QString& key);
   QSize ScreenSize() const;
   void CreatePlayer();

@@ -45,10 +45,12 @@ void OverridesEditor::Load() {
 
 void OverridesEditor::Reload() {
   // Settings' values too, which undo puts back and may have changed since.
-  api::GetConfigAsync(this, [this](ConfigResult settings) {
+  const auto request = values_reply_.Next();
+  api::GetConfigAsync(this, [this, request](ConfigResult settings) {
+    if (!request.Current()) return;
     if (settings.ok) settings_values_ = settings.values;
-    api::GetGameConfigAsync(this, game_id_, [this](GameConfigResult config) {
-      if (config.ok) ApplyValues(config);
+    api::GetGameConfigAsync(this, game_id_, [this, request](GameConfigResult config) {
+      if (config.ok && request.Current()) ApplyValues(config);
     });
   });
 }
@@ -126,14 +128,14 @@ void OverridesEditor::BuildRows(const ConfigSchemaResult& schema) {
     if (paired != nullptr && paired < &field) PairChoices(*paired, field);
   }
   const auto list_runners = [this] {
-    api::ListRunnersAsync(this, [this](RunnersResult runners) {
+    api::ListRunnersAsync(this, runners_reply_.Wrap([this](RunnersResult runners) {
       loading_ = true;
       for (Field& field : fields_) {
         if (field.combo != nullptr && field.entry.is_runner_ref)
           FillRunnerCombo(field.combo, runners, field.entry);
       }
       loading_ = false;
-    });
+    }));
   };
   list_runners();
   connect(EventHub::Instance(), &EventHub::RunnersChanged, this, list_runners);

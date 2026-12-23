@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "../client/Async.h"
 #include "../client/Types.h"
 #include "../settings/SettingEditor.h"
 
@@ -113,6 +114,8 @@ class OverridesEditor : public QObject {
   bool values_loaded_ = false;
   bool loading_ = false;
   std::vector<Field> fields_;
+  async::Latest values_reply_;
+  async::Latest runners_reply_;
 };
 
 }  // namespace mira_gui

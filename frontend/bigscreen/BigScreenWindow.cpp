@@ -511,11 +511,12 @@ void BigScreenWindow::LoadPrefs() {
 }
 
 void BigScreenWindow::LoadSettings() {
-  api::GetConfigAsync(this, [this](ConfigResult result) {
+  if (settings_saving_ > 0) return;  // asked once they're saved, or the old value would flash back
+  api::GetConfigAsync(this, settings_reply_.Wrap([this](ConfigResult result) {
     if (!result.ok) return;
     settings_ = std::move(result.values);
     RefreshPages();
-  });
+  }));
 }
 
 void BigScreenWindow::ShowPrefs(const FrontendPrefs& prefs) {
@@ -534,10 +535,14 @@ QString BigScreenWindow::Setting(const std::string& key, const QString& fallback
 }
 
 void BigScreenWindow::SetSetting(const std::string& key, const std::string& value) {
-  settings_[key] = value;  // shown at once; config.changed brings the saved value
+  settings_[key] = value;  // shown at once; the saved value is read back after
+  settings_reply_.Skip();
+  ++settings_saving_;
   RefreshPages();
   api::PatchConfigAsync(this, {ConfigEdit{key, "a string", value}}, [this](PatchConfigResult r) {
     if (!r.ok) Toast("Couldn't save the setting: " + QString::fromStdString(r.error.message));
+    --settings_saving_;
+    LoadSettings();
   });
 }
 

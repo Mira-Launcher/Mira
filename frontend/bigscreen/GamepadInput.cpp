@@ -17,9 +17,6 @@ struct SDL_Gamepad;
 using SDL_JoystickID = std::uint32_t;
 constexpr std::uint32_t kInitGamepad = 0x00002000u;
 constexpr std::uint32_t kInitEvents = 0x00004000u;
-// SDL_InitSubSystem and SDL_QuitSubSystem aren't thread safe, and one input can be opening the
-// controllers on a worker thread while another starts.
-std::mutex g_init;
 enum Button {
   kSouth,
   kEast,
@@ -132,21 +129,21 @@ struct GamepadInput::Sdl {
     SetHint("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
     // SDL would otherwise swallow SIGINT and SIGTERM, so mira-gui couldn't be stopped.
     SetHint("SDL_NO_SIGNAL_HANDLERS", "1");
-    const std::lock_guard lock(g_init);
+    const std::lock_guard lock(sdl_init);
     events = Init(kInitEvents);
     return events;
   }
 
   // About 50 ms, so it may run on another thread.
   bool OpenGamepads() {
-    const std::lock_guard lock(g_init);
+    const std::lock_guard lock(sdl_init);
     gamepads = Init(kInitGamepad);
     return gamepads;
   }
 
   ~Sdl() {
     for (const Open& pad : open) CloseGamepad(pad.pad);
-    const std::lock_guard lock(g_init);
+    const std::lock_guard lock(sdl_init);
     if (gamepads) QuitSubSystem(kInitGamepad);
     if (events) QuitSubSystem(kInitEvents);
   }

@@ -474,12 +474,14 @@ void ArtPickerPanel::Open(const std::string& slot) {
     matches_loaded_ = true;
     LoadMatches(QString());
   }
-  api::GetMetadataAsync(this, id_, [this, slot](GameMetadataResult result) {
-    if (slot != slot_) return;
-    Populate(result);
-    // Asked once the page shown has come: together they'd crowd SteamGridDB's answer to it out.
-    if (!counts_requested_) counts_from_ = result;
-  });
+  api::GetMetadataAsync(this, id_,
+                        [this, request = open_request_.Next()](GameMetadataResult result) {
+                          if (!request.Current()) return;
+                          Populate(result);
+                          // Asked once the page shown has come: together they'd crowd SteamGridDB's
+                          // answer to it out.
+                          if (!counts_requested_) counts_from_ = result;
+                        });
 }
 
 void ArtPickerPanel::RequestCounts(const GameMetadataResult& result) {

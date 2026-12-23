@@ -275,6 +275,7 @@ class SettingsPanel : public QWidget {
   Card* mira_folders_card_ = nullptr;
   ExpanderRow* removed_row_ = nullptr;  // opens the removed games in a window
   async::Latest removed_request_;
+  async::Latest runners_reply_;
   int prefs_request_ = 0;
   async::Latest reloads_;  // config.changed reloads
   int prefs_applied_ = 0;

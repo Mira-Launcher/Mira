@@ -567,12 +567,12 @@ FoundPage::FoundPage(const SetupContext& context) : context_(context) {
     if (asked_) Show();
   });
   connect(EventHub::Instance(), &EventHub::RunnersChanged, this, [this] {
-    api::ListRunnersAsync(this, [this](RunnersResult result) {
+    api::ListRunnersAsync(this, runners_reply_.Wrap([this](RunnersResult result) {
       if (!result.ok) return;
       runners_ = result.runners;
       runners_known_ = true;
       Show();
-    });
+    }));
   });
   connect(context.work, &SetupWork::Changed, this, [this] {
     if (asked_ && !std::ranges::any_of(runners_, [](const RunnerInfo& r) {
@@ -602,12 +602,12 @@ void FoundPage::Enter() {
     vulkan_ = std::move(result.vulkan);
     Show();
   });
-  api::ListRunnersAsync(this, [this](RunnersResult result) {
+  api::ListRunnersAsync(this, runners_reply_.Wrap([this](RunnersResult result) {
     if (!result.ok) return;
     runners_ = result.runners;
     runners_known_ = true;
     Show();
-  });
+  }));
   Show();
 }
 
@@ -1282,7 +1282,8 @@ void DonePage::Enter() {
       continue;
     }
     api::GetStoreStatusAsync(this, store.toStdString(), [this, store](StoreStatusResult status) {
-      signed_in_[store] = status.ok && status.authenticated;
+      if (!status.ok) return;  // says nothing about the account
+      signed_in_[store] = status.authenticated;
       ShowSummary();
     });
   }

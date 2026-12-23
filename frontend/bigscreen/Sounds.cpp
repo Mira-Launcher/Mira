@@ -6,6 +6,9 @@
 #include <numbers>
 #include <vector>
 
+#include "../client/Async.h"
+#include "GamepadInput.h"
+
 namespace mira_gui::bigscreen {
 namespace {
 
@@ -67,7 +70,9 @@ struct Sounds::Sdl {
     get(PutAudioStreamData, "SDL_PutAudioStreamData");
     get(ClearAudioStream, "SDL_ClearAudioStream");
     get(DestroyAudioStream, "SDL_DestroyAudioStream");
-    if (!ok || !Init(kInitAudio)) return false;
+    if (!ok) return false;
+    const std::lock_guard lock(sdl_init);
+    if (!Init(kInitAudio)) return false;
     const AudioSpec spec{kF32, 1, kRate};
     stream = OpenAudioDeviceStream(kDefaultPlayback, &spec, nullptr, nullptr);
     if (stream == nullptr) {
@@ -84,6 +89,7 @@ struct Sounds::Sdl {
 
   ~Sdl() {
     if (stream != nullptr) {
+      const std::lock_guard lock(sdl_init);
       DestroyAudioStream(stream);
       QuitSubSystem(kInitAudio);
     }
@@ -91,8 +97,14 @@ struct Sounds::Sdl {
 };
 
 Sounds::Sounds(QObject* parent) : QObject(parent) {
-  auto sdl = std::make_unique<Sdl>();
-  if (sdl->Load()) sdl_ = std::move(sdl);
+  // Off the UI thread: opening the audio device can wait on the sound server.
+  async::Run<std::shared_ptr<Sdl>>(
+      this,
+      [] {
+        auto sdl = std::make_shared<Sdl>();
+        return sdl->Load() ? sdl : nullptr;
+      },
+      [this](std::shared_ptr<Sdl> sdl) { sdl_ = std::move(sdl); }, async::Lane::Slow);
   idle_.setSingleShot(true);
   idle_.setInterval(3000);
   connect(&idle_, &QTimer::timeout, this, [this] { sdl_->PauseAudioStreamDevice(sdl_->stream); });

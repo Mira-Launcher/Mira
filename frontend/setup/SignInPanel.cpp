@@ -350,7 +350,7 @@ void SignInPanel::Refresh() {
   asked_ = true;
   const std::string id = id_.toStdString();
   if (mode_ == Mode::Store) {
-    api::GetStoreStatusAsync(this, id, [this, id](StoreStatusResult status) {
+    api::GetStoreStatusAsync(this, id, status_reply_.Wrap([this, id](StoreStatusResult status) {
       if (!status.ok) return ShowFailure("Could not ask Mira about it", status.error);
       if (status.tool_installed) {
         SetPreparing(false);
@@ -365,9 +365,9 @@ void SignInPanel::Refresh() {
         ShowFailure("Could not get ready", result.error);
         log_->ShowLast();
       });
-    });
+    }));
   } else if (mode_ == Mode::Launcher) {
-    api::GetLaunchersAsync(this, [this](LaunchersResult result) {
+    api::GetLaunchersAsync(this, status_reply_.Wrap([this](LaunchersResult result) {
       if (!result.ok) return ShowFailure("Could not ask Mira about it", result.error);
       for (const LauncherInfo& launcher : result.launchers) {
         if (QString::fromStdString(launcher.id) != id_) continue;
@@ -379,7 +379,7 @@ void SignInPanel::Refresh() {
           log_->ShowLast();
         }
       }
-    });
+    }));
   } else {
     api::GetConfigAsync(this, [this](ConfigResult result) {
       if (!result.ok) return ShowFailure("Could not ask Mira about it", result.error);

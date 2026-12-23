@@ -75,8 +75,8 @@ void HeroBackdrop::LoadHero() {
       screen != nullptr ? qRound(screen->geometry().width() * devicePixelRatioF()) : 1920;
   api::GetArtworkImageAsync(
       this, id, "hero",
-      [this, id](QImage image) {
-        if (game_.id != id || image.isNull()) return;
+      [this, id, request = hero_reply_.Next()](QImage image) {
+        if (!request.Current() || game_.id != id || image.isNull()) return;
         hero_ = QPixmap::fromImage(std::move(image));
         hero_preview_ = QPixmap();
         rendered_ = QPixmap();

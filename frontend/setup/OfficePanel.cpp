@@ -151,6 +151,7 @@ OfficePanel::OfficePanel(QWidget* parent, bool header) : QWidget(parent) {
             if (live) HandleEvent(type, data);
           });
   api::GetConfigAsync(this, [this](ConfigResult result) {
+    if (!result.ok) return ShowError(error_, "Could not read the chosen edition", result.error);
     const auto chosen = result.values.find("launchers.office.plan");
     for (QAbstractButton* button : plans_->buttons()) {
       button->setChecked(chosen != result.values.end() &&
@@ -161,7 +162,9 @@ OfficePanel::OfficePanel(QWidget* parent, bool header) : QWidget(parent) {
 }
 
 void OfficePanel::Refresh() {
-  api::GetLaunchersAsync(this, [this](LaunchersResult result) {
+  const auto request = status_reply_.Next();
+  api::GetLaunchersAsync(this, [this, request](LaunchersResult result) {
+    if (!request.Current()) return;
     if (!result.ok) return ShowError(error_, "Could not ask Mira about it", result.error);
     for (const LauncherInfo& launcher : result.launchers) {
       if (launcher.id != "office") continue;
@@ -172,7 +175,8 @@ void OfficePanel::Refresh() {
     }
     ShowState();
     if (!installed_) return;
-    api::GetStoreLibraryAsync(this, "office", false, [this](StoreLibraryResult listed) {
+    api::GetStoreLibraryAsync(this, "office", false, [this, request](StoreLibraryResult listed) {
+      if (!request.Current()) return;
       if (!listed.ok) return ShowError(error_, "Could not list the apps", listed.error);
       apps_ = listed.titles;
       if (picked_.isEmpty()) {

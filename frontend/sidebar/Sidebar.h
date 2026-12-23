@@ -206,9 +206,12 @@ class Sidebar : public QWidget {
   std::vector<QString> source_order_;   // saved order; see SourceOrder()
   // Store signed in / launcher installed, by source id, as last asked.
   QHash<QString, bool> source_ready_;
-  QHash<QString, QString> source_account_;     // signed-in account, where a store says
-  QHash<QString, qint64> source_imported_at_;  // last import, unix seconds
-  async::Latest sources_request_;              // RefreshSources keeps only the newest answer
+  QHash<QString, QString> source_account_;         // signed-in account, where a store says
+  QHash<QString, qint64> source_imported_at_;      // last import, unix seconds
+  async::Latest sources_request_;                  // RefreshSources keeps only the newest answer
+  std::map<QString, async::Latest> store_status_;  // one per store, as each is asked on its own
+  async::Latest launchers_reply_;
+  async::Latest emulators_reply_;
   // Source id to what has a newer release ("butler v15.32.0"), from GET /v1/updates.
   QHash<QString, QString> source_updates_;
   UpdateChecker* updates_ = nullptr;

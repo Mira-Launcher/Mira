@@ -49,7 +49,7 @@ class SourceSettingsCard : public SheetCard {
   // The runner list from `runners`, with `pick` selected.
   void FillRunners(const RunnersResult& runners, const QString& pick);
   // A build was installed or removed: list them again in every runner picker here.
-  void RunnersChanged();
+  void LoadRunners();
   void LoadSettings();
   void UpdateButtons();
   void ShowStatus(const QString& text, bool error);
@@ -65,7 +65,9 @@ class SourceSettingsCard : public SheetCard {
   QPushButton* runner_apply_ = nullptr;
   bool runner_can_apply_ = false;  // some games use another runner
   QString runner_ref_;             // what mirad last confirmed
-  async::Latest runner_serial_;    // bumped by Apply; older GET replies are dropped
+  async::Latest runners_reply_;
+  std::optional<QString> runner_pick_;  // what to show picked once the runners are listed
+  async::Latest runner_serial_;         // bumped by Apply; older GET replies are dropped
 
   std::vector<SettingEditor> settings_;
   // Until the first values arrive, every row differs from its empty `original` without an edit.
