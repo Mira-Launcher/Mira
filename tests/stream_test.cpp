@@ -359,9 +359,15 @@ TEST_CASE("The computers to stream from are the ones paired in Moonlight") {
 
   test::LiveServer server(env.dir / "mira");
   auto http = server.Client();
-  for (const nlohmann::json& entry : test::GetJson(http, "/v1/config/schema"))
-    if (entry["key"] == "stream.server")
-      CHECK(entry["one_of"] == nlohmann::json{"", "desk", "den, old"});
+  const auto offered = [&] {
+    for (const nlohmann::json& entry : test::GetJson(http, "/v1/config/schema"))
+      if (entry["key"] == "stream.server") return entry["one_of"];
+    return nlohmann::json();
+  };
+  CHECK(offered() == nlohmann::json{"", "desk", "den, old"});
+  // One saved but no longer paired is still there to see and turn off.
+  REQUIRE(http.Patch("/v1/config", R"({"stream": {"server": "attic"}})", "application/json"));
+  CHECK(offered() == nlohmann::json{"", "desk", "den, old", "attic"});
 }
 
 TEST_CASE("A game has the same title key however its name is written") {
