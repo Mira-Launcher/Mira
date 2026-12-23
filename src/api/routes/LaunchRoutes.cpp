@@ -831,6 +831,7 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
       return SendError(res, 409, "install_running",
                        std::format("{} is still being set up", launcher->name));
     if (reservation) {
+      s.TakeLaunchStop(game->id);  // one meant for an earlier launch
       // The last session's saves are still uploading: they're the newest, so there's nothing to
       // fetch first.
       if (waited == Services::SavesWait::kUploading)
@@ -839,6 +840,9 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
               *game, waited == Services::SavesWait::kUploading ? "skip" : saves_choice, saves_leaf);
           !ready)
         return SendError(res, 409, ready.error());
+      if (s.TakeLaunchStop(game->id))
+        return SendError(res, 409, "launch_stopped",
+                         std::format("{} was stopped before it started", game->name));
     }
 
     if (const launchers::Launcher* launcher = launchers::ForGame(*game);
@@ -1029,6 +1033,8 @@ void RegisterLaunchRoutes(Router& http, Services& s) {
     if (auto stopped = s.supervisor.Stop(req.matches[1], timeout_s); !stopped) {
       // With the game itself closed, stopping it closes the tools it opened.
       if (stopped.error().code == codes::kNotRunning && s.supervisor.StopTools(req.matches[1]))
+        return SendJson(res, {{"status", "stopping"}});
+      if (stopped.error().code == codes::kNotRunning && s.StopPendingLaunch(req.matches[1]))
         return SendJson(res, {{"status", "stopping"}});
       // A client that missed the exit gets told it's stopped instead of an error.
       if (stopped.error().code == codes::kNotRunning) {

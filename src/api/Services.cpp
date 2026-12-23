@@ -110,6 +110,9 @@ Services::Services(config::Config& config_in, store::GameStore& games_in, EventB
   });
   events.SetArtHook([this](const std::string& id) { return games.Metadata().ArtVersions(id); });
   events.SetFilter([this](std::string& type, json& payload, bool live) {
+    if (live && config.GetBool("stream.serve_games") &&
+        (type.starts_with("game.") || type.starts_with("games.")))
+      SyncServedGames();
     return FilterEvent(type, payload, live);
   });
   supervisor.SetExitHook([this](const std::string& id) {
@@ -432,7 +435,6 @@ void Services::SyncDesktopEntries() {
   if (auto synced = desktop::DesktopEntries(config, games.Metadata()).Sync(games.All()); !synced) {
     log::Warn("could not update application menu entries: {}", synced.error().message);
   }
-  SyncServedGames();
 }
 
 void Services::SyncDesktopEntry(const std::string& game_id) {
@@ -442,15 +444,31 @@ void Services::SyncDesktopEntry(const std::string& game_id) {
     log::Warn("could not update the application menu entry of {}: {}", game_id,
               synced.error().message);
   }
-  SyncServedGames();
 }
 
 void Services::SyncServedGames() {
-  if (auto synced = stream::SyncSunshineApps(config, games.Metadata(), games.All(),
-                                             games.Dir() / "stream-covers");
-      !synced) {
-    log::Warn("could not update Sunshine's app list: {}", synced.error().message);
-  }
+  if (served_games_pending_.exchange(true)) return;
+  served_games.Post([this] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));  // a scan changes many at once
+    served_games_pending_ = false;
+    if (auto synced = stream::SyncSunshineApps(config, games.Metadata(), games.All(),
+                                               games.Dir() / "stream-covers");
+        !synced) {
+      log::Warn("could not update Sunshine's app list: {}", synced.error().message);
+    }
+  });
+}
+
+bool Services::StopPendingLaunch(const std::string& id) {
+  if (supervisor.ReservedFor(id) != "launched") return false;
+  const std::lock_guard lock(launch_stops_mutex_);
+  launch_stops_.insert(id);
+  return true;
+}
+
+bool Services::TakeLaunchStop(const std::string& id) {
+  const std::lock_guard lock(launch_stops_mutex_);
+  return launch_stops_.erase(id) > 0;
 }
 
 void Services::SyncSteamArt(const std::string& game_id) {
@@ -720,6 +738,7 @@ library::ScanSummary Services::Scan() {
     scanner.UseInstallLane(installs);
     scanner.UseRunningCheck([this](const std::string& id) { return supervisor.IsRunning(id); });
     library::ScanSummary summary = scanner.ScanAll();
+    SyncServedGames();  // also what changed while mirad was off
     QueueMetadata(summary.added_games);
     lock.lock();
     scan_ = {};

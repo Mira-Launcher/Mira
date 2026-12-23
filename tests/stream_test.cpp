@@ -78,7 +78,11 @@ TEST_CASE("Mira's entries in Sunshine's app list leave everyone else's alone") {
   const ordered_json theirs = ordered_json::parse(kTheirs);
   const std::vector<stream::ServedGame> games = {{"a", "Portal", ""},
                                                  {"b", "Cash $(HOME)", "/c/b.png"}};
-  auto merged = stream::WithGames(theirs, games, "/opt/my mira/mira");
+  ordered_json dropped = ordered_json::object();
+  const auto with = [&](const ordered_json& list, const std::vector<stream::ServedGame>& served) {
+    return stream::WithGames(list, served, "/opt/my mira/mira", dropped);
+  };
+  auto merged = with(theirs, games);
   REQUIRE(merged);
   CHECK((*merged)["env"] == theirs["env"]);
   // Moonlight starts an app by its name, so a name already taken gets a number. Sunshine would
@@ -90,13 +94,26 @@ TEST_CASE("Mira's entries in Sunshine's app list leave everyone else's alone") {
   CHECK_FALSE(Named(*merged, "Portal (2)").contains("image-path"));
   CHECK(Named(*merged, "Cash $$(HOME)")["image-path"] == "/c/b.png");
 
-  // What the user adds to one of Mira's entries is kept, and the same games change nothing.
+  // What the user adds to one of Mira's entries is kept, also while its game isn't served, and the
+  // same games change nothing.
   (*merged)["apps"][2]["prep-cmd"] = ordered_json::parse(R"([{"do": "x", "undo": "y"}])");
-  CHECK(stream::WithGames(*merged, games, "/opt/my mira/mira") == merged);
+  CHECK(with(*merged, games) == merged);
+  CHECK(with(*merged, {}) == theirs);
+  CHECK(dropped.size() == 1);
+  CHECK(with(theirs, games) == merged);
+  CHECK(dropped.empty());
 
-  CHECK(stream::WithGames(*merged, {}, "mira") == theirs);
-  CHECK_FALSE(stream::WithGames(ordered_json::parse(R"({"apps": 3})"), {}, "mira"));
-  CHECK_FALSE(stream::WithGames(ordered_json::array(), {}, "mira"));
+  // An entry of the user's own for a game Mira serves, and one that differs only in case, which
+  // Moonlight takes for the same name.
+  ordered_json copied = *merged;
+  copied["apps"].push_back({{"name", "CASH $$(HOME) (2)"}, {"cmd", "mira stream-serve b"}});
+  copied["apps"].push_back({{"name", "Doom"}, {"cmd", "doom"}});
+  const auto kept = with(copied, {{"b", "Cash $(HOME)", ""}, {"d", "DOOM", ""}});
+  REQUIRE(kept);
+  CHECK(Names(*kept) == "Desktop, Portal, CASH $$(HOME) (2), Doom, Cash $$(HOME), DOOM (2)");
+
+  CHECK_FALSE(with(ordered_json::parse(R"({"apps": 3})"), {}));
+  CHECK_FALSE(with(ordered_json::array(), {}));
 }
 
 TEST_CASE("Only games that are ready to play and not hidden are served") {
@@ -196,6 +213,23 @@ TEST_CASE("Turning stream.serve_games on and hiding a game change Sunshine's lis
   CHECK(becomes("Desktop, Portal, Celeste"));
   patch("/v1/games/celeste", R"({"tags": ["hidden"]})");
   CHECK(becomes("Desktop, Portal"));
+
+  // Whatever changes the library says so in an event, as a scan does.
+  REQUIRE(server.games().Upsert(Ready("doom", "Doom")).has_value());
+  server.services().events.Publish("game.added", {{"id", "doom"}});
+  CHECK(becomes("Desktop, Portal, Doom"));
+}
+
+TEST_CASE("Stopping a game whose launch is still under way keeps it from starting") {
+  test::LiveServer server(test::TempDir("stop-pending-launch"));
+  REQUIRE(server.games().Upsert(Ready("celeste", "Celeste")).has_value());
+  api::Services& s = server.services();
+  const auto launching = s.supervisor.Reserve("celeste");
+  const auto res = server.Client().Post("/v1/games/celeste/stop");
+  REQUIRE(res);
+  CHECK(res->body.contains("stopping"));
+  CHECK(s.TakeLaunchStop("celeste"));
+  CHECK_FALSE(s.TakeLaunchStop("celeste"));
 }
 
 namespace {
