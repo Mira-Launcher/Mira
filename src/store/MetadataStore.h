@@ -52,23 +52,34 @@ class MetadataStore {
   nlohmann::json ReadCloudSaves(const std::string& id) const;
   Result<void> WriteCloudSaves(const std::string& id, const nlohmann::json& value);
 
-  // One game of Ludusavi's save-location manifest, as saves::ParseManifest gives it.
+  // A program that starts a game: its path in the game's folder, lower case, and the system it's
+  // for ("windows", "linux", or empty when not said).
+  struct GameProgram {
+    std::string path;
+    std::string os{};
+  };
+  // One game of Ludusavi's save-location manifest, as saves::ParseManifest gives it. One with
+  // neither `entry` nor `alias_of` has no saves listed and is only known by its programs.
   struct SaveEntry {
     std::string name;
     std::string norm{};      // saves::Normalize(name)
     std::string alias_of{};  // set when the entry only names another
     std::string entry{};     // its `files` and `registry` as JSON; empty for an alias
-    std::vector<std::pair<std::string, std::string>> ids{};  // {"steam" | "gog" | "lutris", ref}
+    // {"steam" | "gog" | "lutris", ref}, or {"folder", a Normalize'd name its folder goes by}.
+    std::vector<std::pair<std::string, std::string>> ids{};
+    std::vector<GameProgram> programs{};
   };
   // Replaces the whole index. The new one is written beside the current one in batches, so reads
   // go on meanwhile and see either the old index or the new one, never part of it.
   Result<void> ReplaceSaveEntries(std::span<const SaveEntry> entries);
-  // The entry of exactly this name (an alias as itself, `entry` empty).
+  // The entry of exactly this name (an alias as itself, `entry` empty), without its programs.
   std::optional<SaveEntry> FindSaveEntry(std::string_view name) const;
   // The name of the entry carrying this store id, or of the entry with this Normalize'd name; empty
   // when none does.
   std::string SaveEntryWithId(std::string_view kind, std::string_view ref) const;
   std::string SaveEntryWithNorm(std::string_view norm) const;
+  // The programs of every game with this Normalize'd name, alias or folder.
+  std::vector<GameProgram> ProgramsOf(std::string_view norm) const;
   // Up to `limit` entries whose Normalize'd name contains `norm`, those starting with it first,
   // then shorter names first. `entry` is left empty.
   std::vector<SaveEntry> SearchSaveEntries(std::string_view norm, int limit) const;
@@ -134,7 +145,7 @@ class MetadataStore {
   // A game's achievements and cloud save locations.
   void DropGameRowsLocked(const std::string& id);
   // Deletes the save index's rows of every generation but `keep`, a batch per lock.
-  void DropSaveGenerations(std::int64_t keep);
+  Result<void> DropSaveGenerations(std::int64_t keep);
 
   std::filesystem::path dir_;
   mutable std::mutex mutex_;

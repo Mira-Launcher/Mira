@@ -1,6 +1,7 @@
 #include "proc/ProcessSupervisor.h"
 
 #include <dirent.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -555,6 +556,15 @@ std::string CompanionPrefix(const std::string& game_id, std::int64_t tag) {
   return std::format("mira-with-{}.{}-", strings::UnitSafe(game_id), tag);
 }
 
+// Ends a unit's name, so no two are alike: systemd refuses one already in use, by another mirad
+// started in the same millisecond too.
+std::string UniqueSuffix() {
+  static std::atomic<unsigned> count = 0;
+  const auto now = std::chrono::system_clock::now().time_since_epoch();
+  return std::format("{}-{}-{}", std::chrono::duration_cast<std::chrono::milliseconds>(now).count(),
+                     ::getpid(), count++);
+}
+
 void StopUnits(const std::string& pattern) {
   Command command;
   command.argv = {"systemctl", "--user", "stop", "--no-block", pattern};
@@ -573,40 +583,42 @@ std::string ProcessSupervisor::CompanionUnit(const std::string& game_id,
     if (!running_.contains(game_id) && !external_.contains(game_id)) return {};
     if (const auto it = launch_tag_.find(game_id); it != launch_tag_.end()) tag = it->second;
   }
-  const auto now = std::chrono::system_clock::now().time_since_epoch();
   return std::format("{}{}-{}.scope", CompanionPrefix(game_id, tag), strings::Slugify(option_id),
-                     std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
+                     UniqueSuffix());
 }
 
 Result<void> ProcessSupervisor::StartTool(const std::string& game_id, Tool tool, Command command,
                                           int output_fd, ToolExit exited) {
-  const auto now = std::chrono::system_clock::now().time_since_epoch();
-  const std::string unit =
-      std::format("mira-tool-{}.{}-{}.scope", strings::UnitSafe(game_id), strings::Slugify(tool.id),
-                  std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
+  const std::string unit = std::format("mira-tool-{}.{}-{}.scope", strings::UnitSafe(game_id),
+                                       strings::Slugify(tool.id), UniqueSuffix());
+  // The scope writes its own cgroup here just before the tool starts, so a tool that is over at
+  // once, or a launcher whose program runs on without it, is still known to have started.
+  std::string started = (std::filesystem::temp_directory_path() / "mira-tool-XXXXXX").string();
+  const int started_fd = ::mkostemp(started.data(), O_CLOEXEC);
+  if (started_fd < 0) return Err("tool_failed", "couldn't make a temporary file");
+  ::close(started_fd);
+  const struct Cleanup {
+    const std::string& file;
+    ~Cleanup() { ::unlink(file.c_str()); }
+  } cleanup{started};
   command.argv.insert(command.argv.begin(),
                       {"systemd-run", "--user", "--scope", "--quiet", "--collect", "--unit", unit,
-                       "--description", "Mira: " + tool.name, "--"});
+                       "--description", "Mira: " + tool.name, "--", "/bin/sh", "-c",
+                       "cat /proc/self/cgroup >\"$0\"; exec \"$@\"", started});
   auto pid = runner::SpawnDetached(command, output_fd);
   if (!pid) return std::unexpected(pid.error());
-  // systemd-run joins the scope before it execs the tool, so exiting before that means it couldn't
-  // make one (no systemd user session) and the tool never ran.
+  // Over without having started the tool, systemd-run couldn't make the scope (no systemd user
+  // session).
   std::optional<std::filesystem::path> group;
   bool reaped = false;
-  int status = 0;
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (!group && !reaped && std::chrono::steady_clock::now() < deadline) {
-    if (const auto of = cgroup::Of(*pid); of && of->filename() == unit) group = of;
-    if (!group) {
-      const pid_t waited = ::waitpid(*pid, &status, WNOHANG);
-      reaped = waited == *pid || (waited < 0 && errno != EINTR);
-      if (!reaped) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+  while (!group && std::chrono::steady_clock::now() < deadline) {
+    if (const auto of = cgroup::Listed(started); of && of->filename() == unit) group = of;
+    if (group || reaped) break;  // read once more after its end
+    const pid_t waited = ::waitpid(*pid, nullptr, WNOHANG);
+    reaped = waited == *pid || (waited < 0 && errno != EINTR);
+    if (!reaped) std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
-  // It ran, but was over before its scope could be seen.
-  if (!group && reaped && WIFEXITED(status) && WEXITSTATUS(status) == 0)
-    return Err("tool_exited", tool.name + " exited as soon as it started",
-               "It may need the game running first, or different arguments.");
   if (!group && reaped) {
     return Err("cgroup_unavailable",
                "systemd-run couldn't start " + tool.name + " in its own scope",
@@ -689,9 +701,15 @@ std::vector<ProcessSupervisor::Tool> ProcessSupervisor::Tools(const std::string&
 }
 
 bool ProcessSupervisor::StopTools(const std::string& game_id) {
-  if (Tools(game_id).empty()) return false;
-  StopUnits("mira-tool-" + strings::UnitSafe(game_id) + ".*");
-  return true;
+  // Each by its own name: another mirad may have tools of a game with this id.
+  std::vector<std::string> units;
+  {
+    std::lock_guard lock(mutex_);
+    for (const auto& [unit, entry] : tools_)
+      if (entry.first == game_id) units.push_back(unit);
+  }
+  for (const std::string& unit : units) StopUnits(unit);
+  return !units.empty();
 }
 
 bool ProcessSupervisor::IsRunning(const std::string& game_id) const {

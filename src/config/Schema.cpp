@@ -1806,7 +1806,9 @@ Schema::Schema() {
          .default_value = true,
          .scope = Scope::PerGame,
          .doc = "Before a game starts, look in its store's cloud or your remote for saves made "
-                "on another computer and download them. Off, games start straight away with the "
+                "on another computer and download them. Your remote is also checked every 15 "
+                "minutes, so they're here when you play without a network. Off, games start "
+                "straight away with the "
                 "saves on this computer, for when it's the only one you play on; they're still "
                 "uploaded after you play, and saves changed elsewhere meanwhile are kept as a "
                 "conflict, never overwritten.",
@@ -2127,10 +2129,13 @@ Schema::Schema() {
          .type = Type::StringArray,
          .default_value =
              json::array({"deny_patterns", "name_similarity", "engine", "helpers", "depth", "size",
-                          "build", "shallowest", "program_info", "starters"}),
+                          "build", "shallowest", "program_info", "starters", "known_programs"}),
          .doc = "The rules that score candidate executables to find the game's main executable. "
                 "Remove a rule to turn it off.",
-         .old_defaults = {json::array({"deny_patterns", "name_similarity", "depth", "shallowest"})},
+         .old_defaults = {json::array({"deny_patterns", "name_similarity", "depth", "shallowest"}),
+                          json::array({"deny_patterns", "name_similarity", "engine", "helpers",
+                                       "depth", "size", "build", "shallowest", "program_info",
+                                       "starters"})},
          .config_only = true});
 
   s.Add({.key = "detect.name_match_bonus",

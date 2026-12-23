@@ -16,7 +16,7 @@ namespace {
 using nlohmann::json;
 namespace fs = std::filesystem;
 
-constexpr std::array<std::string_view, 11> kMigrations = {
+constexpr std::array<std::string_view, 12> kMigrations = {
     R"sql(
 CREATE TABLE metadata(
   id TEXT PRIMARY KEY,
@@ -111,6 +111,8 @@ ALTER TABLE catalog ADD COLUMN version TEXT NOT NULL DEFAULT '';
     // What a listing over the whole library shows, kept as columns of their own by SQLite.
     "CREATE INDEX metadata_fields ON metadata(id, info -> '$.steam_tags', info -> "
     "'$.steam_reviews');",
+    // The programs that start each game, as JSON. A game listing no saves has an empty `entry`.
+    "ALTER TABLE save_entries ADD COLUMN programs TEXT NOT NULL DEFAULT '';",
 };
 
 constexpr std::string_view kSaveIndexList = "save_entries";
@@ -359,27 +361,32 @@ Result<void> MetadataStore::ReplaceSaveEntries(std::span<const SaveEntry> entrie
     if (!db_.IsOpen()) return Err("metadata_write_failed", "the metadata cache isn't open");
     generation = save_generation_ + 1;
   }
-  // What an earlier rebuild left when mirad stopped halfway.
-  DropSaveGenerations(generation - 1);
+  // What an earlier rebuild left when mirad stopped halfway. It has this generation's number, so
+  // it would stand in for the new values.
+  if (auto dropped = DropSaveGenerations(generation - 1); !dropped) return dropped;
 
   for (std::size_t start = 0; start < entries.size(); start += kSaveBatch) {
     std::lock_guard lock(mutex_);
     Transaction transaction(db_);
     if (auto begun = transaction.Begin(); !begun) return std::unexpected(begun.error());
     auto add_entry = db_.Prepare(
-        "INSERT OR IGNORE INTO save_entries(generation, name, norm, alias_of, entry) "
-        "VALUES(?, ?, ?, ?, ?)");
+        "INSERT OR IGNORE INTO save_entries(generation, name, norm, alias_of, entry, programs) "
+        "VALUES(?, ?, ?, ?, ?, ?)");
     if (!add_entry) return std::unexpected(add_entry.error());
     auto add_id =
         db_.Prepare("INSERT INTO save_ids(generation, kind, ref, name) VALUES(?, ?, ?, ?)");
     if (!add_id) return std::unexpected(add_id.error());
     for (const SaveEntry& entry :
          entries.subspan(start, std::min(kSaveBatch, entries.size() - start))) {
+      json programs = json::array();
+      for (const GameProgram& program : entry.programs)
+        programs.push_back({{"path", program.path}, {"os", program.os}});
       if (auto done = add_entry->Bind(1, generation)
                           .Bind(2, entry.name)
                           .Bind(3, entry.norm)
                           .Bind(4, entry.alias_of)
                           .Bind(5, entry.entry)
+                          .Bind(6, programs.empty() ? std::string() : core::Dump(programs))
                           .Run();
           !done)
         return std::unexpected(done.error());
@@ -394,8 +401,8 @@ Result<void> MetadataStore::ReplaceSaveEntries(std::span<const SaveEntry> entrie
       return std::unexpected(committed.error());
   }
 
-  const auto games =
-      std::ranges::count_if(entries, [](const SaveEntry& e) { return e.alias_of.empty(); });
+  const auto games = std::ranges::count_if(
+      entries, [](const SaveEntry& e) { return e.alias_of.empty() && !e.entry.empty(); });
   {
     std::lock_guard lock(mutex_);
     auto upsert = db_.Prepare(
@@ -411,11 +418,13 @@ Result<void> MetadataStore::ReplaceSaveEntries(std::span<const SaveEntry> entrie
     save_generation_ = generation;
     save_count_ = games;
   }
-  DropSaveGenerations(generation);
+  // Never read again; the next rebuild tries to drop them too.
+  if (auto dropped = DropSaveGenerations(generation); !dropped)
+    log::Warn("could not clear the old save index: {}", dropped.error().message);
   return {};
 }
 
-void MetadataStore::DropSaveGenerations(std::int64_t keep) {
+Result<void> MetadataStore::DropSaveGenerations(std::int64_t keep) {
   for (const char* sql :
        {"DELETE FROM save_entries WHERE rowid IN (SELECT rowid FROM save_entries WHERE "
         "generation != ? LIMIT ?)",
@@ -423,21 +432,20 @@ void MetadataStore::DropSaveGenerations(std::int64_t keep) {
         "LIMIT ?)"}) {
     for (;;) {
       std::lock_guard lock(mutex_);
-      if (!db_.IsOpen()) return;
+      if (!db_.IsOpen()) return Err("metadata_write_failed", "the metadata cache isn't open");
       auto remove = db_.Prepare(sql);
-      if (!remove) return;
+      if (!remove) return std::unexpected(remove.error());
       if (auto done = remove->Bind(1, keep).Bind(2, static_cast<std::int64_t>(kSaveBatch)).Run();
-          !done) {
-        log::Warn("could not clear the old save index: {}", done.error().message);
-        return;
-      }
+          !done)
+        return done;
       auto changes = db_.Prepare("SELECT changes()");
-      if (!changes) return;
-      if (auto row = changes->Step();
-          !row || !*row || changes->Int(0) < static_cast<std::int64_t>(kSaveBatch))
-        break;
+      if (!changes) return std::unexpected(changes.error());
+      auto row = changes->Step();
+      if (!row) return std::unexpected(row.error());
+      if (!*row || changes->Int(0) < static_cast<std::int64_t>(kSaveBatch)) break;
     }
   }
+  return {};
 }
 
 std::optional<MetadataStore::SaveEntry> MetadataStore::FindSaveEntry(std::string_view name) const {
@@ -467,10 +475,31 @@ std::string MetadataStore::SaveEntryWithNorm(std::string_view norm) const {
   std::lock_guard lock(mutex_);
   if (!db_.IsOpen() || norm.empty()) return {};
   auto select = db_.Prepare(
-      "SELECT name FROM save_entries WHERE generation = ? AND norm = ? ORDER BY name LIMIT 1");
+      "SELECT name FROM save_entries WHERE generation = ? AND norm = ? "
+      "AND (entry != '' OR alias_of != '') ORDER BY name LIMIT 1");
   if (!select) return {};
   auto row = select->Bind(1, save_generation_).Bind(2, norm).Step();
   return row && *row ? select->Text(0) : std::string();
+}
+
+std::vector<MetadataStore::GameProgram> MetadataStore::ProgramsOf(std::string_view norm) const {
+  std::lock_guard lock(mutex_);
+  std::vector<GameProgram> programs;
+  if (!db_.IsOpen() || norm.empty()) return programs;
+  auto select = db_.Prepare(
+      "SELECT programs FROM save_entries WHERE generation = ?1 AND programs != '' AND name IN ("
+      "SELECT name FROM save_entries WHERE generation = ?1 AND norm = ?2 "
+      "UNION SELECT alias_of FROM save_entries WHERE generation = ?1 AND norm = ?2 "
+      "UNION SELECT name FROM save_ids WHERE generation = ?1 AND kind = 'folder' AND ref = ?2)");
+  if (!select) return programs;
+  select->Bind(1, save_generation_).Bind(2, norm);
+  for (auto row = select->Step(); row && *row; row = select->Step()) {
+    const json listed = json::parse(select->Text(0), nullptr, false);
+    if (!listed.is_array()) continue;
+    for (const json& program : listed)
+      programs.push_back({core::JsonString(program, "path"), core::JsonString(program, "os")});
+  }
+  return programs;
 }
 
 std::vector<MetadataStore::SaveEntry> MetadataStore::SearchSaveEntries(std::string_view norm,
@@ -480,6 +509,7 @@ std::vector<MetadataStore::SaveEntry> MetadataStore::SearchSaveEntries(std::stri
   if (!db_.IsOpen() || norm.empty()) return found;
   auto select = db_.Prepare(
       "SELECT name, norm, alias_of FROM save_entries WHERE generation = ?1 AND instr(norm, ?2) > 0 "
+      "AND (entry != '' OR alias_of != '') "
       "ORDER BY instr(norm, ?2) != 1, length(name), name LIMIT ?3");
   if (!select) return found;
   select->Bind(1, save_generation_).Bind(2, norm).Bind(3, std::int64_t{limit});

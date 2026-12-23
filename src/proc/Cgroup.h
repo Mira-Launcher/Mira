@@ -14,6 +14,8 @@ namespace mira::proc::cgroup {
 std::optional<std::filesystem::path> Of(
     pid_t pid);  // "/sys/fs/cgroup" + the path on the "0::" line of /proc/<pid>/cgroup; nullopt if
                  // absent (cgroup v1 or no such pid)
+// As Of, from a copy of a process's /proc/<pid>/cgroup.
+std::optional<std::filesystem::path> Listed(const std::filesystem::path& file);
 std::filesystem::path GameGroup(const std::filesystem::path& scope);  // scope / "game"
 Result<void> Create(const std::filesystem::path& group);              // mkdir; ok if it exists
 std::vector<pid_t> Pids(const std::filesystem::path& group);          // cgroup.procs

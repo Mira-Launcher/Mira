@@ -11,6 +11,7 @@
 #include "library/PeVersion.h"
 #include "library/ProgramScore.h"
 #include "library/WinePrefix.h"
+#include "saves/Manifest.h"
 
 namespace mira::library {
 namespace {
@@ -273,6 +274,22 @@ Detector::Result Rank(Found found, const std::string& cleaned_name,
     const int min_depth = std::ranges::min(raw, {}, &RawCandidate::depth).depth;
     add("shallowest", [&](const RawCandidate& c) { return c.depth == min_depth ? 0.5 : 0.0; });
   }
+  // The program the save-location list says starts a game of this name or folder. Only one that's
+  // really here counts, so a game that merely shares the name changes nothing; and not a launcher
+  // or a config tool, which stores often start instead of the game.
+  if (has_rule("known_programs") && settings.known && raw.size() > 1) {
+    std::vector<store::MetadataStore::GameProgram> known = settings.known(cleaned_name);
+    if (!folder.empty())
+      std::ranges::move(settings.known(folder.filename()), std::back_inserter(known));
+    add("known_programs", [&](const RawCandidate& c) {
+      const std::string path = "/" + strings::ToLower(c.rel_path.generic_string());
+      const std::string_view os = c.kind == model::Platform::Windows ? "windows" : "linux";
+      const bool listed = std::ranges::any_of(known, [&](const auto& program) {
+        return (program.os.empty() || program.os == os) && path.ends_with("/" + program.path);
+      });
+      return listed && !c.installer && HelperPenalty(c.rel_path, cleaned_name) == 0 ? 3.0 : 0.0;
+    });
+  }
   // What the likeliest Windows programs say they are; a folder of hundreds isn't all read.
   if (has_rule("program_info") && !folder.empty() && raw.size() > 1) {
     constexpr size_t kRead = 8;
@@ -290,8 +307,28 @@ Detector::Result Rank(Found found, const std::string& cleaned_name,
     }
   }
 
+  // A Linux build may carry the .exe as the code its own program runs (Mono, FNA), or be packed
+  // together with the Windows one (Ren'Py): what only a Windows program can score never puts it
+  // over the Linux program of its name. That may be a script starting the .exe with Wine, whose
+  // variables and DLL overrides the .exe alone would miss.
+  if (has_rule("build")) {
+    const auto name = [](const RawCandidate& c) {
+      const std::string file = strings::ToLower(c.rel_path.generic_string());
+      return file.substr(0, file.find('.', file.rfind('/') + 1));
+    };
+    for (size_t n = 0; n < raw.size(); ++n) {
+      if (raw[n].kind != model::Platform::Native || raw[n].installer || denied[n]) continue;
+      for (size_t w = 0; w < raw.size(); ++w) {
+        if (raw[w].kind != model::Platform::Windows || raw[w].installer ||
+            name(raw[w]) != name(raw[n]))
+          continue;
+        scores[w] = std::min(scores[w], scores[n] - 0.25);
+      }
+    }
+  }
+
   // A starter script that runs a program below it starts it as its makers meant (its libraries, its
-  // working folder), so it ranks just above that program.
+  // working folder, what it sets for Wine), so it ranks just above that program.
   if (has_rule("starters") && !folder.empty()) {
     for (size_t s = 0; s < raw.size(); ++s) {
       if (raw[s].kind != model::Platform::Native || raw[s].installer || denied[s] ||
@@ -302,8 +339,7 @@ Detector::Result Rank(Found found, const std::string& cleaned_name,
       const fs::path dir = raw[s].rel_path.parent_path();
       for (size_t p = 0; p < raw.size(); ++p) {
         const bool below = dir.empty() || raw[p].rel_path.string().starts_with(dir.string() + "/");
-        if (p != s && raw[p].kind == model::Platform::Native && below &&
-            StarterName(raw[s].rel_path, raw[p].rel_path) &&
+        if (p != s && below && StarterName(raw[s].rel_path, raw[p].rel_path) &&
             RunsProgram(text, raw[p].rel_path.filename().string()))
           scores[s] = std::max(scores[s], scores[p] + 0.5);
       }
@@ -414,7 +450,8 @@ Detector::Result Detector::DetectListed(const std::vector<ListedFile>& files,
   return Rank(std::move(found), strings::CleanGameName(name), settings_);
 }
 
-DetectorSettings SettingsFromConfig(const config::Config& config) {
+DetectorSettings SettingsFromConfig(const config::Config& config,
+                                    const store::MetadataStore* cache) {
   DetectorSettings settings;
   settings.max_depth = static_cast<int>(config.GetInt("scan.max_depth"));
   settings.rules = config.GetStringArray("detect.rules");
@@ -423,6 +460,10 @@ DetectorSettings SettingsFromConfig(const config::Config& config) {
   settings.deny_name_patterns = config.GetStringArray("detect.deny_name_patterns");
   settings.installer_name_patterns = config.GetStringArray("detect.installer_name_patterns");
   settings.ignore_globs = config.GetStringArray("scan.ignore_globs");
+  if (cache != nullptr)
+    settings.known = [cache](const std::string& name) {
+      return cache->ProgramsOf(saves::Normalize(name));
+    };
   return settings;
 }
 

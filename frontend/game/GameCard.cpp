@@ -71,6 +71,7 @@ void GameCard::Build(const GameSummary* title) {
 
   // The art fills the whole card, behind the panel and the cards.
   if (game != nullptr) ShowGame(*game);
+  if (game != nullptr && title == nullptr) api::PrepareSavesAsync(this, id_);
 
   // The first covers' previews, so Change art opens on pictures rather than placeholders.
   // Kept until quit.

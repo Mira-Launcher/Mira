@@ -1,6 +1,7 @@
 #include "net/Http.h"
 
 #include <curl/curl.h>
+#include <dlfcn.h>
 #ifdef __GLIBC__
 #endif
 #include <strings.h>
@@ -74,6 +75,7 @@ size_t OnBody(char* data, size_t size, size_t count, void* user) {
     curl_easy_getinfo(transfer.easy, CURLINFO_RESPONSE_CODE, &status);
     // An error page isn't the file asked for.
     transfer.to_body = !transfer.file || status >= 400;
+    if (request.on_start && status < 400) request.on_start();
     // Asked to continue, the server sent the whole file again.
     if (transfer.file && transfer.resume_from > 0 && status == 200) {
       std::fclose(transfer.file);
@@ -100,6 +102,17 @@ size_t OnBody(char* data, size_t size, size_t count, void* user) {
     return 0;
   }
   return bytes;
+}
+
+// Has OpenSSL free a connection's 80 KB of buffers between requests: SSL_CTX_set_mode with
+// SSL_MODE_RELEASE_BUFFERS, looked up since Mira only links it through libcurl.
+CURLcode ReleaseIdleBuffers(CURL*, void* context, void*) {
+  constexpr int kSetMode = 33;
+  constexpr long kReleaseBuffers = 0x10;
+  using Control = long (*)(void* context, int command, long value, void* more);
+  if (const auto control = reinterpret_cast<Control>(::dlsym(RTLD_DEFAULT, "SSL_CTX_ctrl")))
+    control(context, kSetMode, kReleaseBuffers, nullptr);
+  return CURLE_OK;
 }
 
 bool Setup(Transfer& transfer) {
@@ -140,6 +153,31 @@ bool Setup(Transfer& transfer) {
   if (request.max_bytes > 0)
     curl_easy_setopt(easy, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(request.max_bytes));
   if (request.compressed) curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
+  if (!request.user.empty() || !request.password.empty()) {
+    curl_easy_setopt(easy, CURLOPT_HTTPAUTH, CURLAUTH_BASIC);
+    curl_easy_setopt(easy, CURLOPT_USERNAME, request.user.c_str());
+    curl_easy_setopt(easy, CURLOPT_PASSWORD, request.password.c_str());
+  }
+  if (!request.ca_file.empty()) curl_easy_setopt(easy, CURLOPT_CAINFO, request.ca_file.c_str());
+  if (request.want_signer) {
+    curl_easy_setopt(easy, CURLOPT_CERTINFO, 1L);
+    curl_easy_setopt(easy, CURLOPT_FORBID_REUSE, 1L);
+#if LIBCURL_VERSION_NUM >= 0x075700
+    curl_easy_setopt(easy, CURLOPT_CA_CACHE_TIMEOUT, 0L);
+#endif
+  } else if (!request.trust.empty()) {
+    curl_blob pem{.data = const_cast<char*>(request.trust.data()),
+                  .len = request.trust.size(),
+                  .flags = CURL_BLOB_COPY};
+    if (curl_easy_setopt(easy, CURLOPT_CAINFO_BLOB, &pem) != CURLE_OK) {
+      transfer.failure = "certificate_untrusted";
+      return false;
+    }
+    curl_easy_setopt(easy, CURLOPT_CAPATH, nullptr);
+    if (std::string_view(curl_version_info(CURLVERSION_NOW)->ssl_version).starts_with("OpenSSL"))
+      curl_easy_setopt(easy, CURLOPT_SSL_CTX_FUNCTION, &ReleaseIdleBuffers);
+    curl_easy_setopt(easy, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);  // 55 KB less than HTTP/2
+  }
 
   bool agent = false;
   for (const std::string& header : request.headers) {
@@ -203,6 +241,16 @@ void Release(Transfer& transfer) {
     curl_easy_getinfo(transfer.easy, CURLINFO_REDIRECT_URL, &redirect);
     if (redirect) transfer.response.redirect = redirect;
     curl_easy_getinfo(transfer.easy, CURLINFO_RESPONSE_CODE, &transfer.response.status);
+    if (transfer.request->want_signer) {
+      curl_certinfo* chain = nullptr;
+      curl_easy_getinfo(transfer.easy, CURLINFO_CERTINFO, &chain);
+      // The last one sent signed the others, and is itself signed by one of the system's.
+      if (chain && chain->num_of_certs > 0)
+        for (const curl_slist* line = chain->certinfo[chain->num_of_certs - 1]; line;
+             line = line->next)
+          if (const std::string_view text = line->data; text.starts_with("Cert:"))
+            transfer.response.signer = text.substr(5);
+    }
     log::Debug("http {} {} {} in {} ms (first byte {} ms{})", transfer.request->method,
                Shown(transfer.request->url), transfer.response.status, total / 1000, start / 1000,
                connect == 0 ? ", reused" : "");
@@ -259,9 +307,18 @@ class Pool {
     curl_multi_setopt(multi, CURLMOPT_MAX_HOST_CONNECTIONS, 6L);
     curl_multi_setopt(multi, CURLMOPT_MAXCONNECTS, 8L);
     int active = 0;
+    bool closing = false;
     std::unique_lock lock(mutex_);
     multi_ = multi;
     for (;;) {
+      if (active == 0 && incoming_.empty() && std::exchange(closing, false)) {
+        // A connection not kept says goodbye first, and holds its memory until that's sent.
+        lock.unlock();
+        int running = 0;
+        curl_multi_poll(multi, nullptr, 0, 200, nullptr);
+        curl_multi_perform(multi, &running);
+        lock.lock();
+      }
       if (active == 0 && incoming_.empty()) {
         // Nothing to do: wait for work, and after a quiet minute give everything back.
         if (!wake_.wait_for(lock, kIdle, [&] { return stopping_ || !incoming_.empty(); }) ||
@@ -288,6 +345,7 @@ class Pool {
         Transfer* transfer = nullptr;
         curl_easy_getinfo(message->easy_handle, CURLINFO_PRIVATE, &transfer);
         transfer->result = message->data.result;
+        closing = closing || transfer->request->want_signer;
         curl_multi_remove_handle(multi, message->easy_handle);
         Release(*transfer);
         finished.push_back(transfer);
@@ -406,6 +464,9 @@ Result<Response> Finish(Transfer& transfer) {
     transfer.failure.clear();
     transfer.result = CURLE_OK;
   }
+  if (transfer.failure == "certificate_untrusted" ||
+      (transfer.result == CURLE_PEER_FAILED_VERIFICATION && !request.trust.empty()))
+    return Err("certificate_untrusted", std::format("{} has another certificate now", url));
   if (!transfer.failure.empty()) {
     if (transfer.failure == "too_large")
       return Err("too_large", std::format("{} is larger than {} bytes", url, request.max_bytes));

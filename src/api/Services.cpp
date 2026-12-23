@@ -688,6 +688,7 @@ void Services::QueueMetadata(const std::vector<model::Game>& games) {
 }
 
 library::ScanSummary Services::Scan() {
+  if (config.GetBool("metadata.fetch")) AwaitFirstSaveManifest();
   std::unique_lock lock(scan_mutex_);
   while (scan_.valid()) {
     const std::shared_future<library::ScanSummary> running = scan_;
@@ -1497,14 +1498,19 @@ Result<json> Services::RefreshAchievements(const std::string& id) {
   return result;
 }
 
+namespace {
+constexpr char kSaveManifestJob[] = "saves-manifest";  // the job's target
+}  // namespace
+
 std::string Services::UpdateSaveManifest(const std::string& requested_job) {
-  static constexpr const char* kTarget = "saves-manifest";
   std::lock_guard lock(save_manifest_mutex_);
-  if (auto running = jobs.RunningFor(kTarget)) return *running;
+  if (auto running = jobs.RunningFor(kSaveManifestJob)) return *running;
+  save_manifest_arriving_ = false;
   return jobs.Start(
-      "saves", kTarget, "Updating the list of where games keep their saves",
+      "saves", kSaveManifestJob, "Updating the list of where games keep their saves",
       [this](JobRegistry::Progress&) {
-        auto updated = saves::UpdateManifest(config, games.Metadata(), games.Dir());
+        auto updated = saves::UpdateManifest(config, games.Metadata(), games.Dir(),
+                                             [this] { save_manifest_arriving_ = true; });
         // Every game's save locations may have moved with it, so open views look again.
         if (updated && updated->value("changed", false))
           events.Publish("saves.manifest_changed", json::object());
@@ -1515,6 +1521,18 @@ std::string Services::UpdateSaveManifest(const std::string& requested_job) {
 
 void Services::CheckSaveManifest() {
   if (saves::ManifestDue(config, games.Metadata())) UpdateSaveManifest();
+}
+
+void Services::AwaitFirstSaveManifest() {
+  CheckSaveManifest();
+  if (games.Metadata().SaveEntryCount() > 0) return;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  const auto stopped = [this] { return stopping.load(std::memory_order_relaxed); };
+  std::unique_lock lock(stop_mutex_);
+  // Ends with the job, failed too, as without a network.
+  while (jobs.RunningFor(kSaveManifestJob) &&
+         (save_manifest_arriving_ || std::chrono::steady_clock::now() < deadline))
+    if (stop_wake_.wait_for(lock, std::chrono::milliseconds(50), stopped)) return;
 }
 
 Services::SavesWork::SavesWork(Services& services, std::string id, std::string doing)
@@ -1680,7 +1698,9 @@ Result<json> Services::SyncCloudSaves(const std::string& id, saves::CloudAction 
 
 Result<json> Services::SyncCloud(const model::Game& game, saves::CloudAction action,
                                  const std::function<Result<void>()>& before_download,
-                                 const std::function<void()>& uploading, std::string_view leaf) {
+                                 const std::function<void()>& uploading, std::string_view leaf,
+                                 bool offline) {
+  TakeSavesChecked(game.id);  // what this finds counts instead
   const SavesWork work(*this, game.id, "syncing");
   const auto snapshot = [&] {
     if (auto ready = before_download(); !ready) return ready;
@@ -1708,9 +1728,11 @@ Result<json> Services::SyncCloud(const model::Game& game, saves::CloudAction act
         work.Now("uploading");
         if (uploading) uploading();
       },
-      leaf);
-  NoteRemote(game, synced);
-  if (synced) MirrorSaves(game.id);
+      leaf, offline);
+  if (!offline) {
+    NoteRemote(game, synced);
+    if (synced) MirrorSaves(game.id);
+  }
   events.Publish("game.saves_changed", {{"id", game.id}});
   return synced;
 }
@@ -1906,6 +1928,122 @@ void Services::RetryRemoteSyncs() {
       if (!synced && synced.error().code == codes::kSavesConflict)
         NotifySavesConflict(*game, synced.error(), "since they were last in sync");
     });
+  saves.Post([this] { PullRemoteSaves(); });
+}
+
+bool Services::PullsSaves(const model::Game& game) const {
+  const config::Resolver settings(config, game.overrides);
+  std::error_code ec;
+  // A folder on a drive that isn't mounted would look like saves that were deleted.
+  return game.status == model::GameStatus::Ready && settings.GetBool("saves.enabled") &&
+         settings.GetBool("saves.remote") && settings.GetBool("saves.sync_before_play") &&
+         std::filesystem::exists(game.install_path, ec) &&
+         (game.data_dir.empty() || std::filesystem::exists(game.data_dir, ec));
+}
+
+void Services::PullRemoteSaves() {
+  const auto info = saves::remote::FindRemote(config, "primary");
+  if (!info || !pulls_.empty()) return;  // still at the last ones
+  std::vector<model::Game> candidates;
+  const auto library = games.Snapshot();
+  for (const model::Game& game : *library) {
+    // One whose first sync failed is tried again by its next launch.
+    const auto row = games.RemoteSyncOf(game.id, "primary");
+    if (row && row->remote_id == info->id && row->state.empty()) continue;
+    if (PullsSaves(game)) candidates.push_back(game);
+  }
+  if (candidates.empty()) return;
+  const auto listed = saves::remote::ListGames(config, saves::remote::RemoteFor(config, *info));
+  if (!listed) {
+    log::Info("couldn't look for newer saves on {}: {}", info->name, listed.error().message);
+    return;
+  }
+  // An upload cut short never gets a manifest, so each is only looked at so often.
+  constexpr int kTries = 4;
+  constexpr std::array<std::string_view, 4> kLasting = {"saves_too_large", "saves_unplaceable",
+                                                        "remote_unsafe", "remote_damaged"};
+  for (const model::Game& game : candidates) {
+    const auto row = games.RemoteSyncOf(game.id, "primary");
+    // Seen before, but its download failed.
+    bool sync = row && row->state == saves::kCloudNewer &&
+                !std::ranges::contains(kLasting, std::string_view(row->error));
+    for (const std::string& id :
+         saves::remote::Unread(config, games.Metadata(), games, game, *listed))
+      if (pull_tries_[game.id + "/" + id]++ < kTries) sync = true;
+    const bool conflict = row && row->state == saves::kConflict && pull_tries_[game.id] < kTries;
+    if (sync || conflict) pulls_.emplace_back(game.id, sync);
+  }
+  if (!pulls_.empty()) saves.Post([this] { PullNext(); });
+}
+
+void Services::PullNext() {
+  const auto [id, sync] = pulls_.back();
+  pulls_.pop_back();
+  // One game a task, so a backup after play waits for one download at most.
+  if (!pulls_.empty()) saves.Post([this] { PullNext(); });
+  if (const auto game = games.Find(id); game && RemoteSyncs(*game) && PullsSaves(*game))
+    PullSaves(*game, sync);
+}
+
+void Services::CheckSavesSoon(const std::string& id) {
+  saves.Post([this, id] {
+    const auto game = games.Find(id);
+    if (!game || supervisor.IsRunning(id) || !RemoteSyncs(*game) || !PullsSaves(*game)) return;
+    const auto now = std::chrono::steady_clock::now();
+    {
+      const std::lock_guard lock(saves_checked_mutex_);
+      std::erase_if(saves_checked_, [&](const auto& at) { return now - at.second > kSavesFresh; });
+      if (saves_checked_.contains(id)) return;
+    }
+    const auto in_sync = [&] {
+      return saves::remote::StillSynced(config, games.Metadata(), games, *game);
+    };
+    // Mostly nothing is new, which shows nothing and holds nothing up.
+    if (!in_sync()) {
+      PullSaves(*game, /*sync=*/true);
+      const auto row = games.RemoteSyncOf(id, "primary");
+      if (!row || row->state != saves::kSynced || !row->error.empty() || row->pending) return;
+    }
+    const std::lock_guard lock(saves_checked_mutex_);
+    saves_checked_[id] = now;
+  });
+}
+
+bool Services::TakeSavesChecked(const std::string& id) {
+  const std::lock_guard lock(saves_checked_mutex_);
+  const auto found = saves_checked_.find(id);
+  if (found == saves_checked_.end()) return false;
+  const bool fresh = std::chrono::steady_clock::now() - found->second <= kSavesFresh;
+  saves_checked_.erase(found);
+  return fresh;
+}
+
+void Services::PullSaves(const model::Game& game, bool sync) {
+  const std::string& id = game.id;
+  if (sync) {
+    const auto row = games.RemoteSyncOf(id, "primary");
+    const bool told = row && row->state == saves::kConflict;
+    auto claim = Claim(id, "saves");
+    if (!claim) return;  // being played: next time
+    const auto synced =
+        SyncCloud(game, saves::CloudAction::Sync, [] { return Result<void>(); }, Releasing(*claim));
+    claim = std::unexpected(Error{});  // a launch needn't wait for the rest
+    if (synced)
+      log::Info("pulled {}'s saves: {}", id, synced->value("moved", std::string("no change")));
+    else if (synced.error().code != codes::kSavesConflict)
+      log::Warn("couldn't pull {}'s saves: {}", id, synced.error().message);
+    else if (!told)
+      NotifySavesConflict(game, synced.error(), "since they were last in sync");
+  }
+  KeepConflict(game);
+}
+
+void Services::KeepConflict(const model::Game& game) {
+  const auto kept = saves::remote::KeepConflict(config, games, game);
+  if (kept) return;
+  if (kept.error().code == "remote_damaged") ++pull_tries_[game.id];
+  log::Warn("couldn't keep the other side of {}'s save conflict: {}", game.id,
+            kept.error().message);
 }
 
 Result<void> Services::SavesBeforeLaunch(const model::Game& game, std::string_view choice,
@@ -1914,7 +2052,11 @@ Result<void> Services::SavesBeforeLaunch(const model::Game& game, std::string_vi
   const bool check =
       !choice.empty() || config::Resolver(config, game.overrides).GetBool("saves.sync_before_play");
   if ((CloudSyncs(game) || RemoteSyncs(game)) && choice != "skip" && check) {
-    if (auto synced = SyncBeforeLaunch(game, choice, leaf); !synced) return synced;
+    if (TakeSavesChecked(game.id) && choice.empty()) {
+      log::Info("{}'s saves were just checked", game.id);
+    } else if (auto synced = SyncBeforeLaunch(game, choice, leaf); !synced) {
+      return synced;
+    }
   }
   // A first backup, so even the first session can be undone; after the sync, which tells where
   // the cloud's saves go. Looked at once a run: a game with none found then gets its first
@@ -1970,6 +2112,11 @@ Result<void> Services::SyncBeforeLaunch(const model::Game& game, std::string_vie
         {}, leaf);
   });
   timer.request_stop();
+  // The remote can't be asked, as without a network: a conflict found earlier is settled from the
+  // copy kept of its other side.
+  if (!synced && synced.error().code != codes::kSavesConflict && RemoteSyncs(game) &&
+      saves::remote::ConflictKept(config, games, game))
+    synced = SyncCloud(game, action, [] { return Result<void>(); }, {}, leaf, /*offline=*/true);
   const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(
       std::chrono::steady_clock::now() - started);
   if (synced) {
@@ -2000,7 +2147,7 @@ void Services::SavesAfterPlay(const std::string& id, std::function<void()> then)
       const std::function<void()>& run;
       ~Finally() { run(); }
     } finally{then};
-    const std::shared_ptr<const SavesWork> held = std::move(work);  // ends before `then` runs
+    std::shared_ptr<const SavesWork> held = std::move(work);  // ends before `then` runs
     const auto game = games.Find(id);
     if (!game) return;
     BackUpAfterPlay(*game);
@@ -2015,8 +2162,13 @@ void Services::SavesAfterPlay(const std::string& id, std::function<void()> then)
     log::Warn("couldn't sync {}'s cloud saves after playing: {}", id, synced.error().message);
     // Saves changed on another computer while this one played: neither side is overwritten, and
     // the user is told, since saves that silently stay here would be confusing.
-    if (synced.error().code == codes::kSavesConflict)
+    if (synced.error().code == codes::kSavesConflict) {
       NotifySavesConflict(*game, synced.error(), "while you played");
+      // A launch needn't wait for the download.
+      claim = std::unexpected(Error{});
+      held.reset();
+      KeepConflict(*game);
+    }
   });
 }
 

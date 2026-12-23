@@ -29,7 +29,11 @@ Result<void> WriteControl(const std::filesystem::path& file, const std::string& 
 }  // namespace
 
 std::optional<std::filesystem::path> Of(pid_t pid) {
-  std::ifstream in(std::format("/proc/{}/cgroup", pid));
+  return Listed(std::format("/proc/{}/cgroup", pid));
+}
+
+std::optional<std::filesystem::path> Listed(const std::filesystem::path& file) {
+  std::ifstream in(file);
   std::string line;
   while (std::getline(in, line)) {
     if (!line.starts_with("0::")) continue;

@@ -12,6 +12,7 @@
 #include <optional>
 #include <set>
 
+#include "core/Files.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Strings.h"
@@ -28,10 +29,9 @@ using nlohmann::json;
 constexpr std::array<std::string_view, 9> kExtractors = {
     "7z", "7zz", "7za", "unrar", "bsdtar", "unzip", "ark", "file-roller", "tar"};
 
-// Read to its end: /proc files say they're empty.
+// Empty once the process has ended: a stream's iterators would throw then.
 std::string ReadProc(const fs::path& path) {
-  std::ifstream in(path, std::ios::binary);
-  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+  return files::ReadFile(path).value_or("");
 }
 
 bool IsOurs(int pid) {

@@ -179,11 +179,25 @@ TEST_CASE(
   CHECK(Names(GetJson(client, "/v1/saves/entries?q=celeste")) ==
         std::vector<std::string>{"Celeste"});
 
+  // One that lost most of its games is only taken when it's still so at the next check.
+  const std::string cut = "\"Celeste\":\n  files:\n    \"<base>/Saves\": {}\n";
+  WriteManifest(dir, cut);
+  job = test::AwaitJob(client, client.Post("/v1/saves/manifest/update"));
+  CHECK(job["result"]["changed"] == false);
+  CHECK(GetJson(client, "/v1/saves/manifest")["games"] == 6);
+  job = test::AwaitJob(client, client.Post("/v1/saves/manifest/update"));
+  CHECK(job["result"]["changed"] == true);
+  CHECK(GetJson(client, "/v1/saves/manifest")["games"] == 1);
+  WriteManifest(dir, std::string(kManifest) + cut);
+  job = test::AwaitJob(client, client.Post("/v1/saves/manifest/update"));
+  CHECK(job["result"]["changed"] == true);
+  CHECK(announced() == 4);
+
   WriteManifest(dir, "<html>Too many requests</html>");
   job = test::AwaitJob(client, client.Post("/v1/saves/manifest/update"));
   REQUIRE(job["state"] == "failed");
   CHECK(job["error"]["code"] == "manifest_invalid");
-  CHECK(announced() == 2);
+  CHECK(announced() == 4);
   CHECK(GetJson(client, "/v1/saves/manifest")["games"] == 6);
   CHECK(Names(GetJson(client, "/v1/saves/entries?q=celeste")) ==
         std::vector<std::string>{"Celeste"});
@@ -374,6 +388,27 @@ TEST_CASE("A game's save entry is found by its ids and name, and its locations r
     CHECK(cache.SaveEntryWithId("steam", "4999") == "Game 4999 new");
     CHECK(cache.SaveEntryCount() == 5000);
     CHECK_FALSE(cache.FindSaveEntry("Game 0 old"));
+
+    // The same list again changes nothing; a corrected one leaves none of the wrong values.
+    std::vector<store::MetadataStore::SaveEntry> list = {
+        {.name = "A", .norm = "a", .entry = "{}", .ids = {{"steam", "1"}}, .programs = {{"bad"}}},
+        {.name = "B", .norm = "b", .entry = "{}", .ids = {{"steam", "2"}, {"folder", "bee"}}}};
+    for (int i = 0; i < 2; ++i) {
+      REQUIRE(cache.ReplaceSaveEntries(list).has_value());
+      CHECK(cache.SaveEntryCount() == 2);
+      REQUIRE(cache.ProgramsOf("a").size() == 1);
+      CHECK(cache.ProgramsOf("a")[0].path == "bad");
+    }
+    list.pop_back();
+    list[0].ids = {{"steam", "3"}};
+    list[0].programs = {{"good"}};
+    REQUIRE(cache.ReplaceSaveEntries(list).has_value());
+    REQUIRE(cache.ProgramsOf("a").size() == 1);
+    CHECK(cache.ProgramsOf("a")[0].path == "good");
+    CHECK(cache.SaveEntryWithId("steam", "1").empty());
+    CHECK(cache.SaveEntryWithId("steam", "3") == "A");
+    CHECK_FALSE(cache.FindSaveEntry("B"));
+    CHECK(cache.SaveEntryWithId("steam", "2").empty());
   }
 
   // Locations resolve in a game's prefix, by any placeholder form, ignoring case.
@@ -499,6 +534,66 @@ TEST_CASE("A game's save entry is found by its ids and name, and its locations r
 }
 
 TEST_CASE(
+    "A Steam game started without Steam has its userdata saves in its Steam emulator's folder") {
+  test::TestEnv env("saves-emulator");
+  const json entry = json::parse(R"({"files": {
+    "<root>/userdata/<storeUserId>/960090": {"tags": ["save"], "when": [{"store": "steam"}]},
+    "<root>/userdata/<storeUserId>/<storeGameId>/remote": {"tags": ["save"]},
+    "<root>/userdata/<storeUserId>/*/remote": {"tags": ["save"]},
+    "<base>/Saves": {"tags": ["save"]}
+  }})");
+  const fs::path prefix = env.dir / "prefixes/bloons";
+  const fs::path install = env.dir / "Games/Bloons TD 6";
+  const fs::path user = prefix / "drive_c/users/steamuser";
+  test::Touch(user / "AppData/Roaming/GSE Saves/960090/local/link/PRODUCTION/current/Profile.Save");
+  test::Touch(user / "AppData/Roaming/GSE Saves/settings/configs.user.ini");
+  test::Touch(user / "AppData/Roaming/GSE Saves/730/remote/other.dat");  // another game's
+  fs::create_directories(install);
+  const saves::Roots roots = saves::RootsFor(env.config, WindowsGame(prefix, install));
+
+  // <storeGameId> stays as it was without a store id, and so does a location for any app id.
+  const std::vector<std::string> locations = saves::FileLocations(entry, roots);
+  CHECK(locations == std::vector<std::string>{
+                         "<base>/Saves",
+                         "<root>/userdata/<storeUserId>/*/remote",
+                         "<winAppData>/GSE Saves/960090",
+                         "<winAppData>/Goldberg SteamEmu Saves/960090",
+                         "<winPublic>/Documents/Steam/CODEX/960090",
+                         "<winPublic>/Documents/Steam/RUNE/960090",
+                         "<root>/userdata/<storeUserId>/<storeGameId>/remote",
+                     });
+  CHECK(Found(saves::Find("<winAppData>/GSE Saves/960090", roots)) ==
+        std::vector<std::string>{
+            "prefix_user:AppData/Roaming/GSE Saves/960090/local/link/PRODUCTION/current/"
+            "Profile.Save"});
+
+  test::Touch(prefix / "drive_c/users/Public/Documents/Steam/CODEX/960090/remote/slot.save");
+  CHECK(Found(saves::Find("<winPublic>/Documents/Steam/CODEX/960090", roots)) ==
+        std::vector<std::string>{
+            "prefix:drive_c/users/Public/Documents/Steam/CODEX/960090/remote/slot.save"});
+
+  // With a store id, <storeGameId> is filled in from it.
+  saves::Roots store_copy = roots;
+  store_copy.store = "steam";
+  store_copy.store_game_id = "960090";
+  CHECK(std::ranges::contains(saves::FileLocations(entry, store_copy),
+                              std::string("<winAppData>/GSE Saves/<storeGameId>/remote")));
+
+  // A native game's emulator keeps them in the XDG data folder.
+  saves::Roots native = roots;
+  native.windows = false;
+  CHECK(std::ranges::contains(saves::FileLocations(entry, native),
+                              std::string("<xdgData>/GSE Saves/960090")));
+
+  // Started by Steam, the locations stay Steam's own.
+  saves::Roots steam_run = roots;
+  steam_run.steam = env.dir / "steam";
+  const std::vector<std::string> steams = saves::FileLocations(entry, steam_run);
+  CHECK(std::ranges::contains(steams, std::string("<root>/userdata/<storeUserId>/960090")));
+  CHECK_FALSE(std::ranges::contains(steams, std::string("<winAppData>/GSE Saves/960090")));
+}
+
+TEST_CASE(
     "Only the list's file locations for this game's system and store are used, and globs match") {
   const json entry = json::parse(R"({"files": {
     "<base>/any": {},
@@ -526,4 +621,22 @@ TEST_CASE(
   CHECK(saves::MatchComponent("Slot [[]1]", "Slot [1]", false));
   CHECK(saves::MatchComponent("a?c*", "abcdef", false));
   CHECK_FALSE(saves::MatchComponent("a?c", "abcd", false));
+}
+
+TEST_CASE("a first scan waits for the list that says which program starts a game") {
+  const fs::path dir = test::TempDir("first-scan");
+  test::LiveServer server(dir);
+  auto client = server.Client();
+  WriteManifest(dir,
+                "Tiny Rail:\n  launch:\n    <base>/bin/tr.exe: {}\n  files:\n    <base>/s: {}\n");
+  const fs::path root = dir / "library";
+  test::Touch(root / "Tiny Rail/Tiny.exe");
+  test::Touch(root / "Tiny Rail/bin/tr.exe");
+  REQUIRE(server.MutableConfig().Set("metadata.fetch", true).has_value());
+  REQUIRE(server.MutableConfig().Set("other_folders", json::array({root.string()})).has_value());
+  REQUIRE(test::AwaitJob(client, client.Post("/v1/library/scan"))["state"] == "finished");
+  const auto game = server.games().Find("tiny-rail");
+  REQUIRE(game);
+  REQUIRE_FALSE(game->candidates.empty());
+  CHECK(game->candidates.front().rel_path == "bin/tr.exe");
 }

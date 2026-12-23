@@ -12,6 +12,7 @@
 #include "library/Detector.h"
 #include "library/GameSetup.h"
 #include "library/Scanner.h"
+#include "saves/Manifest.h"
 #include "store/GameStore.h"
 #include "support/TestEnv.h"
 
@@ -97,6 +98,75 @@ TEST_CASE("Detector picks the script that starts a game's binary, not a tool tha
   const auto result = library::Detector(DefaultSettings()).Detect(dir, "Fortress");
   REQUIRE(!result.candidates.empty());
   CHECK(result.candidates[0].rel_path == "run_game.sh");
+}
+
+TEST_CASE("Detector picks a Linux build's program over the .exe of the same name") {
+  const fs::path dir = TempDir("mono-detect");
+  const std::string elf =
+      "\x7f"
+      "ELF";
+  Touch(dir / "Dune", "#!/bin/bash\n./Dune.bin.x86_64 $@\n", /*executable=*/true);
+  Touch(dir / "Dune.bin.x86_64", elf, /*executable=*/true);
+  Touch(dir / "Dune.exe", "MZ");
+  fs::resize_file(dir / "Dune.exe", 64 << 20);  // scores more than the Linux programs do
+  const library::Detector detector(DefaultSettings());
+  CHECK(detector.Detect(dir, "Dune").candidates.front().rel_path == "Dune");
+
+  // Both builds in one folder, the Linux one started by a script.
+  fs::remove(dir / "Dune.bin.x86_64");
+  fs::rename(dir / "Dune", dir / "Dune.sh");
+  Touch(dir / "Dune.sh", "#!/bin/sh\nexec \"$ROOT/lib/$BASEFILE\"\n");
+  CHECK(detector.Detect(dir, "Dune").candidates.front().rel_path == "Dune.sh");
+  fs::remove(dir / "Dune.sh");
+
+  // A script that starts the .exe with Wine has what the game needs, whatever it's called.
+  for (const char* script : {"Dune", "start.sh"}) {
+    Touch(dir / script, "#!/bin/bash\nWINEDLLOVERRIDES=\"winmm=n,b\" wine Dune.exe\n",
+          /*executable=*/true);
+    CHECK(detector.Detect(dir, "Dune").candidates.front().rel_path == script);
+    fs::remove(dir / script);
+  }
+}
+
+TEST_CASE("Detector takes the program the save-location list names, when it is there") {
+  test::TestEnv env("detector-known");
+  const auto entries = saves::ParseManifest(R"(
+Tiny Rail:
+  installDir:
+    TRGame: {}
+  launch:
+    "<base>/bin/tr.exe":
+      - when:
+          - os: windows
+    "<base>/launchscript":
+      - when:
+          - os: linux
+    "<base>/TR.app":
+      - when:
+          - os: mac
+Saves Too:
+  files:
+    <base>/save: {}
+  launch:
+    <base>/Setup Tool.exe: {}
+)");
+  REQUIRE(entries);
+  REQUIRE(env.games.Metadata().ReplaceSaveEntries(*entries));
+  // One with only programs isn't an entry with saves.
+  CHECK(env.games.Metadata().SaveEntryCount() == 1);
+  CHECK(env.games.Metadata().SaveEntryWithNorm("tiny rail").empty());
+  CHECK(env.games.Metadata().SearchSaveEntries("tiny rail", 5).empty());
+
+  const library::Detector detector(library::SettingsFromConfig(env.config, &env.games.Metadata()));
+  const auto pick = [&](const char* folder, const std::vector<const char*>& files) {
+    const fs::path dir = TempDir("detector-known-games") / folder;
+    for (const char* file : files) Touch(dir / file);
+    return detector.Detect(dir).candidates.front().rel_path;
+  };
+  CHECK(pick("Tiny Rail", {"Tiny.exe", "bin/tr.exe"}) == "bin/tr.exe");
+  CHECK(pick("TRGame", {"Other.exe", "game/bin/TR.exe"}) == "game/bin/TR.exe");    // by its folder
+  CHECK(pick("tiny-rail", {"Tiny Rail.exe", "Helper.exe"}) == "Tiny Rail.exe");    // not there
+  CHECK(pick("Saves Too", {"SavesToo.exe", "Setup Tool.exe"}) == "SavesToo.exe");  // a tool
 }
 
 TEST_CASE("Detector returns no candidates for an empty folder") {

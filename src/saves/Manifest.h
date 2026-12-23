@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <json.hpp>
 #include <string>
 #include <string_view>
@@ -18,8 +19,9 @@ namespace mira::saves {
 std::string Normalize(std::string_view name);
 
 // Ludusavi's manifest (github.com/mtkennerly/ludusavi-manifest) as the rows MetadataStore indexes,
-// keeping each entry's `files` and `registry`. Entries listing neither are left out, and so are
-// aliases of them, so a lookup moves on to the next way of matching. Err manifest_invalid when the
+// keeping each entry's `files` and `registry`, and the programs in `launch`. Entries with neither
+// `files` nor `registry` keep only their programs, and aliases of them are left out, so a lookup
+// moves on to the next way of matching. Err manifest_invalid when the
 // text isn't the manifest.
 Result<std::vector<store::MetadataStore::SaveEntry>> ParseManifest(const std::string& yaml);
 
@@ -33,8 +35,9 @@ bool ManifestDue(const config::Config& config, const store::MetadataStore& cache
 
 // Downloads the manifest from saves.manifest_url into `work_dir` and indexes it, unless the server
 // says it's unchanged (its ETag) or the download is identical to the one indexed. The download is
-// deleted afterwards. {changed, games}.
+// deleted afterwards. `on_start` is called once it starts to arrive. {changed, games}.
 Result<nlohmann::json> UpdateManifest(const config::Config& config, store::MetadataStore& cache,
-                                      const std::filesystem::path& work_dir);
+                                      const std::filesystem::path& work_dir,
+                                      std::function<void()> on_start = {});
 
 }  // namespace mira::saves

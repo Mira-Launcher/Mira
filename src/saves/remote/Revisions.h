@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <json.hpp>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -56,6 +57,11 @@ std::vector<std::string> Prunable(const std::vector<Revision>& revisions, std::s
 // The sha256 of each of `paths`, in order.
 Result<std::vector<std::string>> Sha256(const std::vector<std::filesystem::path>& paths);
 
+// The ids of a game's revisions, unfinished uploads too, asking the remote once. Err
+// remote_not_found when it has no folder for the game.
+Result<std::vector<std::string>> ListRevisionIds(const config::Config& config, const Remote& remote,
+                                                 std::string_view key);
+
 // A game's finished revisions; empty when the remote has none. With `known`, a folder of this
 // remote and key's manifests already read: a revision never changes once its manifest is up, so
 // only the remote's list of revisions is asked for, and only new manifests are fetched (and kept
@@ -63,6 +69,13 @@ Result<std::vector<std::string>> Sha256(const std::vector<std::filesystem::path>
 Result<std::vector<Revision>> ListRevisions(const config::Config& config, const Remote& remote,
                                             std::string_view key,
                                             const std::filesystem::path& known = {});
+
+// Every game's revision ids on the remote by its key, in one listing, unfinished uploads too.
+Result<std::map<std::string, std::vector<std::string>>> ListGames(const config::Config& config,
+                                                                  const Remote& remote);
+
+// The revisions whose manifests ListRevisions kept in `known`: the remote's as of its last listing.
+std::vector<Revision> ReadKnown(const std::filesystem::path& known);
 
 // Uploads `staged` (holding files/<root>/<path>) as `revision`, its manifest last.
 Result<void> UploadRevision(const config::Config& config, const Remote& remote,
@@ -73,6 +86,8 @@ Result<void> UploadRevision(const config::Config& config, const Remote& remote,
 Result<void> DownloadRevision(const config::Config& config, const Remote& remote,
                               std::string_view key, const Revision& revision,
                               const std::filesystem::path& staged);
+// Checks the files of a downloaded `revision` in `staged`: remote_damaged when one is wrong.
+Result<void> CheckRevision(const Revision& revision, const std::filesystem::path& staged);
 
 Result<void> DeleteRevision(const config::Config& config, const Remote& remote,
                             std::string_view key, std::string_view id);

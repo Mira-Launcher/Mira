@@ -202,7 +202,7 @@ Result<library::ImportSummary> Import(config::Config& config, store::GameStore& 
   if (launcher.id == "adobe") found = FindAdobe(prefix);
 
   library::ImportSummary summary;
-  const library::Detector detector(library::SettingsFromConfig(config));
+  const library::Detector detector(library::SettingsFromConfig(config, &games.Metadata()));
   for (const Found& item : found) {
     const std::string slug =
         strings::Slugify(launcher.id == "ea" ? item.dir.filename().string() : item.ref);

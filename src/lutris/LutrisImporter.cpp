@@ -405,7 +405,7 @@ Result<LutrisImportSummary> LutrisImporter::Import() {
         (existing->install_path != game.install_path || existing->exe_path != game.exe_path))
       game.candidates.clear();
     if (game.candidates.empty() && library::SharedFolder(config_, game, library).empty()) {
-      game.candidates = library::Detector(library::SettingsFromConfig(config_))
+      game.candidates = library::Detector(library::SettingsFromConfig(config_, &games_.Metadata()))
                             .Detect(game.install_path)
                             .candidates;
       for (model::Candidate& candidate : game.candidates)

@@ -5,11 +5,15 @@
 #include <chrono>
 #include <cstdlib>
 #include <format>
+#include <set>
 #include <utility>
 
 #include "api/ErrorCodes.h"
 #include "config/Resolver.h"
+#include "core/AtomicFile.h"
+#include "core/Files.h"
 #include "core/Log.h"
+#include "core/Paths.h"
 #include "core/Strings.h"
 #include "saves/Manifest.h"
 #include "saves/Saves.h"
@@ -73,6 +77,20 @@ fs::path KnownRevisions(const config::Config& config, const model::Game& game,
          std::format("{}-{}", row.remote_id, row.key);
 }
 
+// Where a conflict's other side waits to be chosen, each revision in a folder of its own.
+fs::path KeptFolder(const config::Config& config, const model::Game& game) {
+  return StagingFolder(config, game).parent_path() / ".remote-conflict";
+}
+
+// Written in KeptFolder: the leaves a choice made offline settled, joined by the next upload.
+constexpr std::string_view kSettled = "settled.json";
+
+json LeafIds(const std::vector<Revision>& leaves) {
+  std::set<std::string> ids;
+  for (const Revision& leaf : leaves) ids.insert(leaf.id);
+  return ids;
+}
+
 // The user's own name for the game's folder; empty for none.
 std::string ChosenKey(const config::Config& config, const model::Game& game) {
   const std::string chosen =
@@ -108,7 +126,8 @@ std::string KeyFor(const model::Game& game, const std::string& entry_name) {
 Result<json> RunRemote(const config::Config& config, const store::MetadataStore& cache,
                        store::GameStore& games, const model::Game& game, const Device& device,
                        CloudAction action, const std::function<Result<void>()>& before_download,
-                       const std::function<void()>& uploading, std::string_view leaf) {
+                       const std::function<void()>& uploading, std::string_view leaf,
+                       bool offline) {
   const auto info = FindRemote(config, "primary");
   if (!info) return Err("remote_none", "No remote is connected.");
   const Remote remote = RemoteFor(config, *info);
@@ -157,7 +176,9 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
   if (!finished) return failed(finished.error());
   if (!finished->empty()) survey = SurveyFor(config, cache, game);
 
-  const auto listed = ListRevisions(config, remote, row.key, KnownRevisions(config, game, row));
+  const fs::path known = KnownRevisions(config, game, row);
+  const auto listed = offline ? Result<std::vector<Revision>>(ReadKnown(known))
+                              : ListRevisions(config, remote, row.key, known);
   if (!listed) return failed(listed.error());
   const std::vector<Revision> leaves = Leaves(*listed);
   std::vector<SaveFile> local = LocalFiles(survey);
@@ -205,6 +226,10 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
   // Which sides changed since they were last in sync.
   const bool had_base = !row.base.empty();
   const bool single = leaves.size() == 1;
+  // Several devices' saves the user chose between offline, with nothing new since.
+  const bool joined = !single && !leaves.empty() && had_base && !local.empty() &&
+                      json::parse(files::ReadFile(KeptFolder(config, game) / kSettled).value_or(""),
+                                  nullptr, false) == LeafIds(leaves);
   bool local_changed = had_base ? marker != row.local_marker : !local.empty();
   bool remote_changed =
       had_base ? !leaves.empty() && (!single || leaves.front().id != row.base) : !leaves.empty();
@@ -222,6 +247,8 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
   if (leaves.empty()) {
     // Never synced, or the remote was emptied: what's here is all there is.
     state = local.empty() ? kSynced : kLocalNewer;
+  } else if (joined) {
+    state = kLocalNewer;
   } else if (lost || leaves.size() > 1 || (leaves.front().files.empty() && !local.empty())) {
     state = kConflict;
   } else if (local_changed && remote_changed) {
@@ -317,8 +344,27 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
                 .hint = {}});
     const fs::path staging = StagingFolder(config, game);
     if (auto made = EmptyFolder(staging); !made) return failed(made.error());
-    if (auto got = DownloadRevision(config, remote, row.key, newest, staging); !got)
-      return failed(got.error());
+    bool have = false;
+    std::error_code ec;
+    if (const fs::path kept = KeptFolder(config, game) / newest.id; fs::exists(kept, ec)) {
+      fs::copy(kept, staging, fs::copy_options::recursive, ec);
+      have = !ec && CheckRevision(newest, staging);
+      if (!have) {
+        log::Warn("the copy kept of {}'s save conflict is damaged", game.id);
+        fs::remove_all(kept, ec);
+        if (auto made = EmptyFolder(staging); !made) return failed(made.error());
+      }
+    }
+    if (!have)
+      if (auto got = DownloadRevision(config, remote, row.key, newest, staging); !got)
+        return failed(got.error());
+    // Written to during the download, as by a game started outside Mira: compared anew next time.
+    if (LocalMarker(LocalFiles(SurveyFor(config, cache, game))) != marker)
+      return failed(
+          Error{.code = codes::kSavesBusy,
+                .message = std::format("{}'s saves changed while the ones on {} were downloading.",
+                                       game.name, info->name),
+                .hint = "Try again once the game is closed."});
     // Pending, so a crash halfway is picked up by the next retry.
     const bool owed = std::exchange(row.pending, true);
     row.state = kCloudNewer;
@@ -336,7 +382,17 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
     send = leaves.size() > 1 && !local.empty();
     staged.reset();
   }
-  if (send) {
+  const bool settle = send && offline && !single;
+  if (send && offline) {
+    // As if the saves here were built on the other side's: the next sync sees only them changed.
+    if (!download) {
+      row.base = leaves.front().id;
+      row.base_files = ManifestJson(leaves.front())["files"].dump();
+      row.local_marker.clear();
+    }
+    row.pending = true;
+    state = kLocalNewer;
+  } else if (send) {
     const std::string now = LocalMarker(local);
     row.pending = true;
     row.state = kLocalNewer;
@@ -363,11 +419,107 @@ Result<json> RunRemote(const config::Config& config, const store::MetadataStore&
          Prunable(all, static_cast<std::size_t>(config.GetInt("saves.remote_keep"))))
       if (auto gone = DeleteRevision(config, remote, row.key, id); !gone) break;
   }
+  if (state != kConflict) {
+    const fs::path kept = KeptFolder(config, game);
+    std::error_code ec;
+    fs::remove_all(kept, ec);
+    if (settle) {
+      fs::create_directories(kept, ec);
+      if (auto noted = WriteFileAtomic(kept / kSettled, LeafIds(leaves).dump(), "saves_failed");
+          !noted)
+        log::Warn("couldn't note the choice for {}'s saves: {}", game.id, noted.error().message);
+    }
+  }
   row.state = state;
   store_row();
   answer["state"] = state;
   answer["revision"] = row.base;
   return answer;
+}
+
+std::vector<std::string> Unread(const config::Config& config, const store::MetadataStore& cache,
+                                const store::GameStore& games, const model::Game& game,
+                                const std::map<std::string, std::vector<std::string>>& listed) {
+  const auto info = FindRemote(config, "primary");
+  if (!info) return {};
+  auto row = games.RemoteSyncOf(game.id, info->slot).value_or(store::RemoteSync{});
+  if (row.remote_id != info->id) row = {.slot = info->slot, .remote_id = info->id, .key = row.key};
+  if (const std::string chosen = ChosenKey(config, game); !chosen.empty()) row.key = chosen;
+  if (row.key.empty()) {
+    const auto match = FindEntry(config, cache, game);
+    row.key = KeyFor(game, match ? match->entry.name : std::string());
+  }
+  const auto found = listed.find(row.key);
+  if (found == listed.end()) return {};
+  const fs::path known = KnownRevisions(config, game, row);
+  std::vector<std::string> unread;
+  for (const std::string& id : found->second) {
+    std::error_code ec;
+    if (id != row.base && !fs::exists(known / std::format("{}.json", id), ec)) unread.push_back(id);
+  }
+  return unread;
+}
+
+bool StillSynced(const config::Config& config, const store::MetadataStore& cache,
+                 const store::GameStore& games, const model::Game& game) {
+  const auto info = FindRemote(config, "primary");
+  const auto row = games.RemoteSyncOf(game.id, "primary");
+  if (!info || !row || row->remote_id != info->id || row->state != kSynced || row->pending ||
+      !row->error.empty() || row->key.empty())
+    return false;
+  if (const std::string chosen = ChosenKey(config, game); !chosen.empty() && chosen != row->key)
+    return false;
+  // With no base there were saves on neither side.
+  const std::vector<SaveFile> local = LocalFiles(SurveyFor(config, cache, game));
+  if (ApplyUnfinished(config, game) ||
+      (row->base.empty() ? !local.empty() : LocalMarker(local) != row->local_marker))
+    return false;
+  auto ids = ListRevisionIds(config, RemoteFor(config, *info), row->key);
+  if (!ids && ids.error().code == "remote_not_found") ids = std::vector<std::string>{};
+  if (!ids || (!row->base.empty() && !std::ranges::contains(*ids, row->base))) return false;
+  return Unread(config, cache, games, game, {{row->key, *ids}}).empty();
+}
+
+Result<void> KeepConflict(const config::Config& config, const store::GameStore& games,
+                          const model::Game& game) {
+  const auto info = FindRemote(config, "primary");
+  const auto row = games.RemoteSyncOf(game.id, "primary");
+  if (!info || !row || row->remote_id != info->id || row->state != kConflict) return {};
+  const fs::path folder = KeptFolder(config, game);
+  const std::vector<Revision> leaves = Leaves(ReadKnown(KnownRevisions(config, game, *row)));
+  std::error_code ec;
+  // One of an older conflict, or a download cut short.
+  for (const fs::path& old : paths::ListDir(folder))
+    if (!std::ranges::contains(leaves, old.filename().string(), &Revision::id))
+      fs::remove_all(old, ec);
+  const auto limit =
+      static_cast<std::uintmax_t>(config::Resolver(config, game.overrides).GetInt("saves.max_mb"))
+      << 20;
+  for (const Revision& leaf : leaves) {
+    if (leaf.Bytes() > limit || fs::exists(folder / leaf.id, ec)) continue;
+    const fs::path partial = folder / (leaf.id + ".partial");
+    if (auto made = EmptyFolder(partial); !made) return made;
+    if (auto got = DownloadRevision(config, RemoteFor(config, *info), row->key, leaf, partial);
+        !got) {
+      fs::remove_all(partial, ec);
+      return got;
+    }
+    fs::rename(partial, folder / leaf.id, ec);
+    if (ec) return Err("saves_failed", std::format("{}: {}", partial.string(), ec.message()));
+  }
+  return {};
+}
+
+bool ConflictKept(const config::Config& config, const store::GameStore& games,
+                  const model::Game& game) {
+  const auto info = FindRemote(config, "primary");
+  const auto row = games.RemoteSyncOf(game.id, "primary");
+  if (!info || !row || row->remote_id != info->id || row->state != kConflict) return false;
+  const std::vector<Revision> leaves = Leaves(ReadKnown(KnownRevisions(config, game, *row)));
+  return !leaves.empty() && std::ranges::all_of(leaves, [&](const Revision& leaf) {
+    std::error_code ec;
+    return fs::exists(KeptFolder(config, game) / leaf.id, ec);
+  });
 }
 
 Result<void> RunMirror(const config::Config& config, const store::MetadataStore& cache,

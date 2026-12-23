@@ -58,8 +58,9 @@ using saves::remote::RevisionFile;
 
 const std::string kSum(64, 'a');
 
-// An rclone whose remote "box:" is a folder; with <dir>/offline present it can't be reached, and
-// with <dir>/hold present an upload waits for it to go.
+// An rclone whose remote "box:" is a folder; with <dir>/offline present it can't be reached, with
+// <dir>/nofiles no saves can be downloaded, with <dir>/hold an upload waits for it to go, and
+// <dir>/meanwhile is a script run during a download.
 void UseFakeRclone(config::Config& config, const fs::path& dir) {
   const fs::path script = dir / "bin" / "rclone";
   test::Touch(script,
@@ -70,6 +71,7 @@ case "$*" in *" obscure -") pw="$(cat)"; echo "obscured_${{#pw}}"; exit 0 ;; esa
 [ -e '{0}/offline' ] && exit 5
 at() {{ case "$1" in box:*|primary:*) echo "{0}/box/${{1#*:}}" ;; mirror:*) echo "{0}/mirror/${{1#*:}}" ;; *) echo "$1" ;; esac; }}
 case "$*" in *--files-from-raw*--max-size*) exit 1 ;; esac  # as rclone does
+case "$*" in *--files-from-raw*) [ -e '{0}/nofiles' ] && exit 5; [ -e '{0}/meanwhile' ] && . '{0}/meanwhile' ;; esac
 [ "$1" = copy ] && case "$3" in box:*|primary:*) while [ -e '{0}/hold' ]; do sleep 0.05; done ;; esac
 from="$(at "$2")"
 case "$1" in
@@ -88,7 +90,9 @@ case "$1" in
   copyto) to="$(at "$3")"; mkdir -p "$(dirname "$to")"; cp "$from" "$to" ;;
   deletefile) rm "$from" 2>/dev/null || exit 4 ;;
   purge) [ -d "$from" ] || exit 3; rm -r "$from" ;;
-  lsf) [ -d "$from" ] || exit 3; for d in "$from"/*/; do [ -d "$d" ] && echo "$(basename "$d")/"; done ;;
+  lsf) [ -d "$from" ] || exit 3
+    case "$*" in *--recursive*) cd "$from"; for d in */ */*/; do [ -d "$d" ] && echo "$d"; done; exit 0 ;; esac
+    for d in "$from"/*/; do [ -d "$d" ] && echo "$(basename "$d")/"; done ;;
 esac
 )sh",
                           dir.string()),
@@ -478,6 +482,138 @@ TEST_CASE("saves changed on both computers wait for a choice, and either choice 
   CHECK(b.Moved() == "synced");
 }
 
+TEST_CASE("a conflict's other side is kept, so either choice works offline and is sent later") {
+  const fs::path shared = test::TempDir("remote-kept-shared");
+  Computer a("remote-kept-a", shared);
+  Computer b("remote-kept-b", shared);
+  const auto offline = [&](saves::CloudAction action) {
+    const auto run = saves::remote::RunRemote(
+        b.env.config, b.env.games.Metadata(), b.env.games, b.game, b.device, action,
+        [] { return Result<void>(); }, {}, {}, /*offline=*/true);
+    return run ? run->value("state", std::string()) : run.error().code;
+  };
+  const auto kept = [&] { return saves::remote::ConflictKept(b.env.config, b.env.games, b.game); };
+  const auto conflict = [&](const char* theirs, const char* ours) {
+    a.Write("s.sav", theirs);
+    b.Write("s.sav", ours);
+    CHECK(a.Moved() == "upload");
+    CHECK(b.Moved() == "saves_conflict");
+    CHECK_FALSE(kept());
+    REQUIRE(saves::remote::KeepConflict(b.env.config, b.env.games, b.game));
+    CHECK(kept());
+    CHECK(b.Read("s.sav") == ours);
+    test::Touch(shared / "offline");
+    CHECK(offline(saves::CloudAction::Sync) == "saves_conflict");  // asked, as online
+    CHECK(b.Read("s.sav") == ours);
+  };
+  a.Write("s.sav", "base");
+  CHECK(a.Moved() == "upload");
+  CHECK(b.Moved() == "download");
+
+  // Theirs: the kept copy goes in place, and what's played on it is sent.
+  conflict("from a", "from b!");
+  CHECK(offline(saves::CloudAction::Download) == "synced");
+  CHECK(b.Read("s.sav") == "from a");
+  CHECK_FALSE(kept());
+  b.Write("s.sav", "a, played on b");
+  fs::remove(shared / "offline");
+  CHECK(b.Moved() == "upload");
+  CHECK(a.Moved() == "download");
+  CHECK(a.Read("s.sav") == "a, played on b");
+
+  // Ours: owed, and sent without asking again.
+  conflict("a once more", "b wins");
+  CHECK(offline(saves::CloudAction::Upload) == "local_newer");
+  CHECK(b.Read("s.sav") == "b wins");
+  CHECK(b.env.games.PendingRemoteSyncs("primary") == std::vector<std::string>{"gog-1"});
+  fs::remove(shared / "offline");
+  CHECK(b.Moved() == "upload");
+  CHECK(a.Moved() == "download");
+  CHECK(a.Read("s.sav") == "b wins");
+
+  // Ours, but theirs went on meanwhile: a new conflict, never overwritten.
+  conflict("a third", "b third!");
+  CHECK(offline(saves::CloudAction::Upload) == "local_newer");
+  fs::remove(shared / "offline");
+  a.Write("s.sav", "a went on");
+  CHECK(a.Moved() == "upload");
+  CHECK(b.Moved() == "saves_conflict");
+  CHECK(b.Read("s.sav") == "b third!");
+
+  // A kept copy that was damaged is never put in place.
+  REQUIRE(saves::remote::KeepConflict(b.env.config, b.env.games, b.game));
+  REQUIRE(kept());
+  int damaged = 0;
+  for (const auto& entry : fs::recursive_directory_iterator(b.env.dir))
+    if (entry.is_regular_file() && entry.path().string().contains(".remote-conflict/") &&
+        entry.path().filename() == "s.sav") {
+      test::Touch(entry.path(), "");
+      ++damaged;
+    }
+  CHECK(damaged == 1);
+  test::Touch(shared / "offline");
+  CHECK(offline(saves::CloudAction::Download) == "remote_offline");
+  CHECK(b.Read("s.sav") == "b third!");
+}
+
+TEST_CASE("saves written while a download runs are never overwritten by it") {
+  const fs::path shared = test::TempDir("remote-meanwhile-shared");
+  Computer a("remote-meanwhile-a", shared);
+  Computer b("remote-meanwhile-b", shared);
+  a.Write("s.sav", "base");
+  CHECK(a.Moved() == "upload");
+  CHECK(b.Moved() == "download");
+  a.Write("s.sav", "from a");
+  CHECK(a.Moved() == "upload");
+  test::Touch(shared / "meanwhile",
+              std::format("printf played > '{}'\n", (b.saves / "s.sav").string()));
+  CHECK(b.Moved() == "saves_busy");
+  CHECK(b.Read("s.sav") == "played");
+  fs::remove(shared / "meanwhile");
+  CHECK(b.Moved() == "saves_conflict");
+  CHECK(b.Read("s.sav") == "played");
+}
+
+TEST_CASE("a choice made offline between two other computers' saves joins them once online") {
+  const fs::path shared = test::TempDir("remote-joined-shared");
+  Computer a("remote-joined-a", shared);
+  Computer b("remote-joined-b", shared);
+  Computer c("remote-joined-c", shared);
+  for (const auto action : {saves::CloudAction::Upload, saves::CloudAction::Download}) {
+    CAPTURE(action == saves::CloudAction::Upload);
+    a.Write("s.sav", action == saves::CloudAction::Upload ? "base" : "base again");
+    CHECK(a.Moved() == "upload");
+    CHECK(b.Moved() == "download");
+    CHECK(c.Moved() == "download");
+    // a's and b's uploads don't know of each other: b's goes up as if a's weren't there.
+    const fs::path game =
+        shared / "box/s/mira-saves/v1" / a.env.games.RemoteSyncOf("gog-1", "primary")->key;
+    a.Write("s.sav", "from a");
+    CHECK(a.Moved() == "upload");
+    const std::string theirs = a.env.games.RemoteSyncOf("gog-1", "primary")->base;
+    fs::rename(game / theirs, shared / "aside");
+    b.Write("s.sav", "from b!");
+    CHECK(b.Moved() == "upload");
+    fs::rename(shared / "aside", game / theirs);
+
+    c.Write("s.sav", "c's own");
+    CHECK(c.Moved() == "saves_conflict");
+    REQUIRE(saves::remote::KeepConflict(c.env.config, c.env.games, c.game));
+    test::Touch(shared / "offline");
+    const auto run = saves::remote::RunRemote(
+        c.env.config, c.env.games.Metadata(), c.env.games, c.game, c.device, action,
+        [] { return Result<void>(); }, {}, {}, /*offline=*/true);
+    REQUIRE(run);
+    c.Write("s.sav", c.Read("s.sav") + ", played on");
+    const std::string mine = c.Read("s.sav");
+    CHECK(mine.starts_with(action == saves::CloudAction::Upload ? "c's own" : "from "));
+    fs::remove(shared / "offline");
+    CHECK(c.Moved() == "upload");
+    CHECK(a.Moved() == "download");
+    CHECK(a.Read("s.sav") == mine);
+  }
+}
+
 TEST_CASE("an upload waits while the remote is offline, and a hostile revision changes nothing") {
   const fs::path shared = test::TempDir("remote-hostile-shared");
   Computer a("remote-hostile-a", shared);
@@ -783,4 +919,140 @@ TEST_CASE(
   CHECK(test::GetJson(client, "/v1/games/itch-1/saves")["cloud"].is_null());
   CHECK(client.Post("/v1/games/itch-1/saves/cloud", R"({"action": "sync"})", "application/json")
             ->status == 409);
+}
+
+TEST_CASE("saves from another computer are pulled without a launch, and a conflict is only kept") {
+  // No server: its own timer would pull too.
+  test::TestEnv env("remote-pull");
+  const fs::path dir = env.dir;
+  api::Services services(env.config, env.games, env.events);
+  UseFakeRclone(env.config, dir);
+  REQUIRE(saves::remote::SaveRemote(env.config, {.slot = "primary",
+                                                 .provider = "webdav",
+                                                 .name = "nas",
+                                                 .folder = "s",
+                                                 .values = {{"url", "https://nas.example"}}}));
+  model::Game game;
+  game.id = "itch-1";
+  game.name = "Game";
+  game.source = "itch";
+  game.source_ref = "1";
+  game.platform = model::Platform::Native;
+  game.status = model::GameStatus::Ready;
+  game.install_path = (dir / "g").string();
+  game.overrides = {{"saves.extra_paths", {"<base>/saves"}}};
+  const fs::path save = dir / "g/saves/s.sav";
+  test::Touch(save, "one");
+  REQUIRE(env.games.Upsert(game));
+  REQUIRE(services.SavesBeforeLaunch(game, ""));
+  services.saves.WaitIdle();
+
+  const auto info = saves::remote::FindRemote(env.config, "primary");
+  REQUIRE(info);
+  const auto remote = saves::remote::RemoteFor(env.config, *info);
+  // Another computer's upload, built on what's in sync here.
+  const auto upload = [&](const std::string& id, const std::string& text) {
+    const fs::path staged = dir / ("staged-" + id);
+    test::Touch(staged / "files/install/saves/s.sav", text);
+    const auto row = env.games.RemoteSyncOf("itch-1", "primary");
+    const Revision revision{
+        .id = id,
+        .parents = {row->base},
+        .device_name = "other",
+        .taken_at = 1,
+        .files = {{"install", "saves/s.sav", text.size(), 1,
+                   (*saves::remote::Sha256({staged / "files/install/saves/s.sav"}))[0]}}};
+    REQUIRE(saves::remote::UploadRevision(env.config, remote, row->key, revision, staged));
+  };
+  const auto pull = [&] {
+    services.saves.Post([&] { services.PullRemoteSaves(); });
+    services.saves.WaitIdle();
+  };
+  const auto read = [&] { return files::ReadFile(save).value_or(""); };
+  const auto conflicts = [&] {
+    return std::ranges::count_if(env.events.Since(0), [](const model::Event& event) {
+      return event.type == "notification" &&
+             event.payload.value("message", "").contains("changed both here");
+    });
+  };
+
+  upload("r2", "two!");
+  pull();
+  CHECK(read() == "two!");
+  // Nothing new costs one listing.
+  const auto calls = [&] {
+    return std::ranges::count(files::ReadFile(dir / "calls").value_or(""), '\n');
+  };
+  const auto before = calls();
+  pull();
+  CHECK(calls() == before + 1);
+
+  // Checked as its page opens, a launch soon after asks nothing; the one after that does.
+  const auto prepare = [&] {
+    services.CheckSavesSoon("itch-1");
+    services.saves.WaitIdle();
+  };
+  prepare();
+  prepare();
+  CHECK(calls() == before + 2);
+  REQUIRE(services.SavesBeforeLaunch(game, ""));
+  CHECK(calls() == before + 2);
+  REQUIRE(services.SavesBeforeLaunch(game, ""));
+  CHECK(calls() == before + 3);
+  // One with saves on neither side is asked about once too.
+  model::Game empty = game;
+  empty.id = "itch-2";
+  empty.source_ref = "2";
+  empty.install_path = (dir / "g2").string();
+  fs::create_directories(dir / "g2");
+  REQUIRE(env.games.Upsert(empty));
+  REQUIRE(services.SavesBeforeLaunch(empty, ""));
+  const auto asked_before = calls();
+  services.CheckSavesSoon("itch-2");
+  services.saves.WaitIdle();
+  CHECK(calls() == asked_before + 1);
+  REQUIRE(services.SavesBeforeLaunch(empty, ""));
+  CHECK(calls() == asked_before + 1);
+  // What another computer uploaded meanwhile is here by then.
+  upload("r2a", "two a");
+  prepare();
+  CHECK(read() == "two a");
+
+  // A download that failed is tried again, though its manifest was read.
+  upload("r2b", "two b");
+  test::Touch(dir / "nofiles");
+  pull();
+  CHECK(read() == "two a");
+  fs::remove(dir / "nofiles");
+  pull();
+  CHECK(read() == "two b");
+
+  // Not for a game whose check before playing is off, or whose folder isn't there.
+  upload("r3", "three");
+  REQUIRE(env.config.Set("saves.sync_before_play", false).has_value());
+  pull();
+  CHECK(read() == "two b");
+  REQUIRE(env.config.Set("saves.sync_before_play", true).has_value());
+  fs::rename(dir / "g", dir / "unmounted");
+  pull();
+  CHECK_FALSE(fs::exists(dir / "g"));
+  fs::rename(dir / "unmounted", dir / "g");
+  pull();
+  CHECK(read() == "three");
+
+  // A conflict changes nothing here, is told once, and is settled at a launch with no network.
+  upload("r4", "theirs");
+  test::Touch(save, "ours!");
+  prepare();
+  pull();
+  CHECK(read() == "ours!");
+  CHECK(conflicts() == 1);
+  test::Touch(dir / "offline");
+  const auto asked = services.SavesBeforeLaunch(game, "");
+  REQUIRE_FALSE(asked);
+  CHECK(asked.error().code == "saves_conflict");
+  REQUIRE(services.SavesBeforeLaunch(game, "use_cloud"));
+  CHECK(read() == "theirs");
+  REQUIRE(services.SavesBeforeLaunch(game, ""));
+  CHECK(read() == "theirs");
 }
